@@ -49,8 +49,9 @@ inductive ReorgITreeM.IsNonNested {E : LeanDev.ITree.Effect} {R : Type} :
       (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
       (hupd : Ω.update h v = some Ω')
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
-      (huniq : h.UniqueAbsIn Ω) :
-      IsNonNested (.endSharedLoan (E := E) (R := R) (m := m) hlook hnoBor hupd hfres_abs huniq (k := k))
+      (huniq : h.UniqueAbsIn Ω)
+      (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
+      IsNonNested (.endSharedLoan (E := E) (R := R) (m := m) hlook hnoBor hupd hfres_abs huniq hnoTopBsr (k := k))
   | activateReserved {m : SymMode} {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ τ_b : Ty} {v : Val} {k : ContITree E R}
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
@@ -1522,7 +1523,7 @@ theorem ReorgITreeM.preserves_partialWF {E : LeanDev.ITree.Effect} {R : Type} {m
     exact hΩ.preserves_endMutBorrow hloan hbor hnotInAbs hvalid hupd₁ hupd₂ huniq hty
   | endSharedReservedBorrow hlook hv _ hnotInAbs _ hupd =>
     exact hΩ.preserves_endSharedReservedBorrow hv hnotInAbs hlook hupd
-  | endSharedLoan hlook _ hupd _ huniq =>
+  | endSharedLoan hlook _ hupd _ huniq _ =>
     exact hΩ.preserves_endSharedLoan hlook hupd huniq
   | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ =>
     exact hΩ.preserves_activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂

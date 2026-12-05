@@ -1243,7 +1243,11 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
       isplitl []; · ipureintro; trivial
       isplitl []; · ipureintro; trivial
       iapply (InterpAbs.of_det_noProjs rfl
-        (fun ℓ => by simp [FracMap.empty, RegionAbs.containsBorrowShrRes]; simpa [valContainsBorrowShrRes_eq] using hno ℓ)
+        (fun ℓ => by
+          simp only [FracMap.empty, Option.isSome_none, RegionAbs.containsTopBorrowShrRes,
+            List.any_cons, List.any_nil, Bool.or_false]
+          exact (Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false
+            (by simpa [valContainsBorrowShrRes_eq] using hno ℓ)).symm)
         (Or.inr rfl))
       iintro %loanHVs %hlen
       have hnl : loanHVs = [] := List.eq_nil_of_length_eq_zero (by
@@ -1294,11 +1298,11 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
       isplitl []; · ipureintro; trivial
       iapply (InterpAbs.of_det_noProjs rfl
         (fun ℓ' => by
-          simp only [f_out, beq_self_eq_true, ↓reduceIte, FracMap.single, RegionAbs.containsBorrowShrRes,
-            List.any_cons, List.any_nil, Bool.or_false, Val.containsBorrowShrRes]
+          simp only [f_out, beq_self_eq_true, ↓reduceIte, FracMap.single, RegionAbs.containsTopBorrowShrRes,
+            List.any_cons, List.any_nil, Bool.or_false, Val.containsTopBorrowShrRes]
           by_cases he : ℓ = ℓ'
           · subst he; simp
-          · simp [Ne.symm he])
+          · simp [he, Ne.symm he])
         (Or.inl (by rw [← loansMutData_length_toabs, loansMutData_eq_map_toabs]; simp [regionAbsLoanMutTys, activeLoanMutTys])))
       iintro %loanHVs %hlen
       have hnl : loanHVs = [] := List.eq_nil_of_length_eq_zero (by
@@ -1519,7 +1523,10 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
         isplitl []; · ipureintro; trivial
         have hprojs_nil : A.projs = [] := List.flatMap_eq_nil_iff.mpr (toAbs_projs_nil_of_noBorBot_lift hinner hnoBorBot)
         iapply (InterpAbs.of_det_noProjs hprojs_nil
-          (fun ℓ' => by dsimp only [A] at hcbr; rw [show (FracMap.empty ℓ').isSome = Bool.false from rfl, hcbr ℓ'])
+          (fun ℓ' => by
+            dsimp only [A] at hcbr
+            rw [show (FracMap.empty ℓ').isSome = Bool.false from rfl,
+              RegionAbs.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hcbr ℓ')])
           (Or.inr rfl))
         iintro %loanHVs %hlen
         have hnumL : A.numLoansMut = w.activeLoansMutData.length := by

@@ -229,9 +229,9 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
     exact reorg_frame_LUpd_sameCtx hctx
       (reorg_endSharedReservedBorrow_nested_sound hwf hlook hv hnotInBor hnotInAbs hloan hupd)
   | endSharedLoan =>
-    rename_i hlook hnoBor hupd hfres_abs huniq
+    rename_i hlook hnoBor hupd hfres_abs huniq hnoTopBsr
     exact reorg_lift_LUpd_sameCtx hctx
-      (reorg_endSharedLoan_nested_wp_sound hsub hwf hlook hnoBor hupd hfres_abs huniq)
+      (reorg_endSharedLoan_nested_wp_sound hsub hwf hlook hnoBor hupd hfres_abs huniq hnoTopBsr)
   | activateReserved =>
     rename_i hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
     exact reorg_frame_LUpd_sameCtx hctx

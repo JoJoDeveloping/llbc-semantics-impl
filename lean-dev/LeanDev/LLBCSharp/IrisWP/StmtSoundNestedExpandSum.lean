@@ -1063,8 +1063,8 @@ theorem OwnAbsEntryNested.expandSymSum_branch {isLeft : Bool} {γt : LLBC.Thread
   have hA'_vals : A'.vals = A.vals := by rw [hA'_def]
   have hA'_ls : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ := fun ℓ => by
     simp only [RegionAbs.containsLoanShr, hA'_vals]
-  have hA'_br : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ := fun ℓ => by
-    simp only [RegionAbs.containsBorrowShrRes, hA'_vals]
+  have hA'_br : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := fun ℓ => by
+    simp only [LLBCSharp.RegionAbs.containsTopBorrowShrRes, hA'_vals]
   isplitl []; · rw [hA'_vals]; iexact Hag
   let wrapBack := if isLeft
     then wrapBackExpandSumLeft σ σ_new τ₀ τ₁ A backA
@@ -2147,8 +2147,26 @@ private theorem expandSymSum_insideAbs_mid_step {isLeft : Bool} {γt : LLBC.Thre
   have hAid_h : A_h.absId = absId := beq_iff_eq.mp (List.find?_some (p := fun (B : RegionAbs) => B.absId == absId) hfA)
   obtain ⟨hbr_v, hls_v, _, _⟩ := val_contains_or_of_lookup_update hvl hvu
   obtain ⟨hlm_v, hbm_v, hlmd_v, hbmd_v⟩ := val_mutLists_update_of_ty_eq hw_ty rfl hw_lm rfl hw_bm rfl hw_lmd rfl hw_bmd hvl hvu
-  have hbr_A : ∀ ℓ, ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsBorrowShrRes ℓ = A_h.containsBorrowShrRes ℓ := fun ℓ =>
-    list_any_set_eq_of_eq_es hidx (·.containsBorrowShrRes ℓ) (by rw [hbr_v ℓ rfl, hw_nbr ℓ, Bool.or_false])
+  have hw_ntbr : ∀ ℓ, w_new.containsTopBorrowShrRes ℓ = Bool.false := fun _ =>
+    hw_bf _ (fun _ _ => by unfold Val.mkSym; split <;> rfl) (fun _ => rfl) (fun _ => rfl)
+  have h_tbr_upd : ∀ {vh : ValHole} {z u w z' : Val} {ℓ : Loan},
+      z.lookup vh = some u → z.update vh w = some z' →
+      w.containsTopBorrowShrRes ℓ = u.containsTopBorrowShrRes ℓ →
+      z'.containsTopBorrowShrRes ℓ = z.containsTopBorrowShrRes ℓ := by
+    intro vh z u w z' ℓ hl hu heq
+    induction vh generalizing z u w z' with
+    | here => simp only [Val.lookup, Val.update, Option.some.injEq] at hl hu; subst hl; subst hu; exact heq
+    | step vh₀ δ ih =>
+      cases δ <;> simp only [Val.lookup] at hl <;> simp only [Val.update] at hu
+      all_goals
+        rcases hq : z.lookup vh₀ with _ | q <;> rw [hq] at hl hu
+        · cases hl
+        · cases q <;> cases hl
+          exact ih hq hu (by simp [Val.containsTopBorrowShrRes, heq])
+  have hbr_A : ∀ ℓ, ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsTopBorrowShrRes ℓ =
+      A_h.containsTopBorrowShrRes ℓ := fun ℓ =>
+    list_any_set_eq_of_eq_es hidx (·.containsTopBorrowShrRes ℓ)
+      (h_tbr_upd hvl hvu (by simpa [Val.containsTopBorrowShrRes] using hw_ntbr ℓ))
   have hls_A : ∀ ℓ, ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsLoanShr ℓ = A_h.containsLoanShr ℓ := fun ℓ =>
     list_any_set_eq_of_eq_es hidx (·.containsLoanShr ℓ) (by rw [hls_v ℓ rfl, hw_nls ℓ, Bool.or_false])
   have hmut_A := flatMap_list_set_eq' hidx hlm_v

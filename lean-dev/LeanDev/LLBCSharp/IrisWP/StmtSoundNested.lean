@@ -800,92 +800,104 @@ theorem valAllSymBs_eq_nil_of_hasPlainTy_ns :
   | .loanShr _ _, _, h | .borrowShr _ _, _, h | .borrowRes _ _, _, h | .ignored _, _, h => by
     simp [Val.hasPlainTy] at h
 
-/-- Pure predicate matching `(r, ℓ)` shared borrows contributed by `(v, τ)` via `ProjInputNested`. -/
-def valHasShrAt (r : RegionVar) (ℓ : Loan) : Val → Ty → Bool
-  | .pair v₀ v₁, .pair τ₀ τ₁ => valHasShrAt r ℓ v₀ τ₀ || valHasShrAt r ℓ v₁ τ₁
-  | .left v₀ _, .sum τ₀ _ => valHasShrAt r ℓ v₀ τ₀
-  | .right v₁ _, .sum _ τ₁ => valHasShrAt r ℓ v₁ τ₁
-  | .borrowShr ℓ' _, .ref ρ' _ => (r == ρ') && (ℓ == ℓ')
-  | .borrowMut _ v_in, .refMut ρ' τ_in =>
+/-- Pure predicate matching `(r, ℓ)` shared borrows contributed by `(v, τ)` via `ProjInputNested` in `Ω`. -/
+def valHasShrAt (Ω : State) (r : RegionVar) (ℓ : Loan) : Val → Ty → Bool
+  | v, .pair τ₀ τ₁ =>
+    match v with
+    | .pair v₀ v₁ => valHasShrAt Ω r ℓ v₀ τ₀ || valHasShrAt Ω r ℓ v₁ τ₁
+    | _ => Bool.false
+  | v, .sum τ₀ τ₁ =>
+    match v with
+    | .left v₀ _ => valHasShrAt Ω r ℓ v₀ τ₀
+    | .right v₁ _ => valHasShrAt Ω r ℓ v₁ τ₁
+    | _ => Bool.false
+  | v, .ref ρ' τ_in =>
+    match v with
+    | .borrowShr ℓ' _ =>
+      ((r == ρ') && (ℓ == ℓ')) ||
+      (if τ_in.hasBorrows && τ_in.canUnfoldShared then
+        match Ω.findSharedLoanVal? ℓ' with
+        | some v_shr => valHasShrAt Ω r ℓ v_shr τ_in
+        | none => Bool.false
+      else Bool.false)
+    | _ => Bool.false
+  | v, .refMut ρ' τ_in =>
+    match v with
+    | .borrowMut _ v_in =>
       if ρ' != r && τ_in.hasBorrows && τ_in.flatMut then
-        valHasShrAt r ℓ v_in τ_in
+        valHasShrAt Ω r ℓ v_in τ_in
       else Bool.false
+    | _ => Bool.false
   | _, _ => Bool.false
 
-theorem valHasShrAt_eq_false_of_containsRegion_false {r : RegionVar} {ℓ : Loan} :
-    ∀ {v : Val} {τ : Ty}, τ.containsRegion r = Bool.false → valHasShrAt r ℓ v τ = Bool.false
-  | .pair v₀ v₁, .pair τ₀ τ₁, h => by
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    simp [valHasShrAt, valHasShrAt_eq_false_of_containsRegion_false h.1,
-      valHasShrAt_eq_false_of_containsRegion_false h.2]
-  | .left v₀ _, .sum τ₀ _, h => by
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    dsimp only [valHasShrAt]; exact valHasShrAt_eq_false_of_containsRegion_false h.1
-  | .right v₁ _, .sum _ τ₁, h => by
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    dsimp only [valHasShrAt]; exact valHasShrAt_eq_false_of_containsRegion_false h.2
-  | .borrowShr ℓ' _, .ref ρ' _, h => by
-    simp only [Ty.containsRegion] at h
-    have hf : (r == ρ') = Bool.false := Bool.eq_false_iff.mpr fun hrb => by
-      have heq := beq_iff_eq.mp hrb; subst heq; simp at h
-    simp [valHasShrAt, hf]
-  | .borrowMut _ v_in, .refMut ρ' τ_in, h => by
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    dsimp only [valHasShrAt]
-    split <;> simp [valHasShrAt_eq_false_of_containsRegion_false h.2]
-  | .lit _, _, _ | .rawPtr _ _ _, _, _ | .sym _ _, _, _ | .symB _ _, _, _
-  | .bot _, _, _ | .loanMut _ _, _, _ | .loanShr _ _, _, _ | .borrowRes _ _, _, _ | .ignored _, _, _ => rfl
-  | .pair _ _, .bool, _ | .pair _ _, .int, _ | .pair _ _, .unit, _ | .pair _ _, .rawPtr _, _
-  | .pair _ _, .unsafeCell _, _ | .pair _ _, .adt _, _ | .pair _ _, .sum _ _, _
-  | .pair _ _, .ref _ _, _ | .pair _ _, .refMut _ _, _
-  | .left _ _, .bool, _ | .left _ _, .int, _ | .left _ _, .unit, _ | .left _ _, .rawPtr _, _
-  | .left _ _, .unsafeCell _, _ | .left _ _, .adt _, _ | .left _ _, .pair _ _, _
-  | .left _ _, .ref _ _, _ | .left _ _, .refMut _ _, _
-  | .right _ _, .bool, _ | .right _ _, .int, _ | .right _ _, .unit, _ | .right _ _, .rawPtr _, _
-  | .right _ _, .unsafeCell _, _ | .right _ _, .adt _, _ | .right _ _, .pair _ _, _
-  | .right _ _, .ref _ _, _ | .right _ _, .refMut _ _, _
-  | .borrowShr _ _, .bool, _ | .borrowShr _ _, .int, _ | .borrowShr _ _, .unit, _ | .borrowShr _ _, .rawPtr _, _
-  | .borrowShr _ _, .unsafeCell _, _ | .borrowShr _ _, .adt _, _ | .borrowShr _ _, .pair _ _, _
-  | .borrowShr _ _, .sum _ _, _ | .borrowShr _ _, .refMut _ _, _
-  | .borrowMut _ _, .bool, _ | .borrowMut _ _, .int, _ | .borrowMut _ _, .unit, _ | .borrowMut _ _, .rawPtr _, _
-  | .borrowMut _ _, .unsafeCell _, _ | .borrowMut _ _, .adt _, _ | .borrowMut _ _, .pair _ _, _
-  | .borrowMut _ _, .sum _ _, _ | .borrowMut _ _, .ref _ _, _ => rfl
+theorem valHasShrAt_eq_false_of_containsRegion_false {Ω : State} {r : RegionVar} {ℓ : Loan} :
+    ∀ {v : Val} {τ : Ty}, τ.containsRegion r = Bool.false → valHasShrAt Ω r ℓ v τ = Bool.false := by
+  intro v τ h
+  induction τ generalizing v with
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    cases v with
+    | pair v₀ v₁ =>
+      simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+      simp [valHasShrAt, ih₀ h.1, ih₁ h.2]
+    | _ => rfl
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    cases v with
+    | left v₀ _ =>
+      simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+      exact ih₀ h.1
+    | right v₁ _ =>
+      simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+      exact ih₁ h.2
+    | _ => rfl
+  | ref ρ' τ_in ih =>
+    cases v with
+    | borrowShr ℓ' _ =>
+      simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+      have hf : (r == ρ') = Bool.false := Bool.eq_false_iff.mpr fun hrb => by
+        have heq := beq_iff_eq.mp hrb; subst heq; simp at h
+      dsimp only [valHasShrAt]
+      simp only [hf, Bool.false_and, Bool.false_or]
+      split
+      · cases Ω.findSharedLoanVal? ℓ' with
+        | none => rfl
+        | some v_shr => exact ih h.2
+      · rfl
+    | _ => rfl
+  | refMut ρ' τ_in ih =>
+    cases v with
+    | borrowMut _ v_in =>
+      simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+      dsimp only [valHasShrAt]
+      split <;> simp [ih h.2]
+    | _ => rfl
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
 
-theorem valHasShrAt_eq_false_of_hasBorrows_false {r : RegionVar} {ℓ : Loan} :
-    ∀ {v : Val} {τ : Ty}, τ.hasBorrows = Bool.false → valHasShrAt r ℓ v τ = Bool.false
-  | .pair v₀ v₁, .pair τ₀ τ₁, h => by
-    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
-    simp [valHasShrAt, valHasShrAt_eq_false_of_hasBorrows_false h.1,
-      valHasShrAt_eq_false_of_hasBorrows_false h.2]
-  | .left v₀ _, .sum τ₀ _, h => by
-    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
-    dsimp only [valHasShrAt]; exact valHasShrAt_eq_false_of_hasBorrows_false h.1
-  | .right v₁ _, .sum _ τ₁, h => by
-    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
-    dsimp only [valHasShrAt]; exact valHasShrAt_eq_false_of_hasBorrows_false h.2
-  | .borrowShr _ _, .ref _ _, h | .borrowMut _ _, .refMut _ _, h => by simp [Ty.hasBorrows] at h
-  | .lit _, _, _ | .rawPtr _ _ _, _, _ | .sym _ _, _, _ | .symB _ _, _, _
-  | .bot _, _, _ | .loanMut _ _, _, _ | .loanShr _ _, _, _ | .borrowRes _ _, _, _ | .ignored _, _, _ => rfl
-  | .pair _ _, .bool, _ | .pair _ _, .int, _ | .pair _ _, .unit, _ | .pair _ _, .rawPtr _, _
-  | .pair _ _, .unsafeCell _, _ | .pair _ _, .adt _, _ | .pair _ _, .sum _ _, _
-  | .pair _ _, .ref _ _, _ | .pair _ _, .refMut _ _, _
-  | .left _ _, .bool, _ | .left _ _, .int, _ | .left _ _, .unit, _ | .left _ _, .rawPtr _, _
-  | .left _ _, .unsafeCell _, _ | .left _ _, .adt _, _ | .left _ _, .pair _ _, _
-  | .left _ _, .ref _ _, _ | .left _ _, .refMut _ _, _
-  | .right _ _, .bool, _ | .right _ _, .int, _ | .right _ _, .unit, _ | .right _ _, .rawPtr _, _
-  | .right _ _, .unsafeCell _, _ | .right _ _, .adt _, _ | .right _ _, .pair _ _, _
-  | .right _ _, .ref _ _, _ | .right _ _, .refMut _ _, _
-  | .borrowShr _ _, .bool, _ | .borrowShr _ _, .int, _ | .borrowShr _ _, .unit, _ | .borrowShr _ _, .rawPtr _, _
-  | .borrowShr _ _, .unsafeCell _, _ | .borrowShr _ _, .adt _, _ | .borrowShr _ _, .pair _ _, _
-  | .borrowShr _ _, .sum _ _, _ | .borrowShr _ _, .refMut _ _, _
-  | .borrowMut _ _, .bool, _ | .borrowMut _ _, .int, _ | .borrowMut _ _, .unit, _ | .borrowMut _ _, .rawPtr _, _
-  | .borrowMut _ _, .unsafeCell _, _ | .borrowMut _ _, .adt _, _ | .borrowMut _ _, .pair _ _, _
-  | .borrowMut _ _, .sum _ _, _ | .borrowMut _ _, .ref _ _, _ => rfl
+theorem valHasShrAt_eq_false_of_hasBorrows_false {Ω : State} {r : RegionVar} {ℓ : Loan} :
+    ∀ {v : Val} {τ : Ty}, τ.hasBorrows = Bool.false → valHasShrAt Ω r ℓ v τ = Bool.false := by
+  intro v τ h
+  induction τ generalizing v with
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    cases v with
+    | pair v₀ v₁ =>
+      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+      simp [valHasShrAt, ih₀ h.1, ih₁ h.2]
+    | _ => rfl
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    cases v with
+    | left v₀ _ =>
+      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+      exact ih₀ h.1
+    | right v₁ _ =>
+      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+      exact ih₁ h.2
+    | _ => rfl
+  | ref _ _ | refMut _ _ => simp [Ty.hasBorrows] at h
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
 
-theorem projInput_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} :
+theorem projInput_any_containsBorrowShrRes_eq_valHasShrAt {Ω : State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r v τ dir projs → ∀ ℓ,
-      (dir.flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) = valHasShrAt r ℓ v τ
+      ProjInput Ω r v τ dir projs → ∀ ℓ,
+      (dir.flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) = valHasShrAt Ω r ℓ v τ
   | _, _, _, _, .ignore hnoReg, ℓ => by
     simp [valHasShrAt_eq_false_of_containsRegion_false hnoReg]
   | _, _, _, _, .pair h₀ h₁, ℓ => by
@@ -894,22 +906,29 @@ theorem projInput_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} :
       projInput_any_containsBorrowShrRes_eq_valHasShrAt h₁ ℓ, valHasShrAt]
   | _, _, _, _, .sumLeft h₀ _ _, ℓ => projInput_any_containsBorrowShrRes_eq_valHasShrAt h₀ ℓ
   | _, _, _, _, .sumRight h₁ _ _, ℓ => projInput_any_containsBorrowShrRes_eq_valHasShrAt h₁ ℓ
-  | _, _, _, _, .shared _, ℓ => by
-    simp [Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt]
-  | _, _, _, _, .sharedOpaque (ℓ := ℓ') (ρ_b := ρ_b) _ _ _ _, ℓ => by
+  | _, _, _, _, .shared hnoBor, ℓ => by
+    simp [Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt, hnoBor]
+  | _, _, _, _, .sharedOpaque (ρ_b := ρ_b) _ _ hbor _ hnoTopRef, ℓ => by
+    have hunf_f := Ty.canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false hbor hnoTopRef
     by_cases hrb : r == ρ_b
-    · simp [hrb, Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt]
-    · simp [hrb, valHasShrAt]
+    · simp [hrb, Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt, hunf_f]
+    · simp [hrb, valHasShrAt, hunf_f]
+  | _, _, _, _, .sharedNested (ℓ := ℓ') (ρ_b := ρ_b) hbor hunf _ hfind hinner, ℓ => by
+    have hinner_eq := projInput_any_containsBorrowShrRes_eq_valHasShrAt hinner ℓ
+    dsimp only [valHasShrAt]
+    simp only [hbor, hunf, Bool.and_self, ↓reduceIte, hfind]
+    rw [List.flatMap_append, List.any_append, hinner_eq]
+    by_cases hrb : r == ρ_b <;> simp [hrb, Val.flattenProjInput, Val.containsBorrowShrRes]
   | _, _, _, _, .mut _, _ => by simp [Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt]
-  | _, _, _, _, .symProj _ _ _ _ _, _ => rfl
+  | _, _, _, _, .symProj (τ := τ) _ _ _ _ _, _ => by cases τ <;> rfl
 
-theorem projInputNested_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} :
+theorem projInputNested_any_containsBorrowShrRes_eq_valHasShrAt {Ω : State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe → ∀ ℓ,
-      ((dir ++ nest).flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) = valHasShrAt r ℓ v τ
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe → ∀ ℓ,
+      ((dir ++ nest).flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) = valHasShrAt Ω r ℓ v τ
   | _, _, _, _, _, _, _, .base h, ℓ => by
     simpa using projInput_any_containsBorrowShrRes_eq_valHasShrAt h ℓ
-  | _, _, _, _, _, _, _, @ProjInputNested.pair _ _ _ _ _ _ dir₀ dir₁ nest₀ nest₁ _ _ _ _ h₀ h₁, ℓ => by
+  | _, _, _, _, _, _, _, @ProjInputNested.pair _ _ _ _ _ _ _ dir₀ dir₁ nest₀ nest₁ _ _ _ _ h₀ h₁, ℓ => by
     have ha : (((dir₀ ++ dir₁) ++ (nest₀ ++ nest₁)).flatMap Val.flattenProjInput).any
           (Val.containsBorrowShrRes ℓ) =
         (((dir₀ ++ nest₀).flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) ||
@@ -930,17 +949,17 @@ theorem projInputNested_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} 
       dsimp only [valHasShrAt]
       simp only [hrp, Bool.false_eq_true, ↓reduceIte, hrp_ne, Bool.true_and, hbor, hflat, List.nil_append]
       exact projInputNested_any_containsBorrowShrRes_eq_valHasShrAt hinner ℓ
-  | _, _, _, _, _, _, _, .symProjInner _ _ _ _, _ => rfl
+  | _, _, _, _, _, _, _, .symProjInner (τ := τ) _ _ _ _, _ => by cases τ <;> rfl
 
 theorem shrTokAt_append_ns (r : RegionVar)
     (xs ys : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)) :
     shrTokAt r (xs ++ ys) = shrTokAt r xs ++ shrTokAt r ys := by
   simp [shrTokAt]
 
-theorem projInput_isPlainVal_eq_nil {r : RegionVar} :
+theorem projInput_isPlainVal_eq_nil {Ω : State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
       τ.hasBorrows = Bool.false → v.isPlainVal = Bool.true →
-      ProjInput r v τ dir projs → dir = [] ∧ projs = [] := by
+      ProjInput Ω r v τ dir projs → dir = [] ∧ projs = [] := by
   intro v τ dir projs hnb hp hpi
   induction hpi with
   | ignore _ => exact ⟨rfl, rfl⟩
@@ -956,7 +975,7 @@ theorem projInput_isPlainVal_eq_nil {r : RegionVar} :
   | sumRight _ _ _ ih =>
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     exact ih hnb.2 hp
-  | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
+  | shared _ | sharedOpaque _ _ _ _ _ | sharedNested _ _ _ _ _ | «mut» _ =>
     simp [Ty.hasBorrows] at hnb
   | symProj _ _ _ _ _ => simp [Val.isPlainVal] at hp
 
@@ -997,89 +1016,167 @@ private theorem hasRef_eq_false_of_hasTopRef_false_of_flatMut :
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _
   | .unsafeCell _, _, _ | .adt _, _, _ => rfl
 
-theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
-    {regions : List RegionVar}
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ_s : DataEnv}
+private theorem hasRef_of_hasBorrows_of_canUnfoldShared :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.hasBorrows = Bool.true → τ.hasRef = Bool.true
+  | .pair τ₀ τ₁, hu, hb => by
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hu
+    simp only [Ty.hasBorrows, Bool.or_eq_true] at hb
+    simp only [Ty.hasRef, Bool.or_eq_true]
+    rcases hb with hb₀ | hb₁
+    · exact .inl (hasRef_of_hasBorrows_of_canUnfoldShared hu.1 hb₀)
+    · exact .inr (hasRef_of_hasBorrows_of_canUnfoldShared hu.2 hb₁)
+  | .ref _ _, _, _ => rfl
+  | .bool, _, hb | .int, _, hb | .unit, _, hb => by simp [Ty.hasBorrows] at hb
+  | .rawPtr _, hu, _ | .refMut _ _, hu, _ | .sum _ _, hu, _
+  | .unsafeCell _, hu, _ | .adt _, hu, _ => by simp [Ty.canUnfoldShared] at hu
+
+private theorem projInput_projs_eq_nil_of_canUnfoldShared {Ω : LLBCSharp.State} {r : RegionVar} :
+    ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
+      ProjInput Ω r v τ dir projs → τ.canUnfoldShared = Bool.true → projs = [] := by
+  intro v τ dir projs hpi hunf
+  induction hpi with
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ => rfl
+  | sharedNested _ hunf_in _ _ _ ih => exact ih hunf_in
+  | «mut» _ | sumLeft _ _ _ _ | sumRight _ _ _ _ => simp [Ty.canUnfoldShared] at hunf
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    simp [ih₀ hunf.1, ih₁ hunf.2]
+  | @symProj _ _ τ _ _ _ hhead _ =>
+    cases τ <;> simp [Ty.isSymProjHead] at hhead <;> simp [Ty.canUnfoldShared] at hunf
+
+private theorem shrPlainValTy_to_ownPlainValTy_of_canUnfoldShared :
+    ∀ {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal},
+      τ.canUnfoldShared = Bool.true → τ.hasBorrows = Bool.false →
+      ShrPlainValTy τ v_llbc hv → OwnPlainValTy τ v_llbc hv := by
+  intro τ v_llbc hv hunf hnb hsp
+  induction hsp with
+  | bool b => exact .bool b
+  | int n => exact .int n
+  | unit => exact .unit
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
+    exact .pair (ih₀ hunf.1 hnb.1) (ih₁ hunf.2 hnb.2)
+  | rawPtr _ _ _ | unsafeCell _ _ _ | adt _ | left _ _ | right _ _ =>
+    simp [Ty.canUnfoldShared] at hunf
+
+private theorem symTyMatchesShr_of_canUnfoldShared :
+    ∀ {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+      {xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)},
+      τ.canUnfoldShared = Bool.true →
+      TyMatchesLLBC τ v_llbc hv →
+      ShrTokMatch xs (llbcShrLeaves τ v_llbc hv) →
+      SymTyMatchesShr τ v_llbc hv := by
+  intro τ v_llbc hv xs hunf hm htok
+  induction hm generalizing xs with
+  | @plain τ' v_llbc' hv' hnb hown =>
+    have hshr : ShrPlainValTy τ' v_llbc' hv' := by
+      clear htok
+      induction hown with
+      | bool b => exact .bool b
+      | int n => exact .int n
+      | unit => exact .unit
+      | pair _ _ ih₀ ih₁ =>
+        simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+        simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
+        exact .pair (ih₀ hnb.1 hunf.1) (ih₁ hnb.2 hunf.2)
+      | rawPtr _ _ _ | unsafeCell _ | adt _ _ | left _ _ | right _ _ =>
+        simp [Ty.canUnfoldShared] at hunf
+    exact SymTyMatchesShr.of_shrPlainValTy hshr
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    simp only [llbcShrLeaves] at htok
+    obtain ⟨xs₀, xs₁, _, htok₀, htok₁⟩ := htok.split_append
+    exact .pair (ih₀ hunf.1 htok₀) (ih₁ hunf.2 htok₁)
+  | @shr _ _ _ _ hnoBor =>
+    cases xs with
+    | nil => simp [llbcShrLeaves] at htok
+    | cons _ _ =>
+      rw [llbcShrLeaves, ShrTokMatch_cons_cons] at htok
+      simp only [hnoBor, Bool.false_eq_true, ↓reduceIte] at htok
+      exact .ref htok.2.2.1.valHasType
+  | shrProj _ _ hdt => exact .ref hdt
+  | «mut» _ _ | mutProj _ _ _ | left _ _ | right _ _ | adt _ _ _ _ =>
+    simp [Ty.canUnfoldShared] at hunf
+
+private theorem perm_assoc_comm_2 {α : Type _} (a b c d : List α) :
+    ((a ++ b) ++ (c ++ d)).Perm ((a ++ c) ++ (b ++ d)) := by
+  simp only [List.append_assoc]
+  apply List.Perm.append_left
+  rw [← List.append_assoc b c d, ← List.append_assoc c b d]
+  exact List.Perm.append_right d List.perm_append_comm
+
+private theorem perm_pair_nested_extract {α : Type _} (e₀ e₁ p₀ p₁ s₀ s₁ : List α) :
+    (((e₀ ++ p₀) ++ s₀) ++ ((e₁ ++ p₁) ++ s₁)).Perm (((e₀ ++ e₁) ++ (p₀ ++ p₁)) ++ (s₀ ++ s₁)) := by
+  refine (perm_assoc_comm_2 (e₀ ++ p₀) s₀ (e₁ ++ p₁) s₁).trans ?_
+  exact List.Perm.append_right (s₀ ++ s₁) (perm_assoc_comm_2 e₀ p₀ e₁ p₁)
+
+private theorem wellTypedArg_canUnfoldShared_pool_extract {γt : LLBC.ThreadId}
+    {Ω : LLBCSharp.State} {regions : List RegionVar}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ_s : DataEnv}
     (hval : ∀ ℓ v_shr, Ω.findSharedLoanVal? ℓ = some v_shr →
       ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBCShr L S ρ_s v_shr u_pl hv_s S_sym)
     (hall : Ω.AllUniqueAbs) (huniq : Ω.UniqueLoanShr)
+    {ls_pool : List Loan} (hls_nd : ls_pool.Nodup)
     {v : Val} {τ : Ty} (hwt : WellTypedArg Ω regions v τ) :
-    ∀ {f : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
-      OwnValFrac (GF := GF) γt L S ρ f v v_llbc hv S_sym ∗
-      symRawShrBagOf γt S_sym (valAllSymBs v) ⊢
-        ∃ (inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
-          (symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)),
+    τ.canUnfoldShared = Bool.true →
+    ∀ {f_work : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
+      (∀ ℓ, (f_work ℓ).isSome = Bool.true → ℓ ∈ ls_pool) →
+      (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_work ℓ)) →
+      ValMatchesLLBCShr L S ρ_s v v_llbc hv S_sym →
+      shrTokBag (GF := GF) γt L S f_work ls_pool ⊢
+        ∃ (poolInShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
+          (allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+          (f_work' : FracMap),
           ⌜TyMatchesLLBC τ v_llbc hv ∧
             ShrTokMatch allShrs (llbcShrLeaves τ v_llbc hv) ∧
-            allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) ∧
-            f = shrFoldNested inShrs ∧
-            (∀ x ∈ inShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
+            allShrs.Perm (poolInShrs.map fun x => (x.1, L x.2.1, x.2.2)) ∧
+            f_work = FracMap.add (shrFoldNested poolInShrs) f_work' ∧
+            (∀ ℓ, (f_work' ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
+            (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_work' ℓ)) ∧
+            (∀ x ∈ poolInShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
               Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
-            (∀ x ∈ symShrs, x.1 ∈ regions) ∧
-            (∀ r ℓ, valHasShrAt r ℓ v τ = Bool.true ↔ ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-            (∀ r dir projs, ProjInput r v τ dir projs →
-              rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
-                concreteProjShr γt r (adtShrSlotsAt r τ v_llbc) ⊢
-                absProjShrOutputs γt S_sym projs)⌝ ∗
-          rawShrTokBag γt (allShrs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) := by
+            (∀ r ℓ, valHasShrAt Ω r ℓ v τ = Bool.true ↔
+              ∃ x ∈ poolInShrs, x.1 = r ∧ x.2.1 = ℓ)⌝ ∗
+          rawShrTokBag γt (allShrs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
+          shrTokBag γt L S f_work' ls_pool := by
   induction hwt with
   | @symbolic v τ hnoBor hplain _ hty =>
-    intro f v_llbc hv
+    intro hunf f_work v_llbc hv hf_cov hf_pos hvm
     have hp := Val.hasPlainTy_iff.mpr ⟨hplain, hty⟩
-    have hsb_nil : valAllSymBs v = [] := valAllSymBs_eq_nil_of_hasPlainTy_ns hp
-    rw [hsb_nil]
-    dsimp only [OwnValFrac, symRawShrBagOf]
-    iintro ⟨⟨%fl, Hvf⟩, _⟩
-    ihave %hown := OwnValLoanFrac.ownPlainValTy_of_hasPlainTy hp $$ Hvf
-    rcases hown with ⟨hown, rfl, _⟩
-    iexists [], [], []
+    have hsp := valMatchesLLBCShr_shrPlainValTy_of_hasPlainTy_ns hp hvm
+    have hown := shrPlainValTy_to_ownPlainValTy_of_canUnfoldShared hunf hnoBor hsp
+    iintro Hbag
+    iexists [], [], f_work
     isplitl []
     · ipureintro
-      refine ⟨.plain hnoBor hown, ?_, .nil, rfl, (fun _ hx => by cases hx), (fun _ hx => by cases hx),
-        fun r ℓ => ?_, fun r dir projs hpi => ?_⟩
+      refine ⟨.plain hnoBor hown, ?_, .nil, by simp [shrFoldNested, FracMap.empty_add],
+        hf_cov, hf_pos, (fun _ hx => by cases hx), fun r ℓ => ?_⟩
       · rw [llbcShrLeaves_eq_nil_of_hasBorrows_false hnoBor]; exact .nil
-      · simp only [List.not_mem_nil, false_and, exists_false, iff_false]
+      · simp only [List.not_mem_nil, _root_.false_and, exists_false, iff_false]
         rw [valHasShrAt_eq_false_of_hasBorrows_false hnoBor]; simp
-      · rw [(projInput_isPlainVal_eq_nil hnoBor hplain hpi).2]
-        exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-    · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
+    · isplitl []
+      · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
+      · iexact Hbag
   | @pair v₀ v₁ τ₀ τ₁ h₀ h₁ ih₀ ih₁ =>
-    intro f v_llbc hv
-    dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_llbc₀, %v_llbc₁, %hv₀, %hv₁, %fb₀, %fb₁, %fl₀, %fl₁,
-      ⟨%hveq, %hheq, %hfeq, _⟩, H₀, H₁⟩, Hsb⟩
-    subst hveq hheq hfeq
-    icases (symRawShrBagOf_append (GF := GF) (γt := γt) (valAllSymBs v₀) (valAllSymBs v₁)).mp $$ Hsb with
-      ⟨Hsb₀, Hsb₁⟩
-    ihave H₀_ex := ih₀ $$ [H₀ Hsb₀]
-    · isplitl [H₀]
-      · unfold OwnValFrac; iexists fl₀; iexact H₀
-      · iexact Hsb₀
-    ihave H₁_ex := ih₁ $$ [H₁ Hsb₁]
-    · isplitl [H₁]
-      · unfold OwnValFrac; iexists fl₁; iexact H₁
-      · iexact Hsb₁
-    icases H₀_ex with ⟨%in₀, %sym₀, %all₀, ⟨%hm₀, %hsm₀, %hp₀, %hf₀, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw₀⟩
-    icases H₁_ex with ⟨%in₁, %sym₁, %all₁, ⟨%hm₁, %hsm₁, %hp₁, %hf₁, %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw₁⟩
-    iexists (in₀ ++ in₁), (sym₀ ++ sym₁), (all₀ ++ all₁)
+    intro hunf f_work v_llbc hv hf_cov hf_pos hvm
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    rcases hvm with ⟨v₀_llbc, v₁_llbc, hv₀, hv₁, rfl, rfl, hvm₀, hvm₁⟩
+    iintro Hbag
+    icases (ih₀ hunf.1 hf_cov hf_pos hvm₀) $$ Hbag with
+      ⟨%in₀, %all₀, %f_work₁, ⟨%hm₀, %hsm₀, %hp₀, %hf₀, %hcov₁, %hpos₁, %hin₀, %hsr₀⟩, Hraw₀, Hbag₁⟩
+    icases (ih₁ hunf.2 hcov₁ hpos₁ hvm₁) $$ Hbag₁ with
+      ⟨%in₁, %all₁, %f_work₂, ⟨%hm₁, %hsm₁, %hp₁, %hf₁, %hcov₂, %hpos₂, %hin₁, %hsr₁⟩, Hraw₁, Hbag₂⟩
+    iexists (in₀ ++ in₁), (all₀ ++ all₁), f_work₂
     isplitl []
     · ipureintro
-      refine ⟨.pair hm₀ hm₁, ShrTokMatch.append hsm₀ hsm₁, ?_, ?_, ?_, ?_,
-        fun r ℓ => ?_, fun r dir projs hpi => ?_⟩
-      · rw [List.map_append]
-        refine (List.Perm.append hp₀ hp₁).trans ?_
-        rw [List.append_assoc, List.append_assoc]
-        apply List.Perm.append_left
-        rw [← List.append_assoc, ← List.append_assoc]
-        exact List.Perm.append_right _ List.perm_append_comm
-      · rw [shrFoldNested_append, hf₀, hf₁]
+      refine ⟨.pair hm₀ hm₁, ShrTokMatch.append hsm₀ hsm₁, ?_, ?_, hcov₂, hpos₂, ?_, fun r ℓ => ?_⟩
+      · rw [List.map_append]; exact List.Perm.append hp₀ hp₁
+      · rw [shrFoldNested_append, FracMap.add_assoc, ← hf₁, ← hf₀]
       · intro x hx
         rcases List.mem_append.mp hx with h | h
-        · obtain ⟨h1, h2, h3⟩ := hin₀ x h
-          exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
-        · obtain ⟨h1, h2, h3⟩ := hin₁ x h
-          exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
-      · intro x hx; rcases List.mem_append.mp hx with h | h; exact hsym₀ x h; exact hsym₁ x h
+        · obtain ⟨h1, h2, h3⟩ := hin₀ x h; exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+        · obtain ⟨h1, h2, h3⟩ := hin₁ x h; exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
       · simp only [valHasShrAt, Bool.or_eq_true, hsr₀ r ℓ, hsr₁ r ℓ]
         constructor
         · rintro (⟨x, hx, h1, h2⟩ | ⟨x, hx, h1, h2⟩)
@@ -1089,6 +1186,308 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
           rcases List.mem_append.mp hx with h | h
           · exact .inl ⟨x, h, h1, h2⟩
           · exact .inr ⟨x, h, h1, h2⟩
+    · isplitl [Hraw₀ Hraw₁]
+      · rw [List.map_append]
+        iapply (rawShrTokBag_append_ns
+          (all₀.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))
+          (all₁.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))).mpr
+        iframe Hraw₀ Hraw₁
+      · iexact Hbag₂
+  | sumLeft _ _ _ | sumRight _ _ _ | «mut» _ _ _ _ _ =>
+    intro hunf; simp [Ty.canUnfoldShared] at hunf
+  | @symProj _ _ τ _ _ _ _ hhead _ _ =>
+    intro hunf
+    cases τ <;> first | (simp [Ty.isSymProjHead] at hhead; done) | simp [Ty.canUnfoldShared] at hunf
+  | @sharedOpaque _ _ _ τ_in _ _ _ _ hbor _ _ _ _ _ hnoTopRef =>
+    intro hunf
+    rw [Ty.canUnfoldShared] at hunf
+    rw [Ty.canUnfoldShared_hasBorrows_eq_hasTopRef hunf, hnoTopRef] at hbor
+    cases hbor
+  | @shared ℓ ρ' τ h_loan v_shr hmem_reg hnoBor hloan hplain _ hty =>
+    intro _ f_work v_llbc hv hf_cov hf_pos hvm
+    rcases hvm with ⟨u_s, rfl, hS_s⟩
+    have hfind := State.findSharedLoanVal?_of_lookup_loanShr (huniq ℓ) hloan (hall.uniqueAbsIn h_loan)
+    obtain ⟨u_pl, hv_s, hS', hm'⟩ := hval ℓ v_shr hfind
+    rw [hS_s] at hS'; cases hS'
+    have hpt := valMatchesLLBCShr_shrPlainValTy_of_hasPlainTy_ns (Val.hasPlainTy_iff.mpr ⟨hplain, hty⟩) hm'
+    have hcon : Ω.containsLoanShr ℓ :=
+      (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
+        (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
+    iintro Hbag
+    icases (shrTokBag_split_half_pos γt L S (hf_pos ℓ hcon) hls_nd hf_cov) $$ Hbag with
+      ⟨%q, %hfq, Htok, Hbag'⟩
+    irevert Htok; dsimp only [optShrTok]; iintro ⟨%a_pl, %u', %hv', %hS', Hshr, Haddr⟩
+    rw [hS_s] at hS'; cases hS'
+    let f_work' : FracMap := fun ℓ' => if ℓ' == ℓ then some q.half.toShrFrac else f_work ℓ'
+    have hadd_eq : f_work = FracMap.add (shrFoldNested [(ρ', ℓ, q.half, u_s)]) f_work' := by
+      have hsf : shrFoldNested [(ρ', ℓ, q.half, u_s)] = FracMap.single ℓ q.half.toShrFrac := by
+        simp [shrFoldNested, FracMap.add_empty]
+      rw [hsf]
+      funext ℓ'
+      dsimp only [FracMap.add, FracMap.single, f_work']
+      by_cases he : ℓ' = ℓ
+      · subst he; simp only [beq_self_eq_true, ↓reduceIte, hfq, PosFrac.half_toShrFrac]
+        exact (optQpAdd_half_self (some q.toShrFrac)).symm
+      · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        cases f_work ℓ' <;> rfl
+    have hcov' : ∀ ℓ', (f_work' ℓ').isSome = Bool.true → ℓ' ∈ ls_pool := fun ℓ' hs => by
+      dsimp only [f_work'] at hs
+      by_cases he : ℓ' = ℓ
+      · subst he; exact hf_cov ℓ' (by rw [hfq]; rfl)
+      · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+        rw [hne] at hs; exact hf_cov ℓ' hs
+    have hpos' : ∀ ℓ', Ω.containsLoanShr ℓ' → optFracIsPos (f_work' ℓ') := fun ℓ' hc => by
+      dsimp only [f_work']
+      by_cases he : ℓ' = ℓ
+      · subst he; simp only [beq_self_eq_true, ↓reduceIte]; exact optFracIsPos_some_toShrFrac q.half
+      · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]; exact hf_pos ℓ' hc
+    iexists [(ρ', ℓ, q.half, u_s)], [(ρ', L ℓ, q.half, u_s)], f_work'
+    isplitl []
+    · ipureintro
+      refine ⟨.shr hnoBor, ?_, by simp, hadd_eq, hcov', hpos', ?_, fun r ℓ' => ?_⟩
+      · dsimp only [llbcShrLeaves]
+        rw [ShrTokMatch_cons_cons]
+        exact ⟨rfl, rfl, by simp [hnoBor, hpt], hpt.sizeof_eq,
+          by simp [Ty.hasRef_eq_false_of_hasBorrows_false hnoBor]⟩
+      · intro x hx; rw [List.mem_singleton] at hx; subst hx
+        exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS_s⟩
+      · dsimp only [valHasShrAt]
+        simp only [hnoBor, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false,
+          Bool.and_eq_true, beq_iff_eq, List.mem_singleton, exists_eq_left]
+        exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
+    · isplitl [Hshr Haddr]
+      · dsimp only [List.map, rawShrTokBag, rawShrTok]
+        isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+        · ipureintro; trivial
+      · iexact Hbag'
+  | @sharedNested ℓ ρ_b τ_b τ_in h_loan v_shr hmem_reg hbor hunf_in hloan hinner _ ih =>
+    intro _ f_work v_llbc hv hf_cov hf_pos hvm
+    rcases hvm with ⟨u_s, rfl, hS_s⟩
+    have hfind := State.findSharedLoanVal?_of_lookup_loanShr (huniq ℓ) hloan (hall.uniqueAbsIn h_loan)
+    obtain ⟨u_pl, hv_s, hS', hm'⟩ := hval ℓ v_shr hfind
+    rw [hS_s] at hS'; cases hS'
+    have hcon : Ω.containsLoanShr ℓ :=
+      (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
+        (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
+    have hcov_h : ∀ ℓ', (f_work.half ℓ').isSome = Bool.true → ℓ' ∈ ls_pool := fun ℓ' hs =>
+      hf_cov ℓ' (by cases hw : f_work ℓ' <;> simp_all [FracMap.half])
+    have hpos_h : ∀ ℓ', Ω.containsLoanShr ℓ' → optFracIsPos (f_work.half ℓ') := fun ℓ' hc =>
+      optFracIsPos_map_half (hf_pos ℓ' hc)
+    iintro Hbag
+    rw [show f_work = FracMap.add f_work.half f_work.half from (FracMap.half_add_half f_work).symm]
+    icases (shrTokBag_add (GF := GF) γt L S f_work.half f_work.half ls_pool).mp $$ Hbag with
+      ⟨Hbag_l, Hbag_r⟩
+    icases (shrTokBag_split_half_pos γt L S (hpos_h ℓ hcon) hls_nd hcov_h) $$ Hbag_l with
+      ⟨%q, %hfq, Htok, Hbag_l'⟩
+    irevert Htok; dsimp only [optShrTok]; iintro ⟨%a_pl, %u', %hv', %hS', Hshr, Haddr⟩
+    rw [hS_s] at hS'; cases hS'
+    icases (ih hunf_in hcov_h hpos_h hm') $$ Hbag_r with
+      ⟨%in_sub, %all_sub, %f_right', ⟨%hm_in, %hsm_sub, %hp_sub, %hf_sub, %hcov_r, %hpos_r, %hin_sub, %hsr_sub⟩,
+        Hraw_sub, Hbag_r'⟩
+    let f_left' : FracMap := fun ℓ' => if ℓ' == ℓ then some q.half.toShrFrac else f_work.half ℓ'
+    let f_work' : FracMap := FracMap.add f_left' f_right'
+    have hsym_in := symTyMatchesShr_of_canUnfoldShared hunf_in hm_in hsm_sub
+    have hflat_in := Ty.canUnfoldShared_flatMut hunf_in
+    have href_in := hasRef_of_hasBorrows_of_canUnfoldShared hunf_in hbor
+    have hadd_left : f_work.half = FracMap.add (FracMap.single ℓ q.half.toShrFrac) f_left' := by
+      funext ℓ'
+      dsimp only [FracMap.add, FracMap.single, f_left']
+      by_cases he : ℓ' = ℓ
+      · subst he; simp only [beq_self_eq_true, ↓reduceIte, hfq, PosFrac.half_toShrFrac]
+        exact (optQpAdd_half_self (some q.toShrFrac)).symm
+      · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        cases f_work.half ℓ' <;> rfl
+    have hadd_eq : FracMap.add f_work.half f_work.half =
+        FracMap.add (shrFoldNested ((ρ_b, ℓ, q.half, u_s) :: in_sub)) f_work' := by
+      have hfold : shrFoldNested ((ρ_b, ℓ, q.half, u_s) :: in_sub) =
+          FracMap.add (FracMap.single ℓ q.half.toShrFrac) (shrFoldNested in_sub) := rfl
+      have hl : FracMap.add f_work.half f_work.half =
+          FracMap.add (FracMap.add (FracMap.single ℓ q.half.toShrFrac) f_left')
+            (FracMap.add (shrFoldNested in_sub) f_right') := by
+        rw [← hadd_left, ← hf_sub]
+      rw [hl, hfold]
+      dsimp only [f_work']
+      rw [FracMap.add_assoc, FracMap.add_assoc]
+      congr 1
+      rw [← FracMap.add_assoc f_left' (shrFoldNested in_sub) f_right',
+        FracMap.add_comm f_left' (shrFoldNested in_sub),
+        FracMap.add_assoc (shrFoldNested in_sub) f_left' f_right']
+    have hcov' : ∀ ℓ', (f_work' ℓ').isSome = Bool.true → ℓ' ∈ ls_pool := fun ℓ' hs => by
+      dsimp only [f_work'] at hs
+      rw [FracMap.isSome_add, Bool.or_eq_true] at hs
+      rcases hs with hsl | hsr
+      · dsimp only [f_left'] at hsl
+        by_cases he : ℓ' = ℓ
+        · subst he; exact hcov_h ℓ' (by rw [hfq]; rfl)
+        · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+          rw [hne] at hsl; exact hcov_h ℓ' hsl
+      · exact hcov_r ℓ' hsr
+    have hpos' : ∀ ℓ', Ω.containsLoanShr ℓ' → optFracIsPos (f_work' ℓ') := fun ℓ' hc => by
+      dsimp only [f_work']
+      apply optFracIsPos_add_left
+      dsimp only [f_left']
+      by_cases he : ℓ' = ℓ
+      · subst he; simp only [beq_self_eq_true, ↓reduceIte]; exact optFracIsPos_some_toShrFrac q.half
+      · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]; exact hpos_h ℓ' hc
+    iexists ((ρ_b, ℓ, q.half, u_s) :: in_sub), ((ρ_b, L ℓ, q.half, u_s) :: all_sub), f_work'
+    isplitl []
+    · ipureintro
+      refine ⟨.shrProj hbor hflat_in hsym_in.valHasType, ?_, List.Perm.cons _ hp_sub,
+        hadd_eq, hcov', hpos', ?_, fun r ℓ' => ?_⟩
+      · dsimp only [llbcShrLeaves]
+        rw [ShrTokMatch_cons_cons]
+        refine ⟨rfl, rfl, by simp [hbor, hsym_in, hflat_in], hm_in.sizeof_eq, ?_⟩
+        simp only [href_in, ↓reduceIte]
+        rw [ShrTokMatch_splitCallShrFor_eq_some_of_shr hsym_in hsm_sub]
+        exact ⟨hsm_sub, ShrTokMatch.nil⟩
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx_sub
+        · exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS_s⟩
+        · obtain ⟨h1, h2, h3⟩ := hin_sub x hx_sub
+          exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+      · dsimp only [valHasShrAt]
+        simp only [hbor, hunf_in, Bool.and_self, ↓reduceIte, hfind, Bool.or_eq_true,
+          Bool.and_eq_true, beq_iff_eq, List.mem_cons, hsr_sub r ℓ']
+        constructor
+        · rintro (⟨rfl, rfl⟩ | ⟨x, hx, h1, h2⟩)
+          · exact ⟨_, .inl rfl, rfl, rfl⟩
+          · exact ⟨x, .inr hx, h1, h2⟩
+        · rintro ⟨x, (rfl | hx), h1, h2⟩
+          · exact .inl ⟨h1.symm, h2.symm⟩
+          · exact .inr ⟨x, hx, h1, h2⟩
+    · isplitl [Hshr Haddr Hraw_sub]
+      · dsimp only [List.map, rawShrTokBag, rawShrTok]
+        isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+        · iexact Hraw_sub
+      · iapply (shrTokBag_add (GF := GF) γt L S f_left' f_right' ls_pool).mpr
+        iframe Hbag_l' Hbag_r'
+
+theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
+    {regions : List RegionVar}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ_s : DataEnv}
+    (hval : ∀ ℓ v_shr, Ω.findSharedLoanVal? ℓ = some v_shr →
+      ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBCShr L S ρ_s v_shr u_pl hv_s S_sym)
+    (hall : Ω.AllUniqueAbs) (huniq : Ω.UniqueLoanShr)
+    {ls_pool : List Loan} (hls_nd : ls_pool.Nodup)
+    {v : Val} {τ : Ty} (hwt : WellTypedArg Ω regions v τ) :
+    ∀ {f f_pool : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
+      (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) →
+      (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) →
+      OwnValFrac (GF := GF) γt L S ρ f v v_llbc hv S_sym ∗
+      symRawShrBagOf γt S_sym (valAllSymBs v) ∗
+      shrTokBag (GF := GF) γt L S f_pool ls_pool ⊢
+        ∃ (envInShrs poolInShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
+          (symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+          (f_pool' : FracMap),
+          ⌜TyMatchesLLBC τ v_llbc hv ∧
+            ShrTokMatch allShrs (llbcShrLeaves τ v_llbc hv) ∧
+            allShrs.Perm ((envInShrs ++ poolInShrs).map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) ∧
+            f = shrFoldNested envInShrs ∧
+            f_pool = FracMap.add (shrFoldNested poolInShrs) f_pool' ∧
+            (∀ ℓ, (f_pool' ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
+            (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool' ℓ)) ∧
+            (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
+              Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
+            (∀ x ∈ symShrs, x.1 ∈ regions) ∧
+            (∀ r ℓ, valHasShrAt Ω r ℓ v τ = Bool.true ↔
+              ∃ x ∈ envInShrs ++ poolInShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
+            (∀ r dir projs, ProjInput Ω r v τ dir projs →
+              rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
+                concreteProjShr γt r (adtShrSlotsAt r τ v_llbc) ⊢
+                absProjShrOutputs γt S_sym projs)⌝ ∗
+          rawShrTokBag γt (allShrs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
+          shrTokBag (GF := GF) γt L S f_pool' ls_pool := by
+  induction hwt with
+  | @symbolic v τ hnoBor hplain _ hty =>
+    intro f f_pool v_llbc hv hf_cov hf_pos
+    have hp := Val.hasPlainTy_iff.mpr ⟨hplain, hty⟩
+    have hsb_nil : valAllSymBs v = [] := valAllSymBs_eq_nil_of_hasPlainTy_ns hp
+    rw [hsb_nil]
+    dsimp only [OwnValFrac, symRawShrBagOf]
+    iintro ⟨⟨%fl, Hvf⟩, _, Hpool⟩
+    ihave %hown := OwnValLoanFrac.ownPlainValTy_of_hasPlainTy hp $$ Hvf
+    rcases hown with ⟨hown, rfl, _⟩
+    iexists [], [], [], [], f_pool
+    isplitl []
+    · ipureintro
+      refine ⟨.plain hnoBor hown, ?_, .nil, rfl, by simp [shrFoldNested, FracMap.empty_add],
+        hf_cov, hf_pos, (fun _ hx => by cases hx), (fun _ hx => by cases hx),
+        fun r ℓ => ?_, fun r dir projs hpi => ?_⟩
+      · rw [llbcShrLeaves_eq_nil_of_hasBorrows_false hnoBor]; exact .nil
+      · simp only [List.append_nil, List.not_mem_nil, _root_.false_and, exists_false, iff_false]
+        rw [valHasShrAt_eq_false_of_hasBorrows_false hnoBor]; simp
+      · rw [(projInput_isPlainVal_eq_nil hnoBor hplain hpi).2]
+        exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
+    · isplitl []
+      · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
+      · iexact Hpool
+  | @pair v₀ v₁ τ₀ τ₁ h₀ h₁ ih₀ ih₁ =>
+    intro f f_pool v_llbc hv hf_cov hf_pos
+    dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
+    iintro ⟨⟨%fl, %v_llbc₀, %v_llbc₁, %hv₀, %hv₁, %fb₀, %fb₁, %fl₀, %fl₁,
+      ⟨%hveq, %hheq, %hfeq, %_⟩, H₀, H₁⟩, Hsb, Hpool⟩
+    subst hveq hheq hfeq
+    icases (symRawShrBagOf_append (GF := GF) (γt := γt) (valAllSymBs v₀) (valAllSymBs v₁)).mp $$ Hsb with
+      ⟨Hsb₀, Hsb₁⟩
+    ihave H₀_ex := (ih₀ hf_cov hf_pos) $$ [H₀ Hsb₀ Hpool]
+    · isplitl [H₀]
+      · unfold OwnValFrac; iexists fl₀; iexact H₀
+      · isplitl [Hsb₀]; · iexact Hsb₀
+        · iexact Hpool
+    icases H₀_ex with ⟨%env₀, %pool₀, %sym₀, %all₀, %f_pool₁,
+      ⟨%hm₀, %hsm₀, %hp₀, %hf₀, %hfp₀, %hcov₁, %hpos₁, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw₀, Hpool₁⟩
+    ihave H₁_ex := (ih₁ hcov₁ hpos₁) $$ [H₁ Hsb₁ Hpool₁]
+    · isplitl [H₁]
+      · unfold OwnValFrac; iexists fl₁; iexact H₁
+      · isplitl [Hsb₁]; · iexact Hsb₁
+        · iexact Hpool₁
+    icases H₁_ex with ⟨%env₁, %pool₁, %sym₁, %all₁, %f_pool₂,
+      ⟨%hm₁, %hsm₁, %hp₁, %hf₁, %hfp₁, %hcov₂, %hpos₂, %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw₁, Hpool₂⟩
+    iexists (env₀ ++ env₁), (pool₀ ++ pool₁), (sym₀ ++ sym₁), (all₀ ++ all₁), f_pool₂
+    isplitl []
+    · ipureintro
+      refine ⟨.pair hm₀ hm₁, ShrTokMatch.append hsm₀ hsm₁, ?_, ?_, ?_, hcov₂, hpos₂, ?_, ?_,
+        fun r ℓ => ?_, fun r dir projs hpi => ?_⟩
+      · have hp₀' : all₀.Perm ((env₀.map (fun x => (x.1, L x.2.1, x.2.2)) ++
+            pool₀.map (fun x => (x.1, L x.2.1, x.2.2))) ++ sym₀) := by
+          simpa only [List.map_append] using hp₀
+        have hp₁' : all₁.Perm ((env₁.map (fun x => (x.1, L x.2.1, x.2.2)) ++
+            pool₁.map (fun x => (x.1, L x.2.1, x.2.2))) ++ sym₁) := by
+          simpa only [List.map_append] using hp₁
+        simp only [List.map_append]
+        exact (List.Perm.append hp₀' hp₁').trans (perm_pair_nested_extract _ _ _ _ _ _)
+      · rw [shrFoldNested_append, hf₀, hf₁]
+      · rw [shrFoldNested_append, FracMap.add_assoc, ← hfp₁, ← hfp₀]
+      · intro x hx
+        rcases List.mem_append.mp hx with h | h
+        · rcases List.mem_append.mp h with h' | h'
+          · obtain ⟨h1, h2, h3⟩ := hin₀ x (List.mem_append_left _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+          · obtain ⟨h1, h2, h3⟩ := hin₁ x (List.mem_append_left _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+        · rcases List.mem_append.mp h with h' | h'
+          · obtain ⟨h1, h2, h3⟩ := hin₀ x (List.mem_append_right _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+          · obtain ⟨h1, h2, h3⟩ := hin₁ x (List.mem_append_right _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+      · intro x hx; rcases List.mem_append.mp hx with h | h; exact hsym₀ x h; exact hsym₁ x h
+      · simp only [valHasShrAt, Bool.or_eq_true, hsr₀ r ℓ, hsr₁ r ℓ, List.mem_append]
+        constructor
+        · rintro (⟨x, h | h, h1, h2⟩ | ⟨x, h | h, h1, h2⟩)
+          · exact ⟨x, .inl (.inl h), h1, h2⟩
+          · exact ⟨x, .inr (.inl h), h1, h2⟩
+          · exact ⟨x, .inl (.inr h), h1, h2⟩
+          · exact ⟨x, .inr (.inr h), h1, h2⟩
+        · rintro ⟨x, hx, h1, h2⟩
+          rcases hx with (h | h) | (h | h)
+          · exact .inl ⟨x, .inl h, h1, h2⟩
+          · exact .inr ⟨x, .inl h, h1, h2⟩
+          · exact .inl ⟨x, .inr h, h1, h2⟩
+          · exact .inr ⟨x, .inr h, h1, h2⟩
       · cases hpi with
         | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
         | pair hp0 hp1 =>
@@ -1103,55 +1502,63 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
           isplitl [Hshr₀ Hcp₀]
           · iapply (hsh₀ r _ _ hp0); iframe Hshr₀ Hcp₀
           · iapply (hsh₁ r _ _ hp1); iframe Hshr₁ Hcp₁
-    · rw [List.map_append]
-      iapply (rawShrTokBag_append_ns
-        (all₀.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))
-        (all₁.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))).mpr
-      iframe Hraw₀ Hraw₁
+    · isplitl [Hraw₀ Hraw₁]
+      · rw [List.map_append]
+        iapply (rawShrTokBag_append_ns
+          (all₀.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))
+          (all₁.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))).mpr
+        iframe Hraw₀ Hraw₁
+      · iexact Hpool₂
   | @sumLeft v τ₁' τ₀ τ₁ hinner heq₁ ih =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_llbc₀, %τ₁_llbc, %hv₀, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb⟩
+    iintro ⟨⟨%fl, %v_llbc₀, %τ₁_llbc, %hv₀, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb, Hpool⟩
     subst hveq hheq
-    ihave Hex := ih $$ [H Hsb]
+    ihave Hex := (ih hf_cov hf_pos) $$ [H Hsb Hpool]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
-      · iexact Hsb
-    icases Hex with ⟨%in₀, %sym₀, %all₀, ⟨%hm₀, %hsm₀, %hp₀, %hf₀, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw⟩
-    iexists in₀, sym₀, all₀
+      · isplitl [Hsb]; · iexact Hsb
+        · iexact Hpool
+    icases Hex with ⟨%env₀, %pool₀, %sym₀, %all₀, %f_pool',
+      ⟨%hm₀, %hsm₀, %hp₀, %hf₀, %hfp₀, %hcov', %hpos', %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw, Hpool'⟩
+    iexists env₀, pool₀, sym₀, all₀, f_pool'
     isplitl []
     · ipureintro
-      refine ⟨.left hm₀ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₁)), hsm₀, hp₀, hf₀,
+      refine ⟨.left hm₀ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₁)), hsm₀, hp₀, hf₀, hfp₀,
+        hcov', hpos',
         (fun x hx => let ⟨h1, h2, h3⟩ := hin₀ x hx; ⟨h1, by simp [Ty.containsRegion, h2], h3⟩),
         hsym₀, hsr₀, fun r dir projs hpi => ?_⟩
       cases hpi with
       | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
       | sumLeft hp0 _ _ => exact hsh₀ r dir projs hp0
-    · iexact Hraw
+    · iframe Hraw Hpool'
   | @sumRight v τ₀' τ₀ τ₁ hinner heq₀ ih =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_llbc₁, %τ₀_llbc, %hv₁, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb⟩
+    iintro ⟨⟨%fl, %v_llbc₁, %τ₀_llbc, %hv₁, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb, Hpool⟩
     subst hveq hheq
-    ihave Hex := ih $$ [H Hsb]
+    ihave Hex := (ih hf_cov hf_pos) $$ [H Hsb Hpool]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
-      · iexact Hsb
-    icases Hex with ⟨%in₁, %sym₁, %all₁, ⟨%hm₁, %hsm₁, %hp₁, %hf₁, %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw⟩
-    iexists in₁, sym₁, all₁
+      · isplitl [Hsb]; · iexact Hsb
+        · iexact Hpool
+    icases Hex with ⟨%env₁, %pool₁, %sym₁, %all₁, %f_pool',
+      ⟨%hm₁, %hsm₁, %hp₁, %hf₁, %hfp₁, %hcov', %hpos', %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw, Hpool'⟩
+    iexists env₁, pool₁, sym₁, all₁, f_pool'
     isplitl []
     · ipureintro
-      refine ⟨.right hm₁ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₀)), hsm₁, hp₁, hf₁,
+      refine ⟨.right hm₁ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₀)), hsm₁, hp₁, hf₁, hfp₁,
+        hcov', hpos',
         (fun x hx => let ⟨h1, h2, h3⟩ := hin₁ x hx; ⟨h1, by simp [Ty.containsRegion, h2], h3⟩),
         hsym₁, hsr₁, fun r dir projs hpi => ?_⟩
       cases hpi with
       | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
       | sumRight hp1 _ _ => exact hsh₁ r dir projs hp1
-    · iexact Hraw
+    · iframe Hraw Hpool'
   | @shared ℓ ρ' τ h_loan v_shr hmem_reg hnoBor hloan hplain _ hty =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %q, %a_pl, %u_pl, %hv_s, ⟨%hveq, %hS, %hheq, %hfeq, _⟩, Hshr, Haddr⟩, _⟩
+    iintro ⟨⟨%fl, %q, %a_pl, %u_pl, %hv_s, ⟨%hveq, %hS, %hheq, %hfeq, _⟩, Hshr, Haddr⟩, _, Hpool⟩
     subst hveq hheq hfeq
     have hfind := State.findSharedLoanVal?_of_lookup_loanShr (huniq ℓ) hloan (hall.uniqueAbsIn h_loan)
     obtain ⟨u', hv', hS', hm'⟩ := hval ℓ v_shr hfind
@@ -1160,32 +1567,38 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
     have hcon : Ω.containsLoanShr ℓ :=
       (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
         (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
-    iexists [(ρ', ℓ, q, u_pl)], [], [(ρ', L ℓ, q, u_pl)]
+    iexists [(ρ', ℓ, q, u_pl)], [], [], [(ρ', L ℓ, q, u_pl)], f_pool
     isplitl []
     · ipureintro
       refine ⟨.shr hnoBor, ?_,
-        by simp, by simp [shrFoldNested, FracMap.add_empty], ?_, (fun _ hx => by cases hx),
+        by simp, by simp [shrFoldNested, FracMap.add_empty],
+        by simp [shrFoldNested, FracMap.empty_add], hf_cov, hf_pos, ?_, (fun _ hx => by cases hx),
         fun r ℓ' => ?_, fun r dir projs hpi => ?_⟩
       · dsimp only [llbcShrLeaves]
         rw [ShrTokMatch_cons_cons]
         exact ⟨rfl, rfl, by simp [hnoBor, hpt], hpt.sizeof_eq,
           by simp [Ty.hasRef_eq_false_of_hasBorrows_false hnoBor]⟩
-      · intro x hx; rw [List.mem_singleton] at hx; subst hx
+      · intro x hx; simp only [List.append_nil, List.mem_singleton] at hx; subst hx
         exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS⟩
-      · simp only [valHasShrAt, Bool.and_eq_true, beq_iff_eq, List.mem_singleton, exists_eq_left]
+      · simp only [valHasShrAt, hnoBor, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false,
+          Bool.and_eq_true, beq_iff_eq, List.append_nil, List.mem_singleton, exists_eq_left]
         exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
       · cases hpi with
-        | ignore _ | shared _ | sharedOpaque _ _ _ _ =>
+        | ignore _ | shared _ | sharedOpaque _ _ _ _ _ =>
           exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-    · dsimp only [List.map, rawShrTokBag, rawShrTok]
-      isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
-      · ipureintro; trivial
+        | sharedNested hbor _ _ _ _ =>
+          rw [hnoBor] at hbor; cases hbor
+    · isplitl [Hshr Haddr]
+      · dsimp only [List.map, rawShrTokBag, rawShrTok]
+        isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+        · ipureintro; trivial
+      · iexact Hpool
   | @sharedOpaque ℓ ρ_b τ_b τ_in τ_sv h_loan σ hmem_reg hbor hflat hloan heq_b heq_sv hnoRawPtr hnoTopRef =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     have hnoRef_in : τ_in.hasRef = Bool.false :=
       hasRef_eq_false_of_hasTopRef_false_of_flatMut hnoTopRef hflat
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %q, %a_pl, %u_pl, %hv_s, ⟨%hveq, %hS, %hheq, %hfeq, _⟩, Hshr, Haddr⟩, _⟩
+    iintro ⟨⟨%fl, %q, %a_pl, %u_pl, %hv_s, ⟨%hveq, %hS, %hheq, %hfeq, _⟩, Hshr, Haddr⟩, _, Hpool⟩
     subst hveq hheq hfeq
     have hfind := State.findSharedLoanVal?_of_lookup_loanShr (huniq ℓ) hloan (hall.uniqueAbsIn h_loan)
     obtain ⟨u', hv', hS', hm'⟩ := hval ℓ (.symB σ τ_sv) hfind
@@ -1199,58 +1612,124 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
     have hcon : Ω.containsLoanShr ℓ :=
       (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
         (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
-    iexists [(ρ_b, ℓ, q, u_pl)], [], [(ρ_b, L ℓ, q, u_pl)]
+    iexists [(ρ_b, ℓ, q, u_pl)], [], [], [(ρ_b, L ℓ, q, u_pl)], f_pool
     isplitl []
     · ipureintro
       refine ⟨.shrProj hbor hflat hdt_in, ?_,
-        by simp, by simp [shrFoldNested, FracMap.add_empty], ?_, (fun _ hx => by cases hx),
+        by simp, by simp [shrFoldNested, FracMap.add_empty],
+        by simp [shrFoldNested, FracMap.empty_add], hf_cov, hf_pos, ?_, (fun _ hx => by cases hx),
         fun r ℓ' => ?_, fun r dir projs hpi => ?_⟩
       · dsimp only [llbcShrLeaves]
         rw [ShrTokMatch_cons_cons]
         exact ⟨rfl, rfl, by simp [hbor, hsym_in, hflat], hsz_in, by simp [hnoRef_in]⟩
-      · intro x hx; rw [List.mem_singleton] at hx; subst hx
+      · intro x hx; simp only [List.append_nil, List.mem_singleton] at hx; subst hx
         exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS⟩
-      · simp only [valHasShrAt, Bool.and_eq_true, beq_iff_eq, List.mem_singleton, exists_eq_left]
+      · have hunf_f := Ty.canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false hbor hnoTopRef
+        dsimp only [valHasShrAt]
+        simp only [hunf_f, Bool.and_false, Bool.false_eq_true, ↓reduceIte, Bool.or_false,
+          Bool.and_eq_true, beq_iff_eq, List.append_nil, List.mem_singleton, exists_eq_left]
         exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
       · cases hpi with
-        | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-        | shared _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-        | sharedOpaque _ _ _ _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-    · dsimp only [List.map, rawShrTokBag, rawShrTok]
-      isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
-      · ipureintro; trivial
+        | ignore _ | shared _ | sharedOpaque _ _ _ _ _ =>
+          exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
+        | sharedNested _ hunf _ _ _ =>
+          rw [Ty.canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false hbor hnoTopRef] at hunf
+          cases hunf
+    · isplitl [Hshr Haddr]
+      · dsimp only [List.map, rawShrTokBag, rawShrTok]
+        isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+        · ipureintro; trivial
+      · iexact Hpool
+  | @sharedNested ℓ ρ_b τ_b τ_in h_loan v_shr hmem_reg hbor hunf hloan hinner _ _ =>
+    intro f f_pool v_llbc hv hf_cov hf_pos
+    dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
+    iintro ⟨⟨%fl, %q, %a_pl, %u_pl, %hv_s, ⟨%hveq, %hS, %hheq, %hfeq, _⟩, Hshr, Haddr⟩, _, Hpool⟩
+    subst hveq hheq hfeq
+    have hfind := State.findSharedLoanVal?_of_lookup_loanShr (huniq ℓ) hloan (hall.uniqueAbsIn h_loan)
+    obtain ⟨u', hv', hS', hm'⟩ := hval ℓ v_shr hfind
+    rw [hS] at hS'; cases hS'
+    have hcon : Ω.containsLoanShr ℓ :=
+      (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
+        (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
+    icases (wellTypedArg_canUnfoldShared_pool_extract hval hall huniq hls_nd hinner hunf hf_cov hf_pos hm') $$ Hpool with
+      ⟨%pool_sub, %all_sub, %f_pool',
+        ⟨%hm_in, %hsm_sub, %hp_sub, %hfp_sub, %hcov', %hpos', %hin_sub, %hsr_sub⟩,
+        Hraw_sub, Hpool'⟩
+    have hsym_in := symTyMatchesShr_of_canUnfoldShared hunf hm_in hsm_sub
+    have hflat_in := Ty.canUnfoldShared_flatMut hunf
+    have href_in := hasRef_of_hasBorrows_of_canUnfoldShared hunf hbor
+    iexists [(ρ_b, ℓ, q, u_pl)], pool_sub, [], ((ρ_b, L ℓ, q, u_pl) :: all_sub), f_pool'
+    isplitl []
+    · ipureintro
+      refine ⟨.shrProj hbor hflat_in hsym_in.valHasType, ?_,
+        (by simp only [List.singleton_append, List.map_cons, List.append_nil]; exact List.Perm.cons _ hp_sub),
+        by simp [shrFoldNested, FracMap.add_empty], hfp_sub, hcov', hpos',
+        ?_, (fun _ hx => by cases hx), fun r ℓ' => ?_, fun r dir projs hpi => ?_⟩
+      · dsimp only [llbcShrLeaves]
+        rw [ShrTokMatch_cons_cons]
+        refine ⟨rfl, rfl, by simp [hbor, hsym_in, hflat_in], hm_in.sizeof_eq, ?_⟩
+        simp only [href_in, ↓reduceIte]
+        rw [ShrTokMatch_splitCallShrFor_eq_some_of_shr hsym_in hsm_sub]
+        exact ⟨hsm_sub, ShrTokMatch.nil⟩
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx_sub
+        · exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS⟩
+        · obtain ⟨h1, h2, h3⟩ := hin_sub x hx_sub
+          exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+      · dsimp only [valHasShrAt]
+        simp only [hbor, hunf, Bool.and_self, ↓reduceIte, hfind, Bool.or_eq_true,
+          Bool.and_eq_true, beq_iff_eq, List.singleton_append, List.mem_cons, hsr_sub r ℓ']
+        constructor
+        · rintro (⟨rfl, rfl⟩ | ⟨x, hx, h1, h2⟩)
+          · exact ⟨_, .inl rfl, rfl, rfl⟩
+          · exact ⟨x, .inr hx, h1, h2⟩
+        · rintro ⟨x, (rfl | hx), h1, h2⟩
+          · exact .inl ⟨h1.symm, h2.symm⟩
+          · exact .inr ⟨x, hx, h1, h2⟩
+      · rw [projInput_projs_eq_nil_of_canUnfoldShared hpi hunf]
+        exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
+    · isplitl [Hshr Haddr Hraw_sub]
+      · dsimp only [List.map, rawShrTokBag, rawShrTok]
+        isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+        · iexact Hraw_sub
+      · iexact Hpool'
   | @«mut» ℓ v₀ ρ' τ _ hnoBor hplain _ hty =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     have hp := Val.hasPlainTy_iff.mpr ⟨hplain, hty⟩
     have hsb_nil : valAllSymBs v₀ = [] := valAllSymBs_eq_nil_of_hasPlainTy_ns hp
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
     rw [hsb_nil]
-    iintro ⟨⟨%fl, %v_in_llbc, %hveq, Hvf⟩, _⟩
+    iintro ⟨⟨%fl, %v_in_llbc, %hveq, Hvf⟩, _, Hpool⟩
     subst hveq
     ihave %hown := OwnValLoanFrac.ownPlainValTy_of_hasPlainTy hp $$ Hvf
     rcases hown with ⟨hown, rfl, _⟩
-    iexists [], [], []
+    iexists [], [], [], [], f_pool
     isplitl []
     · ipureintro; refine ⟨.mut hnoBor hown,
         (by simp [llbcShrLeaves, Ty.hasRef_eq_false_of_hasBorrows_false hnoBor]), .nil, rfl,
+        by simp [shrFoldNested, FracMap.empty_add], hf_cov, hf_pos,
         (fun _ hx => by cases hx), (fun _ hx => by cases hx),
         (fun r ℓ' => by simp [valHasShrAt, hnoBor]), fun r dir projs hpi => ?_⟩
       cases hpi with
       | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
       | «mut» _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-    · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
+    · isplitl []
+      · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
+      · iexact Hpool
   | @symProj σ τ_sv τ hbor hflat hregs heq _ _ hnoRawPtr =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %shrOrig, _, %hS_sym, %hm_sv, %htok_sv, _, %hfeq, _⟩, Hsb⟩
+    iintro ⟨⟨%fl, %shrOrig, _, %hS_sym, %hm_sv, %htok_sv, _, %hfeq, _⟩, Hsb, Hpool⟩
     subst hfeq
     obtain ⟨symShrs, hsm_s, hmap_eq, hcov⟩ :=
       symShrLeaves_to_shrTokMatch_of_eqUpToRegions heq hnoRawPtr hflat hm_sv htok_sv
     have hm_t := (hm_sv.of_eqUpToRegions_noRawPtr heq hnoRawPtr).to_tyMatchesLLBC_of_flatMut hflat
-    iexists [], symShrs, symShrs
+    iexists [], [], symShrs, symShrs, f_pool
     isplitl []
-    · ipureintro; refine ⟨hm_t, hsm_s, by simp, rfl, (fun _ hx => by cases hx),
-        (fun x hx => hregs x.1 (hcov x hx)), (fun r ℓ' => by simp [valHasShrAt]),
+    · ipureintro; refine ⟨hm_t, hsm_s, by simp, rfl, by simp [shrFoldNested, FracMap.empty_add],
+        hf_cov, hf_pos, (fun _ hx => by cases hx),
+        (fun x hx => hregs x.1 (hcov x hx)),
+        (fun r ℓ' => by simp [show valHasShrAt Ω r ℓ' (.symB σ τ_sv) τ = Bool.false by cases τ <;> rfl]),
         fun r dir projs hpi => ?_⟩
       cases hpi with
       | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
@@ -1265,20 +1744,22 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
             (r := r) hm_t hflat hsm_s).mpr
           iframe Hshr Hcp
         · ipureintro; trivial
-    · irevert Hsb; dsimp only [symRawShrBagOf]; rw [hS_sym]; dsimp only [SymReal.shrOrig]; iintro ⟨Htok, _⟩
-      have hiff : symRawShrTokBag (GF := GF) γt shrOrig ⊢
-          rawShrTokBag γt (shrOrig.map fun x => (x.1, x.2.1.toShrFrac, x.2.2)) := by
-        clear hsm_s hmap_eq hcov hm_t hS_sym hm_sv htok_sv
-        induction shrOrig with
-        | nil => dsimp only [symRawShrTokBag, List.map, rawShrTokBag]; exact .rfl
-        | cons x xs ih =>
-          dsimp only [symRawShrTokBag, List.map, rawShrTokBag]
-          refine BI.sep_mono ?_ ih
-          dsimp only [symRawShrTok, rawShrTok]
-          iintro ⟨%a_pl, Hsh, Had⟩; iexists a_pl; iframe Had Hsh
-      ihave Hraw := hiff $$ Htok
-      rw [← hmap_eq, List.map_map]
-      irevert Hraw; dsimp only [Function.comp_def]; iintro Hraw; iexact Hraw
+    · isplitl [Hsb]
+      · irevert Hsb; dsimp only [symRawShrBagOf]; rw [hS_sym]; dsimp only [SymReal.shrOrig]; iintro ⟨Htok, _⟩
+        have hiff : symRawShrTokBag (GF := GF) γt shrOrig ⊢
+            rawShrTokBag γt (shrOrig.map fun x => (x.1, x.2.1.toShrFrac, x.2.2)) := by
+          clear hsm_s hmap_eq hcov hm_t hS_sym hm_sv htok_sv
+          induction shrOrig with
+          | nil => dsimp only [symRawShrTokBag, List.map, rawShrTokBag]; exact .rfl
+          | cons x xs ih =>
+            dsimp only [symRawShrTokBag, List.map, rawShrTokBag]
+            refine BI.sep_mono ?_ ih
+            dsimp only [symRawShrTok, rawShrTok]
+            iintro ⟨%a_pl, Hsh, Had⟩; iexists a_pl; iframe Had Hsh
+        ihave Hraw := hiff $$ Htok
+        rw [← hmap_eq, List.map_map]
+        irevert Hraw; dsimp only [Function.comp_def]; iintro Hraw; iexact Hraw
+      · iexact Hpool
 
 theorem llbcShrLeaves_eq_nil_of_hasTopRef_false {τ : Ty} (ht : τ.hasTopRef = Bool.false)
     (hnoShr : noShrInRefMut τ = Bool.true)
@@ -1370,8 +1851,11 @@ theorem wellTypedArg_hasNestedMut_false {Ω : LLBCSharp.State} {regions : List R
     simp [Ty.hasNestedMut, hns.1.1.1, hns.1.1.2]
   | _, _, .shared _ hnoBor _ _ _ _, _ => by
     simp [Ty.hasNestedMut, hasNestedMut_eq_false_of_hasBorrows_false hnoBor]
-  | _, _, .sharedOpaque _ _ hflat _ _ _ _ _, hns =>
+  | _, _, .sharedOpaque (hflat := hflat) .., hns =>
     hasNestedMut_eq_false_of_flatMut_noSum hflat hns
+  | _, _, .sharedNested .., hns => by
+    simp only [Ty.noNestedMutInSum, Bool.not_eq_true'] at hns
+    simp [Ty.hasNestedMut, hns]
   | _, _, .«mut» _ hnoBor _ _ _, _ => by
     simp [Ty.hasNestedMut, hnoBor, hasNestedMut_eq_false_of_hasBorrows_false hnoBor]
   | _, _, .symProj _ hflat _ _ _ _ _, hns =>
@@ -1384,12 +1868,15 @@ theorem wellTypedArg_llbcShrLeavesNested_eq {Ω : LLBCSharp.State}
     llbcShrLeavesNested τ v_llbc hv = llbcShrLeaves τ v_llbc hv :=
   llbcShrLeavesNested_eq_llbcShrLeaves_of_noNestedMut (wellTypedArg_hasNestedMut_false hwt hns) htm
 
-theorem projInput_projs_eq_nil_of_containsRegion_false {r : RegionVar} :
+theorem projInput_projs_eq_nil_of_containsRegion_false {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      τ.containsRegion r = Bool.false → ProjInput r v τ dir projs → projs = [] := by
+      τ.containsRegion r = Bool.false → ProjInput Ω r v τ dir projs → projs = [] := by
   intro v τ dir projs h hpi
   induction hpi with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => rfl
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ => rfl
+  | sharedNested _ _ _ _ _ ih =>
+    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+    exact ih h.2
   | pair _ _ ih₀ ih₁ =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
     simp [ih₀ h.1, ih₁ h.2]
@@ -1399,9 +1886,9 @@ theorem projInput_projs_eq_nil_of_containsRegion_false {r : RegionVar} :
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h; exact ih h.2
   | symProj hreg _ _ _ _ => rw [h] at hreg; cases hreg
 
-theorem projInputNested_projs_eq_nil_of_containsRegion_false {r : RegionVar} :
+theorem projInputNested_projs_eq_nil_of_containsRegion_false {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      τ.containsRegion r = Bool.false → ProjInputNested r allowAny v τ dir nest projs pipe →
+      τ.containsRegion r = Bool.false → ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       projs = [] ∧ pipe = [] := by
   intro allowAny v τ dir nest projs pipe h hpi
   induction hpi with
@@ -1441,11 +1928,11 @@ theorem llbcNestedAdtShrSlotsAt_eq_nil_of_hasNestedMut_false {r : RegionVar} :
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
 
-theorem projInputNested_isPlainVal_eq_nil {r : RegionVar} :
+theorem projInputNested_isPlainVal_eq_nil {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
       τ.hasBorrows = Bool.false → v.isPlainVal = Bool.true →
-      ProjInputNested r allowAny v τ dir nest projs pipe →
-      dir = [] ∧ nest = [] ∧ projs = [] ∧ pipe = [] ∧ ProjInput r v τ dir projs := by
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
+      dir = [] ∧ nest = [] ∧ projs = [] ∧ pipe = [] ∧ ProjInput Ω r v τ dir projs := by
   intro allowAny v τ dir nest projs pipe hnb hp hpi
   induction hpi with
   | base h =>
@@ -1473,8 +1960,8 @@ theorem projInputNested_to_projInput_of_wellTypedArg {Ω : LLBCSharp.State}
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
       WellTypedArg Ω regions v τ →
       τ.noNestedMutInSum = Bool.true →
-      ProjInputNested r allowAny v τ dir nest projs pipe →
-      nest = [] ∧ pipe = [] ∧ ProjInput r v τ dir projs := by
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
+      nest = [] ∧ pipe = [] ∧ ProjInput Ω r v τ dir projs := by
   intro allowAny v τ dir nest projs pipe hwt hns hpi
   induction hpi with
   | base h => exact ⟨rfl, rfl, h⟩
@@ -1523,94 +2010,123 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
     (hval : ∀ ℓ v_shr, Ω.findSharedLoanVal? ℓ = some v_shr →
       ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBCShr L S ρ_s v_shr u_pl hv_s S_sym)
     (hall : Ω.AllUniqueAbs) (huniq : Ω.UniqueLoanShr)
+    {ls_pool : List Loan} (hls_nd : ls_pool.Nodup)
     {allowAny : Bool} {v : Val} {τ : Ty}
     (hwt : WellTypedArgNested Ω regions allowAny v τ)
     (hnsum : τ.noNestedMutInSum = Bool.true) :
-    ∀ {f : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
+    ∀ {f f_pool : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
+      (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) →
+      (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) →
       OwnValFrac (GF := GF) γt L S ρ f v v_llbc hv S_sym ∗
-      symRawShrBagOf γt S_sym (valAllSymBs v) ⊢
-        ∃ (inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
-          (symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)),
+      symRawShrBagOf γt S_sym (valAllSymBs v) ∗
+      shrTokBag (GF := GF) γt L S f_pool ls_pool ⊢
+        ∃ (envInShrs poolInShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
+          (symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+          (f_pool' : FracMap),
           ⌜TyMatchesLLBC τ v_llbc hv ∧
             ShrTokMatch allShrs (llbcShrLeavesNested τ v_llbc hv) ∧
             (τ.hasNestedMut = Bool.false → ShrTokMatch allShrs (llbcShrLeaves τ v_llbc hv)) ∧
-            allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) ∧
-            f = shrFoldNested inShrs ∧
-            (∀ x ∈ inShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
+            allShrs.Perm ((envInShrs ++ poolInShrs).map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) ∧
+            f = shrFoldNested envInShrs ∧
+            f_pool = FracMap.add (shrFoldNested poolInShrs) f_pool' ∧
+            (∀ ℓ, (f_pool' ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
+            (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool' ℓ)) ∧
+            (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
               Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
             (∀ x ∈ symShrs, x.1 ∈ regions) ∧
-            (∀ r ℓ, valHasShrAt r ℓ v τ = Bool.true ↔ ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-            (∀ r dir nest projs pipe, ProjInputNested r allowAny v τ dir nest projs pipe →
+            (∀ r ℓ, valHasShrAt Ω r ℓ v τ = Bool.true ↔
+              ∃ x ∈ envInShrs ++ poolInShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
+            (∀ r dir nest projs pipe, ProjInputNested Ω r allowAny v τ dir nest projs pipe →
               rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
                 concreteProjShr γt r (adtShrSlotsAt r τ v_llbc ++ llbcNestedAdtShrSlotsAt r τ v_llbc) ⊢
                 absProjShrOutputs γt S_sym projs)⌝ ∗
-          rawShrTokBag γt (allShrs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) := by
+          rawShrTokBag γt (allShrs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
+          shrTokBag (GF := GF) γt L S f_pool' ls_pool := by
   induction hwt with
   | @base allowAny v τ h =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     iintro H
-    icases (ownValFrac_wellTypedArg_extract_ns hval hall huniq h) $$ H with
-      ⟨%inShrs, %symShrs, %allShrs, ⟨%hm, %hsm, %hp, %hf, %hin, %hsym, %hsr, %hsh⟩, Hraw⟩
-    iexists inShrs, symShrs, allShrs
+    icases (ownValFrac_wellTypedArg_extract_ns hval hall huniq hls_nd h hf_cov hf_pos) $$ H with
+      ⟨%envInShrs, %poolInShrs, %symShrs, %allShrs, %f_pool',
+        ⟨%hm, %hsm, %hp, %hf, %hfp, %hcov', %hpos', %hin, %hsym, %hsr, %hsh⟩, Hraw, Hpool'⟩
+    iexists envInShrs, poolInShrs, symShrs, allShrs, f_pool'
     isplitl []
     · ipureintro
-      refine ⟨hm, ?_, (fun _ => hsm), hp, hf, hin, hsym, hsr, fun r dir nest projs pipe hpi => ?_⟩
+      refine ⟨hm, ?_, (fun _ => hsm), hp, hf, hfp, hcov', hpos', hin, hsym, hsr,
+        fun r dir nest projs pipe hpi => ?_⟩
       · rw [wellTypedArg_llbcShrLeavesNested_eq h hnsum hm]; exact hsm
       · obtain ⟨_, _, hpb⟩ := projInputNested_to_projInput_of_wellTypedArg h hnsum hpi
         iintro ⟨Hshr, Hcp⟩
         icases (concreteProjShr_append (GF := GF) (γt := γt) (r := r)
           (adtShrSlotsAt r τ v_llbc) (llbcNestedAdtShrSlotsAt r τ v_llbc)).mp $$ Hcp with ⟨Hc1, _⟩
         iapply (hsh r dir projs hpb); iframe Hshr Hc1
-    · iexact Hraw
+    · iframe Hraw Hpool'
   | @pair allowAny v₀ v₁ τ₀ τ₁ h₀ h₁ ih₀ ih₁ =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
     iintro ⟨⟨%fl, %v_llbc₀, %v_llbc₁, %hv₀, %hv₁, %fb₀, %fb₁, %fl₀, %fl₁,
-      ⟨%hveq, %hheq, %hfeq, _⟩, H₀, H₁⟩, Hsb⟩
+      ⟨%hveq, %hheq, %hfeq, %_⟩, H₀, H₁⟩, Hsb, Hpool⟩
     subst hveq hheq hfeq
     icases (symRawShrBagOf_append (GF := GF) (γt := γt) (valAllSymBs v₀) (valAllSymBs v₁)).mp $$ Hsb with
       ⟨Hsb₀, Hsb₁⟩
-    ihave H₀_ex := (ih₀ hnsum.1) $$ [H₀ Hsb₀]
+    ihave H₀_ex := (ih₀ hnsum.1 hf_cov hf_pos) $$ [H₀ Hsb₀ Hpool]
     · isplitl [H₀]
       · unfold OwnValFrac; iexists fl₀; iexact H₀
-      · iexact Hsb₀
-    ihave H₁_ex := (ih₁ hnsum.2) $$ [H₁ Hsb₁]
+      · isplitl [Hsb₀]; · iexact Hsb₀
+        · iexact Hpool
+    icases H₀_ex with ⟨%env₀, %pool₀, %sym₀, %all₀, %f_pool₁,
+      ⟨%hm₀, %hsm₀, %hsm₀_s, %hp₀, %hf₀, %hfp₀, %hcov₁, %hpos₁, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw₀, Hpool₁⟩
+    ihave H₁_ex := (ih₁ hnsum.2 hcov₁ hpos₁) $$ [H₁ Hsb₁ Hpool₁]
     · isplitl [H₁]
       · unfold OwnValFrac; iexists fl₁; iexact H₁
-      · iexact Hsb₁
-    icases H₀_ex with ⟨%in₀, %sym₀, %all₀, ⟨%hm₀, %hsm₀, %hsm₀_s, %hp₀, %hf₀, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw₀⟩
-    icases H₁_ex with ⟨%in₁, %sym₁, %all₁, ⟨%hm₁, %hsm₁, %hsm₁_s, %hp₁, %hf₁, %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw₁⟩
-    iexists (in₀ ++ in₁), (sym₀ ++ sym₁), (all₀ ++ all₁)
+      · isplitl [Hsb₁]; · iexact Hsb₁
+        · iexact Hpool₁
+    icases H₁_ex with ⟨%env₁, %pool₁, %sym₁, %all₁, %f_pool₂,
+      ⟨%hm₁, %hsm₁, %hsm₁_s, %hp₁, %hf₁, %hfp₁, %hcov₂, %hpos₂, %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw₁, Hpool₂⟩
+    iexists (env₀ ++ env₁), (pool₀ ++ pool₁), (sym₀ ++ sym₁), (all₀ ++ all₁), f_pool₂
     isplitl []
     · ipureintro
-      refine ⟨.pair hm₀ hm₁, ShrTokMatch.append hsm₀ hsm₁, fun hnn => ?_, ?_, ?_, ?_, ?_,
+      refine ⟨.pair hm₀ hm₁, ShrTokMatch.append hsm₀ hsm₁, fun hnn => ?_, ?_, ?_, ?_, hcov₂, hpos₂, ?_, ?_,
         fun r ℓ => ?_, fun r dir nest projs pipe hpi => ?_⟩
       · simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at hnn
         exact ShrTokMatch.append (hsm₀_s hnn.1) (hsm₁_s hnn.2)
-      · rw [List.map_append]
-        refine (List.Perm.append hp₀ hp₁).trans ?_
-        rw [List.append_assoc, List.append_assoc]
-        apply List.Perm.append_left
-        rw [← List.append_assoc, ← List.append_assoc]
-        exact List.Perm.append_right _ List.perm_append_comm
+      · have hp₀' : all₀.Perm ((env₀.map (fun x => (x.1, L x.2.1, x.2.2)) ++
+            pool₀.map (fun x => (x.1, L x.2.1, x.2.2))) ++ sym₀) := by
+          simpa only [List.map_append] using hp₀
+        have hp₁' : all₁.Perm ((env₁.map (fun x => (x.1, L x.2.1, x.2.2)) ++
+            pool₁.map (fun x => (x.1, L x.2.1, x.2.2))) ++ sym₁) := by
+          simpa only [List.map_append] using hp₁
+        simp only [List.map_append]
+        exact (List.Perm.append hp₀' hp₁').trans (perm_pair_nested_extract _ _ _ _ _ _)
       · rw [shrFoldNested_append, hf₀, hf₁]
+      · rw [shrFoldNested_append, FracMap.add_assoc, ← hfp₁, ← hfp₀]
       · intro x hx
         rcases List.mem_append.mp hx with h | h
-        · obtain ⟨h1, h2, h3⟩ := hin₀ x h
-          exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
-        · obtain ⟨h1, h2, h3⟩ := hin₁ x h
-          exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+        · rcases List.mem_append.mp h with h' | h'
+          · obtain ⟨h1, h2, h3⟩ := hin₀ x (List.mem_append_left _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+          · obtain ⟨h1, h2, h3⟩ := hin₁ x (List.mem_append_left _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+        · rcases List.mem_append.mp h with h' | h'
+          · obtain ⟨h1, h2, h3⟩ := hin₀ x (List.mem_append_right _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
+          · obtain ⟨h1, h2, h3⟩ := hin₁ x (List.mem_append_right _ h')
+            exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
       · intro x hx; rcases List.mem_append.mp hx with h | h; exact hsym₀ x h; exact hsym₁ x h
-      · simp only [valHasShrAt, Bool.or_eq_true, hsr₀ r ℓ, hsr₁ r ℓ]
+      · simp only [valHasShrAt, Bool.or_eq_true, hsr₀ r ℓ, hsr₁ r ℓ, List.mem_append]
         constructor
-        · rintro (⟨x, hx, h1, h2⟩ | ⟨x, hx, h1, h2⟩)
-          · exact ⟨x, List.mem_append_left _ hx, h1, h2⟩
-          · exact ⟨x, List.mem_append_right _ hx, h1, h2⟩
+        · rintro (⟨x, h | h, h1, h2⟩ | ⟨x, h | h, h1, h2⟩)
+          · exact ⟨x, .inl (.inl h), h1, h2⟩
+          · exact ⟨x, .inr (.inl h), h1, h2⟩
+          · exact ⟨x, .inl (.inr h), h1, h2⟩
+          · exact ⟨x, .inr (.inr h), h1, h2⟩
         · rintro ⟨x, hx, h1, h2⟩
-          rcases List.mem_append.mp hx with h | h
-          · exact .inl ⟨x, h, h1, h2⟩
-          · exact .inr ⟨x, h, h1, h2⟩
+          rcases hx with (h | h) | (h | h)
+          · exact .inl ⟨x, .inl h, h1, h2⟩
+          · exact .inr ⟨x, .inl h, h1, h2⟩
+          · exact .inl ⟨x, .inr h, h1, h2⟩
+          · exact .inr ⟨x, .inr h, h1, h2⟩
       · cases hpi with
         | base hpb =>
           cases hpb with
@@ -1653,28 +2169,33 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
           · iapply (hsh₁ r _ _ _ _ hp1)
             isplitl [Hshr₁]; · iexact Hshr₁
             · iapply (concreteProjShr_append (GF := GF) (γt := γt) (r := r) _ _).mpr; iframe Hd₁ Hn₁
-    · rw [List.map_append]
-      iapply (rawShrTokBag_append_ns
-        (all₀.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))
-        (all₁.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))).mpr
-      iframe Hraw₀ Hraw₁
+    · isplitl [Hraw₀ Hraw₁]
+      · rw [List.map_append]
+        iapply (rawShrTokBag_append_ns
+          (all₀.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))
+          (all₁.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))).mpr
+        iframe Hraw₀ Hraw₁
+      · iexact Hpool₂
   | @sumLeft allowAny v τ₁' τ₀ τ₁ hinner heq₁ ih =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_llbc₀, %τ₁_llbc, %hv₀, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb⟩
+    iintro ⟨⟨%fl, %v_llbc₀, %τ₁_llbc, %hv₀, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb, Hpool⟩
     subst hveq hheq
     have hns0 : τ₀.noNestedMutInSum = Bool.true :=
       noNestedMutInSum_of_hasNestedMut_false_noMut hnsum.1.1.1 hnsum.1.2
-    ihave Hex := (ih hns0) $$ [H Hsb]
+    ihave Hex := (ih hns0 hf_cov hf_pos) $$ [H Hsb Hpool]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
-      · iexact Hsb
-    icases Hex with ⟨%in₀, %sym₀, %all₀, ⟨%hm₀, %hsm₀, %hsm₀_s, %hp₀, %hf₀, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw⟩
-    iexists in₀, sym₀, all₀
+      · isplitl [Hsb]; · iexact Hsb
+        · iexact Hpool
+    icases Hex with ⟨%env₀, %pool₀, %sym₀, %all₀, %f_pool',
+      ⟨%hm₀, %hsm₀, %hsm₀_s, %hp₀, %hf₀, %hfp₀, %hcov', %hpos', %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw, Hpool'⟩
+    iexists env₀, pool₀, sym₀, all₀, f_pool'
     isplitl []
     · ipureintro
-      refine ⟨.left hm₀ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₁)), hsm₀, fun hnn => ?_, hp₀, hf₀,
+      refine ⟨.left hm₀ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₁)), hsm₀, fun hnn => ?_, hp₀, hf₀, hfp₀,
+        hcov', hpos',
         (fun x hx => let ⟨h1, h2, h3⟩ := hin₀ x hx; ⟨h1, by simp [Ty.containsRegion, h2], h3⟩),
         hsym₀, hsr₀, fun r dir nest projs pipe hpi => ?_⟩
       · simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at hnn
@@ -1693,24 +2214,27 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
           dsimp only [adtShrSlotsAt, llbcNestedAdtShrSlotsAt]
           rw [List.append_nil, ← List.append_nil (adtShrSlotsAt r τ₀ v_llbc₀), ← hnn_eq]
           exact hsh₀ r dir nest projs pipe hp0
-    · iexact Hraw
+    · iframe Hraw Hpool'
   | @sumRight allowAny v τ₀' τ₀ τ₁ hinner heq₀ ih =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_llbc₁, %τ₀_llbc, %hv₁, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb⟩
+    iintro ⟨⟨%fl, %v_llbc₁, %τ₀_llbc, %hv₁, ⟨%hveq, %hsz, %hheq⟩, H⟩, Hsb, Hpool⟩
     subst hveq hheq
     have hns1 : τ₁.noNestedMutInSum = Bool.true :=
       noNestedMutInSum_of_hasNestedMut_false_noMut hnsum.1.1.2 hnsum.2
-    ihave Hex := (ih hns1) $$ [H Hsb]
+    ihave Hex := (ih hns1 hf_cov hf_pos) $$ [H Hsb Hpool]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
-      · iexact Hsb
-    icases Hex with ⟨%in₁, %sym₁, %all₁, ⟨%hm₁, %hsm₁, %hsm₁_s, %hp₁, %hf₁, %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw⟩
-    iexists in₁, sym₁, all₁
+      · isplitl [Hsb]; · iexact Hsb
+        · iexact Hpool
+    icases Hex with ⟨%env₁, %pool₁, %sym₁, %all₁, %f_pool',
+      ⟨%hm₁, %hsm₁, %hsm₁_s, %hp₁, %hf₁, %hfp₁, %hcov', %hpos', %hin₁, %hsym₁, %hsr₁, %hsh₁⟩, Hraw, Hpool'⟩
+    iexists env₁, pool₁, sym₁, all₁, f_pool'
     isplitl []
     · ipureintro
-      refine ⟨.right hm₁ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₀)), hsm₁, fun hnn => ?_, hp₁, hf₁,
+      refine ⟨.right hm₁ (hsz.trans (eqUpToRegions_sizeof_eq_ns heq₀)), hsm₁, fun hnn => ?_, hp₁, hf₁, hfp₁,
+        hcov', hpos',
         (fun x hx => let ⟨h1, h2, h3⟩ := hin₁ x hx; ⟨h1, by simp [Ty.containsRegion, h2], h3⟩),
         hsym₁, hsr₁, fun r dir nest projs pipe hpi => ?_⟩
       · simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at hnn
@@ -1729,27 +2253,29 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
           dsimp only [adtShrSlotsAt, llbcNestedAdtShrSlotsAt]
           rw [List.append_nil, ← List.append_nil (adtShrSlotsAt r τ₁ v_llbc₁), ← hnn_eq]
           exact hsh₁ r dir nest projs pipe hp1
-    · iexact Hraw
+    · iframe Hraw Hpool'
   | @mutNested allowAny ℓ v_in ρ' τ_in hmem hbor hflat hnoSelf hinner ih =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     have hnn_in : τ_in.hasNestedMut = Bool.false :=
       hasNestedMut_eq_false_of_flatMut_noSum hflat hnsum.2
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_in_llbc, %hveq, H⟩, Hsb⟩
+    iintro ⟨⟨%fl, %v_in_llbc, %hveq, H⟩, Hsb, Hpool⟩
     subst hveq
-    ihave Hex := (ih hnsum.2) $$ [H Hsb]
+    ihave Hex := (ih hnsum.2 hf_cov hf_pos) $$ [H Hsb Hpool]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
-      · iexact Hsb
-    icases Hex with ⟨%in₀, %sym₀, %all₀, ⟨%hm₀, %hsm₀, %hsm₀_s, %hp₀, %hf₀, %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw⟩
+      · isplitl [Hsb]; · iexact Hsb
+        · iexact Hpool
+    icases Hex with ⟨%env₀, %pool₀, %sym₀, %all₀, %f_pool',
+      ⟨%hm₀, %hsm₀, %hsm₀_s, %hp₀, %hf₀, %hfp₀, %hcov', %hpos', %hin₀, %hsym₀, %hsr₀, %hsh₀⟩, Hraw, Hpool'⟩
     have hsm_flat := hsm₀_s hnn_in
     have hsym_in : SymTyMatchesOwn τ_in v_in_llbc hv :=
       hm₀.to_symTyMatchesOwn_of_shrTokMatch hflat hsm_flat
-    iexists in₀, sym₀, all₀
+    iexists env₀, pool₀, sym₀, all₀, f_pool'
     isplitl []
     · ipureintro
-      refine ⟨.mutProj hbor hflat hsym_in, ?_, fun hnn => ?_, hp₀, hf₀, ?_, hsym₀,
+      refine ⟨.mutProj hbor hflat hsym_in, ?_, fun hnn => ?_, hp₀, hf₀, hfp₀, hcov', hpos', ?_, hsym₀,
         fun r ℓ' => ?_, fun r dir nest projs pipe hpi => ?_⟩
       · simpa [llbcShrLeavesNested, hbor, hflat] using hsm_flat
       · simp [Ty.hasNestedMut, hbor, hflat] at hnn
@@ -1794,21 +2320,23 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
               obtain ⟨hp_nil, _⟩ := projInputNested_projs_eq_nil_of_containsRegion_false hcf hinner_pi
               simp only [hcr, Bool.false_eq_true, ↓reduceIte, hp_nil]
               exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-    · iexact Hraw
+    · iframe Hraw Hpool'
   | @symProjInner σ τ_sv τ hbor hflat hregs heq _ hnoRawPtr =>
-    intro f v_llbc hv
+    intro f f_pool v_llbc hv hf_cov hf_pos
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %shrOrig, _, %hS_sym, %hm_sv, %htok_sv, _, %hfeq, _⟩, Hsb⟩
+    iintro ⟨⟨%fl, %shrOrig, _, %hS_sym, %hm_sv, %htok_sv, _, %hfeq, _⟩, Hsb, Hpool⟩
     subst hfeq
     obtain ⟨symShrs, hsm_s, hmap_eq, hcov⟩ :=
       symShrLeaves_to_shrTokMatch_of_eqUpToRegions heq hnoRawPtr hflat hm_sv htok_sv
     have hm_t := (hm_sv.of_eqUpToRegions_noRawPtr heq hnoRawPtr).to_tyMatchesLLBC_of_flatMut hflat
     have hnn : τ.hasNestedMut = Bool.false := hasNestedMut_eq_false_of_flatMut_noSum hflat hnsum
-    iexists [], symShrs, symShrs
+    iexists [], [], symShrs, symShrs, f_pool
     isplitl []
     · ipureintro
-      refine ⟨hm_t, ?_, (fun _ => hsm_s), by simp, rfl, (fun _ hx => by cases hx),
-        (fun x hx => hregs x.1 (hcov x hx)), (fun r ℓ' => by simp [valHasShrAt]),
+      refine ⟨hm_t, ?_, (fun _ => hsm_s), by simp, rfl,
+        by simp [shrFoldNested, FracMap.empty_add], hf_cov, hf_pos,
+        (fun _ hx => by cases hx), (fun x hx => hregs x.1 (hcov x hx)),
+        (fun r ℓ' => by simp [show valHasShrAt Ω r ℓ' (.symB σ τ_sv) τ = Bool.false by cases τ <;> rfl]),
         fun r dir nest projs pipe hpi => ?_⟩
       · rw [llbcShrLeavesNested_eq_llbcShrLeaves_of_noNestedMut hnn hm_t]; exact hsm_s
       · cases hpi with
@@ -1839,20 +2367,22 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
           · iapply (projResShr_iff_rawShrTokBag_concreteProjShr (GF := GF) (γt := γt)
               (r := r) hm_t hflat hsm_s).mpr; iframe Hshr Hc1
           · ipureintro; trivial
-    · irevert Hsb; dsimp only [symRawShrBagOf]; rw [hS_sym]; dsimp only [SymReal.shrOrig]; iintro ⟨Htok, _⟩
-      have hiff : symRawShrTokBag (GF := GF) γt shrOrig ⊢
-          rawShrTokBag γt (shrOrig.map fun x => (x.1, x.2.1.toShrFrac, x.2.2)) := by
-        clear hsm_s hmap_eq hcov hm_t hS_sym hm_sv htok_sv hnn
-        induction shrOrig with
-        | nil => dsimp only [symRawShrTokBag, List.map, rawShrTokBag]; exact .rfl
-        | cons x xs ih =>
-          dsimp only [symRawShrTokBag, List.map, rawShrTokBag]
-          refine BI.sep_mono ?_ ih
-          dsimp only [symRawShrTok, rawShrTok]
-          iintro ⟨%a_pl, Hsh, Had⟩; iexists a_pl; iframe Had Hsh
-      ihave Hraw := hiff $$ Htok
-      rw [← hmap_eq, List.map_map]
-      irevert Hraw; dsimp only [Function.comp_def]; iintro Hraw; iexact Hraw
+    · isplitl [Hsb]
+      · irevert Hsb; dsimp only [symRawShrBagOf]; rw [hS_sym]; dsimp only [SymReal.shrOrig]; iintro ⟨Htok, _⟩
+        have hiff : symRawShrTokBag (GF := GF) γt shrOrig ⊢
+            rawShrTokBag γt (shrOrig.map fun x => (x.1, x.2.1.toShrFrac, x.2.2)) := by
+          clear hsm_s hmap_eq hcov hm_t hS_sym hm_sv htok_sv hnn
+          induction shrOrig with
+          | nil => dsimp only [symRawShrTokBag, List.map, rawShrTokBag]; exact .rfl
+          | cons x xs ih =>
+            dsimp only [symRawShrTokBag, List.map, rawShrTokBag]
+            refine BI.sep_mono ?_ ih
+            dsimp only [symRawShrTok, rawShrTok]
+            iintro ⟨%a_pl, Hsh, Had⟩; iexists a_pl; iframe Had Hsh
+        ihave Hraw := hiff $$ Htok
+        rw [← hmap_eq, List.map_map]
+        irevert Hraw; dsimp only [Function.comp_def]; iintro Hraw; iexact Hraw
+      · iexact Hpool
 
 /-! ### `ProjInputNested` Extraction & `callArgsNested_extract` -/
 
@@ -2160,9 +2690,23 @@ theorem llbcBorrowsOutAtNested_eq_nil_of_hasBorrows_false {r : RegionVar} :
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
 
-theorem projInput_dir_eq_nil_of_giveBack_none {r : RegionVar} :
+private theorem hasMutBorrows_false_of_canUnfoldShared :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.hasMutBorrows = Bool.false := by
+  intro τ h
+  induction τ with
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at h
+    simp [Ty.hasMutBorrows, ih₀ h.1, ih₁ h.2]
+  | ref _ _ ih =>
+    simp only [Ty.canUnfoldShared] at h
+    exact ih h
+  | bool | int | unit => rfl
+  | rawPtr _ | refMut _ _ | sum _ _ | unsafeCell _ | adt _ =>
+    simp [Ty.canUnfoldShared] at h
+
+theorem projInput_dir_eq_nil_of_giveBack_none {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r v τ dir projs →
+      ProjInput Ω r v τ dir projs →
       giveBackDataTy? [r] τ = none →
       dir.flatMap activeBorrowMutTys = [] := by
   intro v τ dir projs hpi hg
@@ -2184,16 +2728,20 @@ theorem projInput_dir_eq_nil_of_giveBack_none {r : RegionVar} :
       rw [hga, hgb] at hg <;> try cases hg
     exact ihb hgb
   | shared _ => simp [activeBorrowMutTys]
-  | sharedOpaque _ _ _ _ => split <;> simp [activeBorrowMutTys]
+  | sharedOpaque _ _ _ _ _ => split <;> simp [activeBorrowMutTys]
+  | sharedNested _ hunf _ _ _ ih =>
+    rw [List.flatMap_append, ih (giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false r
+      (hasMutBorrows_false_of_canUnfoldShared hunf))]
+    split <;> simp [activeBorrowMutTys]
   | «mut» _ =>
     dsimp only [giveBackDataTy?] at hg
     have hc : ([r].contains r) = Bool.true := by simp
     rw [hc] at hg; cases hg
   | symProj _ _ _ _ _ => rfl
 
-theorem projInput_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
+theorem projInput_dir_mem_countBorrowMut {Ω : LLBCSharp.State} {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r v τ dir projs →
+      ProjInput Ω r v τ dir projs →
       (ℓ, τ_s) ∈ dir.flatMap activeBorrowMutTys →
       0 < v.countBorrowMut ℓ := by
   intro v τ dir projs hpi h
@@ -2207,17 +2755,24 @@ theorem projInput_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty
   | sumLeft _ _ _ ih₀ => exact ih₀ h
   | sumRight _ _ _ ih₁ => exact ih₁ h
   | shared _ => simp [activeBorrowMutTys] at h
-  | sharedOpaque _ _ _ _ => split at h <;> simp [activeBorrowMutTys] at h
+  | sharedOpaque _ _ _ _ _ => split at h <;> simp [activeBorrowMutTys] at h
+  | sharedNested _ hunf _ _ hinner =>
+    have hnil := projInput_dir_eq_nil_of_giveBack_none hinner
+      (giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false r
+        (hasMutBorrows_false_of_canUnfoldShared hunf))
+    rw [List.flatMap_append, hnil, List.append_nil] at h
+    split at h <;> simp [activeBorrowMutTys] at h
   | «mut» _ =>
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, activeBorrowMutTys,
       List.mem_singleton] at h
     obtain ⟨rfl, _⟩ := Prod.mk.inj h
     simp only [Val.countBorrowMut, beq_self_eq_true, ↓reduceIte]; omega
 
-theorem projInputNested_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
+theorem projInputNested_dir_mem_countBorrowMut {Ω : LLBCSharp.State}
+    {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       (ℓ, τ_s) ∈ dir.flatMap activeBorrowMutTys →
       0 < v.countBorrowMut ℓ := by
   intro allowAny v τ dir nest projs pipe hpi hm
@@ -2239,10 +2794,11 @@ theorem projInputNested_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_
     · cases hm
   | symProjInner _ _ _ _ => cases hm
 
-theorem projInputNested_nest_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
+theorem projInputNested_nest_mem_countBorrowMut {Ω : LLBCSharp.State}
+    {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       (ℓ, τ_s) ∈ nest.flatMap activeBorrowMutTys →
       0 < v.countBorrowMut ℓ := by
   intro allowAny v τ dir nest projs pipe hpi hm
@@ -2277,7 +2833,7 @@ theorem projInput_borrowsOut_match {Ω : LLBCSharp.State} {regions : List Region
     ∀ {v : Val} {τ : Ty} {v_llbc : LLBC.Val} {dir : List Val} {projs : List AbsProj},
       WellTypedArgNested Ω regions Bool.false v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
-      ProjInput r v τ dir projs →
+      ProjInput Ω r v τ dir projs →
       List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
         (llbcBorrowsOutAtNested r τ v_llbc)
         (dir.flatMap activeBorrowMutTys) := by
@@ -2330,8 +2886,15 @@ theorem projInput_borrowsOut_match {Ω : LLBCSharp.State} {regions : List Region
   | shared _ =>
     rw [show llbcBorrowsOutAtNested r (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
     simp [activeBorrowMutTys]
-  | sharedOpaque _ _ _ _ =>
+  | sharedOpaque _ _ _ _ _ =>
     rw [show llbcBorrowsOutAtNested r (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
+    split <;> simp [activeBorrowMutTys]
+  | sharedNested _ hunf _ _ hinner =>
+    rw [show llbcBorrowsOutAtNested r (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
+    have hnil := projInput_dir_eq_nil_of_giveBack_none hinner
+      (giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false r
+        (hasMutBorrows_false_of_canUnfoldShared hunf))
+    rw [List.flatMap_append, hnil, List.append_nil]
     split <;> simp [activeBorrowMutTys]
   | @«mut» ℓ v_in τ_in hnoBor =>
     obtain ⟨vin, rfl, _⟩ := hfacts
@@ -2348,10 +2911,10 @@ theorem projInput_borrowsOut_match {Ω : LLBCSharp.State} {regions : List Region
         rw [llbcBorrowsOutAtNested_eq_nil_of_isSymProjHead hhead]
         exact .nil
 
-theorem projInputNested_dir_eq_nil_of_hasMutBorrows_false {r : RegionVar} :
+theorem projInputNested_dir_eq_nil_of_hasMutBorrows_false {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       τ.hasMutBorrows = Bool.false →
       dir.flatMap activeBorrowMutTys = []
   | _, _, _, _, _, _, _, .base h, hm =>
@@ -2369,10 +2932,10 @@ theorem projInputNested_dir_eq_nil_of_hasMutBorrows_false {r : RegionVar} :
   | _, _, _, _, _, _, _, .mutNested _ _ _ _, hm => by simp [Ty.hasMutBorrows] at hm
   | _, _, _, _, _, _, _, .symProjInner _ _ _ _, _ => rfl
 
-theorem projInputNested_dir_eq_nil_of_hasBorrows_false {r : RegionVar} :
+theorem projInputNested_dir_eq_nil_of_hasBorrows_false {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       τ.hasBorrows = Bool.false →
       dir.flatMap activeBorrowMutTys = []
   | _, _, _, _, _, _, _, .base h, hb =>
@@ -2397,7 +2960,7 @@ theorem projInputNested_borrowsOut_match {Ω : LLBCSharp.State}
       WellTypedArgNested Ω regions Bool.false v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
       τ.noNestedMutInSum = Bool.true →
-      ProjInputNested r Bool.false v τ dir nest projs pipe →
+      ProjInputNested Ω r Bool.false v τ dir nest projs pipe →
       List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
         (llbcBorrowsOutAtNested r τ v_llbc)
         (dir.flatMap activeBorrowMutTys) := by
@@ -2489,7 +3052,7 @@ theorem wellTypedArgNested_base_pendingLoans_nil {Ω : LLBCSharp.State}
       WellTypedArgNested Ω regions allowAny v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
       τ.noNestedMutInSum = Bool.true →
-      ProjInput r v τ dir projs →
+      ProjInput Ω r v τ dir projs →
       llbcNestedPendingLoansAt r τ v_llbc = [] := by
   intro allowAny v τ v_llbc dir projs hwt hfacts hns hpi
   induction hpi generalizing allowAny v_llbc with
@@ -2517,7 +3080,7 @@ theorem wellTypedArgNested_base_pendingLoans_nil {Ω : LLBCSharp.State}
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hns
     exact llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false
       (by simp [Ty.hasNestedMut, hns.1.1.1, hns.1.1.2])
-  | shared _ | sharedOpaque _ _ _ _ => rfl
+  | shared _ | sharedOpaque _ _ _ _ _ | sharedNested _ _ _ _ _ => rfl
   | «mut» hnoBor =>
     obtain ⟨vin, rfl, _⟩ := hfacts
     dsimp only [llbcNestedPendingLoansAt]
@@ -2526,11 +3089,11 @@ theorem wellTypedArgNested_base_pendingLoans_nil {Ω : LLBCSharp.State}
     exact llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false
       (hasNestedMut_eq_false_of_flatMut_noSum hflat hns)
 
-theorem projInputNested_isNested_eq_nil_of_hasNestedMut_false {r : RegionVar} :
+theorem projInputNested_isNested_eq_nil_of_hasNestedMut_false {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
       τ.hasNestedMut = Bool.false →
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       nest = [] ∧ pipe = [] := by
   intro allowAny v τ dir nest projs pipe hnn hpi
   induction hpi with
@@ -2555,7 +3118,7 @@ theorem projInputNested_pendingLoans_match {Ω : LLBCSharp.State}
       WellTypedArgNested Ω regions allowAny v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
       τ.noNestedMutInSum = Bool.true →
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       llbcNestedPendingLoansAt r τ v_llbc =
         pipe.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
       ∀ p ∈ pipe, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r] := by
@@ -2618,15 +3181,18 @@ theorem projInputNested_pendingLoans_match {Ω : LLBCSharp.State}
     have hnn := hasNestedMut_eq_false_of_flatMut_noSum hflat hnsum
     exact ⟨llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false hnn, fun _ hp => by cases hp⟩
 
-theorem projInput_noMutProjBorrows_of_giveBack_none {r : RegionVar} :
+theorem projInput_noMutProjBorrows_of_giveBack_none {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r v τ dir projs →
+      ProjInput Ω r v τ dir projs →
       giveBackDataTy? [r] τ = none →
       ∀ p ∈ projs, p.isProjBorrows = Bool.false ∨
         ∃ σ τ_p R, p = .projBorrows σ τ_p R ∧ giveBackDataTy? R τ_p = none := by
   intro v τ dir projs hpi hg p hp
   induction hpi with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => cases hp
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ => cases hp
+  | sharedNested _ hunf _ _ hinner =>
+    rw [projInput_projs_eq_nil_of_canUnfoldShared hinner hunf] at hp
+    cases hp
   | pair _ _ iha ihb =>
     unfold giveBackDataTy? combinePairBackTy at hg
     cases hga : giveBackDataTy? [r] _ <;> cases hgb : giveBackDataTy? [r] _ <;>
@@ -2673,7 +3239,7 @@ theorem projInput_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {v_llbc : LLBC.Val} {dir : List Val} {projs : List AbsProj},
       WellTypedArgNested Ω regions allowAny v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
-      ProjInput r v τ dir projs →
+      ProjInput Ω r v τ dir projs →
       (projs.filterMap AbsProj.projBorrowsSlotData?).length = (llbcMutProjSlotsAt r τ v_llbc).length ∧
       ∀ hvs, hvs.length = (llbcMutProjSlotsAt r τ v_llbc).length →
         concreteProjMut (GF := GF) γt r (llbcMutProjSlotsAt r τ v_llbc) hvs ⊢
@@ -2727,7 +3293,12 @@ theorem projInput_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
     rw [hll]
     refine ⟨by rw [hf]; rfl, fun hvs hlen => ?_⟩
     cases hvs with | cons => cases hlen | nil => exact BI.Affine.affine.trans hent
-  | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
+  | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ =>
+    dsimp only [llbcMutProjSlotsAt]
+    refine ⟨rfl, fun hvs hlen => ?_⟩
+    cases hvs with | cons => cases hlen | nil => exact BI.Affine.affine
+  | sharedNested _ hunf _ _ hinner =>
+    rw [projInput_projs_eq_nil_of_canUnfoldShared hinner hunf]
     dsimp only [llbcMutProjSlotsAt]
     refine ⟨rfl, fun hvs hlen => ?_⟩
     cases hvs with | cons => cases hlen | nil => exact BI.Affine.affine

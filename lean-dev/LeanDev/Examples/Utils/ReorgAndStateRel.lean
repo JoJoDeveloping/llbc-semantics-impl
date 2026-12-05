@@ -580,7 +580,7 @@ def reorgActivateReservedHole? (Ω : State) (h_loan h_borrow : Hole) : Option St
 def reorgEndShrLoanHole? (Ω : State) (h_loan : Hole) : Option State :=
   match Ω.lookup h_loan with
   | some (.loanShr ℓ v) =>
-    if !Ω.hasBorrowShrRes ℓ && decide (h_loan.UniqueAbsIn Ω) then
+    if !Ω.hasBorrowShrRes ℓ && decide (h_loan.UniqueAbsIn Ω) && (!h_loan.insideAbs || !v.hasTopBorrowShrRes) then
       match Ω.update h_loan v with
       | some Ω' => if !h_loan.insideAbs || !Ω'.hasLoan ℓ then some Ω' else none
       | none => none
@@ -1468,6 +1468,7 @@ inductive StateRelStep where
   | joinNestedMutBor (h : Hole) (ℓ₀ ℓ_pp : Loan) (σ_pp : SymId) (τ_in : Ty)
       (id_outer id_pipe id_main : AbsId) (regions_outer : List RegionVar := [])
   | absEndSharedLoan (h : Hole)
+  | absEndSharedLoanDrop (absId : AbsId) (idx : Nat)
   | absEndDupSharedBorrow (absId : AbsId) (idx : Nat) (h_loan : Hole)
   | absClearValue (absId : AbsId) (idx : Nat)
   | absClearSymB (absId : AbsId) (idx : Nat)
@@ -2153,12 +2154,28 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .absEndSharedLoan h_hole =>
     match Ω.lookup h_hole with
     | some (.loanShr ℓ v) =>
-      if h_hole.insideAbs && !Ω.hasBorrowShrRes ℓ && decide (h_hole.UniqueAbsIn Ω) then
+      if h_hole.insideAbs && !Ω.hasBorrowShrRes ℓ && !v.hasTopBorrowShrRes &&
+         decide (h_hole.UniqueAbsIn Ω) then
         match Ω.update h_hole v with
         | some Ω₁ => if !Ω₁.hasLoan ℓ then some Ω₁ else none
         | none => none
       else none
     | _ => none
+  | .absEndSharedLoanDrop absId idx =>
+    match Ω.findAbs? absId with
+    | some A =>
+      match A.vals[idx]? with
+      | some (.loanShr ℓ v) =>
+        let pre := A.vals.take idx
+        let suf := A.vals.drop (idx + 1)
+        let Ω₁ := Ω.updateAbsVals absId (pre ++ suf)
+        if A.absId == absId && !Ω.hasBorrowShrRes ℓ && v.isShrDropVal &&
+           A.vals == pre ++ [.loanShr ℓ v] ++ suf && !Ω₁.hasLoan ℓ &&
+           decide (Ω.UniqueAbsAt absId) && v.allBorrowShrRes Ω.hasLoanShr then
+          some Ω₁
+        else none
+      | _ => none
+    | none => none
   | .absEndDupSharedBorrow absId idx h_loan =>
     match Ω.findAbs? absId, Ω.lookup h_loan with
     | some A, some (.loanShr ℓ _) =>
@@ -2431,13 +2448,25 @@ private def freeUnusedAbsLoan (Ω : State) (acc : List StateRelStep) (ℓ_t : Lo
     match Ω.findSharedLoanHole? ℓ_t with
     | some h_abs =>
       if h_abs.insideAbs then
-        let (Ω₁, acc₁) := emitStep Ω acc (.absEndSharedLoan h_abs)
-        match h_abs with
-        | .abs absId idx =>
-          match Ω₁.lookup h_abs with
-          | some (.symB _ _) => emitStep Ω₁ acc₁ (.absClearSymB absId idx)
-          | _ => emitStep Ω₁ acc₁ (.absClearValue absId idx)
-        | _ => (Ω₁, acc₁)
+        let fallback (Ω : State) (acc : List StateRelStep) : State × List StateRelStep :=
+          match Ω.lookup h_abs with
+          | some (.loanShr _ v) =>
+            if !v.hasTopBorrowShrRes then
+              let (Ω₁, acc₁) := emitStep Ω acc (.absEndSharedLoan h_abs)
+              match h_abs with
+              | .abs absId idx =>
+                match Ω₁.lookup h_abs with
+                | some (.symB _ _) => emitStep Ω₁ acc₁ (.absClearSymB absId idx)
+                | _ => emitStep Ω₁ acc₁ (.absClearValue absId idx)
+              | _ => (Ω₁, acc₁)
+            else (Ω, acc)
+          | _ => (Ω, acc)
+        match h_abs, Ω.lookup h_abs with
+        | .abs absId idx, some (.loanShr _ v) =>
+          if v.isShrDropVal && v.hasTopBorrowShrRes && v.allBorrowShrRes Ω.hasLoanShr then
+            emitStep Ω acc (.absEndSharedLoanDrop absId idx)
+          else fallback Ω acc
+        | _, _ => fallback Ω acc
       else (Ω, acc)
     | none => (Ω, acc)
   else (Ω, acc)
@@ -2677,9 +2706,13 @@ private def pickDeconstructAbsStep? (Ω Ω_target : State) : Option (StateRelSte
         if v.hasNoBorrows then
           tryStep? Ω (.absDeconstructSum A.absId idx)
         else none
-      | some (.loanShr ℓ _) =>
+      | some (.loanShr ℓ v) =>
         if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
-          tryStep? Ω (.absEndSharedLoan (.abs A.absId idx))
+          if v.isShrDropVal && v.hasTopBorrowShrRes && v.allBorrowShrRes Ω.hasLoanShr then
+            tryStep? Ω (.absEndSharedLoanDrop A.absId idx)
+          else if !v.hasTopBorrowShrRes then
+            tryStep? Ω (.absEndSharedLoan (.abs A.absId idx))
+          else none
         else none
       | some v@(.symB _ _) =>
         if !(Ω_target.abs.any (fun B => B.vals.contains v)) then
@@ -2701,9 +2734,19 @@ private def pickNestedEndShrLoanStep? (Ω Ω_target : State) : Option (StateRelS
         else
           (valLoanShrHoles (.abs A.absId idx) v).findSome? fun h =>
             match Ω.lookup h with
-            | some (.loanShr ℓ _) =>
+            | some (.loanShr ℓ v_in) =>
               if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
-                tryStep? Ω (.absEndSharedLoan h)
+                match h with
+                | .abs absId idx' =>
+                  if v_in.isShrDropVal && v_in.hasTopBorrowShrRes && v_in.allBorrowShrRes Ω.hasLoanShr then
+                    tryStep? Ω (.absEndSharedLoanDrop absId idx')
+                  else if !v_in.hasTopBorrowShrRes then
+                    tryStep? Ω (.absEndSharedLoan h)
+                  else none
+                | _ =>
+                  if !v_in.hasTopBorrowShrRes then
+                    tryStep? Ω (.absEndSharedLoan h)
+                  else none
               else none
             | _ => none
       | none => none

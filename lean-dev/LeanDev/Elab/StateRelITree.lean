@@ -1198,8 +1198,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
     Option (State × ContITreeT E R) :=
   match s with
   | .eraseAnon _ | .eraseAllAnons | .freshSharedLoan _ _ | .absEndSharedLoan _
-  | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _ | .absClearSymB _ _ | .absDeconstructPair _ _
-  | .absDeconstructSum _ _ | .clearAbs _ | .substLoan _ _ =>
+  | .absEndSharedLoanDrop _ _ | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _
+  | .absClearSymB _ _ | .absDeconstructPair _ _ | .absDeconstructSum _ _ | .clearAbs _
+  | .substLoan _ _ =>
     (runAbsUpdateStepStrict? Ω s).map (fun Ω' => (Ω', fun k => k))
   | .mergeUnion absId₀ absId₁ newAbsId =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
@@ -1816,8 +1817,9 @@ private theorem stateRelITree_of_noopStep {E : Effect} {R : Type}
     (h : runStateRelStep? Ω step = some Ω') (k : ContITree E R)
     (hnoop : (match step with
       | .eraseAnon _ | .eraseAllAnons | .freshSharedLoan _ _ | .absEndSharedLoan _
-      | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _ | .absClearSymB _ _ | .absDeconstructPair _ _
-      | .absDeconstructSum _ _ | .clearAbs _ | .substLoan _ _ => True
+      | .absEndSharedLoanDrop _ _ | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _
+      | .absClearSymB _ _ | .absDeconstructPair _ _ | .absDeconstructSum _ _ | .clearAbs _
+      | .substLoan _ _ => True
       | _ => False)) :
     StateRelITree Ω Ω' k k := by
   cases step with
@@ -1847,9 +1849,25 @@ private theorem stateRelITree_of_noopStep {E : Effect} {R : Type}
     rename_i hf
     simp only [Bool.not_eq_true'] at hf
     injection h with hEq; subst hEq
-    exact .absEndSharedLoan hcond.1.1 hlook
-      (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hcond.1.2)
-      hupd (State.freshLoan_of_hasLoan_false hf) hcond.2
+    exact .absEndSharedLoan hcond.1.1.1 hlook
+      (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hcond.1.1.2)
+      hupd (State.freshLoan_of_hasLoan_false hf) hcond.2 hcond.1.2
+  | absEndSharedLoanDrop absId idx =>
+    simp only [runStateRelStep?] at h
+    split at h <;> try contradiction
+    rename_i A hA
+    split at h <;> try contradiction
+    rename_i ℓ v _
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨rfl, hnb⟩, hdrop⟩, hvals⟩, hfl⟩, hu⟩, hall⟩
+    injection h with hEq; subst hEq
+    exact .absEndSharedLoanDrop hA hvals
+      (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hnb)
+      hdrop (State.freshLoan_of_hasLoan_false hfl) hu
+      (fun ℓ' hℓ' => State.containsLoanShr_of_hasLoanShr_true
+        (Val.allBorrowShrRes_eq_true_iff.mp hall ℓ' hℓ'))
   | absEndDupSharedBorrow absId idx h_loan =>
     simp only [runStateRelStep?] at h
     split at h <;> try contradiction
@@ -2702,15 +2720,16 @@ private theorem reorgITree_of_endShrLoanHole? {E : Effect} {R : Type}
   rename_i ℓ v hlook
   split at h <;> try contradiction
   rename_i hcond
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
   split at h <;> try contradiction
   rename_i Ω₁ hupd
   split at h <;> try contradiction
   rename_i hf
   simp only [Bool.or_eq_true, Bool.not_eq_true'] at hf
   injection h with hEq; subst hEq
-  exact .endSharedLoan hlook (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hcond.1)
-    hupd (fun hin => State.freshLoan_of_hasLoan_false (by simpa [hin] using hf)) hcond.2
+  exact .endSharedLoan hlook (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hcond.1.1)
+    hupd (fun hin => State.freshLoan_of_hasLoan_false (by simpa [hin] using hf)) hcond.1.2
+    (fun hin => by simpa [hin] using hcond.2)
 
 def reorgExpandSymPairITree? {E : Effect} {R : Type} (Ω : State) (h : Hole) :
     Option (State × ContITreeT E R) :=

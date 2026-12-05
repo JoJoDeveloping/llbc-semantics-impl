@@ -221,7 +221,7 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
       (Or.inr (by simp [Val.badInShared, hfb])) (by simp [Val.badLoanShrClean, hfb, hfc])
     have hz₃ := rewriteBorrowShrList_preserves_loanShrClean hrewSplits (rewriteBorrowShrRes_preserves_loanShrClean hrew hz₁)
     exact hz₃.of_pushAbs_zero (by simp [listSumCnt, Val.badLoanShrClean, hkb, hkc])
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     exact isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq (Or.inr (Nat.le_refl _)) (by simp [Val.badLoanShrClean])
   | absEndDupSharedBorrow hA hvals _ huniq =>
     exact hz.of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt, Val.badLoanShrClean])
@@ -231,6 +231,8 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
       (Or.inr (by simp [Val.badInShared, hkb])) (by simp [Val.badLoanShrClean, hkb, hkc])
     have hz₃ := rewriteBorrowShrList_preserves_loanShrClean hrewSplits (rewriteBorrowShr_preserves_loanShrClean hrew hz₁)
     exact hz₃.of_pushAbs_zero (by simp [listSumCnt, Val.badLoanShrClean, hfb, hfc])
+  | absEndSharedLoanDrop hA hvals _ _ _ huniq _ =>
+    exact hz.of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt])
   | absClearValue hA _ hvals huniq =>
     exact hz.of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt])
   | absClearSymB hA hvals huniq =>
@@ -438,7 +440,7 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
       (fun ha => rewriteBorrowShrList_preserves_atMostOneOf_countLoanShr ℓ hrewSplits
         (rewriteBorrowShrRes_preserves_atMostOneOf_countLoanShr ℓ hrew ha))
       hlook hupd huniq (by simpa [listSumCnt, Val.countLoanShr] using hb)
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     exact fun ℓ => (hu ℓ).of_hole_update_le (valHoleAdditive_countLoanShr ℓ) hlook hupd huniq
       (by simp [Val.countLoanShr])
   | absEndDupSharedBorrow hA hvals _ huniq =>
@@ -455,6 +457,8 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
         rcases hb with ⟨hz, hs⟩ | ⟨ha, hs⟩
         · exact .inl ⟨hz, by simp [listSumCnt, Val.countLoanShr] at *; omega⟩
         · exact .inr ⟨ha, by simp [listSumCnt, Val.countLoanShr] at *; omega⟩)
+  | absEndSharedLoanDrop hA hvals _ _ _ huniq _ =>
+    exact fun ℓ => (hu ℓ).of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt])
   | absClearValue hA _ hvals huniq =>
     exact fun ℓ => (hu ℓ).of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt])
   | absClearSymB hA hvals huniq =>

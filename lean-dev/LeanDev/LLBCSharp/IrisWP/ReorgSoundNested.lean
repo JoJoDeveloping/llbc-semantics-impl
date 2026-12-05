@@ -3972,7 +3972,7 @@ theorem OwnAbsEntryNested.resolvePendingLoan {γt : LLBC.ThreadId} {M : CoPset}
   have hrbm : regionAbsBorrowMutTys B_new = regionAbsBorrowMutTys B := rfl
   have hrlm : regionAbsLoanMutTys B_new = regionAbsLoanMutTys B := rfl
   have hcl : ∀ ℓ₁, B_new.containsLoanShr ℓ₁ = B.containsLoanShr ℓ₁ := fun _ => rfl
-  have hcb : ∀ ℓ₁, B_new.containsBorrowShrRes ℓ₁ = B.containsBorrowShrRes ℓ₁ := fun _ => rfl
+  have hcb : ∀ ℓ₁, B_new.containsTopBorrowShrRes ℓ₁ = B.containsTopBorrowShrRes ℓ₁ := fun _ => rfl
   have hpb_eq : B_new.projBorrowsData = B.projBorrowsData := by
     dsimp [RegionAbs.projBorrowsData, B_new]; rw [List.filterMap_map]
     congr 1; funext p; cases p with

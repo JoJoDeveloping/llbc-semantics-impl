@@ -972,8 +972,8 @@ theorem InterpAbsNested.releaseProj_n {hlc : HasLC} {GF : BundledGFunctors}
   iintro ⟨%hfout, Hboth⟩
   isplitl []
   · ipureintro; intro ℓ
-    have hc : A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ := by
-      simp only [A', LLBCSharp.RegionAbs.containsBorrowShrRes]
+    have hc : A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := by
+      simp only [A', LLBCSharp.RegionAbs.containsTopBorrowShrRes]
     rw [hc, hfout]
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel
@@ -1399,8 +1399,8 @@ theorem InterpAbsNested.releaseProjEmpty_n {hlc : HasLC} {GF : BundledGFunctors}
   iintro ⟨%hfout, Hboth⟩
   isplitl []
   · ipureintro; intro ℓ
-    have hc : A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ := by
-      simp only [A', LLBCSharp.RegionAbs.containsBorrowShrRes]
+    have hc : A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := by
+      simp only [A', LLBCSharp.RegionAbs.containsTopBorrowShrRes]
     rw [hc, hfout]
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel

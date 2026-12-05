@@ -49,6 +49,7 @@ import LeanDev.Examples.UnsafeMutexGuard
 import LeanDev.Examples.UnsafeMutexGuardLoop
 import LeanDev.Examples.NestedMutSwapAdequacy
 import LeanDev.Examples.UnsafeVecMutRef
+import LeanDev.Examples.OutlivesAndSharedRebor
 
 namespace LeanDev.LLBC
 
@@ -147,7 +148,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 69 active example entry points (57 Stage 1a + 12 unconditional Stage 1b/2a). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 72 active example entry points (57 Stage 1a + 15 unconditional Stage 1b/2a/2b). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -312,6 +313,18 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_push_mutate_forget" [])
       (initPLProgRtState UnsafeVecMutRef.vecMutRefLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_rebor_shr" [])
+      (LLBCSharp.initPLRtState LeanDev.Examples.OutlivesAndSharedRebor.reborShrProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_rebor_shr3" [])
+      (LLBCSharp.initPLRtState LeanDev.Examples.OutlivesAndSharedRebor.reborShr3Prog)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_rebor_shr_pair" [])
+      (LLBCSharp.initPLRtState LeanDev.Examples.OutlivesAndSharedRebor.reborShrPairProg)
       (fun v _ => v = .val [.lit (.int 42)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
@@ -381,7 +394,10 @@ theorem all_examples_main_adequate :
    NestedMutSwap.Adequacy.main_get_unchanged_adequate,
    NestedMutSwap.Adequacy.main_get_replaced_adequate,
    UnsafeVecMutRef.main_push_mutate_free_adequate,
-   UnsafeVecMutRef.main_push_mutate_forget_adequate⟩
+   UnsafeVecMutRef.main_push_mutate_forget_adequate,
+   LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_adequate,
+   LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr3_adequate,
+   LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_pair_adequate⟩
 
 #print axioms all_examples_main_adequate
 

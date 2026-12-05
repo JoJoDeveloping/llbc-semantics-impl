@@ -1097,18 +1097,290 @@ def Val.findSharedLoan? (ℓ : Loan) : Val → Option Val
   | .left v _ | .right v _ | .borrowMut _ v => v.findSharedLoan? ℓ
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => none
 
-/-- Replace `.borrowShr ℓ τ` in `v` with the value `w` of `.loanShr ℓ w` in `As` when present. -/
-def Val.expandShrLoans (As : List RegionAbs) : Val → Val
-  | .pair v₀ v₁ => .pair (v₀.expandShrLoans As) (v₁.expandShrLoans As)
-  | .left v τ => .left (v.expandShrLoans As) τ
-  | .right v τ => .right (v.expandShrLoans As) τ
-  | .borrowMut ℓ v => .borrowMut ℓ (v.expandShrLoans As)
-  | .loanShr ℓ v => .loanShr ℓ (v.expandShrLoans As)
+/-- Count `.loanShr` nodes inside a value. -/
+def Val.countLoanShrNodes : Val → Nat
+  | .loanShr _ v => 1 + v.countLoanShrNodes
+  | .pair v₀ v₁ => v₀.countLoanShrNodes + v₁.countLoanShrNodes
+  | .left v _ | .right v _ | .borrowMut _ v => v.countLoanShrNodes
+  | _ => 0
+
+/-- Count total `.loanShr` nodes across a list of values. -/
+def valListLoanShrCount : List Val → Nat
+  | [] => 0
+  | v :: vs => v.countLoanShrNodes + valListLoanShrCount vs
+
+/-- Count total `.loanShr` nodes across all values in a list of region abstractions. -/
+def absListLoanShrCount : List RegionAbs → Nat
+  | [] => 0
+  | A :: As => valListLoanShrCount A.vals + absListLoanShrCount As
+
+/-- Single structural pass of `Val.expandShrLoansAux`: replaces each top-level or nested
+    `.borrowShr ℓ τ` found in `As` using `recFuel`, matching `v` structurally so all
+    non-`.borrowShr` constructors reduce definitionally. -/
+def Val.expandShrLoansStep (As : List RegionAbs) (recFuel : Val → Val) : Val → Val
+  | .pair v₀ v₁ => .pair (v₀.expandShrLoansStep As recFuel) (v₁.expandShrLoansStep As recFuel)
+  | .left v τ => .left (v.expandShrLoansStep As recFuel) τ
+  | .right v τ => .right (v.expandShrLoansStep As recFuel) τ
+  | .borrowMut ℓ v => .borrowMut ℓ (v.expandShrLoansStep As recFuel)
+  | .loanShr ℓ v => .loanShr ℓ (v.expandShrLoansStep As recFuel)
   | .borrowShr ℓ τ =>
     match As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) with
-    | some w => w
+    | some w => recFuel w
     | none => .borrowShr ℓ τ
   | v => v
+
+/-- Fuel-bounded recursive expansion of `.borrowShr ℓ τ` in `v` via shared loans in `As`.
+    Uses structural recursion on `fuel` over `Val.expandShrLoansStep` so all constructors
+    reduce definitionally at `fuel + 1` (and hence in `Val.expandShrLoans`). -/
+def Val.expandShrLoansAux (As : List RegionAbs) : Nat → Val → Val
+  | 0, v => v
+  | fuel + 1, v => v.expandShrLoansStep As (fun w => w.expandShrLoansAux As fuel)
+
+/-- Recursively replace `.borrowShr ℓ τ` in `v` with the value `w` of `.loanShr ℓ w` in `As` when present. -/
+def Val.expandShrLoans (As : List RegionAbs) (v : Val) : Val :=
+  v.expandShrLoansStep As (fun w => w.expandShrLoansAux As (absListLoanShrCount As))
+
+section ExpandShrLoansLemmas
+
+@[simp]
+theorem Val.expandShrLoansAux_lit (As : List RegionAbs) (fuel : Nat) (l : Lit) :
+    (Val.lit l).expandShrLoansAux As fuel = .lit l := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_rawPtr (As : List RegionAbs) (fuel bi off : Nat) (τ : Ty) :
+    (Val.rawPtr bi off τ).expandShrLoansAux As fuel = .rawPtr bi off τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_left (As : List RegionAbs) (fuel : Nat) (v : Val) (τ₁ : Ty) :
+    (Val.left v τ₁).expandShrLoansAux As fuel = .left (v.expandShrLoansAux As fuel) τ₁ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_right (As : List RegionAbs) (fuel : Nat) (v : Val) (τ₀ : Ty) :
+    (Val.right v τ₀).expandShrLoansAux As fuel = .right (v.expandShrLoansAux As fuel) τ₀ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_pair (As : List RegionAbs) (fuel : Nat) (v₀ v₁ : Val) :
+    (Val.pair v₀ v₁).expandShrLoansAux As fuel =
+      .pair (v₀.expandShrLoansAux As fuel) (v₁.expandShrLoansAux As fuel) := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_bot (As : List RegionAbs) (fuel : Nat) (τ : Ty) :
+    (Val.bot τ).expandShrLoansAux As fuel = .bot τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_loanMut (As : List RegionAbs) (fuel : Nat) (ℓ : Loan) (τ : Ty) :
+    (Val.loanMut ℓ τ).expandShrLoansAux As fuel = .loanMut ℓ τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_borrowMut (As : List RegionAbs) (fuel : Nat) (ℓ : Loan) (v : Val) :
+    (Val.borrowMut ℓ v).expandShrLoansAux As fuel = .borrowMut ℓ (v.expandShrLoansAux As fuel) := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_loanShr (As : List RegionAbs) (fuel : Nat) (ℓ : Loan) (v : Val) :
+    (Val.loanShr ℓ v).expandShrLoansAux As fuel = .loanShr ℓ (v.expandShrLoansAux As fuel) := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_borrowRes (As : List RegionAbs) (fuel : Nat) (ℓ : Loan) (τ : Ty) :
+    (Val.borrowRes ℓ τ).expandShrLoansAux As fuel = .borrowRes ℓ τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_sym (As : List RegionAbs) (fuel : Nat) (σ : SymId) (τ : Ty) :
+    (Val.sym σ τ).expandShrLoansAux As fuel = .sym σ τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_symB (As : List RegionAbs) (fuel : Nat) (σ : SymId) (τ : Ty) :
+    (Val.symB σ τ).expandShrLoansAux As fuel = .symB σ τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_ignored (As : List RegionAbs) (fuel : Nat) (τ : Ty) :
+    (Val.ignored τ).expandShrLoansAux As fuel = .ignored τ := by
+  cases fuel <;> rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_mkSym (As : List RegionAbs) (fuel : Nat) (σ : SymId) (τ : Ty) :
+    (Val.mkSym σ τ).expandShrLoansAux As fuel = Val.mkSym σ τ := by
+  cases h : τ.hasBorrows <;> simp [Val.mkSym, h]
+
+@[simp]
+theorem Val.expandShrLoansAux_zero (As : List RegionAbs) (v : Val) :
+    v.expandShrLoansAux As 0 = v := by
+  induction v with
+  | pair _ _ ih₀ ih₁ => simp [ih₀, ih₁]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => simp [ih]
+  | _ => rfl
+
+@[simp]
+theorem Val.expandShrLoansAux_borrowShr_succ (As : List RegionAbs) (fuel : Nat) (ℓ : Loan) (τ : Ty) :
+    (Val.borrowShr ℓ τ).expandShrLoansAux As (fuel + 1) =
+      match As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) with
+      | some w => w.expandShrLoansAux As fuel
+      | none => .borrowShr ℓ τ := rfl
+
+theorem Val.expandShrLoansAux_borrowShr_of_some {As : List RegionAbs} {fuel : Nat} {ℓ : Loan}
+    {τ : Ty} {w : Val}
+    (h : As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w) :
+    (Val.borrowShr ℓ τ).expandShrLoansAux As (fuel + 1) = w.expandShrLoansAux As fuel := by
+  simp [h]
+
+theorem Val.expandShrLoansAux_borrowShr_of_none {As : List RegionAbs} {fuel : Nat} {ℓ : Loan}
+    {τ : Ty}
+    (h : As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = none) :
+    (Val.borrowShr ℓ τ).expandShrLoansAux As (fuel + 1) = .borrowShr ℓ τ := by
+  simp [h]
+
+@[simp]
+theorem Val.expandShrLoans_lit (As : List RegionAbs) (l : Lit) :
+    (Val.lit l).expandShrLoans As = .lit l :=
+  Val.expandShrLoansAux_lit As (absListLoanShrCount As + 1) l
+
+@[simp]
+theorem Val.expandShrLoans_rawPtr (As : List RegionAbs) (bi off : Nat) (τ : Ty) :
+    (Val.rawPtr bi off τ).expandShrLoans As = .rawPtr bi off τ :=
+  Val.expandShrLoansAux_rawPtr As (absListLoanShrCount As + 1) bi off τ
+
+@[simp]
+theorem Val.expandShrLoans_left (As : List RegionAbs) (v : Val) (τ₁ : Ty) :
+    (Val.left v τ₁).expandShrLoans As = .left (v.expandShrLoans As) τ₁ := rfl
+
+@[simp]
+theorem Val.expandShrLoans_right (As : List RegionAbs) (v : Val) (τ₀ : Ty) :
+    (Val.right v τ₀).expandShrLoans As = .right (v.expandShrLoans As) τ₀ := rfl
+
+@[simp]
+theorem Val.expandShrLoans_pair (As : List RegionAbs) (v₀ v₁ : Val) :
+    (Val.pair v₀ v₁).expandShrLoans As = .pair (v₀.expandShrLoans As) (v₁.expandShrLoans As) := rfl
+
+@[simp]
+theorem Val.expandShrLoans_bot (As : List RegionAbs) (τ : Ty) :
+    (Val.bot τ).expandShrLoans As = .bot τ :=
+  Val.expandShrLoansAux_bot As (absListLoanShrCount As + 1) τ
+
+@[simp]
+theorem Val.expandShrLoans_loanMut (As : List RegionAbs) (ℓ : Loan) (τ : Ty) :
+    (Val.loanMut ℓ τ).expandShrLoans As = .loanMut ℓ τ :=
+  Val.expandShrLoansAux_loanMut As (absListLoanShrCount As + 1) ℓ τ
+
+@[simp]
+theorem Val.expandShrLoans_borrowMut (As : List RegionAbs) (ℓ : Loan) (v : Val) :
+    (Val.borrowMut ℓ v).expandShrLoans As = .borrowMut ℓ (v.expandShrLoans As) := rfl
+
+@[simp]
+theorem Val.expandShrLoans_loanShr (As : List RegionAbs) (ℓ : Loan) (v : Val) :
+    (Val.loanShr ℓ v).expandShrLoans As = .loanShr ℓ (v.expandShrLoans As) := rfl
+
+@[simp]
+theorem Val.expandShrLoans_borrowRes (As : List RegionAbs) (ℓ : Loan) (τ : Ty) :
+    (Val.borrowRes ℓ τ).expandShrLoans As = .borrowRes ℓ τ :=
+  Val.expandShrLoansAux_borrowRes As (absListLoanShrCount As + 1) ℓ τ
+
+@[simp]
+theorem Val.expandShrLoans_sym (As : List RegionAbs) (σ : SymId) (τ : Ty) :
+    (Val.sym σ τ).expandShrLoans As = .sym σ τ :=
+  Val.expandShrLoansAux_sym As (absListLoanShrCount As + 1) σ τ
+
+@[simp]
+theorem Val.expandShrLoans_symB (As : List RegionAbs) (σ : SymId) (τ : Ty) :
+    (Val.symB σ τ).expandShrLoans As = .symB σ τ :=
+  Val.expandShrLoansAux_symB As (absListLoanShrCount As + 1) σ τ
+
+@[simp]
+theorem Val.expandShrLoans_ignored (As : List RegionAbs) (τ : Ty) :
+    (Val.ignored τ).expandShrLoans As = .ignored τ :=
+  Val.expandShrLoansAux_ignored As (absListLoanShrCount As + 1) τ
+
+@[simp]
+theorem Val.expandShrLoans_mkSym (As : List RegionAbs) (σ : SymId) (τ : Ty) :
+    (Val.mkSym σ τ).expandShrLoans As = Val.mkSym σ τ :=
+  Val.expandShrLoansAux_mkSym As (absListLoanShrCount As + 1) σ τ
+
+@[simp]
+theorem Val.expandShrLoans_borrowShr (As : List RegionAbs) (ℓ : Loan) (τ : Ty) :
+    (Val.borrowShr ℓ τ).expandShrLoans As =
+      match As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) with
+      | some w => w.expandShrLoansAux As (absListLoanShrCount As)
+      | none => .borrowShr ℓ τ := rfl
+
+theorem Val.expandShrLoans_borrowShr_of_some {As : List RegionAbs} {ℓ : Loan} {τ : Ty} {w : Val}
+    (h : As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w) :
+    (Val.borrowShr ℓ τ).expandShrLoans As = w.expandShrLoansAux As (absListLoanShrCount As) := by
+  simp [h]
+
+theorem Val.expandShrLoans_borrowShr_of_none {As : List RegionAbs} {ℓ : Loan} {τ : Ty}
+    (h : As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = none) :
+    (Val.borrowShr ℓ τ).expandShrLoans As = .borrowShr ℓ τ := by
+  simp [h]
+
+theorem Val.allLoansShr_length_eq_countLoanShrNodes (v : Val) :
+    v.allLoansShr.length = v.countLoanShrNodes := by
+  induction v <;> simp [Val.allLoansShr, Val.countLoanShrNodes, *] <;> omega
+
+theorem valListLoanShrCount_eq_flatMap_length (vs : List Val) :
+    (vs.flatMap Val.allLoansShr).length = valListLoanShrCount vs := by
+  induction vs with
+  | nil => rfl
+  | cons v vs ih =>
+    simp [valListLoanShrCount, Val.allLoansShr_length_eq_countLoanShrNodes, ih]
+
+theorem absListLoanShrCount_eq_flatMap_length (As : List RegionAbs) :
+    (As.flatMap (fun A => A.vals.flatMap Val.allLoansShr)).length = absListLoanShrCount As := by
+  induction As with
+  | nil => rfl
+  | cons A As ih =>
+    simp only [List.flatMap_cons, List.length_append, absListLoanShrCount,
+      valListLoanShrCount_eq_flatMap_length, ih]
+
+theorem Val.countLoanShrNodes_pos_of_findSharedLoan? {v w : Val} {ℓ : Loan}
+    (h : v.findSharedLoan? ℓ = some w) : 1 ≤ v.countLoanShrNodes := by
+  induction v generalizing w with
+  | loanShr _ u =>
+    simp only [Val.countLoanShrNodes]
+    omega
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.findSharedLoan?] at h
+    cases h₀ : v₀.findSharedLoan? ℓ with
+    | some _ => have := ih₀ h₀; simp [Val.countLoanShrNodes]; omega
+    | none => simp only [h₀] at h; have := ih₁ h; simp [Val.countLoanShrNodes]; omega
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    exact ih h
+  | _ => simp [Val.findSharedLoan?] at h
+
+private theorem nodup_length_le_of_subset {α : Type _} [DecidableEq α] {l₁ l₂ : List α}
+    (hnd : l₁.Nodup) (hsub : ∀ x ∈ l₁, x ∈ l₂) : l₁.length ≤ l₂.length := by
+  induction l₁ generalizing l₂ with
+  | nil => simp
+  | cons a t ih =>
+    have ha : a ∈ l₂ := hsub a List.mem_cons_self
+    obtain ⟨hnot, hnd'⟩ := List.nodup_cons.mp hnd
+    have hsub' : ∀ x ∈ t, x ∈ l₂.erase a := fun x hx =>
+      (List.mem_erase_of_ne (fun he => hnot (by subst he; exact hx))).mpr
+        (hsub x (List.mem_cons_of_mem a hx))
+    have hlen := ih hnd' hsub'
+    have hperm := (List.perm_cons_erase ha).length_eq
+    simp only [List.length_cons] at hperm ⊢
+    omega
+
+theorem absListLoanShrCount_ge_of_nodup_loans {As : List RegionAbs} {ls : List Loan}
+    (hnd : ls.Nodup)
+    (hmem : ∀ ℓ ∈ ls, ∃ A ∈ As, ∃ z ∈ A.vals, z.containsLoanShr ℓ = Bool.true) :
+    ls.length ≤ absListLoanShrCount As := by
+  rw [← absListLoanShrCount_eq_flatMap_length]
+  refine nodup_length_le_of_subset hnd fun ℓ hℓ => ?_
+  obtain ⟨A, hA, z, hz, hc⟩ := hmem ℓ hℓ
+  exact List.mem_flatMap.mpr ⟨A, hA, List.mem_flatMap.mpr ⟨z, hz, Val.mem_allLoansShr_iff.mpr hc⟩⟩
+
+end ExpandShrLoansLemmas
 
 /-- Search the environment and region abstractions of `Ω` for the underlying value of a shared loan `^ˢℓ w`. -/
 def State.findSharedLoanVal? (Ω : State) (ℓ : Loan) : Option Val :=

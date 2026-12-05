@@ -1008,6 +1008,204 @@ theorem valHoleHasBorrowMut_prepend (δ : ValStep) (vh : ValHole) :
   | step vh' δ' ih =>
     cases δ' <;> cases δ <;> simp [Hole.ValHole.prepend, valHoleHasBorrowMut, ih]
 
+/-- Values containing only plain data and shared borrows (no loans, mutable borrows,
+    reserved borrows, or borrow-bearing `.symB`s), safe to drop when an abstraction's
+    shared loan ends (`absEndSharedLoanDrop`). -/
+def Val.isShrDropVal : Val → Bool
+  | .lit _ | .rawPtr _ _ _ | .sym _ _ | .ignored _ | .bot _ => Bool.true
+  | .borrowShr _ _ => Bool.true
+  | .pair v₀ v₁ => v₀.isShrDropVal && v₁.isShrDropVal
+  | .left v _ | .right v _ => v.isShrDropVal
+  | .loanShr _ _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ _ | .symB _ _ => Bool.false
+
+theorem Val.isShrDropVal_hasNoLoans {v : Val} (h : v.isShrDropVal = Bool.true) :
+    v.hasNoLoans = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | ignored _ | bot _ | borrowShr _ _ => rfl
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+    simp [Val.hasNoLoans, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih =>
+    simpa [Val.isShrDropVal, Val.hasNoLoans] using ih h
+  | loanShr _ _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | symB _ _ =>
+    simp [Val.isShrDropVal] at h
+
+theorem Val.isShrDropVal_containsLoanShr_false {v : Val} (h : v.isShrDropVal = Bool.true)
+    (ℓ : Loan) : v.containsLoanShr ℓ = Bool.false := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | ignored _ | bot _ | borrowShr _ _ => rfl
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+    simp [Val.containsLoanShr, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih =>
+    simpa [Val.isShrDropVal, Val.containsLoanShr] using ih h
+  | loanShr _ _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | symB _ _ =>
+    simp [Val.isShrDropVal] at h
+
+theorem Val.isShrDropVal_containsLoanMut_false {v : Val} (h : v.isShrDropVal = Bool.true)
+    (ℓ : Loan) : v.containsLoanMut ℓ = Bool.false := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | ignored _ | bot _ | borrowShr _ _ => rfl
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+    simp [Val.containsLoanMut, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih =>
+    simpa [Val.isShrDropVal, Val.containsLoanMut] using ih h
+  | loanShr _ _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | symB _ _ =>
+    simp [Val.isShrDropVal] at h
+
+theorem Val.isShrDropVal_containsBorrowMut_false {v : Val} (h : v.isShrDropVal = Bool.true)
+    (ℓ : Loan) : v.containsBorrowMut ℓ = Bool.false := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | ignored _ | bot _ | borrowShr _ _ => rfl
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+    simp [Val.containsBorrowMut, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih =>
+    simpa [Val.isShrDropVal, Val.containsBorrowMut] using ih h
+  | loanShr _ _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | symB _ _ =>
+    simp [Val.isShrDropVal] at h
+
+theorem Val.isShrDropVal_hasNoSymB {v : Val} (h : v.isShrDropVal = Bool.true) :
+    v.hasNoSymB = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | ignored _ | bot _ | borrowShr _ _ => rfl
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+    simp [Val.hasNoSymB, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih =>
+    simpa [Val.isShrDropVal, Val.hasNoSymB] using ih h
+  | loanShr _ _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | symB _ _ =>
+    simp [Val.isShrDropVal] at h
+
+/-- Whether `v` contains a `.borrowShr` or `.borrowRes` at top level (not buried under `.loanShr`). -/
+def Val.hasTopBorrowShrRes : Val → Bool
+  | .borrowShr _ _ | .borrowRes _ _ => Bool.true
+  | .pair v₀ v₁ => v₀.hasTopBorrowShrRes || v₁.hasTopBorrowShrRes
+  | .left v _ | .right v _ | .borrowMut _ v => v.hasTopBorrowShrRes
+  | .loanShr _ _ | .lit _ | .rawPtr _ _ _ | .sym _ _ | .symB _ _ | .bot _ | .loanMut _ _ | .ignored _ =>
+    Bool.false
+
+/-- Whether `v` contains `.borrowShr ℓ _` or `.borrowRes ℓ _` at top level (not buried under `.loanShr`). -/
+def Val.containsTopBorrowShrRes (ℓ : Loan) : Val → Bool
+  | .borrowShr ℓ' _ | .borrowRes ℓ' _ => ℓ' == ℓ
+  | .pair v₀ v₁ => v₀.containsTopBorrowShrRes ℓ || v₁.containsTopBorrowShrRes ℓ
+  | .left v _ | .right v _ | .borrowMut _ v => v.containsTopBorrowShrRes ℓ
+  | .loanShr _ _ | .lit _ | .rawPtr _ _ _ | .sym _ _ | .symB _ _ | .bot _ | .loanMut _ _ | .ignored _ =>
+    Bool.false
+
+/-- Whether any value in `A.vals` contains `.borrowShr ℓ _` or `.borrowRes ℓ _` at top level. -/
+def RegionAbs.containsTopBorrowShrRes (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (Val.containsTopBorrowShrRes ℓ)
+
+/-- Whether every `.borrowShr ℓ _` / `.borrowRes ℓ _` anywhere in `v` satisfies `p ℓ`. -/
+def Val.allBorrowShrRes (p : Loan → Bool) : Val → Bool
+  | .borrowShr ℓ _ | .borrowRes ℓ _ => p ℓ
+  | .pair v₀ v₁ => v₀.allBorrowShrRes p && v₁.allBorrowShrRes p
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.allBorrowShrRes p
+  | .lit _ | .rawPtr _ _ _ | .sym _ _ | .symB _ _ | .bot _ | .loanMut _ _ | .ignored _ =>
+    Bool.true
+
+theorem Val.allBorrowShrRes_eq_true_iff {p : Loan → Bool} {v : Val} :
+    v.allBorrowShrRes p = Bool.true ↔
+      ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → p ℓ = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ =>
+    simp [Val.allBorrowShrRes, Val.containsBorrowShrRes]
+  | borrowShr ℓ' _ | borrowRes ℓ' _ =>
+    simp only [Val.allBorrowShrRes, Val.containsBorrowShrRes, beq_iff_eq]
+    exact ⟨fun hp ℓ h => h ▸ hp, fun h => h ℓ' rfl⟩
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
+    simpa [Val.allBorrowShrRes, Val.containsBorrowShrRes] using ih
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.allBorrowShrRes, Bool.and_eq_true, Val.containsBorrowShrRes, Bool.or_eq_true]
+    rw [ih₀, ih₁]
+    exact ⟨fun ⟨h₀, h₁⟩ ℓ hb => hb.elim (h₀ ℓ) (h₁ ℓ),
+      fun h => ⟨fun ℓ hb => h ℓ (.inl hb), fun ℓ hb => h ℓ (.inr hb)⟩⟩
+
+theorem Val.containsTopBorrowShrRes_eq_false_of_hasTopBorrowShrRes_false {v : Val}
+    (h : v.hasTopBorrowShrRes = Bool.false) (ℓ : Loan) :
+    v.containsTopBorrowShrRes ℓ = Bool.false := by
+  induction v with
+  | loanShr _ _ | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ => rfl
+  | borrowShr _ _ | borrowRes _ _ => simp [Val.hasTopBorrowShrRes] at h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.hasTopBorrowShrRes, Bool.or_eq_false_iff] at h
+    simp [Val.containsTopBorrowShrRes, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    simpa [Val.hasTopBorrowShrRes, Val.containsTopBorrowShrRes] using ih h
+
+theorem Val.containsBorrowShrRes_of_containsTopBorrowShrRes {ℓ : Loan} {v : Val}
+    (h : v.containsTopBorrowShrRes ℓ = Bool.true) :
+    v.containsBorrowShrRes ℓ = Bool.true := by
+  induction v with
+  | loanShr _ _ | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ =>
+    simp [Val.containsTopBorrowShrRes] at h
+  | borrowShr ℓ' _ | borrowRes ℓ' _ =>
+    simp only [Val.containsTopBorrowShrRes, beq_iff_eq] at h
+    simp [Val.containsBorrowShrRes, h]
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsTopBorrowShrRes, Bool.or_eq_true] at h
+    simp only [Val.containsBorrowShrRes, Bool.or_eq_true]
+    exact h.imp ih₀ ih₁
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    simpa [Val.containsBorrowShrRes] using ih h
+
+theorem Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false {ℓ : Loan} {v : Val}
+    (h : v.containsBorrowShrRes ℓ = Bool.false) :
+    v.containsTopBorrowShrRes ℓ = Bool.false :=
+  Bool.eq_false_iff.mpr fun ht => by
+    rw [Val.containsBorrowShrRes_of_containsTopBorrowShrRes ht] at h; cases h
+
+theorem Val.containsTopBorrowShrRes_eq_containsBorrowShrRes_of_no_loanShr {ℓ : Loan} {v : Val}
+    (h : ∀ ℓ', v.containsLoanShr ℓ' = Bool.false) :
+    v.containsTopBorrowShrRes ℓ = v.containsBorrowShrRes ℓ := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ => rfl
+  | borrowShr ℓ' _ | borrowRes ℓ' _ =>
+    simp only [Val.containsTopBorrowShrRes, Val.containsBorrowShrRes]
+    exact Bool.eq_iff_iff.mpr (by simp only [beq_iff_eq]; exact eq_comm)
+  | loanShr ℓ' _ =>
+    have hc := h ℓ'
+    simp [Val.containsLoanShr] at hc
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsTopBorrowShrRes, Val.containsBorrowShrRes]
+    have h₀ : ∀ ℓ', v₀.containsLoanShr ℓ' = Bool.false := fun ℓ' => by
+      have hc := h ℓ'; simp only [Val.containsLoanShr, Bool.or_eq_false_iff] at hc; exact hc.1
+    have h₁ : ∀ ℓ', v₁.containsLoanShr ℓ' = Bool.false := fun ℓ' => by
+      have hc := h ℓ'; simp only [Val.containsLoanShr, Bool.or_eq_false_iff] at hc; exact hc.2
+    rw [ih₀ h₀, ih₁ h₁]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    simpa [Val.containsTopBorrowShrRes, Val.containsBorrowShrRes] using ih h
+
+theorem RegionAbs.containsBorrowShrRes_of_containsTopBorrowShrRes {ℓ : Loan} {A : RegionAbs}
+    (h : A.containsTopBorrowShrRes ℓ = Bool.true) :
+    A.containsBorrowShrRes ℓ = Bool.true := by
+  simp only [RegionAbs.containsTopBorrowShrRes, List.any_eq_true] at h
+  obtain ⟨v, hv, ht⟩ := h
+  exact List.any_eq_true.mpr ⟨v, hv, Val.containsBorrowShrRes_of_containsTopBorrowShrRes ht⟩
+
+theorem RegionAbs.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false {ℓ : Loan}
+    {A : RegionAbs} (h : A.containsBorrowShrRes ℓ = Bool.false) :
+    A.containsTopBorrowShrRes ℓ = Bool.false :=
+  Bool.eq_false_iff.mpr fun ht => by
+    rw [RegionAbs.containsBorrowShrRes_of_containsTopBorrowShrRes ht] at h; cases h
+
+theorem RegionAbs.containsTopBorrowShrRes_eq_containsBorrowShrRes_of_no_loanShr {ℓ : Loan}
+    {A : RegionAbs} (h : ∀ ℓ', A.containsLoanShr ℓ' = Bool.false) :
+    A.containsTopBorrowShrRes ℓ = A.containsBorrowShrRes ℓ := by
+  refine Bool.eq_iff_iff.mpr ?_
+  simp only [RegionAbs.containsTopBorrowShrRes, RegionAbs.containsBorrowShrRes, List.any_eq_true]
+  constructor <;> rintro ⟨v, hv, hmv⟩ <;> refine ⟨v, hv, ?_⟩
+  · rwa [← Val.containsTopBorrowShrRes_eq_containsBorrowShrRes_of_no_loanShr (fun ℓ' => by
+      have ha := h ℓ'
+      simp only [RegionAbs.containsLoanShr, List.any_eq_false] at ha
+      exact Bool.eq_false_iff.mpr (ha v hv))]
+  · rwa [Val.containsTopBorrowShrRes_eq_containsBorrowShrRes_of_no_loanShr (fun ℓ' => by
+      have ha := h ℓ'
+      simp only [RegionAbs.containsLoanShr, List.any_eq_false] at ha
+      exact Bool.eq_false_iff.mpr (ha v hv))]
+
 /-- Unguarded structural core of `StateRelITree` (mirroring `StateRelCore` without `HLLC`). -/
 inductive StateRelCoreI : State → State → Prop where
   | refl (Ω : State) : StateRelCoreI Ω Ω
@@ -1174,8 +1372,18 @@ inductive StateRelCoreI : State → State → Prop where
   | absEndSharedLoan {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val}
       (hinAbs : h.insideAbs = Bool.true) (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
       (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
-      (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false := by first | rfl | decide) :
       StateRelCoreI Ω_l Ω_r
+  | absEndSharedLoanDrop {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {v : Val} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+      (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ)
+      (hdrop : v.isShrDropVal = Bool.true)
+      (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = Bool.true → Ω_l.containsLoanShr ℓ') :
+      StateRelCoreI Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
   | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A) (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ suf)
       (hloan : ∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan))
@@ -1569,8 +1777,19 @@ inductive StateRelITree {E : Effect} {R : Type} :
   | absEndSharedLoan {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val} {k_r : ContITree E R}
       (hinAbs : h.insideAbs = Bool.true) (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
       (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
-      (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false := by first | rfl | decide) :
       StateRelITree Ω_l Ω_r k_r k_r
+  | absEndSharedLoanDrop {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {v : Val}
+      {pre suf : List Val} {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+      (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ)
+      (hdrop : v.isShrDropVal = Bool.true)
+      (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = Bool.true → Ω_l.containsLoanShr ℓ') :
+      StateRelITree Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf)) k_r k_r
   | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty}
       {pre suf : List Val} {k_r : ContITree E R}
       (hA : Ω_l.findAbs? A.absId = some A)
@@ -1767,8 +1986,10 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
   | freshSharedBorrow hlook hfreshAnon _ hty => exact .freshSharedBorrow hlook hfreshAnon hty
   | reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew _ hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact .reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
-  | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq =>
-    exact .absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq
+  | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr =>
+    exact .absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr
+  | absEndSharedLoanDrop hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan =>
+    exact .absEndSharedLoanDrop hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan
   | absEndDupSharedBorrow hA hvals hloan huniq => exact .absEndDupSharedBorrow hA hvals hloan huniq
   | reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew _ hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact .reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits

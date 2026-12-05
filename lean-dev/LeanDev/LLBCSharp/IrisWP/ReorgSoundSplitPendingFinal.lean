@@ -377,6 +377,42 @@ private theorem val_containsBorrowShrRes_update_self_eq {u u₀ w u' : Val} {vh 
       · cases hb : b.update vh' w <;> simp [Val.update_prepend, hb] at hvu
         subst hvu; intro ℓ'; simp [Val.containsBorrowShrRes, ihb hvl hb ℓ']
 
+private theorem val_containsTopBorrowShrRes_update_self_eq {u u₀ w u' : Val} {vh : ValHole}
+    (hvl : u.lookup vh = some u₀) (hvu : u.update vh w = some u')
+    (hu₀ : ∀ ℓ', u₀.containsTopBorrowShrRes ℓ' = Bool.false)
+    (hw : ∀ ℓ', w.containsTopBorrowShrRes ℓ' = Bool.false) :
+    ∀ ℓ', u'.containsTopBorrowShrRes ℓ' = u.containsTopBorrowShrRes ℓ' := by
+  induction u generalizing vh u' with
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, _, rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl
+      simp only [Val.update, Option.some.injEq] at hvu; subst hvu; intro ℓ'; rw [hw ℓ', hu₀ ℓ']
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none] at hvl <;> cases hvl
+  | left a _ ih | right a _ ih | borrowMut _ a ih =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl
+      simp only [Val.update, Option.some.injEq] at hvu; subst hvu; intro ℓ'; rw [hw ℓ', hu₀ ℓ']
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      cases ha : a.update vh' w <;> simp [Val.update_prepend, ha] at hvu
+      subst hvu; intro ℓ'; simp [Val.containsTopBorrowShrRes, ih hvl ha ℓ']
+  | loanShr _ a _ =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl
+      simp only [Val.update, Option.some.injEq] at hvu; subst hvu; intro ℓ'; rw [hw ℓ', hu₀ ℓ']
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      cases ha : a.update vh' w <;> simp [Val.update_prepend, ha] at hvu
+      subst hvu; intro ℓ'; rfl
+  | pair a b iha ihb =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl
+      simp only [Val.update, Option.some.injEq] at hvu; subst hvu; intro ℓ'; rw [hw ℓ', hu₀ ℓ']
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      · cases ha : a.update vh' w <;> simp [Val.update_prepend, ha] at hvu
+        subst hvu; intro ℓ'; simp [Val.containsTopBorrowShrRes, iha hvl ha ℓ']
+      · cases hb : b.update vh' w <;> simp [Val.update_prepend, hb] at hvu
+        subst hvu; intro ℓ'; simp [Val.containsTopBorrowShrRes, ihb hvl hb ℓ']
+
 private theorem containsLoanMut_of_lookup {v u : Val} {vh : ValHole} {ℓ' : Loan}
     (hvl : v.lookup vh = some u) (hc : u.containsLoanMut ℓ' = Bool.true) :
     v.containsLoanMut ℓ' = Bool.true := by
@@ -1807,11 +1843,16 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     change (A_outer'.vals.any (Val.containsLoanShr ℓ')) = (A_outer.vals.any (Val.containsLoanShr ℓ'))
     rw [hset_vals]; conv => rhs; rw [hsplit_vals]
     simp [List.any_append, hls_eq ℓ']
-  have hbr_A : ∀ ℓ', A_outer'.containsBorrowShrRes ℓ' = A_outer.containsBorrowShrRes ℓ' := fun ℓ' => by
-    dsimp only [RegionAbs.containsBorrowShrRes]
-    change (A_outer'.vals.any (Val.containsBorrowShrRes ℓ')) = (A_outer.vals.any (Val.containsBorrowShrRes ℓ'))
+  have htop_eq : ∀ ℓ', v_rl'.containsTopBorrowShrRes ℓ' = v_rl.containsTopBorrowShrRes ℓ' :=
+    val_containsTopBorrowShrRes_update_self_eq hvl hvu (fun _ => rfl) fun ℓ' =>
+      Bool.eq_false_iff.mpr fun ht => by
+        have hcb := Val.containsBorrowShrRes_of_containsTopBorrowShrRes ht
+        rw [houter_p.2.2 ℓ'] at hcb; cases hcb
+  have hbr_A : ∀ ℓ', A_outer'.containsTopBorrowShrRes ℓ' = A_outer.containsTopBorrowShrRes ℓ' := fun ℓ' => by
+    dsimp only [RegionAbs.containsTopBorrowShrRes]
+    change (A_outer'.vals.any (Val.containsTopBorrowShrRes ℓ')) = (A_outer.vals.any (Val.containsTopBorrowShrRes ℓ'))
     rw [hset_vals]; conv => rhs; rw [hsplit_vals]
-    simp [List.any_append, hbr_eq ℓ']
+    simp [List.any_append, htop_eq ℓ']
   have hbm_A : regionAbsBorrowMutTys A_outer' = regionAbsBorrowMutTys A_outer := by
     dsimp only [regionAbsBorrowMutTys]
     change (A_outer'.vals.flatMap activeBorrowMutTys) = (A_outer.vals.flatMap activeBorrowMutTys)
@@ -2469,13 +2510,14 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
         obtain ⟨_, _, _, _, _, _, _, _, hls, _⟩ := hpipeV w hw
         rw [hls ℓ'] at hc; cases hc
     simp [RegionAbs.containsLoanShr, A_pipe', List.any_append, hnone]
-  have hbr_A : ∀ ℓ', A_pipe'.containsBorrowShrRes ℓ' = A_pipe.containsBorrowShrRes ℓ' := fun ℓ' => by
-    have hnone : (pipe_vals.any (Val.containsBorrowShrRes ℓ')) = Bool.false :=
+  have hbr_A : ∀ ℓ', A_pipe'.containsTopBorrowShrRes ℓ' = A_pipe.containsTopBorrowShrRes ℓ' := fun ℓ' => by
+    have hnone : (pipe_vals.any (Val.containsTopBorrowShrRes ℓ')) = Bool.false :=
       Bool.eq_false_iff.mpr fun h => by
         obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h
         obtain ⟨_, _, _, _, _, _, _, _, _, hbr⟩ := hpipeV w hw
-        rw [hbr ℓ'] at hc; cases hc
-    simp [RegionAbs.containsBorrowShrRes, A_pipe', List.any_append, hnone]
+        have hct := Val.containsBorrowShrRes_of_containsTopBorrowShrRes hc
+        rw [hbr ℓ'] at hct; cases hct
+    simp [RegionAbs.containsTopBorrowShrRes, A_pipe', List.any_append, hnone]
   have hlm_nil_pipe : pipe_vals.flatMap activeLoanMutTys = [] := by
     rw [List.flatMap_eq_nil_iff]; intro w hw
     obtain ⟨_, _, _, _, _, hlm, _, _, _, _⟩ := hpipeV w hw; exact hlm

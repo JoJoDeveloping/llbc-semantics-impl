@@ -231,6 +231,75 @@ def eqRefRegions : Ty → Ty → Bool
   | .refMut _ a, .refMut _ b | .unsafeCell a, .unsafeCell b => eqRefRegions a b
   | _, _ => Bool.true
 
+/-- Whether a type can be recursively unfolded through shared references in
+    `ProjOutput.sharedUnfold` / `InitExtern.sharedUnfold` / `WellTypedArg.sharedNested`
+    (plain scalars, pairs, and nested shared references — no `&mut`, ADTs, sums, cells, or raw pointers). -/
+def canUnfoldShared : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ => τ₀.canUnfoldShared && τ₁.canUnfoldShared
+  | .ref _ τ₀ => τ₀.canUnfoldShared
+  | .rawPtr _ | .refMut _ _ | .sum _ _ | .unsafeCell _ | .adt _ => Bool.false
+
+theorem canUnfoldShared_flatMut :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.flatMut = Bool.true
+  | .bool, _ | .int, _ | .unit, _ => rfl
+  | .pair _ _, h => by
+      simp only [canUnfoldShared, Bool.and_eq_true] at h
+      simp only [flatMut, Bool.and_eq_true]
+      exact ⟨canUnfoldShared_flatMut h.1, canUnfoldShared_flatMut h.2⟩
+  | .ref _ τ₀, h => by
+      dsimp only [canUnfoldShared] at h
+      exact canUnfoldShared_flatMut (τ := τ₀) h
+  | .rawPtr _, h | .refMut _ _, h | .sum _ _, h | .unsafeCell _, h | .adt _, h => by
+      simp [canUnfoldShared] at h
+
+theorem canUnfoldShared_hasMutBorrowsIn_false (R : List RegionVar) :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.hasMutBorrowsIn R = Bool.false
+  | .bool, _ | .int, _ | .unit, _ => rfl
+  | .pair _ _, h => by
+      simp only [canUnfoldShared, Bool.and_eq_true] at h
+      simp only [hasMutBorrowsIn, Bool.or_eq_false_iff]
+      exact ⟨canUnfoldShared_hasMutBorrowsIn_false R h.1,
+             canUnfoldShared_hasMutBorrowsIn_false R h.2⟩
+  | .ref _ τ₀, h => by
+      dsimp only [canUnfoldShared] at h
+      exact canUnfoldShared_hasMutBorrowsIn_false R (τ := τ₀) h
+  | .rawPtr _, h | .refMut _ _, h | .sum _ _, h | .unsafeCell _, h | .adt _, h => by
+      simp [canUnfoldShared] at h
+
+theorem canUnfoldShared_hasBorrows_eq_hasTopRef :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.hasBorrows = τ.hasTopRef
+  | .bool, _ | .int, _ | .unit, _ => rfl
+  | .pair _ _, h => by
+      simp only [canUnfoldShared, Bool.and_eq_true] at h
+      simp only [hasBorrows, hasTopRef]
+      rw [canUnfoldShared_hasBorrows_eq_hasTopRef h.1,
+          canUnfoldShared_hasBorrows_eq_hasTopRef h.2]
+  | .ref _ _, _ => rfl
+  | .rawPtr _, h | .refMut _ _, h | .sum _ _, h | .unsafeCell _, h | .adt _, h => by
+      simp [canUnfoldShared] at h
+
+theorem canUnfoldShared_hasShrBorrows_eq_hasBorrows :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.hasShrBorrows = τ.hasBorrows
+  | .bool, _ | .int, _ | .unit, _ => rfl
+  | .pair _ _, h => by
+      simp only [canUnfoldShared, Bool.and_eq_true] at h
+      simp only [hasShrBorrows, hasBorrows]
+      rw [canUnfoldShared_hasShrBorrows_eq_hasBorrows h.1,
+          canUnfoldShared_hasShrBorrows_eq_hasBorrows h.2]
+  | .ref _ _, _ => rfl
+  | .rawPtr _, h | .refMut _ _, h | .sum _ _, h | .unsafeCell _, h | .adt _, h => by
+      simp [canUnfoldShared] at h
+
+theorem canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false {τ : Ty}
+    (hbor : τ.hasBorrows = Bool.true) (htop : τ.hasTopRef = Bool.false) :
+    τ.canUnfoldShared = Bool.false := by
+  cases h : τ.canUnfoldShared with
+  | false => rfl
+  | true =>
+      rw [canUnfoldShared_hasBorrows_eq_hasTopRef h, htop] at hbor
+      exact Bool.noConfusion hbor
+
 /-- Whether `τ` implements `Copy` (excludes mutable references, `UnsafeCell`, and ADTs). -/
 def isCopy : Ty → Bool
   | .bool | .int | .unit | .ref _ _ | .rawPtr _ => Bool.true

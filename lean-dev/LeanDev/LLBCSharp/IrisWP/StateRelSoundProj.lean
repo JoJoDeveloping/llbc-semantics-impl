@@ -4187,7 +4187,7 @@ theorem toAbs_symB_ownAbsEntry {Eff : LeanDev.ITree.Effect}
   isplitl [Hpsh]; · iexact Hpsh
   isplitl [Hpmh]; · iexact Hpmh
   isplitl []
-  · ipureintro; intro ℓ; simp [FracMap.empty, RegionAbs.containsBorrowShrRes]
+  · ipureintro; intro ℓ; simp [FracMap.empty, RegionAbs.containsTopBorrowShrRes]
   isplit
   · iintro _ %ls_in _ Hshr _ Hpsh' _
     imodintro

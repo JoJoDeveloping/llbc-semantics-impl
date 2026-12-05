@@ -2885,7 +2885,7 @@ def InterpAbs (γt : LLBC.ThreadId) (M : CoPset)
     (q_req : FracMap) (rawHeld : List (LLBC.Loan × ShrFrac × LLBC.Val))
     (projShrHeld projMutHeld : IProp GF) (f_out : FracMap) : IProp GF :=
   iprop(
-    ⌜∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ⌝ ∗
+    ⌜∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ⌝ ∗
     ((⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
       ∀ (ls_in : List LLBCSharp.Loan),
         ⌜ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
@@ -2925,7 +2925,7 @@ theorem InterpAbs.of_det {γt : LLBC.ThreadId} {M : CoPset}
     {A : RegionAbs} {v_back : BackClosure Eff}
     {q_req : FracMap} {rawHeld : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {projShrHeld projMutHeld : IProp GF} {f_out : FracMap}
-    (hfout : ∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)
+    (hfout : ∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ)
     (hshr_rel : (A.numInSlots = 0 ∧ ((emp : IProp GF) ⊢ projMutHeld)) ∨
       (f_out = FracMap.empty ∧ ∀ σ τ R, LLBCSharp.AbsProj.projBorrows σ τ R ∈ A.projs → False)) :
     iprop(∀ (loanHVs : List DataVal),
@@ -3005,7 +3005,7 @@ theorem InterpAbs.of_det_noProjs {γt : LLBC.ThreadId} {M : CoPset}
     {q_req : FracMap} {rawHeld : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {f_out : FracMap}
     (hprojs : A.projs = [])
-    (hfout : ∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)
+    (hfout : ∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ)
     (hshr_rel : A.numLoansMut = 0 ∨ f_out = FracMap.empty) :
     iprop(∀ (loanHVs : List DataVal),
       ⌜loanHVs.length = A.numLoansMut⌝ -∗
@@ -3090,6 +3090,10 @@ theorem regionAbs_containsLoan_of_containsBorrowShrRes {A : RegionAbs} {ℓ : LL
   simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan,
     Bool.or_eq_true, List.any_eq_true]
   exact Or.inl ⟨v, hv, valContainsLoan_of_containsBorrowShrRes hb⟩
+
+theorem regionAbs_containsLoan_of_containsTopBorrowShrRes {A : RegionAbs} {ℓ : LLBCSharp.Loan}
+    (h : A.containsTopBorrowShrRes ℓ = Bool.true) : A.containsLoan ℓ = Bool.true :=
+  regionAbs_containsLoan_of_containsBorrowShrRes (A.containsBorrowShrRes_of_containsTopBorrowShrRes h)
 
 theorem activeLoanMutTys_containsLoan {v : LLBCSharp.Val} {p : LLBCSharp.Loan × LLBCSharp.Ty}
     (hp : p ∈ activeLoanMutTys v) : v.containsLoan p.1 = Bool.true := by

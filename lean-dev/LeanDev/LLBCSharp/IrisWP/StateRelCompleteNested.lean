@@ -2295,9 +2295,12 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
         (regions := regions) (k_r := k_r) (Φ_panic := Φ_panic) (Φ := Φ)
         hwf hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner huniqInner huniq
         hfreshSplits hneSplits hnodupSplits hrewSplits)
-  | @absEndSharedLoan Ω_l Ω_r h ℓ v k_r hinAbs hlook hnoBor hupd hfreshLoan huniq =>
+  | @absEndSharedLoan Ω_l Ω_r h ℓ v k_r hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr =>
     exact frame_fupd_to_wp_nested hctx
-      (stateRel_absEndSharedLoan_nested_sound hwf hinAbs hlook hnoBor hupd hfreshLoan huniq)
+      (stateRel_absEndSharedLoan_nested_sound hwf hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr)
+  | @absEndSharedLoanDrop Ω_l A ℓ v pre suf k_r hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan =>
+    exact frame_fupd_to_wp_nested hctx
+      (stateRel_absEndSharedLoanDrop_nested_sound hwf hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan)
   | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf k_r hA hvals hloan huniq =>
     exact frame_ent_to_wp_nested hctx
       (stateRel_absEndDupSharedBorrow_nested_sound hwf hA hvals hloan huniq)

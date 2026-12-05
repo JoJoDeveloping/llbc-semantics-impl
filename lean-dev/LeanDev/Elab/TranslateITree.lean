@@ -161,6 +161,18 @@ private theorem nestedCallExpectedChildTys_eq {fd : FunDecl}
   congr 1; funext ρ
   by_cases hρ : ρ ∈ fd.nestedInnerRegions <;> simp [hρ]
 
+def projStateIfNeeded (paramTys : List Ty) (Ω : State) : State :=
+  if paramTys.any Ty.hasUnfoldableRef then Ω else State.empty
+
+def withStateIf (b : Bool) (Ω : State) {α : Type} (k : State → α) : α :=
+  match b with
+  | true => k Ω
+  | false => k State.empty
+
+private theorem withStateIf_eq (paramTys : List Ty) (Ω : State) {α : Type} (k : State → α) :
+    withStateIf (paramTys.any Ty.hasUnfoldableRef) Ω k = k (projStateIfNeeded paramTys Ω) := by
+  cases h : paramTys.any Ty.hasUnfoldableRef <;> simp [withStateIf, projStateIfNeeded, h]
+
 def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω₀ : State)
     (dest : Place) (fnName : FunName) (args : List Operand)
     (childTys : AbsId → List DataTy := fun _ => []) :
@@ -175,10 +187,11 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
       withNat Ω_n.nextSym fun σ₀ =>
       withNat (argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan) fun ℓ₀ =>
       let absIds := List.range' baseAbsId fd.regions.length
+      withStateIf (paramTys.any Ty.hasUnfoldableRef) Ω_n fun Ω_proj =>
       if nestedInner.isEmpty then
         match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
-          let A_in := projInputsMap argVals paramTys
+          let A_in := projInputsMap Ω_proj argVals paramTys
           let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
           let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
             { absId := id
@@ -189,7 +202,7 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
           if !hasSelfNestedMutTys paramTys fd.retTy &&
              absIds.all (fun id => !Ω_n.hasAbsId id) &&
              wellTypedArgs? Ω_n fd.regions argVals paramTys &&
-             fd.regions.all (fun ρ => (projInputs? ρ argVals paramTys).isSome) &&
+             fd.regions.all (fun ρ => (projInputs? Ω_proj ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
@@ -217,8 +230,8 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
         let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInner.length
         match projOutputNestedVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
-          let A_in := projInputsNestedMain argVals paramTys
-          let P_in := projInputsNestedPipe argVals paramTys
+          let A_in := projInputsNestedMain Ω_proj argVals paramTys
+          let P_in := projInputsNestedPipe Ω_proj argVals paramTys
           let A_out := projOutputNestedAbs σ₀ ℓ₀ fd.retTy
           let P_out := projOutputNestedPipe ℓ₀ fd.retTy
           let As : List RegionAbs := buildNestedAbsList fd.regions nestedInner absIds pipeIds
@@ -233,7 +246,7 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
              decide ((absIds ++ pipeIds).Nodup) &&
              (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
              wellTypedArgsNested? Ω_n fd.regions argVals paramTys &&
-             fd.regions.all (fun ρ => (projInputsNested? ρ argVals paramTys).isSome) &&
+             fd.regions.all (fun ρ => (projInputsNested? Ω_proj ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
@@ -267,13 +280,42 @@ def stepCallITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω�
     Option (State × ContITreeT E R) :=
   (stepCallWithChildITree? prog fnEnv Ω₀ dest fnName args).map fun (Ω', K, _) => (Ω', K)
 
+private theorem val_lt_nextLoanBound_of_containsLoan {v : Val} {ℓ : Loan}
+    (h : v.containsLoan ℓ = Bool.true) : (ℓ : Nat) < v.nextLoanBound := by
+  induction v with
+  | loanMut ℓ' _ | borrowShr ℓ' _ | borrowRes ℓ' _ =>
+    simp only [Val.containsLoan, beq_iff_eq] at h; subst h; simp [Val.nextLoanBound]
+  | borrowMut ℓ' v ih | loanShr ℓ' v ih =>
+    simp only [Val.containsLoan, Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with rfl | hv
+    · exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_left _ _)
+    · exact Nat.lt_of_lt_of_le (ih hv) (Nat.le_max_right _ _)
+  | left _ _ ih | right _ _ ih => exact ih h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsLoan, Bool.or_eq_true] at h
+    rcases h with h₀ | h₁
+    · exact Nat.lt_of_lt_of_le (ih₀ h₀) (Nat.le_max_left _ _)
+    · exact Nat.lt_of_lt_of_le (ih₁ h₁) (Nat.le_max_right _ _)
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | ignored _ =>
+    simp [Val.containsLoan] at h
+
+private theorem le_foldr_nextLoanBound {vs : List Val} {init : Nat} {v : Val} (hv : v ∈ vs) :
+    v.nextLoanBound ≤ vs.foldr (fun v acc => max v.nextLoanBound acc) init := by
+  induction vs with
+  | nil => cases hv
+  | cons hd tl ih =>
+    simp only [List.foldr_cons]
+    rcases List.mem_cons.mp hv with rfl | htl
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
+
 theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}
     {ct_in ct_out : AbsId → List DataTy} {K : ContITreeT E R}
     (hstep : stepCallWithChildITree? prog fnEnv Ω₀ dest fnName args ct_in = some (Ω_out, K, ct_out))
     (k : ContITree E R) :
     SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_out)] [k] (K k) := by
-  simp only [stepCallWithChildITree?, withNat_eq] at hstep
+  simp only [stepCallWithChildITree?, withNat_eq, withStateIf_eq] at hstep
   split at hstep <;> try contradiction
   rename_i fd hfd
   split at hstep <;> try contradiction
@@ -307,14 +349,32 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       (wellTypedArgs_of_wellTypedArgs? htyped) (fun ρ hρ => ?_)
       (projOutput_of_projOutputVal? hout)
       (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
-      (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
+      (fun v hv ℓ hdisj => by
+        cases hc : v.containsLoan ℓ with
+        | false => rfl
+        | true =>
+          have hlt := val_lt_nextLoanBound_of_containsLoan hc
+          have hle_ℓ₀ := le_foldr_nextLoanBound (init := Ω_n.nextLoan) hv
+          have hge := ((projOutputVal?_spec hout).2.2 ℓ hdisj).1
+          exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
       hprojPart hopaqueRet (List.isEmpty_iff.mp hEmpty) hself
     obtain ⟨⟨vals', projs'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-    change ProjInputs ρ argVals (fd.params.map Prod.snd)
-      ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD ([], [])).1
-      ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD ([], [])).2
+    have hvs_n : projInputs? Ω_n ρ argVals (fd.params.map Prod.snd) = some (vals', projs') := by
+      by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
+      · simpa [projStateIfNeeded, hu] using hvs'
+      · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
+          Bool.eq_false_iff.mpr hu
+        have hproj_eq : projInputs? Ω_n ρ argVals (fd.params.map Prod.snd) =
+            projInputs? (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+              ρ argVals (fd.params.map Prod.snd) := by
+          simp only [projStateIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
+          exact projInputs?_eq_of_any_hasUnfoldableRef_false huf
+        exact hproj_eq.trans hvs'
+    change ProjInputs Ω_n ρ argVals (fd.params.map Prod.snd)
+      ((projInputs? _ ρ argVals (fd.params.map Prod.snd)).getD ([], [])).1
+      ((projInputs? _ ρ argVals (fd.params.map Prod.snd)).getD ([], [])).2
     rw [hvs']
-    exact projInputs_of_projInputs? hvs'
+    exact projInputs_of_projInputs? hvs_n
   · rename_i hnotEmpty
     have hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
       intro hnil; simp [hnil] at hnotEmpty
@@ -342,29 +402,53 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       (eqUpToRegions_of_checkAssignTyBor hty_bor)
       nestedCallExpectedChildTys_eq
     refine .mkNested
-      (A_in_dir := projInputsNestedDir argVals (fd.params.map Prod.snd))
-      (A_in_nest := projInputsNestedNest argVals (fd.params.map Prod.snd))
+      (A_in_dir := projInputsNestedDir
+        (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+        argVals (fd.params.map Prod.snd))
+      (A_in_nest := projInputsNestedNest
+        (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+        argVals (fd.params.map Prod.snd))
       hnested hself hnodupReg List.length_range' List.length_range' hnodupAll
       (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
       (wellTypedArgsNested_of_wellTypedArgsNested? htyped) (fun ρ hρ => ?_)
       (fun ρ _ => by
         unfold projInputsNestedMain projInputsNestedDir projInputsNestedNest
-        cases projInputsNested? ρ argVals (fd.params.map Prod.snd) <;> rfl)
+        cases projInputsNested? _ ρ argVals (fd.params.map Prod.snd) <;> rfl)
       (projOutputNestedVal?_spec hout).1
       (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
-      (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
+      (fun v hv ℓ hdisj => by
+        cases hc : v.containsLoan ℓ with
+        | false => rfl
+        | true =>
+          have hlt := val_lt_nextLoanBound_of_containsLoan hc
+          have hle_ℓ₀ := le_foldr_nextLoanBound (init := Ω_n.nextLoan) hv
+          have hge := ((projOutputNestedVal?_spec hout).2.2 ℓ
+            (hdisj.elim Or.inl (fun h => Or.inr (Or.inl h)))).1
+          exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
       hprojPart hopaqueRet hws2 hord
       fd.remSlotTysFor
       (fun ρ => if nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy |>.contains ρ then []
                 else fd.outerChildDataTysAt ρ)
     obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-    change ProjInputsNested ρ argVals (fd.params.map Prod.snd)
-      (projInputsNestedDir argVals (fd.params.map Prod.snd) ρ)
-      (projInputsNestedNest argVals (fd.params.map Prod.snd) ρ)
-      (projInputsNestedMain argVals (fd.params.map Prod.snd) ρ).2
-      (projInputsNestedPipe argVals (fd.params.map Prod.snd) ρ)
+    have hvs_n : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
+        some (dir', nest', projs', pipe') := by
+      by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
+      · simpa [projStateIfNeeded, hu] using hvs'
+      · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
+          Bool.eq_false_iff.mpr hu
+        have hproj_eq : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
+            projInputsNested? (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+              ρ argVals (fd.params.map Prod.snd) := by
+          simp only [projStateIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
+          exact projInputsNested?_eq_of_any_hasUnfoldableRef_false huf
+        exact hproj_eq.trans hvs'
+    change ProjInputsNested Ω_n ρ argVals (fd.params.map Prod.snd)
+      (projInputsNestedDir _ argVals (fd.params.map Prod.snd) ρ)
+      (projInputsNestedNest _ argVals (fd.params.map Prod.snd) ρ)
+      (projInputsNestedMain _ argVals (fd.params.map Prod.snd) ρ).2
+      (projInputsNestedPipe _ argVals (fd.params.map Prod.snd) ρ)
     simp only [projInputsNestedDir, projInputsNestedNest, projInputsNestedMain, projInputsNestedPipe, hvs']
-    exact projInputsNested_of_projInputsNested? hvs'
+    exact projInputsNested_of_projInputsNested? hvs_n
 
 theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}

@@ -1523,8 +1523,8 @@ private theorem mergeParentChild_shr_branch {γt : LLBC.ThreadId} {M : CoPset}
     (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false)
     (hm : LLBCSharp.MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A')
     (rem₁ keep₁ : FracMap)
-    (hrem₁_def : rem₁ = fun ℓ => if A'.containsBorrowShrRes ℓ then none else f₁ ℓ)
-    (hkeep₁_def : keep₁ = fun ℓ => if A'.containsBorrowShrRes ℓ then f₁ ℓ else none)
+    (hrem₁_def : rem₁ = fun ℓ => if A'.containsTopBorrowShrRes ℓ then none else f₁ ℓ)
+    (hkeep₁_def : keep₁ = fun ℓ => if A'.containsTopBorrowShrRes ℓ then f₁ ℓ else none)
     (hf1_eq : f₁ = FracMap.add keep₁ rem₁)
     (h_shr₀ : Hboth₀ ⊢ (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
       ∀ (ls_in : List LLBCSharp.Loan),
@@ -1744,8 +1744,8 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
       ρ.getBack A₀.absId = some vb₀ → ρ.getBack A₁.absId = some vb₁ →
       ρ'.getBack A'.absId = some (mergeParentChildBackCore A₀ A₁ { A' with childOutTys := A₀.childOutTys } ctx.childTys vb₀ vb₁)) :
     let A := { A' with childOutTys := A₀.childOutTys }
-    let rem₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ then none else f₁ ℓ
-    let keep₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ then f₁ ℓ else none
+    let rem₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ then none else f₁ ℓ
+    let keep₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ then f₁ ℓ else none
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ A₀ extraOuts₀ extraIn₀ ∗
       OwnAbsEntryNested γt M L S S_sym ρ ctx q₁ f₁ A₁ extraOuts₁ extraIn₁ ⊢
     OwnAbsEntryNested γt M L S S_sym ρ' (mergeParentChildCtx ctx A₀ A₁ A)
@@ -1756,7 +1756,7 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
   let A₀_e : RegionAbs := { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId }
   let ctx' := mergeParentChildCtx ctx A₀ A₁ A
   have hf1_eq : f₁ = FracMap.add keep₁ rem₁ := by
-    funext ℓ; by_cases hc : A.containsBorrowShrRes ℓ = Bool.true <;>
+    funext ℓ; by_cases hc : A.containsTopBorrowShrRes ℓ = Bool.true <;>
       simp [keep₁, rem₁, hc, FracMap.add, optQpAdd] <;> cases f₁ ℓ <;> rfl
   have hnd_e : A₀_e.waitsOn.Nodup := huniqW.erase A₁.absId
   have hnoSelf_e : A₀_e.absId ∉ A₀_e.waitsOn := fun h => hnoSelf₀ (List.mem_of_mem_erase h)
@@ -1836,22 +1836,22 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
   · ipureintro; intro ℓ
     rw [FracMap.add_apply]; cases hf0 : f₀ ℓ with
     | some q =>
-      have hc0 : A₀_e.containsBorrowShrRes ℓ = Bool.true := by
-        change A₀.containsBorrowShrRes ℓ = Bool.true; rw [← hfout₀]; simp [hf0]
-      have hcA' := MergeAbs.containsBorrowShrRes_left hm_e hc0
-      have hcA : A.containsBorrowShrRes ℓ = Bool.true := hcA'
+      have hc0 : A₀_e.containsTopBorrowShrRes ℓ = Bool.true := by
+        change A₀.containsTopBorrowShrRes ℓ = Bool.true; rw [← hfout₀]; simp [hf0]
+      have hcA' := MergeAbs.containsTopBorrowShrRes_left hm_e hc0
+      have hcA : A.containsTopBorrowShrRes ℓ = Bool.true := hcA'
       cases keep₁ ℓ <;> simp [optQpAdd, hcA]
     | none =>
-      have hnc0 : A₀_e.containsBorrowShrRes ℓ = Bool.false := by
-        change A₀.containsBorrowShrRes ℓ = Bool.false
-        cases hc : A₀.containsBorrowShrRes ℓ <;> simp [← hfout₀, hf0] at hc ⊢
+      have hnc0 : A₀_e.containsTopBorrowShrRes ℓ = Bool.false := by
+        change A₀.containsTopBorrowShrRes ℓ = Bool.false
+        cases hc : A₀.containsTopBorrowShrRes ℓ <;> simp [← hfout₀, hf0] at hc ⊢
       dsimp only [keep₁]; split
       · next hcA =>
         cases hcb : f₁ ℓ with
         | some q => simp [optQpAdd, hcA]
         | none =>
-          have hnc1 : A₁.containsBorrowShrRes ℓ = Bool.false := by rw [← hfout₁]; simp [hcb]
-          exfalso; rcases MergeAbs.containsBorrowShrRes_imp hm_e hcA with h0 | h1
+          have hnc1 : A₁.containsTopBorrowShrRes ℓ = Bool.false := by rw [← hfout₁]; simp [hcb]
+          exfalso; rcases MergeAbs.containsTopBorrowShrRes_imp hm_e hcA with h0 | h1
           · rw [hnc0] at h0; cases h0
           · rw [hnc1] at h1; cases h1
       · next hncA => simp [optQpAdd, hncA]
@@ -2026,10 +2026,10 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
       %ls_in %⟨hlen_in1, hnd_ls, hcov1⟩ Hwp Hmut_lm1 Hpmut1 Hpend1 Hch1 Hpm1 Hres1 HexIn1 Hshr1 Hraw1 Hpsh1 Hpsi1 with
       ⟨%allOuts₁, %ls_o1, %⟨hlen_o1, hnd_o1, hcov_o1⟩, Hwp₁, Hbm1, Hpout1, _Hpend_o1, HresLoan1, Hrem1, Hshr_o1, Hpso1, Hextra1⟩
     have hcov_keep : ∀ ℓ, (keep₁ ℓ).isSome = Bool.true → ℓ ∈ ls_o1 := fun ℓ hs => by
-      by_cases hc : A.containsBorrowShrRes ℓ = Bool.true <;> simp [keep₁, hc] at hs
+      by_cases hc : A.containsTopBorrowShrRes ℓ = Bool.true <;> simp [keep₁, hc] at hs
       exact hcov_o1 ℓ hs
     have hcov_rem1 : ∀ ℓ, (rem₁ ℓ).isSome = Bool.true → ℓ ∈ ls_o1 := fun ℓ hs => by
-      by_cases hc : A.containsBorrowShrRes ℓ = Bool.true <;> simp [rem₁, hc] at hs
+      by_cases hc : A.containsTopBorrowShrRes ℓ = Bool.true <;> simp [rem₁, hc] at hs
       exact hcov_o1 ℓ hs
     irevert Hshr_o1; rw [hf1_eq]; iintro Hshr_o1
     icases (shrTokBag_add γt L S keep₁ rem₁ ls_o1).mp $$ Hshr_o1 with ⟨Hkeep, Hrem1_tok⟩

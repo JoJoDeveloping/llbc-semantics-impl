@@ -3111,7 +3111,10 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
     isplitl []; · dsimp only [rawShrTokBag]; ipureintro; trivial
     isplitl []; · ipureintro; trivial
     isplitl []; · ipureintro; trivial
-    isplitl []; · ipureintro; intro ℓ; rw [hfb_bor ℓ, h_helper_br ℓ]
+    isplitl []
+    · ipureintro; intro ℓ
+      rw [RegionAbs.containsTopBorrowShrRes_eq_containsBorrowShrRes_of_no_loanShr hno_abs_loansShr,
+        hfb_bor ℓ, h_helper_br ℓ]
     isplit
     · iintro _ %ls_in _ _ _ _ Hpsi
       ihave Hpsi' : absProjShrInputs (GF := GF) γt S_sym' (τ.distinctRegions.map fun r => .projLoans σ τ [r]) $$ [Hpsi]

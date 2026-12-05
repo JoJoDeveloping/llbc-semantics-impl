@@ -268,8 +268,10 @@ theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
     have heq := (hrewSplits.abs_map_absId_eq).trans ((hrew.abs_map_absId_eq).trans (State.abs_map_absId_update hupd))
     exact State.AllUniqueAbs.pushAbs (by unfold State.AllUniqueAbs at h ⊢; rwa [heq])
       (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
-  | absEndSharedLoan _ _ _ hupd _ _ =>
+  | absEndSharedLoan _ _ _ hupd _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
+  | absEndSharedLoanDrop _ _ _ _ _ _ _ =>
+    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
   | absEndDupSharedBorrow _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
   | reborrowSharedBorrow _ _ _ hfreshAbs hupd hrew _ _ _ _ _ _ hrewSplits =>
@@ -654,7 +656,7 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
                     have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inl hvk) hsplit_zero
                     simp only [Val.treeSum]; omega)
         exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ hlook _ hupd _ _ =>
+  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ hlook _ hupd _ _ _ =>
     intro ℓ hshr
     have hp : ∀ f, Ω₁.AnyValTree f → Ω₀.AnyValTree f := by
       intro f hany
@@ -761,6 +763,17 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
                   have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inr hpos) hsplit_zero
                   simp only [Val.treeSum]; omega)
         exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
+  | @absEndSharedLoanDrop Ω₀ A _ _ pre suf hA hvals _ _ _ _ _ =>
+    intro ℓ hshr
+    have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
+      State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
+        rw [hvals]
+        rcases List.mem_append.mp hu with hp' | hs
+        · exact ⟨u, List.mem_append_left _ (List.mem_append_left _ hp'), hpos⟩
+        · exact ⟨u, List.mem_append_right _ hs, hpos⟩
+    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
+    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
+      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
   | @absClearValue Ω₀ A v pre suf hA _ hvals _ =>
     intro ℓ hshr
     have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
@@ -1185,7 +1198,7 @@ theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
         have hz₃ := rewriteBorrowShrList_preserves_isZeroOf hadd hrewSplits hz₂
         simp only [Val.countSym] at hu1
         exact AtMostOneOf.of_zero_pushAbs hz₃ (by simp [listSumCnt, Val.countSym, hk, hu1])
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_update_le (valStepAdditive_countSym σ')
@@ -1233,6 +1246,21 @@ theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
       have h₂ := rewriteBorrowShr_preserves_atMostOneOf hadd hrew h₁
       have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
       exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countSym, hvf_z])
+  | @absEndSharedLoanDrop Ω_l A ℓ v pre suf hA hvals _ _ _ huniq _ =>
+    intro σ'
+    rw [atMostOneSym_iff]
+    rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
+    obtain ⟨_, heq⟩ := absSumCnt_updateAbsVals_eq (Val.countSym σ') (pre ++ suf) hA huniq
+    have hA_sum : listSumCnt (Val.countSym σ') A.vals =
+        listSumCnt (Val.countSym σ') pre + (Val.loanShr ℓ v).countSym σ' + listSumCnt (Val.countSym σ') suf := by
+      simp [hvals, listSumCnt, Nat.add_assoc]
+    have hnew_sum : listSumCnt (Val.countSym σ') (pre ++ suf) =
+        listSumCnt (Val.countSym σ') pre + listSumCnt (Val.countSym σ') suf :=
+      listSumCnt_append _ _ _
+    have hle : absSumCnt (Val.countSym σ') (Ω_l.updateAbsVals A.absId (pre ++ suf)).abs ≤
+        absSumCnt (Val.countSym σ') Ω_l.abs := by
+      simp only [State.updateAbsVals]; omega
+    exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
   | @absClearValue Ω_l A v pre suf hA _ hvals huniq =>
     intro σ'
     rw [atMostOneSym_iff]
@@ -1573,7 +1601,7 @@ theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
     have h₂ := rewriteBorrowShrRes_preserves_atMostOneOf hadd hrew h₁
     have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
     exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countLoanMut, hvk])
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_update_le (valStepAdditive_countLoanMut ℓ')
@@ -1604,6 +1632,21 @@ theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
     have h₂ := rewriteBorrowShr_preserves_atMostOneOf hadd hrew h₁
     have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
     exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countLoanMut, hvf])
+  | @absEndSharedLoanDrop Ω_l A ℓ v pre suf hA hvals _ _ _ huniq _ =>
+    intro ℓ'
+    rw [atMostOneLoanMut_iff]
+    rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
+    obtain ⟨_, heq⟩ := absSumCnt_updateAbsVals_eq (Val.countLoanMut ℓ') (pre ++ suf) hA huniq
+    have hA_sum : listSumCnt (Val.countLoanMut ℓ') A.vals =
+        listSumCnt (Val.countLoanMut ℓ') pre + (Val.loanShr ℓ v).countLoanMut ℓ' + listSumCnt (Val.countLoanMut ℓ') suf := by
+      simp [hvals, listSumCnt, Nat.add_assoc]
+    have hnew_sum : listSumCnt (Val.countLoanMut ℓ') (pre ++ suf) =
+        listSumCnt (Val.countLoanMut ℓ') pre + listSumCnt (Val.countLoanMut ℓ') suf :=
+      listSumCnt_append _ _ _
+    have hle : absSumCnt (Val.countLoanMut ℓ') (Ω_l.updateAbsVals A.absId (pre ++ suf)).abs ≤
+        absSumCnt (Val.countLoanMut ℓ') Ω_l.abs := by
+      simp only [State.updateAbsVals]; omega
+    exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
   | @absClearValue Ω_l A v pre suf hA _ hvals huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
@@ -1991,7 +2034,7 @@ theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
     have h₂ := rewriteBorrowShrRes_preserves_atMostOneOf hadd hrew h₁
     have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
     exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countBorrowMut, hvk])
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_update_le (valStepAdditive_countBorrowMut ℓ')
@@ -2022,6 +2065,21 @@ theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
     have h₂ := rewriteBorrowShr_preserves_atMostOneOf hadd hrew h₁
     have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
     exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countBorrowMut, hvf])
+  | @absEndSharedLoanDrop Ω_l A ℓ v pre suf hA hvals _ _ _ huniq _ =>
+    intro ℓ'
+    rw [atMostOneBorrowMut_iff]
+    rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
+    obtain ⟨_, heq⟩ := absSumCnt_updateAbsVals_eq (Val.countBorrowMut ℓ') (pre ++ suf) hA huniq
+    have hA_sum : listSumCnt (Val.countBorrowMut ℓ') A.vals =
+        listSumCnt (Val.countBorrowMut ℓ') pre + (Val.loanShr ℓ v).countBorrowMut ℓ' + listSumCnt (Val.countBorrowMut ℓ') suf := by
+      simp [hvals, listSumCnt, Nat.add_assoc]
+    have hnew_sum : listSumCnt (Val.countBorrowMut ℓ') (pre ++ suf) =
+        listSumCnt (Val.countBorrowMut ℓ') pre + listSumCnt (Val.countBorrowMut ℓ') suf :=
+      listSumCnt_append _ _ _
+    have hle : absSumCnt (Val.countBorrowMut ℓ') (Ω_l.updateAbsVals A.absId (pre ++ suf)).abs ≤
+        absSumCnt (Val.countBorrowMut ℓ') Ω_l.abs := by
+      simp only [State.updateAbsVals]; omega
+    exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
   | @absClearValue Ω_l A v pre suf hA _ hvals huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
@@ -2491,7 +2549,7 @@ theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
     rcases hu with rfl | rfl
     · rfl
     · simp [Val.noStackedLoanShr, hvk_out, hvk_ns]
-  | absEndSharedLoan _ hlook _ hupd _ _ =>
+  | absEndSharedLoan _ hlook _ hupd _ _ _ =>
     have hl_ns := h.of_lookup hlook
     simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hl_ns
     exact h.of_update hupd hl_ns.2 (Or.inr (h.ne_step_loanShr_of_lookup_loanShr hlook))
@@ -2518,6 +2576,13 @@ theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
     rcases hu with rfl | rfl
     · rfl
     · simp [Val.noStackedLoanShr, hvf_out, hvf_ns]
+  | @absEndSharedLoanDrop Ω_l A _ _ pre suf hA hvals _ _ _ _ _ =>
+    have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
+    refine h.updateAbsVals A.absId _ ?_
+    intro u hu
+    rcases List.mem_append.mp hu with hp | hs
+    · exact hA_ns u (by rw [hvals]; exact List.mem_append_left _ (List.mem_append_left _ hp))
+    · exact hA_ns u (by rw [hvals]; exact List.mem_append_right _ hs)
   | @absClearValue Ω_l A v pre suf hA _ hvals _ =>
     have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
     refine h.updateAbsVals A.absId _ ?_
@@ -2631,8 +2696,10 @@ theorem StateRelCoreI.preserves_envIsEnvVal {Ω_l Ω_r : State}
   | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
     have h₁ := h.of_update hupd (fun _ => by simp [Val.isEnvVal, hpart.isEnvVal.2])
     exact (hrewSplits.preserves_envIsEnvVal (hrew.preserves_envIsEnvVal h₁)).pushAbs _
-  | absEndSharedLoan hinAbs _ _ hupd _ _ =>
+  | absEndSharedLoan hinAbs _ _ hupd _ _ _ =>
     exact h.of_update hupd (fun hna => by rw [hinAbs] at hna; cases hna)
+  | absEndSharedLoanDrop =>
+    exact h.updateAbsVals _ _
   | absEndDupSharedBorrow =>
     exact h.updateAbsVals _ _
   | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ _ _ _ _ hrewSplits =>
@@ -3158,7 +3225,7 @@ theorem StateRelCoreI.preserves_sharedLoansTyped {Ω_l Ω_r : State}
       · subst hEq; have ht : EqUpToRegions v_fresh.ty (τ_map ℓ) := hpart.ty_eq.2 ▸ hτ₁₀.symm ▸ hty₀
         simp [listSumCnt, Val.badBorrowShrResTy, ht, hbk]
       · simp [listSumCnt, Val.badBorrowShrResTy, beq_false_of_ne hEq, hbk]
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _))
         (by simp only [Val.badLoanShrTy]; omega),
@@ -3199,6 +3266,11 @@ theorem StateRelCoreI.preserves_sharedLoansTyped {Ω_l Ω_r : State}
       · subst hEq; have ht : EqUpToRegions v_keep.ty (τ_map ℓ) := hpart.ty_eq.1 ▸ hty₀
         simp [listSumCnt, Val.badBorrowShrResTy, ht, hbf]
       · simp [listSumCnt, Val.badBorrowShrResTy, beq_false_of_ne hEq, hbf]
+  | absEndSharedLoanDrop hA hvals _ _ _ huniq _ =>
+    have hnil : ∀ f, listSumCnt f [] = 0 := fun _ => rfl
+    intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
+    exact ⟨τ_ref, hzl.of_updateAbsVals_le hA huniq (by rw [hvals]; simp only [listSumCnt_append, listSumCnt_cons, hnil]; omega),
+      hzb.of_updateAbsVals_le hA huniq (by rw [hvals]; simp only [listSumCnt_append, listSumCnt_cons, hnil]; omega)⟩
   | absClearValue hA _ hvals huniq =>
     have hnil : ∀ f, listSumCnt f [] = 0 := fun _ => rfl
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ

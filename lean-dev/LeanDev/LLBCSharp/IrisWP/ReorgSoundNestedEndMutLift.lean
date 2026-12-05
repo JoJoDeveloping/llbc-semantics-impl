@@ -304,7 +304,7 @@ private theorem Val.endMutBorrow_abs_split {v_rl v v_rl' : Val} {vh : ValHole} {
     v_rl'.ty = v_rl.ty ∧
     activeBorrowMutTys v_rl' = activeBorrowMutTys v_rl ∧
     v_rl'.activeBorrowsMut.length = v_rl.activeBorrowsMut.length ∧
-    (∀ ℓ', v_rl'.containsBorrowShrRes ℓ' = v_rl.containsBorrowShrRes ℓ') ∧
+    (∀ ℓ', v_rl'.containsTopBorrowShrRes ℓ' = v_rl.containsTopBorrowShrRes ℓ') ∧
     (∀ ℓ', v_rl'.containsLoanShr ℓ' = v_rl.containsLoanShr ℓ') ∧
     ∃ l₁ l₂, activeLoanMutTys v_rl = l₁ ++ [(ℓ, τ)] ++ l₂ ∧ activeLoanMutTys v_rl' = l₁ ++ l₂ := by
   obtain ⟨hty, hp1, hp2, hp4, hp5, hp6⟩ := hasPlainTy_props hp
@@ -314,7 +314,7 @@ private theorem Val.endMutBorrow_abs_split {v_rl v v_rl' : Val} {vh : ValHole} {
     · simp only [Val.lookup, Val.update, Option.some.injEq] at hlook hupd; cases hlook; subst hupd
       exact ⟨by simp [Val.ty, hty], by simp [activeBorrowMutTys, hp2],
         by simp [Val.activeBorrowsMutI, hp4],
-        fun ℓ' => by simp [Val.containsBorrowShrRes, hp5 ℓ'],
+        fun ℓ' => by simp [Val.containsTopBorrowShrRes, Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hp5 ℓ')],
         fun ℓ' => by simp [Val.containsLoanShr, hp6 ℓ'], [], [], by simp [activeLoanMutTys], by simp [hp1]⟩
     · rw [Val.lookup_prepend] at hlook; cases δ₀ <;> cases hlook
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -326,14 +326,14 @@ private theorem Val.endMutBorrow_abs_split {v_rl v v_rl' : Val} {vh : ValHole} {
       · obtain ⟨v₀', h0, rfl⟩ := hupd; obtain ⟨qt, q1, q2, q3, q4, l₁, l₂, hl1, hl2⟩ := ih₀ hlook h0
         exact ⟨by simp [Val.ty, qt], by simp [activeBorrowMutTys, q1],
           by simp [Val.activeBorrowsMutI, q2],
-          fun ℓ' => by simp [Val.containsBorrowShrRes, q3 ℓ'],
+          fun ℓ' => by simp [Val.containsTopBorrowShrRes, q3 ℓ'],
           fun ℓ' => by simp [Val.containsLoanShr, q4 ℓ'],
           l₁, l₂ ++ activeLoanMutTys v₁, by simp [activeLoanMutTys, hl1, List.append_assoc],
           by simp [activeLoanMutTys, hl2, List.append_assoc]⟩
       · obtain ⟨v₁', h1, rfl⟩ := hupd; obtain ⟨qt, q1, q2, q3, q4, l₁, l₂, hl1, hl2⟩ := ih₁ hlook h1
         exact ⟨by simp [Val.ty, qt], by simp [activeBorrowMutTys, q1],
           by simp [Val.activeBorrowsMutI, q2],
-          fun ℓ' => by simp [Val.containsBorrowShrRes, q3 ℓ'],
+          fun ℓ' => by simp [Val.containsTopBorrowShrRes, q3 ℓ'],
           fun ℓ' => by simp [Val.containsLoanShr, q4 ℓ'],
           activeLoanMutTys v₀ ++ l₁, l₂, by simp [activeLoanMutTys, hl1, List.append_assoc],
           by simp [activeLoanMutTys, hl2, List.append_assoc]⟩
@@ -345,7 +345,7 @@ private theorem Val.endMutBorrow_abs_split {v_rl v v_rl' : Val} {vh : ValHole} {
         Option.map_eq_some_iff] at hlook hupd <;> try contradiction
       obtain ⟨v₀', h0, rfl⟩ := hupd; obtain ⟨qt, q1, q2, q3, q4, l₁, l₂, hl1, hl2⟩ := ih hlook h0
       refine ⟨?_, ?_, ?_,
-        fun ℓ' => by simp [Val.containsBorrowShrRes, q3 ℓ'],
+        fun ℓ' => by simp [Val.containsTopBorrowShrRes, q3 ℓ'],
         fun ℓ' => by simp [Val.containsLoanShr, q4 ℓ'], l₁, l₂,
         by simpa [activeLoanMutTys] using hl1, by simpa [activeLoanMutTys] using hl2⟩
       · first | exact qt | simp [Val.ty, qt]
@@ -1311,7 +1311,7 @@ private theorem RegionAbs.endMutBorrow_split {A : RegionAbs} {idx : Nat} {v_rl v
     let A' : RegionAbs := { A with vals := A.vals.set idx v_rl' }
     regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A ∧
     A'.numBorrowsMut = A.numBorrowsMut ∧
-    (∀ ℓ', A'.containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ') ∧
+    (∀ ℓ', A'.containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ') ∧
     (∀ ℓ', A'.containsLoanShr ℓ' = A.containsLoanShr ℓ') ∧
     ∃ L₁ L₂, regionAbsLoanMutTys A = L₁ ++ [(ℓ, τ)] ++ L₂ ∧ regionAbsLoanMutTys A' = L₁ ++ L₂ := by
   obtain ⟨_, q1, q2, q3, q4, l₁, l₂, hl1, hl2⟩ := Val.endMutBorrow_abs_split hvl hvu hp

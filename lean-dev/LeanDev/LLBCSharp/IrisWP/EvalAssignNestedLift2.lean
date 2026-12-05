@@ -51,7 +51,8 @@ private theorem bigSepL_OwnAbsEntryNested_frac_none
     isplitl [HA]; · iexact HA
     ipureintro
     have hfs := hfout ℓ
-    rw [hnot A (List.mem_of_getElem? hget)] at hfs
+    rw [LLBCSharp.RegionAbs.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false
+      (hnot A (List.mem_of_getElem? hget))] at hfs
     cases h : fracsOut A.absId ℓ <;> simp_all
   refine (BI.BigSepL.bigSepL_mono hmono).trans ?_
   refine BI.BigSepL.bigSepL_sep_eqv.1.trans ?_
@@ -2063,6 +2064,41 @@ private theorem val_wrapLoanShr_preserves_mut_and_bor_tys_nl {ℓ : LLBCSharp.Lo
       ∀ ℓ', z'.containsBorrowShrRes ℓ' = z.containsBorrowShrRes ℓ' :=
   val_update_preserves_mut_and_bor_tys_nl hlk hup ⟨rfl, rfl, rfl, fun _ => rfl⟩
 
+private theorem val_update_preserves_topBorrow_nl :
+    ∀ {vh : LLBCSharp.ValHole} {z z' u w : LLBCSharp.Val},
+      z.lookup vh = some u → z.update vh w = some z' →
+      (∀ ℓ', w.containsTopBorrowShrRes ℓ' = u.containsTopBorrowShrRes ℓ') →
+      ∀ ℓ', z'.containsTopBorrowShrRes ℓ' = z.containsTopBorrowShrRes ℓ'
+  | .here, _, _, _, _, hlk, hup, hw, ℓ' => by
+    simp only [LLBCSharp.Val.lookup, LLBCSharp.Val.update, Option.some.injEq] at hlk hup
+    subst hlk; subst hup; exact hw ℓ'
+  | .step vh₀ δ, z, _, _, _, hlk, hup, hw, ℓ' => by
+    cases δ <;> simp only [LLBCSharp.Val.lookup] at hlk <;> simp only [LLBCSharp.Val.update] at hup
+    all_goals
+      rcases hq : z.lookup vh₀ with _ | q <;> rw [hq] at hlk hup
+      · cases hlk
+      · cases q <;> cases hlk
+        exact val_update_preserves_topBorrow_nl hq hup
+          (fun ℓ'' => by simp [LLBCSharp.Val.containsTopBorrowShrRes, hw ℓ'']) ℓ'
+
+private theorem val_update_inside_loanShr_preserves_topBorrow_nl :
+    ∀ {vh_sub : LLBCSharp.ValHole} {vh_loan : LLBCSharp.ValHole} {z_r z_r' x : LLBCSharp.Val}
+      {ℓ_s : LLBCSharp.Loan} {w_s : LLBCSharp.Val},
+      z_r.lookup vh_loan = some (.loanShr ℓ_s w_s) →
+      z_r.update ((vh_loan.step .loanShr).append vh_sub) x = some z_r' →
+      ∀ ℓ', z_r'.containsTopBorrowShrRes ℓ' = z_r.containsTopBorrowShrRes ℓ'
+  | .here, vh_loan, z_r, z_r', x, ℓ_s, w_s, hlk, hup, ℓ' => by
+    simp only [LLBCSharp.ValHole.append, LLBCSharp.Val.update, hlk] at hup
+    exact val_update_preserves_topBorrow_nl hlk hup (fun _ => rfl) ℓ'
+  | .step d δ, vh_loan, z_r, z_r', x, ℓ_s, w_s, hlk, hup, ℓ' => by
+    simp only [LLBCSharp.ValHole.append] at hup
+    cases δ <;> simp only [LLBCSharp.Val.update] at hup
+    all_goals
+      rcases hq : z_r.lookup ((vh_loan.step .loanShr).append d) with _ | q <;> rw [hq] at hup
+      · cases hup
+      · cases q <;> simp only at hup <;> try contradiction
+        exact val_update_inside_loanShr_preserves_topBorrow_nl hlk hup ℓ'
+
 private def WrapLoanShrFindRel_nl (ℓ ℓ' : LLBCSharp.Loan) (v z z' : LLBCSharp.Val)
     (vh : LLBCSharp.ValHole) : Prop :=
   z'.findSharedLoan? ℓ' = z.findSharedLoan? ℓ' ∨
@@ -2784,19 +2820,20 @@ theorem OwnIntermNested.mint_loanShr_abs
     list_flatMap_set_eq_of_eq_nl activeLoanMutTys hidx hlm_z
   have hbor_A : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A :=
     list_flatMap_set_eq_of_eq_nl activeBorrowMutTys hidx hbm_z
-  have hbshr_A : ∀ ℓ', A'.containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ' := fun ℓ' => by
-    apply Bool.eq_iff_iff.mpr; simp only [LLBCSharp.RegionAbs.containsBorrowShrRes, List.any_eq_true]
+  have hbshr_A : ∀ ℓ', A'.containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ' := fun ℓ' => by
+    apply Bool.eq_iff_iff.mpr; simp only [LLBCSharp.RegionAbs.containsTopBorrowShrRes, List.any_eq_true]
     obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp hidx
+    have htop_z := val_update_inside_loanShr_preserves_topBorrow_nl hl_loan hvu
     constructor
     · rintro ⟨z₀, hz₀, hbz⟩
       rcases List.mem_or_eq_of_mem_set hz₀ with hm | rfl
       · exact ⟨z₀, hm, hbz⟩
-      · exact ⟨z_r, hmem_zr, (hbs_z ℓ').symm.trans hbz⟩
+      · exact ⟨z_r, hmem_zr, (htop_z ℓ').symm.trans hbz⟩
     · rintro ⟨z₀, hz₀, hbz⟩
       obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hz₀
       by_cases hie : i = idx
       · subst hie; have hgz : A.vals[i]? = some z_r := hidx; rw [List.getElem?_eq_getElem hi] at hgz; cases hgz
-        exact ⟨z_r', list_mem_set_self_nl hidx, (hbs_z ℓ').trans hbz⟩
+        exact ⟨z_r', list_mem_set_self_nl hidx, (htop_z ℓ').trans hbz⟩
       · exact ⟨A.vals[i], list_mem_set_ne_nl (List.getElem?_eq_getElem hi) hie, hbz⟩
   have hlshr_other : ∀ ℓ', ℓ' ≠ ℓ → A.containsLoanShr ℓ' = Bool.true → A'.containsLoanShr ℓ' = Bool.true := by
     intro ℓ' hne hc

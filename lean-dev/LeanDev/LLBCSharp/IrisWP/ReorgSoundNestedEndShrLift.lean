@@ -187,13 +187,14 @@ theorem NestedReorgBaseWF.preserves_endSharedLoan {Eff : LeanDev.ITree.Effect}
     (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
     (hupd : Ω.update h v = some Ω')
     (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
-    (huniq : h.UniqueAbsIn Ω) :
+    (huniq : h.UniqueAbsIn Ω)
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
     NestedReorgBaseWF Ω' ρ := by
   let k : ContITree Eff Unit := fun _ => LeanDev.ITree.ITree.ret ()
   have hreorg : ReorgITreeM (E := Eff) .llbcSharp Ω Ω' k (applyReorgEndShrLoanITree Ω h k) :=
-    .endSharedLoan hlook hnoBor hupd hfresh huniq
+    .endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr
   obtain ⟨h1, h2, h3, h4, h5⟩ := hwf.to_step_loanShr (hreorg := hreorg)
-    (.endSharedLoan hlook hnoBor hupd hfresh huniq)
+    (.endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr)
   refine ⟨h1, h2, h3, h4, h5, fun σ τ hc => ?_,
     hwf.projWF.preserves_endSharedLoan hwf.wf.allUniqueAbs hlook hupd,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF,
@@ -314,11 +315,11 @@ private theorem val_containsLoanShr_of_lookup_sub {v u : Val} {vh : ValHole} {�
 private theorem Val.endShrLoan_abs_props {v_r v_r' u w : Val} {vh : ValHole} {ℓ : Loan}
     (hvl : v_r.lookup vh = some u) (hvu : v_r.update vh w = some v_r')
     (hty : w.ty = u.ty) (hlm : activeLoanMutTys w = activeLoanMutTys u) (hbm : activeBorrowMutTys w = activeBorrowMutTys u)
-    (hbr : ∀ ℓ', w.containsBorrowShrRes ℓ' = u.containsBorrowShrRes ℓ')
+    (hbr : ∀ ℓ', w.containsTopBorrowShrRes ℓ' = u.containsTopBorrowShrRes ℓ')
     (hls : ∀ ℓ', ℓ' ≠ ℓ → w.containsLoanShr ℓ' = u.containsLoanShr ℓ') :
     v_r'.ty = v_r.ty ∧ activeLoanMutTys v_r' = activeLoanMutTys v_r ∧
       activeBorrowMutTys v_r' = activeBorrowMutTys v_r ∧
-      (∀ ℓ', v_r'.containsBorrowShrRes ℓ' = v_r.containsBorrowShrRes ℓ') ∧
+      (∀ ℓ', v_r'.containsTopBorrowShrRes ℓ' = v_r.containsTopBorrowShrRes ℓ') ∧
       (∀ ℓ', ℓ' ≠ ℓ → v_r'.containsLoanShr ℓ' = v_r.containsLoanShr ℓ') := by
   induction vh generalizing u w v_r' with
   | here => simp only [Val.lookup, Val.update, Option.some.injEq] at hvl hvu; subst hvl; subst hvu; exact ⟨hty, hlm, hbm, hbr, hls⟩
@@ -330,7 +331,7 @@ private theorem Val.endShrLoan_abs_props {v_r v_r' u w : Val} {vh : ValHole} {�
       all_goals
         subst hvl
         exact ih hlk hvu (by simp [Val.ty, hty]) (by simp [activeLoanMutTys, hlm])
-          (by simp [activeBorrowMutTys, hty, hbm]) (fun ℓ' => by simp [Val.containsBorrowShrRes, hbr ℓ'])
+          (by simp [activeBorrowMutTys, hty, hbm]) (fun ℓ' => by simp [Val.containsTopBorrowShrRes, hbr ℓ'])
           (fun ℓ' hne => by simp [Val.containsLoanShr, hls ℓ' hne])
 
 private theorem Val.lookup_step_eq' {v : Val} {vh : ValHole} {p : Val} (δ : ValStep)
@@ -924,7 +925,8 @@ private theorem InterpAbsNested.congr_shrCtx_vals {γt : LLBC.ThreadId} {M : CoP
       ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so⟩
     imodintro; iexists ls_out; isplitl []; · ipureintro; exact hls_out
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L S' f_out ls_out :=
-      shrTokBag_congr_shrCtx fun ℓ _ hsome => (hS ℓ (hcl_vals_of_br ℓ (by rw [← hfout]; exact hsome))).symm
+      shrTokBag_congr_shrCtx fun ℓ _ hsome =>
+        (hS ℓ (hcl_vals_of_br ℓ (A.containsBorrowShrRes_of_containsTopBorrowShrRes (by rw [← hfout]; exact hsome)))).symm
     iframe Hpso Hpend_so; iapply Hshrout'; iexact Hshr_out
   · icases BI.and_elim_r $$ Hboth with Hfun
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩
@@ -937,7 +939,8 @@ private theorem InterpAbsNested.congr_shrCtx_vals {γt : LLBC.ThreadId} {M : CoP
       ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
     imodintro; iexists allOuts, ls_out; isplitl []; · ipureintro; exact hout
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L S' f_out ls_out :=
-      shrTokBag_congr_shrCtx fun ℓ _ hsome => (hS ℓ (hcl_vals_of_br ℓ (by rw [← hfout]; exact hsome))).symm
+      shrTokBag_congr_shrCtx fun ℓ _ hsome =>
+        (hS ℓ (hcl_vals_of_br ℓ (A.containsBorrowShrRes_of_containsTopBorrowShrRes (by rw [← hfout]; exact hsome)))).symm
     iframe HΨ Hbm Hpout Hpend_out HresLoan Hrem Hpso Hextra; iapply Hshrout'; iexact Hshr_out
 
 private theorem OwnAbsListNested.congr_shrCtx_vals {γt : LLBC.ThreadId} {M : CoPset}
@@ -980,7 +983,8 @@ private theorem bigSepL_OwnAbsEntryNested_frac_none {γt : LLBC.ThreadId} {M : C
           (extraOutsOf A.absId) (extraInOf A.absId) ∗
         ⌜fracsOut A.absId ℓ = none⌝ := fun {k A} hget => by
     refine OwnAbsEntryNested.extract_dom.trans (BI.sep_mono_right (BI.pure_mono fun ⟨_, hfout⟩ => ?_))
-    have hfs := hfout ℓ; rw [hnot A (List.mem_of_getElem? hget)] at hfs
+    have hfs := hfout ℓ
+    rw [A.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hnot A (List.mem_of_getElem? hget))] at hfs
     cases h : fracsOut A.absId ℓ <;> simp_all
   refine (BI.BigSepL.bigSepL_mono hmono).trans (BI.BigSepL.bigSepL_sep_eqv.1.trans ?_)
   refine BI.sep_mono_right (BI.BigSepL.bigSepL_pure_intro.trans (BI.pure_mono fun hall => ?_))
@@ -1201,11 +1205,12 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     {Ω Ω' : State} {ρ : SemEnv Eff} {h : Hole} {ℓ : Loan} {v : Val}
     (hwf : NestedReorgBaseWF Ω ρ) (hia : h.insideAbs = Bool.true)
     (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
-    (hupd : Ω.update h v = some Ω') (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω) :
+    (hupd : Ω.update h v = some Ω') (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω)
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       |={M}=> ⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext := by
   have hfacts := mkEndShrLoanPureFacts hwf hlook hnoBor hupd huniq
-  have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq
+  have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr
   obtain ⟨absId, idx, A, v_r, v_r', _, hfA, hidx, hlt, hvl, hvu, rfl⟩ := abs_lookup_update_of_insideAbs_true hia hlook hupd
   have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfA
   have hAid : A.absId = absId := beq_iff_eq.mp (List.find?_some (p := fun (B : RegionAbs) => B.absId == absId) hfA)
@@ -1222,11 +1227,14 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
       (Ω.updateAbsVals A.absId (A.vals.set idx v_r')).findSharedLoanVal? ℓ' = (Ω.findSharedLoanVal? ℓ').map (valInlineShr ℓ) :=
     fun ℓ' hne => by rw [hv_r'_eq]; exact findSharedLoanVal_inline_abs hwf.wf.allUniqueAbs hwf.uniqueLoanShr (hv_r'_eq ▸ hwf'.uniqueLoanShr) hA hlt hidx_eq hpos hne
   obtain ⟨_, hlm_eq, hbm_eq, hbr_eq, hls_ne⟩ :=
-    Val.endShrLoan_abs_props (ℓ := ℓ) hvl hvu rfl rfl rfl (fun _ => rfl) (fun ℓ' hne => by simp [Val.containsLoanShr, hne])
+    Val.endShrLoan_abs_props (ℓ := ℓ) hvl hvu rfl rfl rfl
+      (fun ℓ' => by simp [Val.containsTopBorrowShrRes, Val.containsTopBorrowShrRes_eq_false_of_hasTopBorrowShrRes_false (hnoTopBsr hia) ℓ'])
+      (fun ℓ' hne => by simp [Val.containsLoanShr, hne])
   let A' : RegionAbs := { A with vals := A.vals.set idx v_r' }
   have hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A := list_flatMap_set_eq activeLoanMutTys A.vals idx hidx hlm_eq
   have hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A := list_flatMap_set_eq activeBorrowMutTys A.vals idx hidx hbm_eq
-  have hbshr : ∀ ℓ', A'.containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ' := fun ℓ' => list_any_set_eq (Val.containsBorrowShrRes ℓ') A.vals idx hidx (hbr_eq ℓ')
+  have hbshr : ∀ ℓ', A'.containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ' :=
+    fun ℓ' => list_any_set_eq (Val.containsTopBorrowShrRes ℓ') A.vals idx hidx (hbr_eq ℓ')
   have hlshr_eq : ∀ ℓ', ℓ' ≠ ℓ → A'.containsLoanShr ℓ' = A.containsLoanShr ℓ' := fun ℓ' hne => list_any_set_eq (Val.containsLoanShr ℓ') A.vals idx hidx (hls_ne ℓ' hne)
   have hA_ls : A.containsLoanShr ℓ = Bool.true :=
     List.any_eq_true.mpr ⟨v_r, hidx_eq ▸ List.getElem_mem (l := A.vals) hlt, val_containsLoanShr_of_lookup_sub hvl (by simp [Val.containsLoanShr])⟩
@@ -1374,7 +1382,7 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       LLBC.Iris.LUpd γt M iprop(⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext) := by
   have hfacts := mkEndShrLoanPureFacts hwf hlook hnoBor hupd huniq
-  have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq
+  have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq (fun h => by rw [hia] at h; cases h)
   obtain ⟨id₀, v_r, v_r', _, hget, hvl, hvu, rfl⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
   have hvr_ls : v_r.containsLoanShr ℓ = Bool.true := val_containsLoanShr_of_lookup_sub hvl (by simp [Val.containsLoanShr])
   have hpos : 1 ≤ v_r.countLoanShr ℓ := countLoanShr_pos_of_contains hvr_ls
@@ -1578,13 +1586,14 @@ theorem reorg_endSharedLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
     (hupd : Ω.update h v = some Ω')
     (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
-    (huniq : h.UniqueAbsIn Ω) :
+    (huniq : h.UniqueAbsIn Ω)
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       LLBC.Iris.LUpd γt M
         iprop(⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext) := by
   cases hia : h.insideAbs with
   | false => exact endSharedLoan_env_nested_sound hsub hwf hia hlook hnoBor hupd hfresh huniq
-  | true => exact (endSharedLoan_abs_nested_sound hwf hia hlook hnoBor hupd hfresh huniq).trans LLBC.Iris.fupd_LUpd
+  | true => exact (endSharedLoan_abs_nested_sound hwf hia hlook hnoBor hupd hfresh huniq hnoTopBsr).trans LLBC.Iris.fupd_LUpd
 
 /-- WP-wrapped soundness of `applyReorgEndShrLoanITree` over `OwnStateNestedBaseFrameAt`. -/
 theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
@@ -1599,7 +1608,8 @@ theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
     (hupd : Ω.update h v = some Ω')
     (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
-    (huniq : h.UniqueAbsIn Ω) :
+    (huniq : h.UniqueAbsIn Ω)
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndShrLoanITree Ω h k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
@@ -1607,7 +1617,7 @@ theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
         LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
   dsimp only [applyReorgEndShrLoanITree]
   iintro Hst Hwp
-  ihave Hres := reorg_endSharedLoan_nested_sound hsub hwf hlook hnoBor hupd hfresh huniq $$ Hst
+  ihave Hres := reorg_endSharedLoan_nested_sound hsub hwf hlook hnoBor hupd hfresh huniq hnoTopBsr $$ Hst
   imod Hres with ⟨%hwf', Hst'⟩
   iapply LLBC.Iris.LUpd_intro; iexists ρ; isplitl []; · ipureintro; exact hwf'
   · iframe Hst' Hwp

@@ -934,6 +934,158 @@ private theorem hasRef_eq_false_of_hasTopRef_false_of_flatMut : ∀ {t : Ty},
     simp [Ty.hasRef, hasRef_eq_false_of_hasTopRef_false_of_flatMut htop.1 hflat.1,
       hasRef_eq_false_of_hasTopRef_false_of_flatMut htop.2 hflat.2]
 
+theorem Ty.hasRef_of_hasTopRef : ∀ {τ : Ty}, τ.hasTopRef = Bool.true → τ.hasRef = Bool.true
+  | .ref _ _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [Ty.hasTopRef, Bool.or_eq_true] at h
+    simp only [Ty.hasRef, Bool.or_eq_true]
+    exact h.imp Ty.hasRef_of_hasTopRef Ty.hasRef_of_hasTopRef
+  | .bool, h | .int, h | .unit, h | .rawPtr _, h | .refMut _ _, h | .unsafeCell _, h | .adt _, h => by
+    simp [Ty.hasTopRef] at h
+
+theorem TyMatchesLLBC.hasNoLoanShr {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+    (h : TyMatchesLLBC τ v_llbc hv) : v_llbc.hasNoLoanShr = Bool.true := by
+  induction h with
+  | plain _ hp => exact hp.to_ownPlainVal.hasNoLoanShr
+  | pair _ _ ih₀ ih₁ => simp [LLBC.Val.hasNoLoanShr, ih₀, ih₁]
+  | «mut» _ hp => simp [LLBC.Val.hasNoLoanShr, hp.to_ownPlainVal.hasNoLoanShr]
+  | shr _ | adt _ _ _ _ | shrProj _ _ _ => rfl
+  | left _ _ ih | right _ _ ih => simp [LLBC.Val.hasNoLoanShr, ih]
+  | mutProj _ _ hown => simp [LLBC.Val.hasNoLoanShr, hown.hasNoLoanShr]
+
+theorem OwnPlainValTy.to_shrPlainValTy_of_canUnfoldShared {τ : Ty} {u : LLBC.Val} {hv : DataVal}
+    (hunf : τ.canUnfoldShared = Bool.true) (h : OwnPlainValTy τ u hv) :
+    ShrPlainValTy τ u hv := by
+  induction h with
+  | bool b => exact .bool b
+  | int n => exact .int n
+  | unit => exact .unit
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    exact .pair (ih₀ hunf.1) (ih₁ hunf.2)
+  | _ => simp [Ty.canUnfoldShared] at hunf
+
+theorem SymTyMatchesShr.to_tyMatchesLLBC_of_canUnfoldShared {τ : Ty} {u : LLBC.Val} {hv : DataVal}
+    (hunf : τ.canUnfoldShared = Bool.true) (h : SymTyMatchesShr τ u hv) :
+    TyMatchesLLBC τ u hv := by
+  induction h with
+  | bool b => exact .plain rfl (.bool b)
+  | int n => exact .plain rfl (.int n)
+  | unit => exact .plain rfl .unit
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    exact .pair (ih₀ hunf.1) (ih₁ hunf.2)
+  | @ref _ τ' _ _ ht =>
+    by_cases htb : τ'.hasBorrows = Bool.true
+    · exact .shrProj htb (Ty.canUnfoldShared_flatMut hunf) ht
+    · exact .shr (Bool.eq_false_iff.mpr htb)
+  | _ => simp [Ty.canUnfoldShared] at hunf
+
+theorem ProjOutput.ty_eqUpToRegions {Ω : State} {τ : Ty} {v : Val}
+    {A : RegionVar → List Val × List AbsProj}
+    (h : ProjOutput Ω τ v A) : EqUpToRegions v.ty τ := by
+  induction h with
+  | symbolic _ _ | symProj _ _ _ _ _ => exact EqUpToRegions.refl _
+  | pair _ _ _ ih₀ ih₁ => exact EqUpToRegions.pair ih₀ ih₁
+  | @shared ρ τ' _ _ _ _ _ _ _ =>
+    rw [eqUpToRegions_iff_eraseRegions_eq]; rfl
+  | @sharedUnfold ρ τ' _ _ _ _ _ _ _ _ =>
+    rw [eqUpToRegions_iff_eraseRegions_eq]; rfl
+  | @«mut» ρ τ' _ _ _ _ _ =>
+    rw [eqUpToRegions_iff_eraseRegions_eq]; rfl
+
+theorem Ty.canUnfoldShared_false_of_isSymProjHead {τ : Ty}
+    (h : τ.isSymProjHead = Bool.true) : τ.canUnfoldShared = Bool.false := by
+  cases τ <;> simp [Ty.isSymProjHead, Ty.canUnfoldShared] at h ⊢
+
+theorem ProjOutput.projs_eq_nil_of_canUnfoldShared {Ω : State} {τ : Ty} {v : Val}
+    {A : RegionVar → List Val × List AbsProj}
+    (h : ProjOutput Ω τ v A) (hunf : τ.canUnfoldShared = Bool.true) (r : RegionVar) :
+    (A r).2 = [] := by
+  induction h with
+  | symbolic _ _ | shared _ _ _ _ _ => rfl
+  | sharedUnfold _ _ _ _ _ ih => exact ih hunf
+  | pair _ _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    dsimp only; rw [ih₀ hunf.1, ih₁ hunf.2]; rfl
+  | «mut» _ _ _ => simp [Ty.canUnfoldShared] at hunf
+  | symProj _ _ _ hhead _ =>
+    rw [Ty.canUnfoldShared_false_of_isSymProjHead hhead] at hunf; cases hunf
+
+theorem InitExtern.projs_eq_nil_of_canUnfoldShared {Ω : State} {τ : Ty}
+    {A : RegionVar → List Val × List AbsProj}
+    (h : InitExtern Ω τ A) (hunf : τ.canUnfoldShared = Bool.true) (r : RegionVar) :
+    (A r).2 = [] := by
+  induction h with
+  | symbolic _ => rfl
+  | shared _ _ | sharedOpaque _ _ _ _ _ => dsimp only; split <;> rfl
+  | sharedUnfold _ _ _ _ _ ih => exact ih hunf
+  | pair _ _ _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    dsimp only; rw [ih₀ hunf.1, ih₁ hunf.2]; rfl
+  | «mut» _ _ => simp [Ty.canUnfoldShared] at hunf
+  | symProj _ _ _ hhead _ =>
+    rw [Ty.canUnfoldShared_false_of_isSymProjHead hhead] at hunf; cases hunf
+
+theorem llbcLoansAt_eq_nil_of_canUnfoldShared (r : RegionVar) :
+    ∀ {τ : Ty} (u : LLBC.Val), τ.canUnfoldShared = Bool.true → llbcLoansAt r τ u = []
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .ref _ _, _, _ => rfl
+  | .pair τ₀ τ₁, u, hunf => by
+    cases u with
+    | pair u₀ u₁ =>
+      simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+      simp [llbcLoansAt, llbcLoansAt_eq_nil_of_canUnfoldShared r u₀ hunf.1,
+        llbcLoansAt_eq_nil_of_canUnfoldShared r u₁ hunf.2]
+    | _ => simp [llbcLoansAt]
+  | .rawPtr _, _, h | .refMut _ _, _, h | .sum _ _, _, h | .unsafeCell _, _, h | .adt _, _, h => by
+    simp [Ty.canUnfoldShared] at h
+
+theorem llbcMutProjSlotsAt_eq_nil_of_canUnfoldShared (r : RegionVar) :
+    ∀ {τ : Ty} (u : LLBC.Val), τ.canUnfoldShared = Bool.true → llbcMutProjSlotsAt r τ u = []
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .ref _ _, _, _ => rfl
+  | .pair τ₀ τ₁, u, hunf => by
+    cases u with
+    | pair u₀ u₁ =>
+      simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+      simp [llbcMutProjSlotsAt, llbcMutProjSlotsAt_eq_nil_of_canUnfoldShared r u₀ hunf.1,
+        llbcMutProjSlotsAt_eq_nil_of_canUnfoldShared r u₁ hunf.2]
+    | _ => simp [llbcMutProjSlotsAt]
+  | .rawPtr _, _, h | .refMut _ _, _, h | .sum _ _, _, h | .unsafeCell _, _, h | .adt _, _, h => by
+    simp [Ty.canUnfoldShared] at h
+
+theorem adtShrSlotsAt_eq_nil_of_canUnfoldShared (r : RegionVar) :
+    ∀ {τ : Ty} (u : LLBC.Val), τ.canUnfoldShared = Bool.true → adtShrSlotsAt r τ u = []
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .ref _ _, _, _ => rfl
+  | .pair τ₀ τ₁, u, hunf => by
+    cases u with
+    | pair u₀ u₁ =>
+      simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+      simp [adtShrSlotsAt, adtShrSlotsAt_eq_nil_of_canUnfoldShared r u₀ hunf.1,
+        adtShrSlotsAt_eq_nil_of_canUnfoldShared r u₁ hunf.2]
+    | _ => simp [adtShrSlotsAt]
+  | .rawPtr _, _, h | .refMut _ _, _, h | .sum _ _, _, h | .unsafeCell _, _, h | .adt _, _, h => by
+    simp [Ty.canUnfoldShared] at h
+
+theorem Val.containsLoanShr_of_findSharedLoan? {v w : Val} {ℓ : Loan}
+    (h : v.findSharedLoan? ℓ = some w) : v.containsLoanShr ℓ = Bool.true := by
+  induction v generalizing w with
+  | loanShr ℓ' u ih =>
+    simp only [Val.findSharedLoan?] at h
+    simp only [Val.containsLoanShr, Bool.or_eq_true, beq_iff_eq]
+    by_cases heq : ℓ' = ℓ
+    · exact .inl heq.symm
+    · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at h
+      exact .inr (ih h)
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.findSharedLoan?] at h
+    simp only [Val.containsLoanShr, Bool.or_eq_true]
+    cases h₀ : v₀.findSharedLoan? ℓ with
+    | some _ => exact .inl (ih₀ h₀)
+    | none => simp only [h₀] at h; exact .inr (ih₁ h)
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    exact ih h
+  | _ => simp [Val.findSharedLoan?] at h
+
 theorem symShrLeaves_to_shrTokMatch_refl {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList}
     (hflat : τ.flatMut = Bool.true) (hm : SymTyMatchesOwn τ v_llbc hv)
     (hsm : SymShrTokMatch shr (symShrLeaves τ v_llbc hv)) :
@@ -1120,7 +1272,7 @@ theorem InitExtern.inv_empty_of_hasBorrows_false {Ω : State} {τ : Ty}
   | pair _ _ _ _ ih₀ ih₁ =>
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     intro r; simp [ih₀ hnb.1 r, ih₁ hnb.2 r]
-  | shared _ _ | sharedOpaque _ _ _ _ | «mut» _ _ =>
+  | shared _ _ | sharedOpaque _ _ _ _ _ | sharedUnfold _ _ _ _ _ | «mut» _ _ =>
     simp [Ty.hasBorrows] at hnb
   | symProj hbor _ _ _ _ => rw [hbor] at hnb; cases hnb
 
@@ -1145,6 +1297,7 @@ theorem InitExtern.inv_pair {Ω : State} {τ₀ τ₁ : Ty}
       · cases hp
 
 theorem InitExtern.inv_shared {Ω : State} {ρ : RegionVar} {τ : Ty}
+    (htop : τ.hasTopRef = Bool.false)
     {A_ext : RegionVar → List Val × List AbsProj}
     (h : InitExtern Ω (.ref ρ τ) A_ext) :
     ∃ ℓ_ext, Ω.FreshLoan ℓ_ext ∧
@@ -1153,7 +1306,27 @@ theorem InitExtern.inv_shared {Ω : State} {ρ : RegionVar} {τ : Ty}
   | symbolic hnb => simp [Ty.hasBorrows] at hnb
   | symProj _ _ _ hhead _ => simp [Ty.isSymProjHead] at hhead
   | @shared _ _ ℓ_ext _ hfl => exact ⟨ℓ_ext, hfl, fun _ => rfl⟩
-  | @sharedOpaque _ _ ℓ_ext _ _ hfl _ => exact ⟨ℓ_ext, hfl, fun _ => rfl⟩
+  | @sharedOpaque _ _ ℓ_ext _ _ hfl _ _ => exact ⟨ℓ_ext, hfl, fun _ => rfl⟩
+  | @sharedUnfold _ _ _ _ hbor hunf _ _ _ =>
+    rw [Ty.canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false hbor htop] at hunf
+    cases hunf
+
+theorem InitExtern.inv_sharedUnfold {Ω : State} {ρ : RegionVar} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj}
+    (hbor : τ.hasBorrows = Bool.true) (hunf : τ.canUnfoldShared = Bool.true)
+    (h : InitExtern Ω (.ref ρ τ) A_ext) :
+    ∃ ℓ_ext A_ext_in, InitExtern Ω τ A_ext_in ∧ Ω.FreshLoan ℓ_ext ∧
+      ¬ AbsMap.containsLoan A_ext_in ℓ_ext ∧
+      (∀ r, A_ext r = ((if r == ρ then [.borrowShr ℓ_ext τ] else []) ++ (A_ext_in r).1, (A_ext_in r).2)) := by
+  cases h with
+  | symbolic hnb => simp [Ty.hasBorrows] at hnb
+  | symProj _ _ _ hhead _ => simp [Ty.isSymProjHead] at hhead
+  | shared hnb _ => rw [hnb] at hbor; cases hbor
+  | sharedOpaque _ _ _ _ htop =>
+    rw [Ty.canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false hbor htop] at hunf
+    cases hunf
+  | @sharedUnfold _ _ ℓ_ext A_ext_in _ _ hfl hin hdisj =>
+    exact ⟨ℓ_ext, A_ext_in, hin, hfl, hdisj, fun _ => rfl⟩
 
 theorem InitExtern.inv_mut {Ω : State} {ρ : RegionVar} {τ : Ty}
     {A_ext : RegionVar → List Val × List AbsProj}
@@ -1173,7 +1346,7 @@ theorem InitExtern.inv_symProj {Ω : State} {τ : Ty}
       A_ext = (fun r => if τ.containsRegion r then ([], [.projBorrows σ_ext τ [r]]) else ([], [])) := by
   cases h with
   | symbolic hnb => rw [hnb] at hbor; cases hbor
-  | pair _ _ _ _ | shared _ _ | sharedOpaque _ _ _ _ | «mut» _ _ =>
+  | pair _ _ _ _ | shared _ _ | sharedOpaque _ _ _ _ _ | sharedUnfold _ _ _ _ _ | «mut» _ _ =>
     simp [Ty.isSymProjHead] at hhead
   | symProj _ hflat hfresh _ hnoRef => exact ⟨_, hfresh, hflat, hnoRef, rfl⟩
 
@@ -1196,6 +1369,9 @@ structure InitShrLeaf where
   hv : DataVal
   σ : SymId
   τ : Ty
+  v_in : Val := Val.mkSym σ τ
+  isInParam : Bool := Bool.true
+  isUnfolded : Bool := Bool.false
 
 /-- Paired symbolic leaf from `ProjOutput` + `TyMatchesLLBC` / `ShrTokMatch`. -/
 structure InitSymLeaf where
@@ -1238,6 +1414,225 @@ theorem shrOutHalfFold_append (xs ys : List InitShrLeaf) :
     change FracMap.add _ (shrOutHalfFold (xs ++ ys)) = FracMap.add (FracMap.add _ (shrOutHalfFold xs)) _
     rw [ih, FracMap.add_assoc]
 
+/-- Parameter-side fraction map for `shrs`: `e.q.half` when `e.isInParam = true`, `none` otherwise. -/
+def shrParamFracFold (shrs : List InitShrLeaf) : FracMap :=
+  shrs.foldr (fun e acc =>
+    if e.isInParam then FracMap.add (FracMap.single e.ℓ_out e.q.half.toShrFrac) acc else acc)
+    FracMap.empty
+
+/-- Pool-side fraction map for `shrs`: `e.q.half` when `e.isInParam = true`, full `e.q` otherwise. -/
+def shrPoolFracFold (shrs : List InitShrLeaf) : FracMap :=
+  shrs.foldr (fun e acc =>
+    FracMap.add (FracMap.single e.ℓ_out (if e.isInParam then e.q.half else e.q).toShrFrac) acc)
+    FracMap.empty
+
+theorem shrParamFracFold_append (xs ys : List InitShrLeaf) :
+    shrParamFracFold (xs ++ ys) = FracMap.add (shrParamFracFold xs) (shrParamFracFold ys) := by
+  induction xs with
+  | nil => simp [shrParamFracFold, FracMap.empty_add]
+  | cons x xs ih =>
+    change (if x.isInParam then FracMap.add (FracMap.single x.ℓ_out x.q.half.toShrFrac)
+        (shrParamFracFold (xs ++ ys)) else shrParamFracFold (xs ++ ys)) =
+      FracMap.add (if x.isInParam then FracMap.add (FracMap.single x.ℓ_out x.q.half.toShrFrac)
+        (shrParamFracFold xs) else shrParamFracFold xs) (shrParamFracFold ys)
+    cases h : x.isInParam <;> simp [ih, FracMap.add_assoc]
+
+theorem shrPoolFracFold_append (xs ys : List InitShrLeaf) :
+    shrPoolFracFold (xs ++ ys) = FracMap.add (shrPoolFracFold xs) (shrPoolFracFold ys) := by
+  induction xs with
+  | nil => simp [shrPoolFracFold, FracMap.empty_add]
+  | cons x xs ih =>
+    change FracMap.add _ (shrPoolFracFold (xs ++ ys)) = FracMap.add (FracMap.add _ (shrPoolFracFold xs)) _
+    rw [ih, FracMap.add_assoc]
+
+@[simp]
+theorem shrParamFracFold_map_notInParam (shrs : List InitShrLeaf) :
+    shrParamFracFold (shrs.map fun e => { e with isInParam := Bool.false }) = FracMap.empty := by
+  induction shrs with
+  | nil => rfl
+  | cons x xs ih => simp [shrParamFracFold] at ih ⊢; exact ih
+
+theorem shrParamFracFold_eq_shrOutHalfFold {shrs : List InitShrLeaf}
+    (h : ∀ e ∈ shrs, e.isInParam = Bool.true) :
+    shrParamFracFold shrs = shrOutHalfFold shrs := by
+  induction shrs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [shrParamFracFold, shrOutHalfFold, List.foldr_cons, h x (.head _), ↓reduceIte]
+    exact congrArg (FracMap.add _) (ih fun e he => h e (.tail _ he))
+
+theorem shrPoolFracFold_eq_shrOutHalfFold {shrs : List InitShrLeaf}
+    (h : ∀ e ∈ shrs, e.isInParam = Bool.true) :
+    shrPoolFracFold shrs = shrOutHalfFold shrs := by
+  induction shrs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [shrPoolFracFold, shrOutHalfFold, List.foldr_cons, h x (.head _), ↓reduceIte]
+    exact congrArg (FracMap.add _) (ih fun e he => h e (.tail _ he))
+
+theorem shrParamFracFold_apply {es : List InitShrLeaf}
+    (hnd : (es.map InitShrLeaf.ℓ_out).Nodup) (ℓ : Loan) :
+    shrParamFracFold es ℓ =
+      ((es.find? (fun e => e.ℓ_out == ℓ)).bind fun e =>
+        if e.isInParam then some e.q.half.toShrFrac else none) := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    obtain ⟨hnot, hnd_es⟩ := List.nodup_cons.mp hnd
+    have hcons : shrParamFracFold (e :: es) =
+        if e.isInParam then FracMap.add (FracMap.single e.ℓ_out e.q.half.toShrFrac) (shrParamFracFold es)
+        else shrParamFracFold es := rfl
+    rw [hcons, List.find?_cons]
+    by_cases hp : e.isInParam = Bool.true
+    · simp only [hp, ↓reduceIte, FracMap.add_apply, FracMap.single_apply]
+      by_cases h : e.ℓ_out == ℓ
+      · have heq := beq_iff_eq.mp h; subst heq
+        have hnone : es.find? (fun e' => e'.ℓ_out == e.ℓ_out) = none :=
+          List.find?_eq_none.mpr fun e' he' hc => hnot ((beq_iff_eq.mp hc) ▸ List.mem_map_of_mem he')
+        rw [h]; simp [ih hnd_es, hnone, optQpAdd, hp]
+      · have hne : ℓ ≠ e.ℓ_out := fun he => h (he ▸ beq_self_eq_true _)
+        simp [hne, h, ih hnd_es, optQpAdd]
+    · have hpf : e.isInParam = Bool.false := Bool.eq_false_iff.mpr hp
+      simp only [hpf, Bool.false_eq_true, ↓reduceIte]
+      by_cases h : e.ℓ_out == ℓ
+      · have heq := beq_iff_eq.mp h; subst heq
+        have hnone : es.find? (fun e' => e'.ℓ_out == e.ℓ_out) = none :=
+          List.find?_eq_none.mpr fun e' he' hc => hnot ((beq_iff_eq.mp hc) ▸ List.mem_map_of_mem he')
+        rw [h, ih hnd_es, hnone]; simp [hpf]
+      · simp [h, ih hnd_es]
+
+theorem shrPoolFracFold_apply {es : List InitShrLeaf}
+    (hnd : (es.map InitShrLeaf.ℓ_out).Nodup) (ℓ : Loan) :
+    shrPoolFracFold es ℓ =
+      ((es.find? (fun e => e.ℓ_out == ℓ)).map fun e =>
+        (if e.isInParam then e.q.half else e.q).toShrFrac) := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    obtain ⟨hnot, hnd_es⟩ := List.nodup_cons.mp hnd
+    have hcons : shrPoolFracFold (e :: es) ℓ =
+        optQpAdd (FracMap.single e.ℓ_out (if e.isInParam then e.q.half else e.q).toShrFrac ℓ)
+          (shrPoolFracFold es ℓ) := rfl
+    rw [hcons, List.find?_cons, FracMap.single_apply]
+    by_cases h : e.ℓ_out == ℓ
+    · have heq := beq_iff_eq.mp h; subst heq
+      have hnone : es.find? (fun e' => e'.ℓ_out == e.ℓ_out) = none :=
+        List.find?_eq_none.mpr fun e' he' hc => hnot ((beq_iff_eq.mp hc) ▸ List.mem_map_of_mem he')
+      rw [ih hnd_es, hnone]; simp [optQpAdd]
+    · have hne : ℓ ≠ e.ℓ_out := fun he => h (he ▸ beq_self_eq_true _)
+      rw [ih hnd_es]; simp [hne, h, optQpAdd]
+
+theorem shrParamFracFold_add_shrPoolFracFold (shrs : List InitShrLeaf) :
+    FracMap.add (shrParamFracFold shrs) (shrPoolFracFold shrs) =
+      shrs.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out e.q.toShrFrac) acc) FracMap.empty := by
+  induction shrs with
+  | nil => exact FracMap.empty_add _
+  | cons e es ih =>
+    have hcons_p : shrParamFracFold (e :: es) =
+        if e.isInParam then FracMap.add (FracMap.single e.ℓ_out e.q.half.toShrFrac) (shrParamFracFold es)
+        else shrParamFracFold es := rfl
+    have hcons_q : shrPoolFracFold (e :: es) =
+        FracMap.add (FracMap.single e.ℓ_out (if e.isInParam then e.q.half else e.q).toShrFrac)
+          (shrPoolFracFold es) := rfl
+    rw [hcons_p, hcons_q]
+    have hstep : FracMap.add
+        (if e.isInParam then FracMap.add (FracMap.single e.ℓ_out e.q.half.toShrFrac) (shrParamFracFold es)
+         else shrParamFracFold es)
+        (FracMap.add (FracMap.single e.ℓ_out (if e.isInParam then e.q.half else e.q).toShrFrac)
+          (shrPoolFracFold es)) =
+        FracMap.add (FracMap.single e.ℓ_out e.q.toShrFrac)
+          (FracMap.add (shrParamFracFold es) (shrPoolFracFold es)) := by
+      cases hp : e.isInParam
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        rw [FracMap.add_comm (shrParamFracFold es), FracMap.add_assoc,
+          FracMap.add_comm (shrPoolFracFold es) (shrParamFracFold es)]
+      · simp only [↓reduceIte]
+        have hsum : FracMap.add (FracMap.single e.ℓ_out e.q.half.toShrFrac)
+            (FracMap.single e.ℓ_out e.q.half.toShrFrac) =
+            FracMap.single e.ℓ_out e.q.toShrFrac := by
+          funext ℓ; rw [FracMap.add_apply]
+          by_cases h : ℓ = e.ℓ_out
+          · subst h; simp only [FracMap.single_apply, beq_self_eq_true, ↓reduceIte, optQpAdd]
+            congr 1; exact PosFrac.half_toShrFrac e.q ▸ ShrFrac.half_add_half e.q.toShrFrac
+          · simp [FracMap.single_apply, h, optQpAdd]
+        rw [← hsum, FracMap.add_assoc, FracMap.add_comm (shrParamFracFold es),
+          FracMap.add_assoc, ← FracMap.add_assoc (FracMap.single e.ℓ_out e.q.half.toShrFrac),
+          FracMap.add_comm (shrPoolFracFold es)]
+    rw [hstep, ih]; rfl
+
+theorem list_optShrTok_iff_shrTokBag {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx}
+    {es : List InitShrLeaf} (f_leaf : InitShrLeaf → ShrFrac)
+    (hnd : (es.map InitShrLeaf.ℓ_out).Nodup) :
+    ([∗list] e ∈ es, optShrTok (GF := GF) γt L S e.ℓ_out (some (f_leaf e))) ⊣⊢
+      shrTokBag γt L S
+        (es.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out (f_leaf e)) acc) FracMap.empty)
+        (es.map InitShrLeaf.ℓ_out) := by
+  have hfind_mem : ∀ {xs : List InitShrLeaf} {ℓ : Loan} {x : InitShrLeaf},
+      xs.find? (fun e => e.ℓ_out == ℓ) = some x → x ∈ xs ∧ x.ℓ_out = ℓ := by
+    intro xs ℓ x hf; induction xs with
+    | nil => simp at hf
+    | cons y ys ih =>
+      simp only [List.find?_cons] at hf
+      cases hy : y.ℓ_out == ℓ <;> simp only [hy] at hf
+      · obtain ⟨hm, heq⟩ := ih hf; exact ⟨.tail _ hm, heq⟩
+      · cases hf; exact ⟨.head _, beq_iff_eq.mp hy⟩
+  have hfold_apply : ∀ (xs : List InitShrLeaf), (xs.map InitShrLeaf.ℓ_out).Nodup → ∀ ℓ,
+      (xs.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out (f_leaf e)) acc) FracMap.empty) ℓ =
+        ((xs.find? (fun e => e.ℓ_out == ℓ)).map f_leaf) := by
+    intro xs hnd_x ℓ; induction xs with
+    | nil => rfl
+    | cons e es ih =>
+      obtain ⟨hnot, hnd_es⟩ := List.nodup_cons.mp hnd_x
+      simp only [List.foldr_cons, FracMap.add_apply, FracMap.single_apply, List.find?_cons]
+      by_cases h : e.ℓ_out == ℓ
+      · have heq := beq_iff_eq.mp h; subst heq
+        have hnone : es.find? (fun e' => e'.ℓ_out == e.ℓ_out) = none :=
+          List.find?_eq_none.mpr fun e' he' hc => hnot ((beq_iff_eq.mp hc) ▸ List.mem_map_of_mem he')
+        rw [ih hnd_es, hnone]; simp [optQpAdd]
+      · have hne : ℓ ≠ e.ℓ_out := fun he => h (he ▸ beq_self_eq_true _)
+        rw [ih hnd_es]; simp [hne, h, optQpAdd]
+  induction es with
+  | nil =>
+    simp only [List.foldr_nil, List.map_nil]
+    dsimp only [BI.bigSepL, shrTokBag]
+    exact .rfl
+  | cons e es ih =>
+    obtain ⟨hnot, hnd_es⟩ := List.nodup_cons.mp hnd
+    have hih := ih hnd_es
+    dsimp only [BI.bigSepL, List.foldr_cons, List.map_cons]
+    have hadd := shrTokBag_add (GF := GF) γt L S (FracMap.single e.ℓ_out (f_leaf e))
+      (es.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out (f_leaf e)) acc) FracMap.empty)
+      (e.ℓ_out :: es.map InitShrLeaf.ℓ_out)
+    have hsng := shrTokBag_single (GF := GF) (γt := γt) (L := L) (S := S)
+      (ℓ := e.ℓ_out) (q := f_leaf e) (ls := e.ℓ_out :: es.map InitShrLeaf.ℓ_out)
+      List.mem_cons_self hnd
+    have hrel := shrTokBag_relist (GF := GF) (γt := γt) (L := L) (S := S)
+      (f := es.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out (f_leaf e)) acc) FracMap.empty)
+      hnd_es hnd
+      (fun ℓ hs => by
+        rw [hfold_apply es hnd_es ℓ] at hs
+        cases hf : es.find? (fun e' => e'.ℓ_out == ℓ) with
+        | none => simp [hf] at hs
+        | some e' =>
+          obtain ⟨hm, heq⟩ := hfind_mem hf
+          exact heq ▸ List.mem_map_of_mem (f := InitShrLeaf.ℓ_out) hm)
+      (fun ℓ hs => by
+        rw [hfold_apply es hnd_es ℓ] at hs
+        cases hf : es.find? (fun e' => e'.ℓ_out == ℓ) with
+        | none => simp [hf] at hs
+        | some e' =>
+          obtain ⟨hm, heq⟩ := hfind_mem hf
+          exact List.mem_cons_of_mem _ (heq ▸ List.mem_map_of_mem (f := InitShrLeaf.ℓ_out) hm))
+    have hrel_eqv : shrTokBag (GF := GF) γt L S
+        (es.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out (f_leaf e)) acc) FracMap.empty)
+        (es.map InitShrLeaf.ℓ_out) ⊣⊢
+        shrTokBag γt L S
+        (es.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out (f_leaf e)) acc) FracMap.empty)
+        (e.ℓ_out :: es.map InitShrLeaf.ℓ_out) := ⟨hrel.1, hrel.2⟩
+    exact ⟨(BI.sep_mono hsng.symm.1 (hih.trans hrel_eqv).1).trans hadd.symm.1,
+      hadd.symm.2.trans (BI.sep_mono hsng.symm.2 (hih.trans hrel_eqv).2)⟩
+
 /-- External symbolic-projector context pinning `σ_ext ↦ real` from `InitSym`. -/
 def initExtSymCtx (symBs : List InitSymBLeaf) (σ : SymId) : Option SymReal :=
   ((symBs.filter InitSymBLeaf.isOwned).find? (fun b => b.σ_ext == σ)).map InitSymBLeaf.real
@@ -1275,6 +1670,185 @@ theorem initSymCtx_apply_ext {symBs : List InitSymBLeaf}
   simp only [initSymCtx, hnone]
   exact initExtSymCtx_apply_of_mem hnd_ext hb hown
 
+/-- Recursive structural correspondence for the unfolded inner value `v_in` inside `.loanShr ℓ_out v_in`
+    produced by `ProjOutput.sharedUnfold` (containing only `.sym`, `.pair`, `.borrowShr`). -/
+inductive UnfoldedValMatch (syms : List InitSymLeaf) (shrs : List InitShrLeaf) :
+    Ty → Val → LLBC.Val → DataVal → Prop where
+  | sym {τ : Ty} {σ : SymId} {u_pl : LLBC.Val} {hv : DataVal} :
+      τ.hasBorrows = Bool.false →
+      τ.canUnfoldShared = Bool.true →
+      (σ, τ, hv) ∈ syms.map (fun s => (s.σ, s.τ, s.hv)) →
+      OwnPlainValTy τ u_pl hv → u_pl.sizeof = τ.sizeof →
+      UnfoldedValMatch syms shrs τ (.sym σ τ) u_pl hv
+  | pair {τ₀ τ₁ : Ty} {v₀ v₁ : Val} {u₀ u₁ : LLBC.Val} {hv₀ hv₁ : DataVal} :
+      UnfoldedValMatch syms shrs τ₀ v₀ u₀ hv₀ →
+      UnfoldedValMatch syms shrs τ₁ v₁ u₁ hv₁ →
+      UnfoldedValMatch syms shrs (.pair τ₀ τ₁) (.pair v₀ v₁) (.pair u₀ u₁) (.pair hv₀ hv₁)
+  | borrowShr {ρ₀ : RegionVar} {τ_in : Ty} {ℓ_out : Loan} {ℓ_pl : LLBC.Loan} {hv : DataVal} :
+      (ℓ_out, ℓ_pl, hv, τ_in) ∈ shrs.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)) →
+      UnfoldedValMatch syms shrs (.ref ρ₀ τ_in) (.borrowShr ℓ_out τ_in) (.borrowShr ℓ_pl) hv
+
+theorem UnfoldedValMatch.mono {syms syms' : List InitSymLeaf} {shrs shrs' : List InitShrLeaf}
+    (hsy : ∀ s ∈ syms, s ∈ syms')
+    (hsh : ∀ x ∈ shrs.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)),
+      x ∈ shrs'.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ))) :
+    ∀ {τ : Ty} {v : Val} {u_pl : LLBC.Val} {hv : DataVal},
+      UnfoldedValMatch syms shrs τ v u_pl hv → UnfoldedValMatch syms' shrs' τ v u_pl hv := by
+  intro τ v u_pl hv h
+  induction h with
+  | sym hnb hunf hm hp hsz =>
+    refine .sym hnb hunf ?_ hp hsz
+    obtain ⟨s, hs, hseq⟩ := List.mem_map.mp hm
+    rw [← hseq]; exact List.mem_map_of_mem (hsy s hs)
+  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | borrowShr hm => exact .borrowShr (hsh _ hm)
+
+theorem UnfoldedValMatch.valProps {syms : List InitSymLeaf} {shrs : List InitShrLeaf} :
+    ∀ {τ : Ty} {v : Val} {u_pl : LLBC.Val} {hv : DataVal},
+      UnfoldedValMatch syms shrs τ v u_pl hv →
+      (∀ ℓ, v.containsLoanShr ℓ = Bool.false) ∧
+      (∀ ℓ, v.countLoanMut ℓ = 0) ∧
+      v.activeLoansMutData = [] ∧
+      v.activeBorrowsMutData = [] ∧
+      valAllSymBs v = [] ∧
+      (∀ σ τ', valContainsSymBWithTy v σ τ' = Bool.false) ∧
+      activeLoanMutTys v = [] := by
+  intro τ v u_pl hv h
+  induction h with
+  | sym _ _ _ _ _ =>
+    exact ⟨fun _ => rfl, fun _ => rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl⟩
+  | pair _ _ ih₀ ih₁ =>
+    exact ⟨fun ℓ => by simp [Val.containsLoanShr, ih₀.1 ℓ, ih₁.1 ℓ],
+      fun ℓ => by simp [Val.countLoanMut, ih₀.2.1 ℓ, ih₁.2.1 ℓ],
+      by simp [Val.activeLoansMutData, ih₀.2.2.1, ih₁.2.2.1],
+      by simp [Val.activeBorrowsMutData, ih₀.2.2.2.1, ih₁.2.2.2.1],
+      by simp [valAllSymBs, ih₀.2.2.2.2.1, ih₁.2.2.2.2.1],
+      fun σ τ' => by simp [valContainsSymBWithTy, ih₀.2.2.2.2.2.1 σ τ', ih₁.2.2.2.2.2.1 σ τ'],
+      by simp [activeLoanMutTys, ih₀.2.2.2.2.2.2, ih₁.2.2.2.2.2.2]⟩
+  | borrowShr _ =>
+    exact ⟨fun _ => rfl, fun _ => rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl⟩
+
+theorem UnfoldedValMatch.to_valMatchesLLBCShr {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {S_sym : SymCtx} {syms : List InitSymLeaf} {shrs : List InitShrLeaf}
+    (hρ : ∀ s ∈ syms, ρ.lookup? (.sym s.σ) = some s.hv)
+    (hLS : ∀ e ∈ shrs, L e.ℓ_out = e.ℓ_pl ∧ S e.ℓ_out = some (e.u_pl, e.hv)) :
+    ∀ {τ : Ty} {v : Val} {u_pl : LLBC.Val} {hv : DataVal},
+      UnfoldedValMatch syms shrs τ v u_pl hv →
+      ValMatchesLLBCShr L S ρ v u_pl hv S_sym := by
+  intro τ v u_pl hv h
+  induction h with
+  | sym _ hunf hm hp hsz =>
+    obtain ⟨s, hs, heq⟩ := List.mem_map.mp hm
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨rfl, _, rfl⟩ := heq
+    exact ⟨hρ s hs, hp.to_shrPlainValTy_of_canUnfoldShared hunf, hsz⟩
+  | pair _ _ ih₀ ih₁ => exact ⟨_, _, _, _, rfl, rfl, ih₀, ih₁⟩
+  | borrowShr hm =>
+    obtain ⟨e, he, heq⟩ := List.mem_map.mp hm
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨rfl, rfl, rfl, _⟩ := heq
+    obtain ⟨hL, hS⟩ := hLS e he
+    exact ⟨e.u_pl, by rw [hL], hS⟩
+
+theorem evalValData_of_shr_match {Ω : State} {ρ : DataEnv}
+    {syms : List InitSymLeaf} {shrs : List InitShrLeaf}
+    (hρ : ∀ s ∈ syms, ρ.lookup? (.sym s.σ) = some s.hv)
+    (hfsl : ∀ e ∈ shrs, Ω.findSharedLoanVal? e.ℓ_out = some e.v_in)
+    (hmatch : ∀ e ∈ shrs,
+      if e.isUnfolded then
+        e.τ.hasBorrows = Bool.true ∧ e.τ.canUnfoldShared = Bool.true ∧
+          TyMatchesLLBC e.τ e.u_pl e.hv ∧ e.u_pl.sizeof = e.τ.sizeof ∧
+          UnfoldedValMatch syms shrs e.τ e.v_in e.u_pl e.hv
+      else
+        e.v_in = Val.mkSym e.σ e.τ ∧
+          e.τ.flatMut = Bool.true ∧ e.τ.noRefInRef = Bool.true ∧ e.u_pl.sizeof = e.τ.sizeof ∧
+          (e.σ, e.τ, e.hv) ∈ syms.map (fun s => (s.σ, s.τ, s.hv)) ∧
+          (if e.τ.hasBorrows = Bool.true then
+            SymTyMatchesShr e.τ e.u_pl e.hv ∧ e.τ.hasTopRef = Bool.false
+          else ShrPlainValTy e.τ e.u_pl e.hv)) :
+    ∀ e ∈ shrs, EvalValData Ω ρ e.v_in (some e.hv) := by
+  suffices hgen : ∀ (n : Nat) (e : InitShrLeaf), e ∈ shrs → sizeOf e.τ ≤ n →
+      EvalValData Ω ρ e.v_in (some e.hv) from
+    fun e he => hgen (sizeOf e.τ) e he (Nat.le_refl _)
+  intro n
+  refine Nat.strongRecOn n (fun n ih_sz e he hsz => ?_)
+  have hm := hmatch e he
+  cases hu : e.isUnfolded
+  · simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm
+    obtain ⟨hv_eq, _, _, _, hsym_m, _⟩ := hm
+    obtain ⟨s, hs, hp⟩ := List.mem_map.mp hsym_m
+    simp only [Prod.mk.injEq] at hp
+    have hρ_s : ρ.lookup? (.sym e.σ) = some e.hv := hp.1.symm ▸ hp.2.2.symm ▸ hρ s hs
+    rw [hv_eq]
+    cases hbor : e.τ.hasBorrows <;> simp only [Val.mkSym, hbor]
+    · rw [← hρ_s]; exact EvalValData.sym e.σ e.τ
+    · rw [← hρ_s]; exact EvalValData.symB e.σ e.τ
+  · simp only [hu, ↓reduceIte] at hm
+    obtain ⟨_, _, _, _, huv⟩ := hm
+    have go : ∀ {τ_c : Ty} {v : Val} {u : LLBC.Val} {hv : DataVal},
+        UnfoldedValMatch syms shrs τ_c v u hv → sizeOf τ_c ≤ sizeOf e.τ →
+        EvalValData Ω ρ v (some hv) := by
+      intro τ_c v u hv huv hle
+      induction huv with
+      | sym _ _ hm _ _ =>
+        obtain ⟨s, hs, hp⟩ := List.mem_map.mp hm
+        simp only [Prod.mk.injEq] at hp
+        have hlu := hρ s hs
+        rw [hp.1, hp.2.2] at hlu
+        rw [← hlu]
+        exact EvalValData.sym _ _
+      | @pair τ₀ τ₁ _ _ _ _ _ _ _ _ ih₀ ih₁ =>
+        have hlt₀ : sizeOf τ₀ < sizeOf (Ty.pair τ₀ τ₁) := by simp; omega
+        have hlt₁ : sizeOf τ₁ < sizeOf (Ty.pair τ₀ τ₁) := by simp; omega
+        exact EvalValData.pair (ih₀ (Nat.le_trans (Nat.le_of_lt hlt₀) hle))
+          (ih₁ (Nat.le_trans (Nat.le_of_lt hlt₁) hle))
+      | @borrowShr ρ₀ τ_in _ _ _ hmem =>
+        obtain ⟨e', he', heq⟩ := List.mem_map.mp hmem
+        simp only [Prod.mk.injEq] at heq
+        obtain ⟨rfl, _, rfl, rfl⟩ := heq
+        have hlt : sizeOf e'.τ < n := by
+          have hlt' : sizeOf e'.τ < sizeOf (Ty.ref ρ₀ e'.τ) := by simp; omega
+          omega
+        exact EvalValData.borrowShr e'.τ (hfsl e' he') (ih_sz (sizeOf e'.τ) hlt e' he' (Nat.le_refl _))
+    exact go huv (Nat.le_refl _)
+
+private theorem ownValLoanFrac_to_shrTokBag_of_unfolded {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx}
+    {ρ : DataEnv} {S_sym : SymCtx} {syms : List InitSymLeaf} {shrs : List InitShrLeaf}
+    (hnd : (shrs.map InitShrLeaf.ℓ_out).Nodup) :
+    ∀ {τ : Ty} {v : Val} {u_pl : LLBC.Val} {hv : DataVal} {f_bor f_loan : FracMap},
+      UnfoldedValMatch syms shrs τ v u_pl hv →
+      OwnValLoanFrac (GF := GF) γt L S ρ f_bor f_loan v u_pl hv S_sym ⊢
+        shrTokBag γt L S f_bor (shrs.map InitShrLeaf.ℓ_out) := by
+  intro τ v u_pl hv f_bor f_loan h
+  induction h generalizing f_bor f_loan with
+  | sym _ _ _ _ _ =>
+    dsimp only [OwnValLoanFrac]
+    iintro ⟨_, _, _, %hfb, _⟩
+    rw [hfb]
+    iapply shrTokBag_empty
+  | pair _ _ ih₀ ih₁ =>
+    dsimp only [OwnValLoanFrac]
+    iintro ⟨%u₀, %u₁, %hv₀, %hv₁, %fb₀, %fb₁, %fl₀, %fl₁, ⟨%hu, %hhv, %hfb, _⟩, H₀, H₁⟩
+    cases hu; cases hhv; rw [hfb]
+    ihave Hb₀ := ih₀ $$ H₀
+    ihave Hb₁ := ih₁ $$ H₁
+    iapply (shrTokBag_add (GF := GF) γt L S fb₀ fb₁ (shrs.map InitShrLeaf.ℓ_out)).mpr
+    iframe Hb₀ Hb₁
+  | @borrowShr _ _ ℓ_out _ _ hmem =>
+    dsimp only [OwnValLoanFrac]
+    iintro ⟨%q, %a_pl, %u_s, %hv_s, ⟨_, %hS, %hhv, %hfb, _⟩, Hshr, Haddr⟩
+    obtain ⟨e, he, heq⟩ := List.mem_map.mp hmem
+    simp only [Prod.mk.injEq] at heq
+    have hℓ_mem : ℓ_out ∈ shrs.map InitShrLeaf.ℓ_out :=
+      heq.1 ▸ List.mem_map_of_mem he
+    rw [hfb]
+    iapply (shrTokBag_single (GF := GF) hℓ_mem hnd).mpr
+    dsimp only [optShrTok]
+    iexists a_pl, u_s, hv_s
+    isplitl []; · ipureintro; exact hS
+    iframe Hshr Haddr
+
 /-- Complete pure leaf decomposition of a single parameter `(InitExtern, ProjOutput, TyMatchesLLBC, ShrTokMatch)`
     in Stage 1a. -/
 structure InitParamBundle (τ : Ty) (A_ext : RegionVar → List Val × List AbsProj) (v_param : Val)
@@ -1285,12 +1859,18 @@ structure InitParamBundle (τ : Ty) (A_ext : RegionVar → List Val × List AbsP
   shrArgs_perm : shrArgs.Perm
     ((shrs.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)) ++ symBs.flatMap InitSymBLeaf.shrArgs)
   shr_match : ∀ e ∈ shrs,
-    e.τ.flatMut = Bool.true ∧ e.τ.noRefInRef = Bool.true ∧ e.u_pl.sizeof = e.τ.sizeof ∧
-      (e.σ, e.τ, e.hv) ∈ syms.map (fun s => (s.σ, s.τ, s.hv)) ∧
-      (if e.τ.hasBorrows = Bool.true then
-        SymTyMatchesShr e.τ e.u_pl e.hv ∧ e.τ.hasTopRef = Bool.false ∧
-          ∃ b ∈ symBs, b.σ = e.σ ∧ b.τ = e.τ ∧ b.hv = e.hv ∧ b.real = .shared e.u_pl []
-      else ShrPlainValTy e.τ e.u_pl e.hv)
+    if e.isUnfolded then
+      e.τ.hasBorrows = Bool.true ∧ e.τ.canUnfoldShared = Bool.true ∧
+        TyMatchesLLBC e.τ e.u_pl e.hv ∧ e.u_pl.sizeof = e.τ.sizeof ∧
+        UnfoldedValMatch syms shrs e.τ e.v_in e.u_pl e.hv
+    else
+      e.v_in = Val.mkSym e.σ e.τ ∧
+        e.τ.flatMut = Bool.true ∧ e.τ.noRefInRef = Bool.true ∧ e.u_pl.sizeof = e.τ.sizeof ∧
+        (e.σ, e.τ, e.hv) ∈ syms.map (fun s => (s.σ, s.τ, s.hv)) ∧
+        (if e.τ.hasBorrows = Bool.true then
+          SymTyMatchesShr e.τ e.u_pl e.hv ∧ e.τ.hasTopRef = Bool.false ∧
+            ∃ b ∈ symBs, b.σ = e.σ ∧ b.τ = e.τ ∧ b.hv = e.hv ∧ b.real = .shared e.u_pl []
+        else ShrPlainValTy e.τ e.u_pl e.hv)
   sym_ty : ∀ s ∈ syms, DataValHasTy s.hv (eraseTyData s.τ)
   symB_sub_syms : ∀ b ∈ symBs, (b.σ, b.τ, b.hv) ∈ syms.map fun s => (s.σ, s.τ, s.hv)
   mut_noBor : ∀ m ∈ muts, m.τ.hasBorrows = Bool.false
@@ -1301,7 +1881,7 @@ structure InitParamBundle (τ : Ty) (A_ext : RegionVar → List Val × List AbsP
   mut_llbc : ∀ r, llbcLoansAt r τ v_llbc =
     (muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_pl, m.τ)
   out_mem : ∀ r w, w ∈ (A_out r).1 ↔
-    (∃ e ∈ shrs, e.ρ = r ∧ w = .loanShr e.ℓ_out (Val.mkSym e.σ e.τ)) ∨
+    (∃ e ∈ shrs, e.ρ = r ∧ w = .loanShr e.ℓ_out e.v_in) ∨
     (∃ m ∈ muts, m.ρ = r ∧ w = .loanMut m.ℓ_out m.τ)
   ext_mem : ∀ r w, w ∈ (A_ext r).1 ↔
     (∃ e ∈ shrs, e.ρ = r ∧ w = .borrowShr e.ℓ_ext e.τ) ∨
@@ -1321,18 +1901,70 @@ structure InitParamBundle (τ : Ty) (A_ext : RegionVar → List Val × List AbsP
   syms_nodup : (syms.map InitSymLeaf.σ).Nodup
   symBs_nodup : (symBs.map InitSymBLeaf.σ).Nodup
   symBs_ext_nodup : ((symBs.filter InitSymBLeaf.isOwned).map InitSymBLeaf.σ_ext).Nodup
-  bind_syms : ∀ (As : List RegionAbs) (ρ : DataEnv),
+  unfolded_val : τ.canUnfoldShared = Bool.true → UnfoldedValMatch syms shrs τ v_param v_llbc hv
+  bind_syms_aux : ∀ (fuel : Nat) (As : List RegionAbs) (ρ : DataEnv),
+    shrs.length ≤ fuel →
     (∀ e ∈ shrs, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
-      some (Val.mkSym e.σ e.τ)) →
-    (∀ s ∈ syms, (bindValSymsData (v_param.expandShrLoans As) hv ρ).lookup? (.sym s.σ) = some s.hv) ∧
+      some e.v_in) →
+    (∀ s ∈ syms, (bindValSymsData (v_param.expandShrLoansAux As fuel) hv ρ).lookup? (.sym s.σ) = some s.hv) ∧
     (∀ y, (∀ s ∈ syms, y ≠ .sym s.σ) →
-      (bindValSymsData (v_param.expandShrLoans As) hv ρ).lookup? y = ρ.lookup? y)
-  valAllSymBs_perm : ∀ (As : List RegionAbs),
+      (bindValSymsData (v_param.expandShrLoansAux As fuel) hv ρ).lookup? y = ρ.lookup? y)
+  valAllSymBs_perm_aux : ∀ (fuel : Nat) (As : List RegionAbs),
+    shrs.length ≤ fuel →
     (∀ e ∈ shrs, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
-      some (Val.mkSym e.σ e.τ)) →
-    (valAllSymBs (v_param.expandShrLoans As)).Perm (symBs.map InitSymBLeaf.σ)
+      some e.v_in) →
+    (valAllSymBs (v_param.expandShrLoansAux As fuel)).Perm (symBs.map InitSymBLeaf.σ)
   projBorrows_len : ∀ r, ((A_ext r).2.filterMap AbsProj.projBorrowsSlotData?).length =
     (llbcMutProjSlotsAt r τ v_llbc).length
+
+private theorem shrs_length_le_absListLoanShrCount
+    {shrs : List InitShrLeaf} {As : List RegionAbs}
+    (hnd : (shrs.map InitShrLeaf.ℓ_out).Nodup)
+    (hexp : ∀ e ∈ shrs, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
+      some e.v_in) :
+    shrs.length ≤ absListLoanShrCount As := by
+  have hnd_ls : (shrs.map InitShrLeaf.ℓ_out).Nodup := hnd
+  have hmem : ∀ ℓ ∈ shrs.map InitShrLeaf.ℓ_out,
+      ∃ A ∈ As, ∃ z ∈ A.vals, z.containsLoanShr ℓ = Bool.true := by
+    intro ℓ hℓ
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp hℓ
+    have hf := hexp e he
+    obtain ⟨l₁, A, l₂, rfl, hfA, _⟩ := List.findSome?_eq_some_iff.mp hf
+    obtain ⟨m₁, z, m₂, hz_eq, hfz, _⟩ := List.findSome?_eq_some_iff.mp hfA
+    have hA : A ∈ l₁ ++ A :: l₂ := List.mem_append_right _ (.head _)
+    have hz : z ∈ A.vals := hz_eq ▸ List.mem_append_right _ (.head _)
+    exact ⟨A, hA, z, hz, Val.containsLoanShr_of_findSharedLoan? hfz⟩
+  simpa using absListLoanShrCount_ge_of_nodup_loans hnd_ls hmem
+
+theorem InitParamBundle.bind_syms
+    {τ : Ty} {A_ext : RegionVar → List Val × List AbsProj} {v_param : Val}
+    {A_out : RegionVar → List Val × List AbsProj} {v_llbc : LLBC.Val} {hv : DataVal}
+    {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {muts : List InitMutLeaf} {shrs : List InitShrLeaf} {syms : List InitSymLeaf}
+    {symBs : List InitSymBLeaf}
+    (hb : InitParamBundle τ A_ext v_param A_out v_llbc hv shrArgs muts shrs syms symBs)
+    (As : List RegionAbs) (ρ : DataEnv)
+    (hexp : ∀ e ∈ shrs, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
+      some e.v_in) :
+    (∀ s ∈ syms, (bindValSymsData (v_param.expandShrLoans As) hv ρ).lookup? (.sym s.σ) = some s.hv) ∧
+    (∀ y, (∀ s ∈ syms, y ≠ .sym s.σ) →
+      (bindValSymsData (v_param.expandShrLoans As) hv ρ).lookup? y = ρ.lookup? y) :=
+  hb.bind_syms_aux (absListLoanShrCount As + 1) As ρ
+    (Nat.le_trans (shrs_length_le_absListLoanShrCount hb.shrs_out_nodup hexp) (Nat.le_succ _)) hexp
+
+theorem InitParamBundle.valAllSymBs_perm
+    {τ : Ty} {A_ext : RegionVar → List Val × List AbsProj} {v_param : Val}
+    {A_out : RegionVar → List Val × List AbsProj} {v_llbc : LLBC.Val} {hv : DataVal}
+    {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {muts : List InitMutLeaf} {shrs : List InitShrLeaf} {syms : List InitSymLeaf}
+    {symBs : List InitSymBLeaf}
+    (hb : InitParamBundle τ A_ext v_param A_out v_llbc hv shrArgs muts shrs syms symBs)
+    (As : List RegionAbs)
+    (hexp : ∀ e ∈ shrs, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
+      some e.v_in) :
+    (valAllSymBs (v_param.expandShrLoans As)).Perm (symBs.map InitSymBLeaf.σ) :=
+  hb.valAllSymBs_perm_aux (absListLoanShrCount As + 1) As
+    (Nat.le_trans (shrs_length_le_absListLoanShrCount hb.shrs_out_nodup hexp) (Nat.le_succ _)) hexp
 
 private theorem InitParamBundle.out_loan_occurs
     {τ : Ty} {A_ext : RegionVar → List Val × List AbsProj} {v_param : Val}
@@ -1345,7 +1977,7 @@ private theorem InitParamBundle.out_loan_occurs
     (∀ m ∈ muts, AbsMap.containsLoan A_out m.ℓ_out) ∧
     (∀ e ∈ shrs, AbsMap.containsLoan A_ext e.ℓ_ext) ∧
     (∀ m ∈ muts, AbsMap.containsLoan A_ext m.ℓ_ext) :=
-  ⟨fun e he => ⟨e.ρ, .inl ⟨.loanShr e.ℓ_out (Val.mkSym e.σ e.τ),
+  ⟨fun e he => ⟨e.ρ, .inl ⟨.loanShr e.ℓ_out e.v_in,
       (hb.out_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩), by simp [Val.containsLoan]⟩⟩,
    fun m hm => ⟨m.ρ, .inl ⟨.loanMut m.ℓ_out m.τ,
       (hb.out_mem m.ρ _).mpr (.inr ⟨m, hm, rfl, rfl⟩), by simp [Val.containsLoan]⟩⟩,
@@ -1369,15 +2001,16 @@ private theorem InitParamBundle.of_symbolic {Ω_e : State} {τ : Ty} {σ : SymId
     fun _ _ => by simp, fun r _ => by simp [hae r], fun _ => rfl, fun r => by simp [hae r],
     fun σ' τ' h => ?_, fun s hs => ?_, .nil, .nil, .nil, .nil,
     (by nofun), (by nofun), by simp, by simp, by simp,
-    fun As ρ _ => ?_, fun _ _ => .nil, fun r => ?_⟩
+    fun hunf => UnfoldedValMatch.sym hnb hunf (.head _) hp hp.sizeof_eq,
+    fun fuel As ρ _ _ => ?_, fun _ _ _ _ => by simp [valAllSymBs], fun r => ?_⟩
   · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact hp.valHasType
   · simp only [valAllSymTys, List.mem_singleton] at h; cases h; exact ⟨_, .head _, rfl, rfl⟩
   · simp only [List.mem_singleton] at hs; subst hs; exact .inl (by simp [Val.containsSym])
   · refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · simp only [List.mem_singleton] at hs; subst hs
-      simp [Val.expandShrLoans, bindValSymsData, DataEnv.lookup?_set]
+      simp [bindValSymsData, DataEnv.lookup?_set]
     · have hne : y ≠ .sym σ := hy _ (.head _)
-      simp [Val.expandShrLoans, bindValSymsData, DataEnv.lookup?_set, hne]
+      simp [bindValSymsData, DataEnv.lookup?_set, hne]
   · rw [hae r, llbcMutProjSlotsAt_eq_nil_of_hasProjTy_false _ (Ty.hasProjTy_eq_false_of_hasBorrows_false hnb)]
     rfl
 
@@ -1412,8 +2045,8 @@ private theorem InitParamBundle.of_pair {τ₀ τ₁ : Ty} {v₀ v₁ : Val}
     fun r => by simp [List.filter_append, hb₀.mut_out r, hb₁.mut_out r],
     fun r => by simp [hext_eq r, List.filter_append, hb₀.mut_ext r, hb₁.mut_ext r],
     fun r => by simp [llbcLoansAt, List.filter_append, hb₀.mut_llbc r, hb₁.mut_llbc r],
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun As ρ hexp => ?_, fun As hexp => ?_, fun r => ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun fuel As ρ hlen hexp => ?_, fun fuel As hlen hexp => ?_, fun r => ?_⟩
   · refine (List.Perm.append hb₀.shrArgs_perm hb₁.shrArgs_perm).trans ?_
     rw [List.map_append, List.flatMap_append]
     simp only [List.append_assoc]
@@ -1421,20 +2054,30 @@ private theorem InitParamBundle.of_pair {τ₀ τ₁ : Ty} {v₀ v₁ : Val}
       (by simp only [List.append_assoc]; exact .append .rfl List.perm_append_comm))
   · intro e he
     rcases List.mem_append.mp he with h | h
-    · obtain ⟨hf, hnr, hsz, hmem, hm⟩ := hb₀.shr_match e h
-      refine ⟨hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_left _ hmem, ?_⟩
-      cases htb : e.τ.hasBorrows
-      · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
-      · simp only [htb, ↓reduceIte] at hm ⊢
-        obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
-        exact ⟨hs, htr, b, List.mem_append_left _ hb, hb_rest⟩
-    · obtain ⟨hf, hnr, hsz, hmem, hm⟩ := hb₁.shr_match e h
-      refine ⟨hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_right _ hmem, ?_⟩
-      cases htb : e.τ.hasBorrows
-      · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
-      · simp only [htb, ↓reduceIte] at hm ⊢
-        obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
-        exact ⟨hs, htr, b, List.mem_append_right _ hb, hb_rest⟩
+    · have hm := hb₀.shr_match e h
+      cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm ⊢
+      · obtain ⟨hvin, hf, hnr, hsz, hmem, hm⟩ := hm
+        refine ⟨hvin, hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_left _ hmem, ?_⟩
+        cases htb : e.τ.hasBorrows
+        · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
+        · simp only [htb, ↓reduceIte] at hm ⊢
+          obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
+          exact ⟨hs, htr, b, List.mem_append_left _ hb, hb_rest⟩
+      · obtain ⟨hbor, hunf, htm, hsz, huv⟩ := hm
+        refine ⟨hbor, hunf, htm, hsz, UnfoldedValMatch.mono (fun _ => List.mem_append_left _) ?_ huv⟩
+        intro x hx; rw [List.map_append]; exact List.mem_append_left _ hx
+    · have hm := hb₁.shr_match e h
+      cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm ⊢
+      · obtain ⟨hvin, hf, hnr, hsz, hmem, hm⟩ := hm
+        refine ⟨hvin, hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_right _ hmem, ?_⟩
+        cases htb : e.τ.hasBorrows
+        · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
+        · simp only [htb, ↓reduceIte] at hm ⊢
+          obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
+          exact ⟨hs, htr, b, List.mem_append_right _ hb, hb_rest⟩
+      · obtain ⟨hbor, hunf, htm, hsz, huv⟩ := hm
+        refine ⟨hbor, hunf, htm, hsz, UnfoldedValMatch.mono (fun _ => List.mem_append_right _) ?_ huv⟩
+        intro x hx; rw [List.map_append]; exact List.mem_append_right _ hx
   · intro r w; rw [List.mem_append, hb₀.out_mem r w, hb₁.out_mem r w]
     constructor
     · rintro ((⟨e, h, hr, hw⟩ | ⟨m, h, hr, hw⟩) | (⟨e, h, hr, hw⟩ | ⟨m, h, hr, hw⟩))
@@ -1528,10 +2171,18 @@ private theorem InitParamBundle.of_pair {τ₀ τ₁ : Ty} {v₀ v₁ : Val}
         by rw [hb₁.ext_projs_eq rb]; exact List.mem_map.mpr ⟨b, List.mem_filter.mpr ⟨hb_m, by simp [hb_own, hrb]⟩, rfl⟩,
         by simp [AbsProj.containsSym, heq_ext]⟩⟩
     exact (hdisj_es a.σ_ext hc_a) hc_b
-  · have hb_s₀ := hb₀.bind_syms As ρ (fun e he => hexp e (List.mem_append_left _ he))
-    have hb_s₁ := hb₁.bind_syms As (bindValSymsData (v₀.expandShrLoans As) hv₀ ρ)
-      (fun e he => hexp e (List.mem_append_right _ he))
-    dsimp only [Val.expandShrLoans, bindValSymsData]
+  · intro hunf
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    exact .pair
+      (UnfoldedValMatch.mono (fun _ => List.mem_append_left _)
+        (fun x hx => by rw [List.map_append]; exact List.mem_append_left _ hx) (hb₀.unfolded_val hunf.1))
+      (UnfoldedValMatch.mono (fun _ => List.mem_append_right _)
+        (fun x hx => by rw [List.map_append]; exact List.mem_append_right _ hx) (hb₁.unfolded_val hunf.2))
+  · simp only [List.length_append] at hlen
+    have hb_s₀ := hb₀.bind_syms_aux fuel As ρ (by omega) (fun e he => hexp e (List.mem_append_left _ he))
+    have hb_s₁ := hb₁.bind_syms_aux fuel As (bindValSymsData (v₀.expandShrLoansAux As fuel) hv₀ ρ)
+      (by omega) (fun e he => hexp e (List.mem_append_right _ he))
+    simp only [Val.expandShrLoansAux_pair, bindValSymsData]
     refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · rcases List.mem_append.mp hs with hs₀ | hs₁
       · rw [hb_s₁.2 (.sym s.σ) (fun s₁ hs₁ h => hsy_disj s hs₀ s₁ hs₁ (VarKey.sym.inj h))]
@@ -1539,10 +2190,11 @@ private theorem InitParamBundle.of_pair {τ₀ τ₁ : Ty} {v₀ v₁ : Val}
       · exact hb_s₁.1 s hs₁
     · rw [hb_s₁.2 y (fun s₁ hs₁ => hy s₁ (List.mem_append_right _ hs₁)),
         hb_s₀.2 y (fun s₀ hs₀ => hy s₀ (List.mem_append_left _ hs₀))]
-  · dsimp only [Val.expandShrLoans, valAllSymBs]
-    rw [List.map_append]
-    exact List.Perm.append (hb₀.valAllSymBs_perm As (fun e he => hexp e (List.mem_append_left _ he)))
-      (hb₁.valAllSymBs_perm As (fun e he => hexp e (List.mem_append_right _ he)))
+  · simp only [List.length_append] at hlen
+    simp only [Val.expandShrLoansAux_pair, valAllSymBs, List.map_append]
+    exact List.Perm.append
+      (hb₀.valAllSymBs_perm_aux fuel As (by omega) (fun e he => hexp e (List.mem_append_left _ he)))
+      (hb₁.valAllSymBs_perm_aux fuel As (by omega) (fun e he => hexp e (List.mem_append_right _ he)))
   · simp [hext_eq r, List.filterMap_append, llbcMutProjSlotsAt, hb₀.projBorrows_len r, hb₁.projBorrows_len r]
 
 private theorem InitParamBundle.of_mut {Ω_e : State} {ρ₀ : RegionVar} {τ : Ty} {σ : SymId} {ℓ_out : Loan}
@@ -1564,7 +2216,9 @@ private theorem InitParamBundle.of_mut {Ω_e : State} {ρ₀ : RegionVar} {τ : 
   refine ⟨ℓ_ext, ℓ_pl, v_in, .nil, (by nofun), ?_, (by nofun), ?_, fun r => ?_, fun r => ?_,
     fun r => ?_, fun r w => ?_, fun r w => ?_, fun _ => rfl, fun r => by rw [hAe_eq r]; split <;> rfl,
     fun σ' τ' h => ?_, fun s hs => ?_, by simp, .nil, .nil, by simp,
-    (by nofun), (by nofun), by simp, by simp, by simp, fun As ρ _ => ?_, fun _ _ => .nil,
+    (by nofun), (by nofun), by simp, by simp, by simp,
+    fun hunf => by simp [Ty.canUnfoldShared] at hunf,
+    fun fuel As ρ _ _ => ?_, fun _ _ _ _ => by simp [valAllSymBs],
     fun r => by rw [hAe_eq r]; split <;> rfl⟩
   · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact hp.valHasType
   · intro m hm; simp only [List.mem_singleton] at hm; subst hm; exact hnb
@@ -1591,9 +2245,9 @@ private theorem InitParamBundle.of_mut {Ω_e : State} {ρ₀ : RegionVar} {τ : 
   · simp only [List.mem_singleton] at hs; subst hs; exact .inl (by simp [Val.containsSym])
   · refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · simp only [List.mem_singleton] at hs; subst hs
-      simp [Val.expandShrLoans, bindValSymsData, DataEnv.lookup?_set]
+      simp [bindValSymsData, DataEnv.lookup?_set]
     · have hne : y ≠ .sym σ := hy _ (.head _)
-      simp [Val.expandShrLoans, bindValSymsData, DataEnv.lookup?_set, hne]
+      simp [bindValSymsData, DataEnv.lookup?_set, hne]
 
 private theorem InitParamBundle.of_shared_aux {Ω_e : State} {ρ₀ : RegionVar} {τ : Ty} {σ : SymId} {ℓ_out : Loan}
     (hflat : τ.flatMut = Bool.true) (hnoRefInRef : τ.noRefInRef = Bool.true) (hnoTopRef : τ.hasTopRef = Bool.false)
@@ -1611,8 +2265,9 @@ private theorem InitParamBundle.of_shared_aux {Ω_e : State} {ρ₀ : RegionVar}
       else ShrPlainValTy τ u_pl hv ∧ u_pl.sizeof = τ.sizeof ∧ symBs = []) ∧
       InitParamBundle (.ref ρ₀ τ) A_ext (.borrowShr ℓ_out τ)
         (fun r => (if r == ρ₀ then [.loanShr ℓ_out (Val.mkSym σ τ)] else [], [])) v_llbc hv shrArgs
-        [] [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl, q, u_pl, hv, σ, τ⟩] [⟨σ, τ, hv⟩] symBs := by
-  obtain ⟨ℓ_ext, _, hAe_eq⟩ := InitExtern.inv_shared hext
+        [] [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl, q, u_pl, hv, σ, τ, Val.mkSym σ τ, Bool.true, Bool.false⟩]
+        [⟨σ, τ, hv⟩] symBs := by
+  obtain ⟨ℓ_ext, _, hAe_eq⟩ := InitExtern.inv_shared hnoTopRef hext
   obtain ⟨ℓ_pl, rfl, _⟩ := htm.inv_shr_ref
   have hnr : τ.hasRef = Bool.false := hasRef_eq_false_of_hasTopRef_false_of_flatMut hnoTopRef hflat
   dsimp only [llbcShrLeaves] at hsm
@@ -1675,11 +2330,12 @@ private theorem InitParamBundle.of_shared_aux {Ω_e : State} {ρ₀ : RegionVar}
             simp only [Bool.and_eq_true]; exact fun h => hsb_not_owned b hb h.1
         rw [hf, List.map_nil]; split <;> rfl,
       (by nofun), fun s hs => ?_, .nil, by simp, by simp, .nil, (by nofun), (by nofun),
-      by simp, ?_, ?_, fun As ρ hexp => ?_, fun As hexp => ?_,
+      by simp, ?_, ?_, fun _ => .borrowShr (.head _),
+      fun fuel As ρ hlen hexp => ?_, fun fuel As hlen hexp => ?_,
       fun r => by rw [hAe_eq r]; split <;> rfl⟩
     · rw [hsb_rets, List.append_nil]; exact .refl _
     · intro e he; simp only [List.mem_singleton] at he; subst he
-      refine ⟨hflat, hnoRefInRef, hsz, .head _, ?_⟩
+      refine ⟨rfl, hflat, hnoRefInRef, hsz, .head _, ?_⟩
       cases hbor : τ.hasBorrows
       · simp only [hbor, Bool.false_eq_true, ↓reduceIte] at hsb_spec ⊢; exact hsb_spec.1
       · simp only [hbor, ↓reduceIte] at hsb_spec ⊢
@@ -1704,15 +2360,170 @@ private theorem InitParamBundle.of_shared_aux {Ω_e : State} {ρ₀ : RegionVar}
     · have hf : symBs.filter InitSymBLeaf.isOwned = [] :=
         List.filter_eq_nil_iff.mpr fun b hb hown => hsb_not_owned b hb hown
       simp [hf]
-    · have hfs := hexp _ (.head _)
-      dsimp only [Val.expandShrLoans]; rw [hfs]
-      refine ⟨fun s hs => ?_, fun y hy => ?_⟩
-      · simp only [List.mem_singleton] at hs; subst hs
-        cases hbor : τ.hasBorrows <;> simp [Val.mkSym, hbor, bindValSymsData, DataEnv.lookup?_set]
-      · have hne : y ≠ .sym σ := hy _ (.head _)
-        cases hbor : τ.hasBorrows <;> simp [Val.mkSym, hbor, bindValSymsData, DataEnv.lookup?_set, hne]
-    · have hfs := hexp _ (.head _)
-      dsimp only [Val.expandShrLoans]; rw [hfs]; exact hsb_perm
+    · cases fuel with
+      | zero => simp at hlen
+      | succ fuel' =>
+        have hfs := hexp _ (.head _)
+        rw [Val.expandShrLoansAux_borrowShr_of_some hfs]
+        refine ⟨fun s hs => ?_, fun y hy => ?_⟩
+        · simp only [List.mem_singleton] at hs; subst hs
+          cases hbor : τ.hasBorrows <;> simp [Val.mkSym, hbor, bindValSymsData, DataEnv.lookup?_set]
+        · have hne : y ≠ .sym σ := hy _ (.head _)
+          cases hbor : τ.hasBorrows <;> simp [Val.mkSym, hbor, bindValSymsData, DataEnv.lookup?_set, hne]
+    · cases fuel with
+      | zero => simp at hlen
+      | succ fuel' =>
+        have hfs := hexp _ (.head _)
+        rw [Val.expandShrLoansAux_borrowShr_of_some hfs, Val.expandShrLoansAux_mkSym]
+        exact hsb_perm
+
+private theorem InitParamBundle.of_sharedUnfold {Ω_e Ω_o : State} {ρ₀ : RegionVar} {τ : Ty} {ℓ_out : Loan}
+    {v_in : Val} {A_in A_ext A_ext_in : RegionVar → List Val × List AbsProj}
+    {v_llbc : LLBC.Val} {hv : DataVal}
+    {shrArgs xs_sub : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {ℓ_ext : Loan} {ℓ_pl : LLBC.Loan} {q : PosFrac} {u_pl : LLBC.Val}
+    {m_in : List InitMutLeaf} {sh_in : List InitShrLeaf} {sy_in : List InitSymLeaf}
+    {sb_in : List InitSymBLeaf}
+    (hbor : τ.hasBorrows = Bool.true) (hunf : τ.canUnfoldShared = Bool.true)
+    (_hinner : ProjOutput Ω_o τ v_in A_in)
+    (hdisjLoan : v_in.containsLoan ℓ_out = Bool.false ∧ ¬ AbsMap.containsLoan A_in ℓ_out)
+    (_hext_in : InitExtern Ω_e τ A_ext_in)
+    (hdisj_ext : ¬ AbsMap.containsLoan A_ext_in ℓ_ext)
+    (hAe_eq : ∀ r, A_ext r = ((if r == ρ₀ then [.borrowShr ℓ_ext τ] else []) ++ (A_ext_in r).1, (A_ext_in r).2))
+    (hv_eq : v_llbc = .borrowShr ℓ_pl)
+    (hshr_eq : shrArgs = (ρ₀, ℓ_pl, q, u_pl) :: xs_sub)
+    (htm_in : TyMatchesLLBC τ u_pl hv) (hsz : u_pl.sizeof = τ.sizeof)
+    (hb_in : InitParamBundle τ A_ext_in v_in A_in u_pl hv xs_sub m_in sh_in sy_in sb_in) :
+    let outerLeaf : InitShrLeaf := ⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl, q, u_pl, hv, 0, τ, v_in, Bool.true, Bool.true⟩
+    let shrs := outerLeaf :: sh_in.map (fun e => { e with isInParam := Bool.false })
+    InitParamBundle (.ref ρ₀ τ) A_ext (.borrowShr ℓ_out τ)
+      (fun r => ((if r == ρ₀ then [.loanShr ℓ_out v_in] else []) ++ (A_in r).1, (A_in r).2))
+      v_llbc hv shrArgs m_in shrs sy_in sb_in := by
+  intro outerLeaf shrs
+  subst hv_eq hshr_eq
+  obtain ⟨hso_in, hmo_in, hse_in, hme_in⟩ := hb_in.out_loan_occurs
+  have hshrs_map_core : shrs.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)) =
+      (ℓ_out, ℓ_pl, hv, τ) :: sh_in.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)) := by
+    simp [shrs, outerLeaf, List.map_map, Function.comp_def]
+  have hsub_core : ∀ x ∈ sh_in.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)),
+      x ∈ shrs.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)) := fun x hx => by
+    rw [hshrs_map_core]; exact List.mem_cons_of_mem _ hx
+  have huv_in : UnfoldedValMatch sy_in sh_in τ v_in u_pl hv := hb_in.unfolded_val hunf
+  have huv_props := huv_in.valProps
+  have hnot_out : ℓ_out ∉ sh_in.map InitShrLeaf.ℓ_out := fun hm => by
+    obtain ⟨e, he, heq⟩ := List.mem_map.mp hm
+    exact hdisjLoan.2 (heq ▸ hso_in e he)
+  have hnot_ext : ℓ_ext ∉ sh_in.map InitShrLeaf.ℓ_ext := fun hm => by
+    obtain ⟨e, he, heq⟩ := List.mem_map.mp hm
+    exact hdisj_ext (heq ▸ hse_in e he)
+  have hsh_in_out_nd : ((sh_in.map fun e => { e with isInParam := Bool.false }).map InitShrLeaf.ℓ_out).Nodup := by
+    rw [List.map_map]; exact hb_in.shrs_out_nodup
+  have hsh_in_ext_nd : ((sh_in.map fun e => { e with isInParam := Bool.false }).map InitShrLeaf.ℓ_ext).Nodup := by
+    rw [List.map_map]; exact hb_in.shrs_ext_nodup
+  have hm_nil : m_in = [] := by
+    cases hm : m_in with
+    | nil => rfl
+    | cons m ms =>
+      have hmem : m ∈ m_in := hm ▸ .head _
+      have hll := hb_in.mut_llbc m.ρ
+      rw [llbcLoansAt_eq_nil_of_canUnfoldShared m.ρ u_pl hunf] at hll
+      have hmem_map : (m.ℓ_pl, m.τ) ∈ (m_in.filter (fun m' => m'.ρ == m.ρ)).map (fun m' => (m'.ℓ_pl, m'.τ)) :=
+        List.mem_map_of_mem (List.mem_filter.mpr ⟨hmem, beq_self_eq_true _⟩)
+      rw [← hll] at hmem_map
+      nomatch hmem_map
+  refine ⟨?_, ?_, hb_in.sym_ty, hb_in.symB_sub_syms, hb_in.mut_noBor,
+    fun r => ?_, fun r => ?_, fun _ => by subst hm_nil; rfl, fun r w => ?_, fun r w => ?_,
+    fun r => hb_in.out_projs_eq r,
+    fun r => by rw [hAe_eq r]; exact hb_in.ext_projs_eq r,
+    by nofun, fun s hs => ?_, hb_in.muts_out_nodup, ?_, ?_, hb_in.muts_ext_nodup,
+    ?_, ?_, hb_in.syms_nodup, hb_in.symBs_nodup, hb_in.symBs_ext_nodup,
+    fun _ => .borrowShr (.head _),
+    fun fuel As ρ hlen hexp => ?_, fun fuel As hlen hexp => ?_, fun r => ?_⟩
+  · simp only [shrs, outerLeaf, List.map_cons, List.map_map, Function.comp_def, List.cons_append]
+    exact .cons _ hb_in.shrArgs_perm
+  · intro e he
+    rcases List.mem_cons.mp he with rfl | he_in
+    · refine ⟨hbor, hunf, htm_in, hsz, UnfoldedValMatch.mono (fun _ h => h) hsub_core huv_in⟩
+    · obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp he_in
+      have hm₀ := hb_in.shr_match e₀ he₀
+      cases hu : e₀.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm₀ ⊢
+      · exact hm₀
+      · obtain ⟨h1, h2, h3, h4, h5⟩ := hm₀
+        exact ⟨h1, h2, h3, h4, UnfoldedValMatch.mono (fun _ h => h) hsub_core h5⟩
+  · simp only [List.flatMap_append]
+    by_cases hr : r == ρ₀
+    · simp [hr, activeLoanMutTys, huv_props.2.2.2.2.2.2, hb_in.mut_out r]
+    · simp [hr, hb_in.mut_out r]
+  · rw [hAe_eq r]
+    by_cases hr : r == ρ₀ <;> simp [hr, activeBorrowMutTys, hb_in.mut_ext r]
+  · rw [List.mem_append, hb_in.out_mem r w]
+    simp only [shrs, List.mem_cons, List.mem_map]
+    constructor
+    · rintro (hm | (⟨e, he, hr, hw⟩ | ⟨m, hm, hr, hw⟩))
+      · by_cases hr : r == ρ₀
+        · simp only [hr, ↓reduceIte, List.mem_singleton] at hm
+          exact .inl ⟨outerLeaf, .inl rfl, (beq_iff_eq.mp hr).symm, hm⟩
+        · simp [hr] at hm
+      · exact .inl ⟨{ e with isInParam := Bool.false }, .inr ⟨e, he, rfl⟩, hr, hw⟩
+      · exact .inr ⟨m, hm, hr, hw⟩
+    · rintro (⟨e, rfl | ⟨e₀, he₀, rfl⟩, hr, hw⟩ | ⟨m, hm, hr, hw⟩)
+      · exact .inl (by simp [outerLeaf, ← hr, hw])
+      · exact .inr (.inl ⟨e₀, he₀, hr, hw⟩)
+      · exact .inr (.inr ⟨m, hm, hr, hw⟩)
+  · rw [hAe_eq r, List.mem_append, hb_in.ext_mem r w]
+    simp only [shrs, List.mem_cons, List.mem_map]
+    constructor
+    · rintro (hm | (⟨e, he, hr, hw⟩ | ⟨m, hm, hr, hw⟩))
+      · by_cases hr : r == ρ₀
+        · simp only [hr, ↓reduceIte, List.mem_singleton] at hm
+          exact .inl ⟨outerLeaf, .inl rfl, (beq_iff_eq.mp hr).symm, hm⟩
+        · simp [hr] at hm
+      · exact .inl ⟨{ e with isInParam := Bool.false }, .inr ⟨e, he, rfl⟩, hr, hw⟩
+      · exact .inr ⟨m, hm, hr, hw⟩
+    · rintro (⟨e, rfl | ⟨e₀, he₀, rfl⟩, hr, hw⟩ | ⟨m, hm, hr, hw⟩)
+      · exact .inl (by simp [outerLeaf, ← hr, hw])
+      · exact .inr (.inl ⟨e₀, he₀, hr, hw⟩)
+      · exact .inr (.inr ⟨m, hm, hr, hw⟩)
+  · rcases hb_in.sym_occurs s hs with hcv | ⟨r, hr⟩
+    · refine .inr ⟨ρ₀, .inl ⟨.loanShr ℓ_out v_in, by simp, ?_⟩⟩
+      simp [Val.containsSym, hcv]
+    · refine .inr ⟨r, hr.elim
+        (fun ⟨w, hw, hc⟩ => .inl ⟨w, List.mem_append_right _ hw, hc⟩)
+        (fun ⟨p, hp, hc⟩ => .inr ⟨p, hp, hc⟩)⟩
+  · rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, hsh_in_out_nd⟩
+    rw [List.map_map]; exact hnot_out
+  · rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, hsh_in_ext_nd⟩
+    rw [List.map_map]; exact hnot_ext
+  · intro m hm e he heq
+    rcases List.mem_cons.mp he with rfl | he_in
+    · have hcon := hmo_in m hm; rw [heq] at hcon; exact hdisjLoan.2 hcon
+    · obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp he_in
+      exact hb_in.out_mut_shr_disj m hm e₀ he₀ heq
+  · intro m hm e he heq
+    rcases List.mem_cons.mp he with rfl | he_in
+    · have hcon := hme_in m hm; rw [heq] at hcon; exact hdisj_ext hcon
+    · obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp he_in
+      exact hb_in.ext_mut_shr_disj m hm e₀ he₀ heq
+  · simp only [shrs, List.length_cons, List.length_map] at hlen
+    cases fuel with
+    | zero => simp at hlen
+    | succ fuel' =>
+      have hfs := hexp outerLeaf (.head _)
+      rw [Val.expandShrLoansAux_borrowShr_of_some hfs]
+      exact hb_in.bind_syms_aux fuel' As ρ (by omega) fun e he =>
+        hexp { e with isInParam := Bool.false } (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
+  · simp only [shrs, List.length_cons, List.length_map] at hlen
+    cases fuel with
+    | zero => simp at hlen
+    | succ fuel' =>
+      have hfs := hexp outerLeaf (.head _)
+      rw [Val.expandShrLoansAux_borrowShr_of_some hfs]
+      exact hb_in.valAllSymBs_perm_aux fuel' As (by omega) fun e he =>
+        hexp { e with isInParam := Bool.false } (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
+  · rw [hAe_eq r, hb_in.projBorrows_len r, llbcMutProjSlotsAt_eq_nil_of_canUnfoldShared r u_pl hunf]
+    rfl
 
 private theorem llbcShrLeaves_containsRegion {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} :
     ∀ x ∈ llbcShrLeaves τ v_llbc hv,
@@ -1834,7 +2645,9 @@ private theorem InitParamBundle.of_symProj {Ω_e : State} {τ : Ty} {σ : SymId}
     fun r => by cases hcr : τ.containsRegion r <;> simp [hcr],
     fun r => by rw [hAe_eq]; cases hcr : τ.containsRegion r <;> simp [hcr],
     fun σ' τ' h => ?_, fun s hs => ?_, .nil, .nil, .nil, .nil, (by nofun), (by nofun),
-    by simp, by simp, by simp, fun As ρ _ => ?_, fun As _ => by simp [Val.expandShrLoans, valAllSymBs],
+    by simp, by simp, by simp,
+    fun hunf => by cases τ <;> (try simp [Ty.isSymProjHead] at hhead) <;> simp [Ty.canUnfoldShared] at hunf,
+    fun fuel As ρ _ _ => ?_, fun fuel As _ _ => by simp [valAllSymBs],
     fun r => ?_⟩
   · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact hsym.valHasType
   · intro b hb; simp only [List.mem_singleton] at hb; subst hb; simp
@@ -1842,9 +2655,9 @@ private theorem InitParamBundle.of_symProj {Ω_e : State} {τ : Ty} {σ : SymId}
   · simp only [List.mem_singleton] at hs; subst hs; exact .inl (by simp [Val.containsSym])
   · refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · simp only [List.mem_singleton] at hs; subst hs
-      simp [Val.expandShrLoans, bindValSymsData, DataEnv.lookup?_set]
+      simp [bindValSymsData, DataEnv.lookup?_set]
     · have hne : y ≠ .sym σ := hy _ (.head _)
-      simp [Val.expandShrLoans, bindValSymsData, DataEnv.lookup?_set, hne]
+      simp [bindValSymsData, DataEnv.lookup?_set, hne]
   · rw [hAe_eq]
     by_cases hcr : τ.containsRegion r = Bool.true
     · cases τ with
@@ -1887,8 +2700,9 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
         (∀ s ∈ syms, ρ.lookup? (.sym s.σ) = some s.hv) →
         (∀ b ∈ symBs, S_sym' b.σ = some b.real) →
         rawShrTokBag (GF := GF) γt (shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ⊢
-          OwnValLoanFrac γt L S ρ (shrOutHalfFold shrs) FracMap.empty v_param v_llbc hv S_sym' ∗
-          ([∗list] e ∈ shrs, optShrTok γt L S e.ℓ_out (some e.q.half.toShrFrac)) ∗
+          OwnValLoanFrac γt L S ρ (shrParamFracFold shrs) FracMap.empty v_param v_llbc hv S_sym' ∗
+          ([∗list] e ∈ shrs, optShrTok γt L S e.ℓ_out
+            (some (if e.isInParam then e.q.half else e.q).toShrFrac)) ∗
           symRawShrBagOf γt S_sym' (valAllSymBs v_param)) := by
   induction hout generalizing A_ext v_llbc hv shrArgs with
   | @symbolic τ₀ σ hnb _ =>
@@ -1908,7 +2722,7 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
       iintro _; isplitl [] <;> (ipureintro; trivial)
     · iintro _
       isplitl []
-      · dsimp only [OwnValLoanFrac, shrOutHalfFold, List.foldr_nil]
+      · dsimp only [OwnValLoanFrac, shrParamFracFold, List.foldr_nil]
         ipureintro; exact ⟨hρ _ (.head _), hp, hp.sizeof_eq, rfl, rfl⟩
       · isplitl []
         · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
@@ -1936,7 +2750,7 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
       iintro _; isplitl [] <;> (ipureintro; trivial)
     · iintro _
       isplitl []
-      · dsimp only [OwnValLoanFrac, shrOutHalfFold, List.foldr_nil]
+      · dsimp only [OwnValLoanFrac, shrParamFracFold, List.foldr_nil]
         iexists v_in'
         isplitl []; · ipureintro; rw [hL _ (.head _)]
         · ipureintro; exact ⟨hρ _ (.head _), hp, hp.sizeof_eq, rfl, rfl⟩
@@ -1966,8 +2780,9 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
         subst htail
         rw [List.mem_singleton] at hmem; cases hmem; exact hℓ_eq.symm
     subst hllbc_eq
-    obtain ⟨_, _, hAe_eq⟩ := InitExtern.inv_shared hext
-    refine ⟨[], [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl', q, u_pl, hv, σ, τ₀⟩], [⟨σ, τ₀, hv⟩], symBs, hb,
+    obtain ⟨_, _, hAe_eq⟩ := InitExtern.inv_shared hnoTopRef hext
+    refine ⟨[], [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl', q, u_pl, hv, σ, τ₀, Val.mkSym σ τ₀, Bool.true, Bool.false⟩],
+      [⟨σ, τ₀, hv⟩], symBs, hb,
       fun r S_sym' _ hvs hlen => ?_,
       fun r S_sym' _ => ?_,
       fun L S S_sym' ρ _ hLS _ _ => ?_⟩
@@ -2005,16 +2820,112 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
       icases (shrLoanTokFrac_half (GF := GF) (γt := γt) (ℓ := ℓ_pl') (f := q.toShrFrac) (v := u_pl)).mp $$ Hshr
         with ⟨H₁, H₂⟩
       isplitl [H₁]
-      · dsimp only [OwnValLoanFrac, shrOutHalfFold, List.foldr_cons, List.foldr_nil]
+      · dsimp only [OwnValLoanFrac, shrParamFracFold, List.foldr_cons, List.foldr_nil]
+        simp only [↓reduceIte]
         rw [FracMap.add_empty]; iexists q.half, a_pl, u_pl, hv
-        isplitl []; · ipureintro; exact ⟨by rw [hL], hS, rfl, rfl, rfl⟩
+        isplitl []; · ipureintro; exact ⟨by rw [hL], hS, rfl, rfl, trivial⟩
         · rw [hL, PosFrac.half_toShrFrac]; iframe H₁ Haddr
       · isplitl [H₂]
         · iapply (BI.BigSepL.bigSepL_singleton (PROP := IProp GF)).mpr
-          dsimp only [optShrTok]
+          dsimp only [optShrTok]; simp only [↓reduceIte]
           iexists a_pl, u_pl, hv; isplitl []; · ipureintro; exact hS
           · rw [hL, PosFrac.half_toShrFrac]; iframe H₂ Haddr
         · dsimp only [valAllSymBs, symRawShrBagOf]; ipureintro; trivial
+  | @sharedUnfold ρ₀ τ₀ ℓ_out v_in A_in hbor hunf hfl_out hinner hdisjLoan ih =>
+    obtain ⟨ℓ_ext, A_ext_in, hext_in, _, hdisj_ext, hAe_eq⟩ := InitExtern.inv_sharedUnfold hbor hunf hext
+    obtain ⟨ℓ_pl', rfl, _⟩ := htm.inv_shr_ref
+    have htr : τ₀.hasTopRef = Bool.true := (Ty.canUnfoldShared_hasBorrows_eq_hasTopRef hunf).symm.trans hbor
+    have hhr : τ₀.hasRef = Bool.true := Ty.hasRef_of_hasTopRef htr
+    dsimp only [llbcShrLeaves] at hsm
+    cases shrArgs with
+    | nil => simp at hsm
+    | cons x rest =>
+      rcases x with ⟨r_x, ℓ_x, q, u_pl⟩
+      rw [ShrTokMatch_cons_cons] at hsm
+      rcases hsm with ⟨hr_eq, hℓ_eq, hp, hsz, hsm_tail⟩
+      subst r_x ℓ_x
+      simp only [hbor, hhr, ↓reduceIte] at hp hsm_tail
+      cases hsp : splitCallShrFor τ₀ u_pl rest with
+      | none => rw [hsp] at hsm_tail; cases hsm_tail
+      | some p =>
+        rcases p with ⟨xs_sub, xs_after⟩
+        rw [hsp] at hsm_tail; dsimp only at hsm_tail
+        obtain ⟨hsm_in, hsm_after⟩ := hsm_tail
+        rw [ShrTokMatch.nil_iff] at hsm_after; subst hsm_after
+        have hrest_eq : rest = xs_sub := by
+          have happ := (splitShrListFor_eq_some_append _ hsp).1
+          simpa using happ.symm
+        subst hrest_eq
+        have htm_in : TyMatchesLLBC τ₀ u_pl hv := hp.1.to_tyMatchesLLBC_of_canUnfoldShared hunf
+        obtain ⟨m_in, sh_in, sy_in, sb_in, hb_in, hpm_in, hps_in, halloc_in⟩ :=
+          ih hext_in htm_in hsm_in
+        let outerLeaf : InitShrLeaf :=
+          ⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl', q, u_pl, hv, 0, τ₀, v_in, Bool.true, Bool.true⟩
+        let shrs := outerLeaf :: sh_in.map (fun e => { e with isInParam := Bool.false })
+        have hb_out := InitParamBundle.of_sharedUnfold (v_llbc := .borrowShr ℓ_pl')
+          (shrArgs := (ρ₀, ℓ_pl', q, u_pl) :: rest) (ℓ_pl := ℓ_pl') (q := q)
+          hbor hunf hinner hdisjLoan hext_in hdisj_ext hAe_eq rfl rfl htm_in hsz hb_in
+        refine ⟨m_in, shrs, sy_in, sb_in, hb_out,
+          fun r S_sym' hSb hvs hlen => ?_,
+          fun r S_sym' hSb => ?_,
+          fun L S S_sym' ρ hL hLS hρ hSb => ?_⟩
+        · rw [hAe_eq r]
+          dsimp only [llbcMutProjSlotsAt] at hlen ⊢
+          have hpm_r := hpm_in r S_sym' hSb hvs
+          rw [llbcMutProjSlotsAt_eq_nil_of_canUnfoldShared r u_pl hunf] at hpm_r
+          exact hpm_r hlen
+        · rw [hAe_eq r]
+          simpa only [adtShrSlotsAt, adtShrSlotsAt_eq_nil_of_canUnfoldShared r u_pl hunf] using
+            hps_in r S_sym' hSb
+        · dsimp only [List.map, rawShrTokBag, rawShrTok]
+          iintro ⟨⟨%a_pl, Hshr, #Haddr⟩, Hraw_in⟩
+          icases (shrLoanTokFrac_half (GF := GF) (γt := γt) (ℓ := ℓ_pl') (f := q.toShrFrac) (v := u_pl)).mp $$ Hshr
+            with ⟨H₁, H₂⟩
+          have hLS_in : ∀ e ∈ sh_in, L e.ℓ_out = e.ℓ_pl ∧ S e.ℓ_out = some (e.u_pl, e.hv) :=
+            fun e he => hLS { e with isInParam := Bool.false }
+              (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
+          icases halloc_in L S S_sym' ρ hL hLS_in hρ hSb $$ Hraw_in with ⟨Hv_in, Htoks_in, _⟩
+          have huv_in := hb_in.unfolded_val hunf
+          ihave Hbag_param :=
+            (ownValLoanFrac_to_shrTokBag_of_unfolded (GF := GF) (γt := γt) (L := L) (S := S)
+              hb_in.shrs_out_nodup huv_in) $$ Hv_in
+          ihave Hbag_pool :=
+            (list_optShrTok_iff_shrTokBag (GF := GF) (γt := γt) (L := L) (S := S)
+              (fun e => (if e.isInParam then e.q.half else e.q).toShrFrac) hb_in.shrs_out_nodup).mp $$ Htoks_in
+          ihave Hbag_full : shrTokBag (GF := GF) γt L S
+              (sh_in.foldr (fun e acc => FracMap.add (FracMap.single e.ℓ_out e.q.toShrFrac) acc) FracMap.empty)
+              (sh_in.map InitShrLeaf.ℓ_out) $$ [Hbag_param Hbag_pool]
+          · rw [← shrParamFracFold_add_shrPoolFracFold]
+            iapply (shrTokBag_add (GF := GF) γt L S (shrParamFracFold sh_in) (shrPoolFracFold sh_in)
+              (sh_in.map InitShrLeaf.ℓ_out)).mpr
+            dsimp only [shrPoolFracFold]
+            iframe Hbag_param Hbag_pool
+          ihave Htoks_full :=
+            (list_optShrTok_iff_shrTokBag (GF := GF) (γt := γt) (L := L) (S := S)
+              (fun e => e.q.toShrFrac) hb_in.shrs_out_nodup).mpr $$ Hbag_full
+          obtain ⟨hL₀, hS₀⟩ := hLS outerLeaf (.head _)
+          isplitl [H₁]
+          · dsimp only [OwnValLoanFrac, shrs]
+            have hpf_eq : shrParamFracFold (outerLeaf :: sh_in.map fun e => { e with isInParam := Bool.false }) =
+                FracMap.single ℓ_out q.half.toShrFrac := by
+              change FracMap.add (FracMap.single ℓ_out q.half.toShrFrac)
+                  (shrParamFracFold (sh_in.map fun e => { e with isInParam := Bool.false })) =
+                FracMap.single ℓ_out q.half.toShrFrac
+              rw [shrParamFracFold_map_notInParam, FracMap.add_empty]
+            rw [hpf_eq]
+            iexists q.half, a_pl, u_pl, hv
+            isplitl []; · ipureintro; exact ⟨by rw [hL₀], hS₀, rfl, rfl, rfl⟩
+            · rw [hL₀, PosFrac.half_toShrFrac]; iframe H₁ Haddr
+          · isplitl [H₂ Htoks_full]
+            · dsimp only [shrs, BI.bigSepL]
+              isplitl [H₂]
+              · dsimp only [optShrTok, outerLeaf]; simp only [↓reduceIte]
+                iexists a_pl, u_pl, hv; isplitl []; · ipureintro; exact hS₀
+                · rw [hL₀, PosFrac.half_toShrFrac]; iframe H₂ Haddr
+              · rw [BI.BigSepL.bigSepL_map]
+                dsimp only; simp only [Bool.false_eq_true, ↓reduceIte]
+                iexact Htoks_full
+            · dsimp only [valAllSymBs, symRawShrBagOf]; ipureintro; trivial
   | @pair τ₀ τ₁ v₀ v₁ A₀ A₁ h₀ h₁ hdisj_o ih₀ ih₁ =>
     obtain ⟨v₀_l, v₁_l, hv₀, hv₁, rfl, rfl, hm₀, hm₁⟩ := htm.inv_pair
     obtain ⟨A₀_e, A₁_e, hext_eq, he₀, he₁, hdisj_e, hdisj_es⟩ := InitExtern.inv_pair hext
@@ -2053,8 +2964,8 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
         (fun b hb => hSb b (List.mem_append_right _ hb)) $$ Hr₁ with ⟨Hv₁, Htok₁, Hsb₁⟩
       isplitl [Hv₀ Hv₁]
       · dsimp only [OwnValLoanFrac]
-        iexists v₀_l, v₁_l, hv₀, hv₁, shrOutHalfFold sh₀, shrOutHalfFold sh₁, FracMap.empty, FracMap.empty
-        isplitl []; · ipureintro; exact ⟨rfl, rfl, shrOutHalfFold_append sh₀ sh₁, (FracMap.empty_add _).symm⟩
+        iexists v₀_l, v₁_l, hv₀, hv₁, shrParamFracFold sh₀, shrParamFracFold sh₁, FracMap.empty, FracMap.empty
+        isplitl []; · ipureintro; exact ⟨rfl, rfl, shrParamFracFold_append sh₀ sh₁, (FracMap.empty_add _).symm⟩
         · iframe Hv₀ Hv₁
       · isplitl [Htok₀ Htok₁]
         · iapply BI.BigSepL.bigSepL_append.mpr; iframe Htok₀ Htok₁
@@ -2141,7 +3052,7 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
       let shrOrig := shrArgs.map fun x => (x.2.1, x.2.2.1, x.2.2.2)
       iintro Hraw
       isplitl []
-      · dsimp only [OwnValLoanFrac, shrOutHalfFold, List.foldr_nil]
+      · dsimp only [OwnValLoanFrac, shrParamFracFold, List.foldr_nil]
         iexists shrOrig
         ipureintro
         exact ⟨hρ _ (.head _), hSb0, htm.to_symTyMatchesOwn_of_shrTokMatch hflat hsm,
@@ -2169,12 +3080,18 @@ structure InitParamsBundle (params : List (Var × Ty)) (A_ext : RegionVar → Li
   shrArgs_perm : shrArgs.Perm
     ((paramShrs.flatten.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)) ++ symBs.flatMap InitSymBLeaf.shrArgs)
   shr_match : ∀ e ∈ paramShrs.flatten,
-    e.τ.flatMut = Bool.true ∧ e.τ.noRefInRef = Bool.true ∧ e.u_pl.sizeof = e.τ.sizeof ∧
-      (e.σ, e.τ, e.hv) ∈ syms.map (fun s => (s.σ, s.τ, s.hv)) ∧
-      (if e.τ.hasBorrows = Bool.true then
-        SymTyMatchesShr e.τ e.u_pl e.hv ∧ e.τ.hasTopRef = Bool.false ∧
-          ∃ b ∈ symBs, b.σ = e.σ ∧ b.τ = e.τ ∧ b.hv = e.hv ∧ b.real = .shared e.u_pl []
-      else ShrPlainValTy e.τ e.u_pl e.hv)
+    if e.isUnfolded then
+      e.τ.hasBorrows = Bool.true ∧ e.τ.canUnfoldShared = Bool.true ∧
+        TyMatchesLLBC e.τ e.u_pl e.hv ∧ e.u_pl.sizeof = e.τ.sizeof ∧
+        UnfoldedValMatch syms paramShrs.flatten e.τ e.v_in e.u_pl e.hv
+    else
+      e.v_in = Val.mkSym e.σ e.τ ∧ e.τ.flatMut = Bool.true ∧ e.τ.noRefInRef = Bool.true ∧
+        e.u_pl.sizeof = e.τ.sizeof ∧
+        (e.σ, e.τ, e.hv) ∈ syms.map (fun s => (s.σ, s.τ, s.hv)) ∧
+        (if e.τ.hasBorrows = Bool.true then
+          SymTyMatchesShr e.τ e.u_pl e.hv ∧ e.τ.hasTopRef = Bool.false ∧
+            ∃ b ∈ symBs, b.σ = e.σ ∧ b.τ = e.τ ∧ b.hv = e.hv ∧ b.real = .shared e.u_pl []
+        else ShrPlainValTy e.τ e.u_pl e.hv)
   sym_ty : ∀ s ∈ syms, DataValHasTy s.hv (eraseTyData s.τ)
   symB_sub_syms : ∀ b ∈ symBs, (b.σ, b.τ, b.hv) ∈ syms.map fun s => (s.σ, s.τ, s.hv)
   mut_noBor : ∀ m ∈ muts, m.τ.hasBorrows = Bool.false
@@ -2185,7 +3102,7 @@ structure InitParamsBundle (params : List (Var × Ty)) (A_ext : RegionVar → Li
   mut_llbc : ∀ r, (params.zip arg_llbcs).flatMap (fun q => llbcLoansAt r q.1.2 q.2) =
     (muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_pl, m.τ)
   out_mem : ∀ r w, w ∈ (A_out r).1 ↔
-    (∃ e ∈ paramShrs.flatten, e.ρ = r ∧ w = .loanShr e.ℓ_out (Val.mkSym e.σ e.τ)) ∨
+    (∃ e ∈ paramShrs.flatten, e.ρ = r ∧ w = .loanShr e.ℓ_out e.v_in) ∨
     (∃ m ∈ muts, m.ρ = r ∧ w = .loanMut m.ℓ_out m.τ)
   ext_mem : ∀ r w, w ∈ (A_ext r).1 ↔
     (∃ e ∈ paramShrs.flatten, e.ρ = r ∧ w = .borrowShr e.ℓ_ext e.τ) ∨
@@ -2211,14 +3128,14 @@ structure InitParamsBundle (params : List (Var × Ty)) (A_ext : RegionVar → Li
   symBs_ext_nodup : ((symBs.filter InitSymBLeaf.isOwned).map InitSymBLeaf.σ_ext).Nodup
   bind_syms : ∀ (As : List RegionAbs) (ρ : DataEnv),
     (∀ e ∈ paramShrs.flatten, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
-      some (Val.mkSym e.σ e.τ)) →
+      some e.v_in) →
     let ρ' := (paramVals.zip arg_hvs).foldl
       (fun acc (v_param, hv) => bindValSymsData (v_param.expandShrLoans As) hv acc) ρ
     (∀ s ∈ syms, ρ'.lookup? (.sym s.σ) = some s.hv) ∧
     (∀ y, (∀ s ∈ syms, y ≠ .sym s.σ) → ρ'.lookup? y = ρ.lookup? y)
   valAllSymBs_perm : ∀ (As : List RegionAbs),
     (∀ e ∈ paramShrs.flatten, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
-      some (Val.mkSym e.σ e.τ)) →
+      some e.v_in) →
     (paramVals.flatMap fun v => valAllSymBs (v.expandShrLoans As)).Perm (symBs.map InitSymBLeaf.σ)
   projBorrows_len : ∀ r, ((A_ext r).2.filterMap AbsProj.projBorrowsSlotData?).length =
     ((params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2).length
@@ -2239,13 +3156,21 @@ private theorem projOutput_containsBorrowShrRes_mem_shrs {Ω : State} {τ : Ty} 
     | @shared ρ₀ τ₀ σ₀ _ _ _ _ =>
       simp only [Val.containsBorrowShrRes, beq_iff_eq] at hbor; subst hbor
       exact ⟨ρ₀, .loanShr ℓ (Val.mkSym σ₀ τ₀), by simp, by simp [Val.containsLoanShr]⟩
+    | @sharedUnfold ρ₀ _ _ v_in _ _ _ _ _ _ _ =>
+      simp only [Val.containsBorrowShrRes, beq_iff_eq] at hbor; subst hbor
+      exact ⟨ρ₀, .loanShr ℓ v_in, by simp, by simp [Val.containsLoanShr]⟩
     | pair _ _ _ ih₀ ih₁ =>
       simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hbor
       exact hbor.elim (fun h => let ⟨ρ, u, hu, hl⟩ := ih₀ h; ⟨ρ, u, List.mem_append_left _ hu, hl⟩)
         (fun h => let ⟨ρ, u, hu, hl⟩ := ih₁ h; ⟨ρ, u, List.mem_append_right _ hu, hl⟩)
   obtain ⟨ρ, u, hu, hls⟩ := hhas
   rcases (hb.out_mem ρ u).mp hu with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
-  · simp only [Val.containsLoanShr, Val.mkSym_containsLoanShr, Bool.or_false, beq_iff_eq] at hls
+  · have hnv : e.v_in.containsLoanShr ℓ = Bool.false := by
+      have hm := hb.shr_match e he
+      cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm
+      · exact hm.1 ▸ Val.mkSym_containsLoanShr _ _ _
+      · exact hm.2.2.2.2.valProps.1 ℓ
+    simp only [Val.containsLoanShr, hnv, Bool.or_false, beq_iff_eq] at hls
     exact ⟨e, he, hls.symm⟩
   · simp [Val.containsLoanShr] at hls
 
@@ -2267,7 +3192,7 @@ private theorem InitParamsBundle.of_cons {p : Var × Ty} {ps : List (Var × Ty)}
       (l₀ :: ls) (hv₀ :: hvs) (xs₀ ++ xs₁) (m₀ ++ m₁) (sh₀ :: psh₁) (sy₀ ++ sy₁) (sb₀ ++ sb₁) := by
   obtain ⟨hso₀, hmo₀, hse₀, hme₀⟩ := hb₀.out_loan_occurs
   have hso₁ : ∀ e ∈ psh₁.flatten, AbsMap.containsLoan A₁ e.ℓ_out := fun e he =>
-    ⟨e.ρ, .inl ⟨.loanShr e.ℓ_out (Val.mkSym e.σ e.τ),
+    ⟨e.ρ, .inl ⟨.loanShr e.ℓ_out e.v_in,
       (hb₁.out_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩), by simp [Val.containsLoan]⟩⟩
   have hmo₁ : ∀ m ∈ m₁, AbsMap.containsLoan A₁ m.ℓ_out := fun m hm =>
     ⟨m.ρ, .inl ⟨.loanMut m.ℓ_out m.τ,
@@ -2301,21 +3226,37 @@ private theorem InitParamsBundle.of_cons {p : Var × Ty} {ps : List (Var × Ty)}
       (by simp only [List.append_assoc]; exact .append .rfl List.perm_append_comm))
   · intro e he
     rw [List.flatten_cons, List.mem_append] at he
+    have hsy_l : ∀ s ∈ sy₀, s ∈ sy₀ ++ sy₁ := fun _ h => List.mem_append_left _ h
+    have hsy_r : ∀ s ∈ sy₁, s ∈ sy₀ ++ sy₁ := fun _ h => List.mem_append_right _ h
+    have hsh_l : ∀ x ∈ sh₀.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)),
+        x ∈ (sh₀ ++ psh₁.flatten).map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)) := fun x hx => by
+      rw [List.map_append]; exact List.mem_append_left _ hx
+    have hsh_r : ∀ x ∈ psh₁.flatten.map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)),
+        x ∈ (sh₀ ++ psh₁.flatten).map (fun e => (e.ℓ_out, e.ℓ_pl, e.hv, e.τ)) := fun x hx => by
+      rw [List.map_append]; exact List.mem_append_right _ hx
     rcases he with h | h
-    · obtain ⟨hf, hnr, hsz, hmem, hm⟩ := hb₀.shr_match e h
-      refine ⟨hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_left _ hmem, ?_⟩
-      cases htb : e.τ.hasBorrows
-      · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
-      · simp only [htb, ↓reduceIte] at hm ⊢
-        obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
-        exact ⟨hs, htr, b, List.mem_append_left _ hb, hb_rest⟩
-    · obtain ⟨hf, hnr, hsz, hmem, hm⟩ := hb₁.shr_match e h
-      refine ⟨hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_right _ hmem, ?_⟩
-      cases htb : e.τ.hasBorrows
-      · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
-      · simp only [htb, ↓reduceIte] at hm ⊢
-        obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
-        exact ⟨hs, htr, b, List.mem_append_right _ hb, hb_rest⟩
+    · have hm₀ := hb₀.shr_match e h
+      cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm₀ ⊢
+      · obtain ⟨heq_v, hf, hnr, hsz, hmem, hm⟩ := hm₀
+        refine ⟨heq_v, hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_left _ hmem, ?_⟩
+        cases htb : e.τ.hasBorrows
+        · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
+        · simp only [htb, ↓reduceIte] at hm ⊢
+          obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
+          exact ⟨hs, htr, b, List.mem_append_left _ hb, hb_rest⟩
+      · obtain ⟨h1, h2, h3, h4, h5⟩ := hm₀
+        exact ⟨h1, h2, h3, h4, UnfoldedValMatch.mono hsy_l hsh_l h5⟩
+    · have hm₁ := hb₁.shr_match e h
+      cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm₁ ⊢
+      · obtain ⟨heq_v, hf, hnr, hsz, hmem, hm⟩ := hm₁
+        refine ⟨heq_v, hf, hnr, hsz, by rw [List.map_append]; exact List.mem_append_right _ hmem, ?_⟩
+        cases htb : e.τ.hasBorrows
+        · simp only [htb, Bool.false_eq_true, ↓reduceIte] at hm ⊢; exact hm
+        · simp only [htb, ↓reduceIte] at hm ⊢
+          obtain ⟨hs, htr, b, hb, hb_rest⟩ := hm
+          exact ⟨hs, htr, b, List.mem_append_right _ hb, hb_rest⟩
+      · obtain ⟨h1, h2, h3, h4, h5⟩ := hm₁
+        exact ⟨h1, h2, h3, h4, UnfoldedValMatch.mono hsy_r hsh_r h5⟩
   · intro r w; rw [List.mem_append, List.flatten_cons, hb₀.out_mem r w, hb₁.out_mem r w]
     constructor
     · rintro ((⟨e, h, hr, hw⟩ | ⟨m, h, hr, hw⟩) | (⟨e, h, hr, hw⟩ | ⟨m, h, hr, hw⟩))
@@ -2462,8 +3403,9 @@ theorem InitParamsBundle.exists_of_projOutputList {hlc : HasLC} {GF : BundledGFu
         (∀ b ∈ symBs, S_sym' b.σ = some b.real) →
         rawShrTokBag (GF := GF) γt (shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ⊢
           ([∗list] q ∈ paramShrs.zip (paramVals.zip (arg_llbcs.zip arg_hvs)),
-            OwnValLoanFrac γt L S ρ (shrOutHalfFold q.1) FracMap.empty q.2.1 q.2.2.1 q.2.2.2 S_sym') ∗
-          ([∗list] e ∈ paramShrs.flatten, optShrTok γt L S e.ℓ_out (some e.q.half.toShrFrac)) ∗
+            OwnValLoanFrac γt L S ρ (shrParamFracFold q.1) FracMap.empty q.2.1 q.2.2.1 q.2.2.2 S_sym') ∗
+          ([∗list] e ∈ paramShrs.flatten,
+            optShrTok γt L S e.ℓ_out (some (if e.isInParam then e.q.half else e.q).toShrFrac)) ∗
           symRawShrBagOf γt S_sym' (paramVals.flatMap valAllSymBs)) := by
   induction params generalizing A_ext A_out paramVals arg_llbcs arg_hvs shrArgs with
   | nil =>
@@ -2594,6 +3536,27 @@ private theorem list_sum_pos_exists {α : Type} {xs : List α} {f : α → Nat}
     · obtain ⟨y, hy, hfy⟩ := ih (by omega)
       exact ⟨y, .tail _ hy, hfy⟩
 
+private theorem projOutput_canUnfoldShared_val_facts {Ω : State} {τ : Ty} {v : Val}
+    {A : RegionVar → List Val × List AbsProj}
+    (h : ProjOutput Ω τ v A) (hunf : τ.canUnfoldShared = Bool.true) :
+    v.canTakeImmBor = Bool.true ∧ v.badInShared = 0 ∧ v.outerLoanShr? = none ∧
+    ∀ ℓ, v.countBorrowMut ℓ = 0 := by
+  induction h with
+  | @symbolic τ₀ σ₀ hnb =>
+    cases htb : τ₀.hasBorrows <;>
+      simp_all [Val.canTakeImmBor, Val.badInShared, Val.outerLoanShr?, Val.countBorrowMut]
+  | shared _ _ _ _ _ | sharedUnfold _ _ _ _ _ _ =>
+    simp [Val.canTakeImmBor, Val.badInShared, Val.outerLoanShr?, Val.countBorrowMut]
+  | pair _ _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    obtain ⟨hc₀, hb₀, _, hbm₀⟩ := ih₀ hunf.1
+    obtain ⟨hc₁, hb₁, _, hbm₁⟩ := ih₁ hunf.2
+    exact ⟨by simp [Val.canTakeImmBor, hc₀, hc₁], by simp [Val.badInShared, hb₀, hb₁], rfl,
+      fun ℓ => by simp [Val.countBorrowMut, hbm₀ ℓ, hbm₁ ℓ]⟩
+  | «mut» _ _ _ => simp [Ty.canUnfoldShared] at hunf
+  | symProj _ _ _ hhead _ =>
+    rw [Ty.canUnfoldShared_false_of_isSymProjHead hhead] at hunf; cases hunf
+
 private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
     {A : RegionVar → List Val × List AbsProj}
     (h : ProjOutput Ω τ v A) {regions : List RegionVar} (hnd : regions.Nodup) :
@@ -2609,6 +3572,7 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
         (regions.map (fun r => listSumCnt (Val.countLoanMut ℓ) (A r).1)).sum = 0 ∧
         v.countBorrowMut ℓ = 0) ∧
       ∃ τ_c, v.badBorrowShrResTy ℓ τ_c = 0 ∧
+        (regions.map (fun r => listSumCnt (Val.badBorrowShrResTy ℓ τ_c) (A r).1)).sum = 0 ∧
         (regions.map (fun r => listSumCnt (Val.badLoanShrTy ℓ τ_c) (A r).1)).sum = 0) := by
   have list_sum_add : ∀ {α : Type} (xs : List α) (f g : α → Nat),
       (xs.map (fun x => f x + g x)).sum = (xs.map f).sum + (xs.map g).sum := by
@@ -2622,7 +3586,7 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
     refine ⟨⟨rfl, rfl, rfl, (by nofun), fun _ => ⟨rfl, rfl, hz0 _⟩⟩, fun σ => ?_, fun ℓ => ?_⟩
     · rw [hz0]; by_cases h : σ == σ₀ <;> simp [Val.countSym, h]
     · refine ⟨by rw [hz0]; omega, by rw [hz0]; omega, by simp [Val.countBorrowMut],
-        fun hp => by rw [hz0] at hp; omega, .unit, rfl, hz0 _⟩
+        fun hp => by rw [hz0] at hp; omega, .unit, rfl, hz0 _, hz0 _⟩
   | @symProj τ₀ σ₀ _ _ _ _ _ =>
     have hz_ite : ∀ (f : Val → Nat),
         (regions.map (fun r => listSumCnt f ((if τ₀.containsRegion r then ([], [AbsProj.projLoans σ₀ τ₀ [r]]) else ([], [])).1))).sum = 0 :=
@@ -2633,7 +3597,7 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
       fun _ => ⟨rfl, rfl, hz_ite _⟩⟩, fun σ => ?_, fun ℓ => ?_⟩
     · rw [hz_ite]; by_cases h : σ == σ₀ <;> simp [Val.countSym, h]
     · refine ⟨by rw [hz_ite]; omega, by rw [hz_ite]; omega, by simp [Val.countBorrowMut],
-        fun hp => by rw [hz_ite] at hp; omega, .unit, rfl, hz_ite _⟩
+        fun hp => by rw [hz_ite] at hp; omega, .unit, rfl, hz_ite _, hz_ite _⟩
   | @«mut» ρ₀ τ₀ σ₀ ℓ₀ _ _ _ =>
     have hz_ite : ∀ (f : Val → Nat), f (.loanMut ℓ₀ τ₀) = 0 →
         (regions.map (fun r => listSumCnt f (if r == ρ₀ then [.loanMut ℓ₀ τ₀] else []))).sum = 0 :=
@@ -2645,7 +3609,7 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
     · rw [hz_ite _ rfl]; by_cases hs : σ == σ₀ <;> simp [Val.countSym, hs]
     · have hls0 := hz_ite (Val.countLoanShr ℓ) rfl
       refine ⟨?_, by rw [hls0]; omega, by by_cases hl : ℓ == ℓ₀ <;> simp [Val.countBorrowMut, hl],
-        fun hp => by rw [hls0] at hp; omega, .unit, rfl, hz_ite _ rfl⟩
+        fun hp => by rw [hls0] at hp; omega, .unit, rfl, hz_ite _ rfl, hz_ite _ rfl⟩
       have hle : ∀ r, listSumCnt (Val.countLoanMut ℓ) (if r == ρ₀ then [.loanMut ℓ₀ τ₀] else []) =
           if r == ρ₀ then (if ℓ == ℓ₀ then 1 else 0) else 0 := by
         intro r; by_cases hr : r == ρ₀ <;> simp [hr, listSumCnt, Val.countLoanMut]
@@ -2684,11 +3648,111 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
           · simp [hr, listSumCnt]
         simp only [hle]
         exact sum_regions_nodup_ite hnd ρ₀ _ (by by_cases hl : ℓ == ℓ₀ <;> simp [hl])
-      refine ⟨by rw [hlm0]; omega, hls_le, by simp [Val.countBorrowMut], fun _ => ⟨hlm0, rfl⟩, τ₀, ?_, ?_⟩
+      refine ⟨by rw [hlm0]; omega, hls_le, by simp [Val.countBorrowMut], fun _ => ⟨hlm0, rfl⟩, τ₀, ?_, ?_, ?_⟩
       · by_cases hl : ℓ == ℓ₀ <;> simp [Val.badBorrowShrResTy, hl, EqUpToRegions.refl]
+      · refine hz_ite _ ?_
+        cases htb : τ₀.hasBorrows <;>
+          simp [Val.mkSym, htb, Val.badBorrowShrResTy]
       · refine hz_ite _ ?_
         cases htb : τ₀.hasBorrows <;> by_cases hl : ℓ == ℓ₀ <;>
           simp [Val.mkSym, htb, Val.badLoanShrTy, Val.ty, hl, EqUpToRegions.refl]
+  | @sharedUnfold ρ₀ τ₀ ℓ₀ v_in A_in _ hunf _ hinner hdisj ih =>
+    obtain ⟨⟨hns_in, _, hcl_in, hAw_in, hz_in⟩, hsym_in, hl_in⟩ := ih
+    obtain ⟨_, hbis_in, hout_in, hbm_in⟩ := projOutput_canUnfoldShared_val_facts hinner hunf
+    have hsum_A : ∀ f : Val → Nat,
+        (regions.map (fun r => listSumCnt f ((if r == ρ₀ then [.loanShr ℓ₀ v_in] else []) ++ (A_in r).1))).sum =
+        (regions.map (fun r => if r == ρ₀ then f (.loanShr ℓ₀ v_in) else 0)).sum +
+        (regions.map (fun r => listSumCnt f (A_in r).1)).sum := by
+      intro f
+      have hfn : (fun r => listSumCnt f ((if r == ρ₀ then [.loanShr ℓ₀ v_in] else []) ++ (A_in r).1)) =
+          (fun r => (if r == ρ₀ then f (.loanShr ℓ₀ v_in) else 0) + listSumCnt f (A_in r).1) := by
+        funext r; by_cases hr : r == ρ₀ <;> simp [hr, listSumCnt]
+      rw [hfn, list_sum_add]
+    have hns_ls : (Val.loanShr ℓ₀ v_in).noStackedLoanShr = Bool.true := by
+      simp [Val.noStackedLoanShr, hout_in, hns_in]
+    have hbc_ls : (Val.loanShr ℓ₀ v_in).badLoanShrClean = 0 := by
+      simp [Val.badLoanShrClean, hbis_in, hcl_in]
+    have hz_ite_0 : ∀ f : Val → Nat, f (.loanShr ℓ₀ v_in) = 0 →
+        (regions.map (fun r => if r == ρ₀ then f (.loanShr ℓ₀ v_in) else 0)).sum = 0 :=
+      fun f hf => list_sum_eq_zero_iff.mpr fun n hn => by
+        obtain ⟨r, _, rfl⟩ := List.mem_map.mp hn; by_cases hr : r == ρ₀ <;> simp [hr, hf]
+    have hsum_ite_le : ∀ c, c ≤ 1 →
+        (regions.map (fun r => if r == ρ₀ then c else 0)).sum ≤ 1 := fun c hc =>
+      sum_regions_nodup_ite hnd ρ₀ c hc
+    have hsym_v_eq : ∀ σ, (Val.loanShr ℓ₀ v_in).countSym σ = v_in.countSym σ := fun _ => rfl
+    have hz_A_in_nl : ∀ (f : Val → Nat), (∀ w, w.containsLoan ℓ₀ = Bool.false → f w = 0) →
+        (regions.map (fun r => listSumCnt f (A_in r).1)).sum = 0 := fun f hf =>
+      list_sum_eq_zero_iff.mpr fun n hn => by
+        obtain ⟨r, _, rfl⟩ := List.mem_map.mp hn
+        exact list_sum_eq_zero_iff.mpr fun m hm => by
+          obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hm
+          exact hf w (Bool.eq_false_iff.mpr fun hc => hdisj.2 ⟨r, .inl ⟨w, hw, hc⟩⟩)
+    refine ⟨⟨rfl, rfl, rfl, fun r w hw => ?_, fun ℓ => ⟨rfl, rfl, ?_⟩⟩, fun σ => ?_, fun ℓ => ?_⟩
+    · rcases List.mem_append.mp hw with h1 | h2
+      · by_cases hr : r == ρ₀ <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, List.mem_singleton, List.not_mem_nil] at h1
+        subst h1; exact ⟨hns_ls, hbc_ls⟩
+      · exact hAw_in r w h2
+    · rw [hsum_A, hz_ite_0 _ (by simp [Val.countBorrowMut, hbm_in ℓ]), (hz_in ℓ).2.2]
+    · have h0 := hsym_in σ
+      have hz_ite_sym : (regions.map (fun r => if r == ρ₀ then (Val.loanShr ℓ₀ v_in).countSym σ else 0)).sum ≤
+          v_in.countSym σ := by
+        rw [hsym_v_eq]
+        by_cases hc : v_in.countSym σ = 0
+        · rw [hc]
+          have hhz : (regions.map (fun r => if r == ρ₀ then 0 else 0)).sum = 0 :=
+            list_sum_eq_zero_iff.mpr fun n hn => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp hn; simp
+          omega
+        · have hle1 : v_in.countSym σ ≤ 1 := by omega
+          exact Nat.le_trans (hsum_ite_le _ hle1) (Nat.pos_of_ne_zero hc)
+      rw [Val.countSym, Nat.zero_add, hsum_A]; omega
+    · obtain ⟨hlm_in, hls_in, _, hmix_in, τ_c_in, hbb_in, hbbA_in, hblA_in⟩ := hl_in ℓ
+      have hlm_e : (regions.map (fun r => listSumCnt (Val.countLoanMut ℓ)
+          ((if r == ρ₀ then [.loanShr ℓ₀ v_in] else []) ++ (A_in r).1))).sum ≤ 1 := by
+        rw [hsum_A, hz_ite_0 _ (by simp [Val.countLoanMut, (hz_in ℓ).2.1]), Nat.zero_add]; exact hlm_in
+      have hbm_e : (Val.borrowShr ℓ₀ τ₀).countBorrowMut ℓ ≤ 1 := by simp [Val.countBorrowMut]
+      by_cases hℓ : ℓ = ℓ₀
+      · subst hℓ
+        have hls_A0 : (regions.map (fun r => listSumCnt (Val.countLoanShr ℓ) (A_in r).1)).sum = 0 :=
+          hz_A_in_nl _ fun _ hw => (val_counts_zero_of_containsLoan_false hw).2.1
+        have hls_e : (regions.map (fun r => listSumCnt (Val.countLoanShr ℓ)
+            ((if r == ρ₀ then [.loanShr ℓ v_in] else []) ++ (A_in r).1))).sum ≤ 1 := by
+          rw [hsum_A, hls_A0, Nat.add_zero]
+          have hcnt1 : (Val.loanShr ℓ v_in).countLoanShr ℓ = 1 := by
+            simp [Val.countLoanShr, (hz_in ℓ).1]
+          rw [hcnt1]; exact hsum_ite_le 1 (Nat.le_refl 1)
+        have hlm_z : (regions.map (fun r => listSumCnt (Val.countLoanMut ℓ)
+            ((if r == ρ₀ then [.loanShr ℓ v_in] else []) ++ (A_in r).1))).sum = 0 := by
+          rw [hsum_A, hz_ite_0 _ (by simp [Val.countLoanMut, (hz_in ℓ).2.1]), Nat.zero_add]
+          exact hz_A_in_nl _ fun _ hw => (val_counts_zero_of_containsLoan_false hw).1
+        refine ⟨hlm_e, hls_e, hbm_e, fun _ => ⟨hlm_z, by simp [Val.countBorrowMut]⟩, τ₀, ?_, ?_, ?_⟩
+        · simp [Val.badBorrowShrResTy, EqUpToRegions.refl]
+        · have hv_bb0 : v_in.badBorrowShrResTy ℓ τ₀ = 0 := by
+            have := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ₀ v_in
+            have := (val_counts_zero_of_containsLoan_false hdisj.1).2.2.2; omega
+          rw [hsum_A, hz_ite_0 _ (by simp [Val.badBorrowShrResTy, hv_bb0]),
+            hz_A_in_nl _ fun w hw => by
+              have := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ₀ w
+              have := (val_counts_zero_of_containsLoan_false hw).2.2.2; omega]
+        · have hv_bl0 : v_in.badLoanShrTy ℓ τ₀ = 0 := by
+            have := Val.badLoanShrTy_le_countLoanShr ℓ τ₀ v_in; have := (hz_in ℓ).1; omega
+          rw [hsum_A, hz_ite_0 _ (by simp [Val.badLoanShrTy, ProjOutput.ty_eqUpToRegions hinner, hv_bl0]),
+            hz_A_in_nl _ fun w hw => by
+              have := Val.badLoanShrTy_le_countLoanShr ℓ τ₀ w
+              have := (val_counts_zero_of_containsLoan_false hw).2.1; omega]
+      · have hls_e : (regions.map (fun r => listSumCnt (Val.countLoanShr ℓ)
+            ((if r == ρ₀ then [.loanShr ℓ₀ v_in] else []) ++ (A_in r).1))).sum ≤ 1 := by
+          rw [hsum_A, hz_ite_0 _ (by simp [Val.countLoanShr, beq_false_of_ne hℓ, (hz_in ℓ).1]), Nat.zero_add]
+          exact hls_in
+        refine ⟨hlm_e, hls_e, hbm_e, fun hp => ?_, τ_c_in, ?_, ?_, ?_⟩
+        · rw [hsum_A, hz_ite_0 _ (by simp [Val.countLoanShr, beq_false_of_ne hℓ, (hz_in ℓ).1]),
+            Nat.zero_add] at hp
+          exact ⟨by rw [hsum_A, hz_ite_0 _ (by simp [Val.countLoanMut, (hz_in ℓ).2.1]), (hmix_in hp).1],
+            by simp [Val.countBorrowMut]⟩
+        · simp [Val.badBorrowShrResTy, beq_false_of_ne hℓ]
+        · rw [hsum_A, hz_ite_0 _ (by simp [Val.badBorrowShrResTy, hbb_in]), hbbA_in]
+        · have hv_bl0 : v_in.badLoanShrTy ℓ τ_c_in = 0 := by
+            have := Val.badLoanShrTy_le_countLoanShr ℓ τ_c_in v_in; have := (hz_in ℓ).1; omega
+          rw [hsum_A, hz_ite_0 _ (by simp [Val.badLoanShrTy, beq_false_of_ne hℓ, hv_bl0]), hblA_in]
   | @pair τ₀ τ₁ v₀ v₁ A₀ A₁ _ _ hdisj ih₀ ih₁ =>
     obtain ⟨⟨hns₀, hev₀, hcl₀, hAw₀, hz₀⟩, hsym₀, hl₀⟩ := ih₀
     obtain ⟨⟨hns₁, hev₁, hcl₁, hAw₁, hz₁⟩, hsym₁, hl₁⟩ := ih₁
@@ -2741,8 +3805,8 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
     · rw [show (Val.pair v₀ v₁).countSym σ = v₀.countSym σ + v₁.countSym σ from rfl, hsum_A]
       have h0 := hsym₀ σ; have h1 := hsym₁ σ
       rcases hsym_disj σ with hz | hz <;> omega
-    · obtain ⟨hlm₀, hls₀, hbm₀, hmix₀, τ₀_c, hbb₀, hbl₀⟩ := hl₀ ℓ
-      obtain ⟨hlm₁, hls₁, hbm₁, hmix₁, τ₁_c, hbb₁, hbl₁⟩ := hl₁ ℓ
+    · obtain ⟨hlm₀, hls₀, hbm₀, hmix₀, τ₀_c, hbb₀, hbbA₀, hbl₀⟩ := hl₀ ℓ
+      obtain ⟨hlm₁, hls₁, hbm₁, hmix₁, τ₁_c, hbb₁, hbbA₁, hbl₁⟩ := hl₁ ℓ
       have hz_abs : ∀ {A : RegionVar → List Val × List AbsProj}, ¬ AbsMap.containsLoan A ℓ →
           ∀ (f : Val → Nat), (∀ w, w.containsLoan ℓ = Bool.false → f w = 0) →
           (regions.map (fun r => listSumCnt f (A r).1)).sum = 0 := fun hnot f hf =>
@@ -2768,6 +3832,7 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
           by change v₀.countBorrowMut ℓ + v₁.countBorrowMut ℓ ≤ 1; omega,
           fun hp => ?_, τ₁_c,
           by change v₀.badBorrowShrResTy ℓ τ₁_c + v₁.badBorrowShrResTy ℓ τ₁_c = 0; rw [hz_bb _ v₀ hv₀_nl, hbb₁],
+          by rw [hsum_A, hz_abs hA₀_nl _ (hz_bb τ₁_c), hbbA₁],
           by rw [hsum_A, hz_abs hA₀_nl _ (hz_bl τ₁_c), hbl₁]⟩
         rw [hsum_A, b0, Nat.zero_add] at hp
         obtain ⟨hm1, hb1⟩ := hmix₁ hp
@@ -2777,6 +3842,7 @@ private theorem projOutput_wf_counts {Ω : State} {τ : Ty} {v : Val}
           by change v₀.countBorrowMut ℓ + v₁.countBorrowMut ℓ ≤ 1; omega,
           fun hp => ?_, τ₀_c,
           by change v₀.badBorrowShrResTy ℓ τ₀_c + v₁.badBorrowShrResTy ℓ τ₀_c = 0; rw [hbb₀, hz_bb _ v₁ hv₁_nl],
+          by rw [hsum_A, hbbA₀, hz_abs hA₁_nl _ (hz_bb τ₀_c)],
           by rw [hsum_A, hbl₀, hz_abs hA₁_nl _ (hz_bl τ₀_c)]⟩
         rw [hsum_A, b1, Nat.add_zero] at hp
         obtain ⟨hm0, hb0⟩ := hmix₀ hp
@@ -2797,6 +3863,7 @@ private theorem projOutputList_wf_counts {Ω : State} {τs : List Ty} {vs : List
         (regions.map (fun r => listSumCnt (Val.countLoanMut ℓ) (A r).1)).sum = 0 ∧
         listSumCnt (Val.countBorrowMut ℓ) vs = 0) ∧
       ∃ τ_c, listSumCnt (Val.badBorrowShrResTy ℓ τ_c) vs = 0 ∧
+        (regions.map (fun r => listSumCnt (Val.badBorrowShrResTy ℓ τ_c) (A r).1)).sum = 0 ∧
         (regions.map (fun r => listSumCnt (Val.badLoanShrTy ℓ τ_c) (A r).1)).sum = 0) := by
   have list_sum_add : ∀ {α : Type} (xs : List α) (f g : α → Nat),
       (xs.map (fun x => f x + g x)).sum = (xs.map f).sum + (xs.map g).sum := by
@@ -2809,7 +3876,7 @@ private theorem projOutputList_wf_counts {Ω : State} {τs : List Ty} {vs : List
       fun f => list_sum_eq_zero_iff.mpr fun n hn => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp hn; rfl
     refine ⟨⟨by nofun, by nofun, fun _ => ⟨rfl, rfl, hz0 _⟩⟩, fun _ => by rw [hz0]; simp [listSumCnt], fun _ => ?_⟩
     exact ⟨by rw [hz0]; omega, by rw [hz0]; omega, by simp [listSumCnt],
-      fun hp => by rw [hz0] at hp; omega, .unit, rfl, hz0 _⟩
+      fun hp => by rw [hz0] at hp; omega, .unit, rfl, hz0 _, hz0 _⟩
   | @cons τ₀ τs₀ v₀ vs₁ A₀ A₁ h₀ h₁ hdisj ih₁ =>
     obtain ⟨⟨hns₀, hev₀, hcl₀, hAw₀, hz₀⟩, hsym₀, hl₀⟩ := projOutput_wf_counts h₀ hnd
     obtain ⟨⟨hv₁_all, hAw₁, hz₁⟩, hsym₁, hl₁⟩ := ih₁
@@ -2848,8 +3915,8 @@ private theorem projOutputList_wf_counts {Ω : State} {τs : List Ty} {vs : List
                 han₁ ⟨r, .inl ⟨w, hw, Val.containsSym_iff_countSym_pos.mpr (Nat.pos_of_ne_zero hne)⟩⟩
         omega
       · omega
-    · obtain ⟨hlm₀, hls₀, hbm₀, hmix₀, τ₀_c, hbb₀, hbl₀⟩ := hl₀ ℓ
-      obtain ⟨hlm₁, hls₁, hbm₁, hmix₁, τ₁_c, hbb₁, hbl₁⟩ := hl₁ ℓ
+    · obtain ⟨hlm₀, hls₀, hbm₀, hmix₀, τ₀_c, hbb₀, hbbA₀, hbl₀⟩ := hl₀ ℓ
+      obtain ⟨hlm₁, hls₁, hbm₁, hmix₁, τ₁_c, hbb₁, hbbA₁, hbl₁⟩ := hl₁ ℓ
       have hz_abs : ∀ {A : RegionVar → List Val × List AbsProj}, ¬ AbsMap.containsLoan A ℓ →
           ∀ (f : Val → Nat), (∀ w, w.containsLoan ℓ = Bool.false → f w = 0) →
           (regions.map (fun r => listSumCnt f (A r).1)).sum = 0 := fun hnot f hf =>
@@ -2875,6 +3942,7 @@ private theorem projOutputList_wf_counts {Ω : State} {τs : List Ty} {vs : List
         have a1 := hz_abs hA₁_nl _ hz_lm; have b1 := hz_abs hA₁_nl _ hz_ls; have c1 := hz_vs hvs₁_nl _ hz_bm
         refine ⟨by rw [hsum_A, a1]; omega, by rw [hsum_A, b1]; omega, by rw [hsum_v, c1]; omega,
           fun hp => ?_, τ₀_c, by rw [hsum_v, hbb₀, hz_vs hvs₁_nl _ (hz_bb τ₀_c)],
+          by rw [hsum_A, hbbA₀, hz_abs hA₁_nl _ (hz_bb τ₀_c)],
           by rw [hsum_A, hbl₀, hz_abs hA₁_nl _ (hz_bl τ₀_c)]⟩
         rw [hsum_A, b1, Nat.add_zero] at hp
         obtain ⟨hm0, hb0⟩ := hmix₀ hp
@@ -2884,6 +3952,7 @@ private theorem projOutputList_wf_counts {Ω : State} {τs : List Ty} {vs : List
         have a0 := hz_abs hA₀_nl _ hz_lm; have b0 := hz_abs hA₀_nl _ hz_ls; have c0 := hz_bm v₀ hv₀_nl
         refine ⟨by rw [hsum_A, a0]; omega, by rw [hsum_A, b0]; omega, by rw [hsum_v, c0]; omega,
           fun hp => ?_, τ₁_c, by rw [hsum_v, hz_bb τ₁_c v₀ hv₀_nl, hbb₁],
+          by rw [hsum_A, hz_abs hA₀_nl _ (hz_bb τ₁_c), hbbA₁],
           by rw [hsum_A, hz_abs hA₀_nl _ (hz_bl τ₁_c), hbl₁]⟩
         rw [hsum_A, b0, Nat.zero_add] at hp
         obtain ⟨hm1, hb1⟩ := hmix₁ hp
@@ -2923,7 +3992,7 @@ private theorem initExtern_wf_counts {Ω : State} {τ : Ty} {A : RegionVar → L
     refine ⟨fun r w hw => by by_cases hr : r == ρ₀ <;> simp_all [Val.noStackedLoanShr, Val.badLoanShrClean],
       fun _ => hz_ite _ rfl, fun ℓ => ⟨hz_ite _ rfl, hz_ite _ rfl, by rw [hz_ite _ rfl]; omega, τ₀, ?_⟩⟩
     exact hz_ite _ (by by_cases hl : ℓ == ℓ₀ <;> simp [Val.badBorrowShrResTy, hl, EqUpToRegions.refl])
-  | @sharedOpaque ρ₀ τ₀ ℓ₀ _ _ _ _ =>
+  | @sharedOpaque ρ₀ τ₀ ℓ₀ _ _ _ _ _ =>
     have hz_ite : ∀ (f : Val → Nat), f (.borrowShr ℓ₀ τ₀) = 0 →
         (regions.map (fun r => listSumCnt f ((if r == ρ₀ then ([.borrowShr ℓ₀ τ₀], ([] : List AbsProj)) else ([], [])).1))).sum = 0 :=
       fun f hf => list_sum_eq_zero_iff.mpr fun n hn => by
@@ -2931,6 +4000,43 @@ private theorem initExtern_wf_counts {Ω : State} {τ : Ty} {A : RegionVar → L
     refine ⟨fun r w hw => by by_cases hr : r == ρ₀ <;> simp_all [Val.noStackedLoanShr, Val.badLoanShrClean],
       fun _ => hz_ite _ rfl, fun ℓ => ⟨hz_ite _ rfl, hz_ite _ rfl, by rw [hz_ite _ rfl]; omega, τ₀, ?_⟩⟩
     exact hz_ite _ (by by_cases hl : ℓ == ℓ₀ <;> simp [Val.badBorrowShrResTy, hl, EqUpToRegions.refl])
+  | @sharedUnfold ρ₀ τ₀ ℓ₀ A_in _ _ _ _ hdisj ih =>
+    obtain ⟨hAw_in, hsym_in, hl_in⟩ := ih
+    have hsum_A : ∀ f : Val → Nat,
+        (regions.map (fun r => listSumCnt f ((if r == ρ₀ then [.borrowShr ℓ₀ τ₀] else []) ++ (A_in r).1))).sum =
+        (regions.map (fun r => if r == ρ₀ then f (.borrowShr ℓ₀ τ₀) else 0)).sum +
+        (regions.map (fun r => listSumCnt f (A_in r).1)).sum := by
+      intro f
+      have hfn : (fun r => listSumCnt f ((if r == ρ₀ then [.borrowShr ℓ₀ τ₀] else []) ++ (A_in r).1)) =
+          (fun r => (if r == ρ₀ then f (.borrowShr ℓ₀ τ₀) else 0) + listSumCnt f (A_in r).1) := by
+        funext r; by_cases hr : r == ρ₀ <;> simp [hr, listSumCnt]
+      rw [hfn, list_sum_add]
+    have hz_ite_0 : ∀ f : Val → Nat, f (.borrowShr ℓ₀ τ₀) = 0 →
+        (regions.map (fun r => if r == ρ₀ then f (.borrowShr ℓ₀ τ₀) else 0)).sum = 0 :=
+      fun f hf => list_sum_eq_zero_iff.mpr fun n hn => by
+        obtain ⟨r, _, rfl⟩ := List.mem_map.mp hn; by_cases hr : r == ρ₀ <;> simp [hr, hf]
+    refine ⟨fun r w hw => ?_, fun σ => ?_, fun ℓ => ?_⟩
+    · rcases List.mem_append.mp hw with h1 | h2
+      · by_cases hr : r == ρ₀ <;> simp_all [Val.noStackedLoanShr, Val.badLoanShrClean]
+      · exact hAw_in r w h2
+    · rw [hsum_A, hz_ite_0 _ rfl, hsym_in σ]
+    · obtain ⟨hlm_in, hls_in, hbm_in, τ_e_in, hbb_in⟩ := hl_in ℓ
+      refine ⟨by rw [hsum_A, hz_ite_0 _ rfl, hlm_in], by rw [hsum_A, hz_ite_0 _ rfl, hls_in],
+        by rw [hsum_A, hz_ite_0 _ rfl, Nat.zero_add]; exact hbm_in, ?_⟩
+      by_cases hℓ : ℓ = ℓ₀
+      · subst hℓ
+        refine ⟨τ₀, ?_⟩
+        have hA0 : (regions.map (fun r => listSumCnt (Val.badBorrowShrResTy ℓ τ₀) (A_in r).1)).sum = 0 :=
+          list_sum_eq_zero_iff.mpr fun n hn => by
+            obtain ⟨r, _, rfl⟩ := List.mem_map.mp hn
+            exact list_sum_eq_zero_iff.mpr fun m hm => by
+              obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hm
+              have hnl := Bool.eq_false_iff.mpr fun hc => hdisj ⟨r, .inl ⟨w, hw, hc⟩⟩
+              have := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ₀ w
+              have := (val_counts_zero_of_containsLoan_false hnl).2.2.2; omega
+        rw [hsum_A, hz_ite_0 _ (by simp [Val.badBorrowShrResTy, EqUpToRegions.refl]), hA0]
+      · refine ⟨τ_e_in, ?_⟩
+        rw [hsum_A, hz_ite_0 _ (by simp [Val.badBorrowShrResTy, beq_false_of_ne hℓ]), hbb_in]
   | @«mut» ρ₀ τ₀ ℓ₀ _ _ =>
     have hz_ite : ∀ (f : Val → Nat), f (.borrowMut ℓ₀ (.ignored τ₀)) = 0 →
         (regions.map (fun r => listSumCnt f ((if r == ρ₀ then ([.borrowMut ℓ₀ (.ignored τ₀)], ([] : List AbsProj)) else ([], [])).1))).sum = 0 :=
@@ -3311,7 +4417,7 @@ theorem InitSym.partialWF_and_loanShr {fd : FunDecl} {absIds : List AbsId}
       · exact (hv_all v (List.of_mem_zip hm).2).2.1
     · -- SharedLoansTyped
       intro ℓ
-      obtain ⟨_, _, _, _, τ_c, hbb_p, hbl_p⟩ := hl_p ℓ
+      obtain ⟨_, _, _, _, τ_c, hbb_p, hbbA_p, hbl_p⟩ := hl_p ℓ
       obtain ⟨hlm_e, hls_e, _, τ_e, hbb_e⟩ := hl_e ℓ
       have hbl_e_any : ∀ τ_r, (fd.regions.map (fun r => listSumCnt (Val.badLoanShrTy ℓ τ_r) (A_ext r).1)).sum = 0 := by
         intro τ_r; refine list_sum_eq_zero_iff.mpr fun n hn => ?_
@@ -3329,30 +4435,6 @@ theorem InitSym.partialWF_and_loanShr {fd : FunDecl} {absIds : List AbsId}
         have hle := Val.badLoanShrTy_le_countLoanShr ℓ τ_r w
         have hwz : w.countLoanShr ℓ = 0 := list_sum_eq_zero_iff.mp (hz_p ℓ).1 _ (List.mem_map_of_mem hw)
         omega
-      have hbb_p_abs_any : ∀ τ_r, (fd.regions.map (fun r => listSumCnt (Val.badBorrowShrResTy ℓ τ_r) (A_out_params r).1)).sum = 0 := by
-        intro τ_r; refine list_sum_eq_zero_iff.mpr fun n hn => ?_
-        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
-        refine list_sum_eq_zero_iff.mpr fun m hm => ?_
-        obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hm
-        have hle := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ_r w
-        have hno : w.countBorrowShrRes ℓ = 0 := by
-          have go_one : ∀ {τ v A_p}, ProjOutput State.empty τ v A_p → w ∈ (A_p r).1 → w.countBorrowShrRes ℓ = 0 := by
-            intro τ v A_p h₀ hm; induction h₀ with
-            | symbolic _ _ => cases hm
-            | symProj _ _ _ _ _ => dsimp only at hm; split at hm <;> cases hm
-            | «mut» _ _ _ => dsimp only at hm; split at hm <;> simp_all [Val.countBorrowShrRes]
-            | @shared _ τ₀ σ₀ _ _ _ _ _ _ =>
-              dsimp only at hm; split at hm
-              · simp only [List.mem_singleton] at hm; subst hm
-                cases htb : τ₀.hasBorrows <;> simp [Val.mkSym, htb, Val.countBorrowShrRes]
-              · cases hm
-            | pair _ _ _ ih₀ ih₁ => exact (List.mem_append.mp hm).elim ih₀ ih₁
-          have go : ∀ {τs vs A_p}, ProjOutputList State.empty τs vs A_p → w ∈ (A_p r).1 → w.countBorrowShrRes ℓ = 0 := by
-            intro τs vs A_p hp hmem; induction hp with
-            | nil => cases hmem
-            | cons h₀ _ _ ih => exact (List.mem_append.mp hmem).elim (go_one h₀) ih
-          exact go hparams hw
-        omega
       by_cases hc_e : AbsMap.containsLoan A_ext ℓ
       · obtain ⟨hvs_nl, hAp_nl⟩ := hdisjExtParams ℓ hc_e
         refine ⟨τ_e, zero _ (fun _ => rfl) (hbl_v_any τ_e) ?_, zero _ (fun _ => rfl) ?_ ?_⟩
@@ -3362,12 +4444,14 @@ theorem InitSym.partialWF_and_loanShr {fd : FunDecl} {absIds : List AbsId}
         · exact hz_vs hvs_nl _ (fun w hw => by
             have := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ_e w
             have := (val_counts_zero_of_containsLoan_false hw).2.2.2; omega)
-        · rw [habs_cnt, hbb_e, hbb_p_abs_any τ_e]
+        · rw [habs_cnt, hbb_e, hz_abs hAp_nl _ (fun w hw => by
+            have := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ_e w
+            have := (val_counts_zero_of_containsLoan_false hw).2.2.2; omega)]
       · refine ⟨τ_c, zero _ (fun _ => rfl) (hbl_v_any τ_c) (by rw [habs_cnt, hbl_e_any τ_c, hbl_p]),
           zero _ (fun _ => rfl) hbb_p ?_⟩
         rw [habs_cnt, hz_abs hc_e _ (fun w hw => by
           have := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ_c w
-          have := (val_counts_zero_of_containsLoan_false hw).2.2.2; omega), hbb_p_abs_any τ_c]
+          have := (val_counts_zero_of_containsLoan_false hw).2.2.2; omega), hbbA_p]
     · -- UniqueLoanShr
       intro ℓ
       exact amo _ (fun _ => rfl) (by rw [(hz_p ℓ).1, habs_cnt, (hl_e ℓ).2.1]; have := (hl_p ℓ).2.1; omega)
@@ -3442,8 +4526,9 @@ private theorem initExtern_projBorrows_mem_allRegions {Ω : State} {τ : Ty}
     (hp : AbsProj.projBorrows σ τ' R ∈ (A_ext r).2) : r ∈ τ.allRegions := by
   induction hext with
   | symbolic _ => cases hp
-  | shared _ _ | sharedOpaque _ _ _ _ | «mut» _ _ =>
+  | shared _ _ | sharedOpaque _ _ _ _ _ | «mut» _ _ =>
     dsimp only at hp; split at hp <;> cases hp
+  | sharedUnfold _ _ _ _ _ ih => exact .tail _ (ih hp)
   | @symProj τ₀ _ _ _ _ _ _ =>
     dsimp only at hp
     cases hcr : τ₀.containsRegion r <;>
@@ -3529,6 +4614,14 @@ private theorem projOutput_symB_facts {Ω : State} {τ : Ty} {v : Val}
         rcases hc with ⟨_, rfl⟩; exact hnr
       · cases hm
     · intro r _ _ _ hp; dsimp only at hp; cases hp
+  | @sharedUnfold ρ₀ τ₀ ℓ₀ v_in A_in _ hunf _ hinner _ ih =>
+    refine ⟨fun _ _ hc => by simp [valContainsSymBWithTy] at hc, ?_, ?_⟩
+    · intro r w σ τ' hm hc
+      rcases List.mem_append.mp hm with h1 | h2
+      · by_cases hr : r == ρ₀ <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, List.mem_singleton, List.not_mem_nil] at h1
+        subst h1; exact ih.1 σ τ' hc
+      · exact ih.2.1 r w σ τ' h2 hc
+    · intro r _ _ _ hp; rw [ProjOutput.projs_eq_nil_of_canUnfoldShared hinner hunf r] at hp; cases hp
   | @symProj τ₀ σ₀ _ _ _ _ hnr =>
     refine ⟨fun σ τ' hc => by
         simp only [valContainsSymBWithTy, Bool.and_eq_true, beq_iff_eq] at hc
@@ -3635,10 +4728,16 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
           rw [listSumCnt_append]; omega
         exact Nat.le_trans hle1 (Nat.le_trans hleA hamo)
       have hout_vals : ∀ w ∈ (A_out_params r).1,
-          (∃ ℓ σ τ', w = .loanShr ℓ (Val.mkSym σ τ')) ∨ (∃ ℓ τ', w = .loanMut ℓ τ') := fun w hw => by
-        rcases (hb.out_mem r w).mp hw with ⟨e, _, _, rfl⟩ | ⟨m, _, _, rfl⟩
-        · exact .inl ⟨_, _, _, rfl⟩
-        · exact .inr ⟨_, _, rfl⟩
+          (w.activeLoansMutData = [] ∧ ∀ ℓ', w.countLoanMut ℓ' = 0) ∨ (∃ ℓ τ', w = .loanMut ℓ τ') := fun w hw => by
+        rcases (hb.out_mem r w).mp hw with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
+        · left
+          have hm := hb.shr_match e he
+          cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm
+          · rw [hm.1]; cases htb : e.τ.hasBorrows <;>
+              exact ⟨by simp [Val.mkSym, htb, Val.activeLoansMutData], fun _ => by simp [Val.mkSym, htb, Val.countLoanMut]⟩
+          · have hvp := hm.2.2.2.2.valProps
+            exact ⟨by simp [Val.activeLoansMutData, hvp.2.2.1], fun ℓ' => by simp [Val.countLoanMut, hvp.2.1 ℓ']⟩
+        · right; exact ⟨_, _, rfl⟩
       clear hlm_e hpl_e hno_sym_ext hsbf
       revert hlm_le hout_vals
       generalize (A_out_params r).1 = out_ws
@@ -3649,9 +4748,8 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
         have hih := ih
           (fun ℓ => Nat.le_trans (Nat.le_add_left _ _) (by simpa [listSumCnt] using hlm_le ℓ))
           (fun u hu => hout_vals u (.tail _ hu))
-        rcases hout_vals w (.head _) with ⟨ℓ₀, σ₀, τ₀, rfl⟩ | ⟨ℓ₀, τ₀, rfl⟩
-        · cases htb : τ₀.hasBorrows <;>
-            simp [List.flatMap_cons, Val.mkSym, htb, Val.activeLoansMutData, hih]
+        rcases hout_vals w (.head _) with ⟨hact, _⟩ | ⟨ℓ₀, τ₀, rfl⟩
+        · simp [List.flatMap_cons, hact, hih]
         · simp only [List.flatMap_cons, Val.activeLoansMutData, List.singleton_append,
             List.map_cons, List.nodup_cons]
           refine ⟨fun hm => ?_, hih⟩
@@ -3660,8 +4758,8 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
           obtain ⟨rfl, _⟩ := heq
           obtain ⟨u, hu, hum⟩ := List.mem_flatMap.mp hm'
           have huc : 1 ≤ u.countLoanMut ℓ' := by
-            rcases hout_vals u (.tail _ hu) with ⟨_, σ₁, τ₁, rfl⟩ | ⟨ℓ₁, τ₁, rfl⟩
-            · cases htb : τ₁.hasBorrows <;> simp [Val.mkSym, htb, Val.activeLoansMutData] at hum
+            rcases hout_vals u (.tail _ hu) with ⟨hact_u, _⟩ | ⟨ℓ₁, τ₁, rfl⟩
+            · simp [hact_u] at hum
             · simp only [Val.activeLoansMutData, List.mem_singleton] at hum; cases hum
               simp [Val.countLoanMut]
           have hmem_le : ∀ {ys : List Val}, u ∈ ys → u.countLoanMut ℓ' ≤ listSumCnt (Val.countLoanMut ℓ') ys := by
@@ -3714,8 +4812,11 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
     dsimp only [RegionAbs.outSlotData, RegionAbs.borrowsMutData, RegionAbs.projBorrowsData]
     have hbm_o : (A_out_params r).1.flatMap Val.activeBorrowsMutData = [] :=
       List.flatMap_eq_nil_iff.mpr fun w hw => by
-        rcases (hb.out_mem r w).mp hw with ⟨e, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
-        · cases htb : e.τ.hasBorrows <;> simp [Val.mkSym, htb, Val.activeBorrowsMutData]
+        rcases (hb.out_mem r w).mp hw with ⟨e, he, _, rfl⟩ | ⟨_, _, _, rfl⟩
+        · have hm := hb.shr_match e he
+          cases hu : e.isUnfolded <;> simp only [hu, Bool.false_eq_true, ↓reduceIte] at hm
+          · rw [hm.1]; cases htb : e.τ.hasBorrows <;> simp [Val.mkSym, htb, Val.activeBorrowsMutData]
+          · simp [Val.activeBorrowsMutData, hm.2.2.2.2.valProps.2.2.2.1]
         · rfl
     have hpb_o : (A_out_params r).2.filterMap AbsProj.projBorrowsSlotData? = [] :=
       List.filterMap_eq_nil_iff.mpr fun p hp => by

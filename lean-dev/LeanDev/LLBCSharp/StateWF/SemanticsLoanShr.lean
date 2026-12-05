@@ -1303,9 +1303,9 @@ theorem EvalRval.preserves_borrowsHaveLoan {m : SymMode} {Ω Ω' : State} {rv : 
     refine ⟨hno', hshr'.to_sharedLoansBorrowsHaveLoan, hkeep, fun ℓ' hb => ?_⟩
     simp only [Val.containsBorrowShrRes, beq_iff_eq] at hb; subst hb; exact hls
 
-private theorem ProjInput.no_loanShr {ρ : RegionVar}
+private theorem ProjInput.no_loanShr {Ω : State} {ρ : RegionVar}
     {v : Val} {τ : Ty} {vs : List Val} {ps : List AbsProj}
-    (hp : ProjInput ρ v τ vs ps) {z : Val} (hz : z ∈ vs) :
+    (hp : ProjInput Ω ρ v τ vs ps) {z : Val} (hz : z ∈ vs) :
     (∀ ℓ_s, z.findSharedLoan? ℓ_s = none) ∧ (∀ ℓ, z.hasBorInLoanShr ℓ = Bool.false) := by
   induction hp with
   | ignore _ | symProj _ _ _ _ => cases hz
@@ -1317,14 +1317,20 @@ private theorem ProjInput.no_loanShr {ρ : RegionVar}
   | shared _ | «mut» _ =>
     rw [List.mem_singleton.mp hz]
     exact ⟨fun _ => rfl, fun _ => rfl⟩
-  | sharedOpaque _ _ _ _ =>
+  | sharedOpaque _ _ _ _ _ =>
     split at hz
     · rw [List.mem_singleton.mp hz]; exact ⟨fun _ => rfl, fun _ => rfl⟩
     · cases hz
+  | sharedNested _ _ _ _ _ ih =>
+    rcases List.mem_append.mp hz with h_head | h_in
+    · split at h_head
+      · rw [List.mem_singleton.mp h_head]; exact ⟨fun _ => rfl, fun _ => rfl⟩
+      · cases h_head
+    · exact ih h_in
 
-private theorem ProjInputs.no_loanShr {ρ : RegionVar}
+private theorem ProjInputs.no_loanShr {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty} {vs' : List Val} {ps : List AbsProj}
-    (hps : ProjInputs ρ vs τs vs' ps) {z : Val} (hz : z ∈ vs') :
+    (hps : ProjInputs Ω ρ vs τs vs' ps) {z : Val} (hz : z ∈ vs') :
     (∀ ℓ_s, z.findSharedLoan? ℓ_s = none) ∧ (∀ ℓ, z.hasBorInLoanShr ℓ = Bool.false) := by
   induction hps with
   | nil => cases hz
@@ -1342,6 +1348,9 @@ private theorem sem_projOutput_borrowShrRes_has_loanShr {Ω : State} {τ : Ty} {
   | @shared ρ₀ τ₀ σ₀ _ _ _ _ =>
     simp only [Val.containsBorrowShrRes, beq_iff_eq] at hb; subst hb
     exact ⟨ρ₀, by simp [Ty.allRegions], .loanShr ℓ (Val.mkSym σ₀ τ₀), by simp, by simp [Val.containsLoanShr]⟩
+  | @sharedUnfold ρ₀ τ₀ ℓ_out v_in _ _ _ _ _ _ _ =>
+    simp only [Val.containsBorrowShrRes, beq_iff_eq] at hb; subst hb
+    exact ⟨ρ₀, by simp [Ty.allRegions], .loanShr ℓ v_in, List.mem_append_left _ (by simp), by simp [Val.containsLoanShr]⟩
   | pair _ _ _ ih₀ ih₁ =>
     simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hb
     rcases hb with h₀ | h₁
@@ -1350,9 +1359,9 @@ private theorem sem_projOutput_borrowShrRes_has_loanShr {Ω : State} {τ : Ty} {
     · obtain ⟨ρ, hρ, u, hu, hls⟩ := ih₁ h₁
       exact ⟨ρ, List.mem_append_right _ hρ, u, List.mem_append_right _ hu, hls⟩
 
-private theorem ProjInputNested.no_loanShr {ρ : RegionVar}
+private theorem ProjInputNested.no_loanShr {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dirVs nestVs : List Val} {ps pipe : List AbsProj}
-    (hp : ProjInputNested ρ allowAny v τ dirVs nestVs ps pipe) {z : Val}
+    (hp : ProjInputNested Ω ρ allowAny v τ dirVs nestVs ps pipe) {z : Val}
     (hz : z ∈ dirVs ++ nestVs) :
     (∀ ℓ_s, z.findSharedLoan? ℓ_s = none) ∧ (∀ ℓ, z.hasBorInLoanShr ℓ = Bool.false) := by
   induction hp with
@@ -1377,9 +1386,9 @@ private theorem ProjInputNested.no_loanShr {ρ : RegionVar}
       · cases h₁
     · exact ih (by simpa using hz)
 
-private theorem ProjInputsNested.no_loanShr {ρ : RegionVar}
+private theorem ProjInputsNested.no_loanShr {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty} {dirVs nestVs : List Val} {ps pipe : List AbsProj}
-    (hps : ProjInputsNested ρ vs τs dirVs nestVs ps pipe) {z : Val}
+    (hps : ProjInputsNested Ω ρ vs τs dirVs nestVs ps pipe) {z : Val}
     (hz : z ∈ dirVs ++ nestVs) :
     (∀ ℓ_s, z.findSharedLoan? ℓ_s = none) ∧ (∀ ℓ, z.hasBorInLoanShr ℓ = Bool.false) := by
   induction hps with
@@ -1393,18 +1402,21 @@ private theorem ProjInputsNested.no_loanShr {ρ : RegionVar}
       · exact hhd.no_loanShr (List.mem_append_right _ h₀)
       · exact ih (List.mem_append_right _ h₁)
 
-private theorem sem_projOutputNested_abs_findSharedLoan?_containsBorrowShrRes_false {Ω : State}
+private theorem sem_projOutputNested_abs_findSharedLoan?_has_loanShr {Ω : State}
     {τ : Ty} {v : Val} {A_main : RegionVar → List Val × List AbsProj}
     {A_pipe : RegionVar → List AbsProj}
     (hproj : ProjOutputNested Ω τ v A_main A_pipe) {ρ : RegionVar} {z w_s : Val}
-    {ℓ_s ℓ : Loan} (hz : z ∈ (A_main ρ).1) (hf : z.findSharedLoan? ℓ_s = some w_s) :
-    w_s.containsBorrowShrRes ℓ = Bool.false := by
-  induction hproj with
-  | base h => exact h.abs_findSharedLoan?_containsBorrowShrRes_false hz hf
+    {ℓ_s ℓ : Loan} (hz : z ∈ (A_main ρ).1) (hf : z.findSharedLoan? ℓ_s = some w_s)
+    (hb : w_s.containsBorrowShrRes ℓ = Bool.true) :
+    ∃ ρ' ∈ τ.allRegions, ∃ u ∈ (A_main ρ').1, u.containsLoanShr ℓ = Bool.true := by
+  induction hproj generalizing ρ with
+  | base h => exact h.abs_findSharedLoan?_has_loanShr hz hf hb
   | pair _ _ _ ih₀ ih₁ =>
     rcases List.mem_append.mp hz with h₀ | h₁
-    · exact ih₀ h₀
-    · exact ih₁ h₁
+    · obtain ⟨ρ', hρ', u, hu, hls⟩ := ih₀ h₀
+      exact ⟨ρ', List.mem_append_left _ hρ', u, List.mem_append_left _ hu, hls⟩
+    · obtain ⟨ρ', hρ', u, hu, hls⟩ := ih₁ h₁
+      exact ⟨ρ', List.mem_append_right _ hρ', u, List.mem_append_right _ hu, hls⟩
   | refMutNested _ _ _ _ _ _ =>
     dsimp only at hz; split at hz
     · rw [List.mem_singleton.mp hz] at hf; simp [Val.findSharedLoan?] at hf
@@ -1441,6 +1453,7 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
+    (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
     (hno : Ω.EnvBorrowsHaveLoan) (hshr : Ω.SharedLoansBorrowsHaveLoan) :
     (Ω.pushAbsList As).EnvBorrowsHaveLoan ∧
       (Ω.pushAbsList As).SharedLoansBorrowsHaveLoan ∧
@@ -1477,7 +1490,17 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
         have hρ : ρ ∈ regions := (List.of_mem_zip hp_mem).2
         rcases List.mem_append.mp hzm with hin_m | hout_m
         · rw [((hin ρ hρ).no_loanShr hin_m).1 ℓ_s] at hfz; cases hfz
-        · rw [hout.abs_findSharedLoan?_containsBorrowShrRes_false hout_m hfz] at hb; cases hb
+        · obtain ⟨ρ', hρ', u, hu, hls⟩ := hout.abs_findSharedLoan?_has_loanShr hout_m hfz hb
+          obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem (hret_regs ρ' hρ')
+          let aid' := absIds[i]'(hlen ▸ hi)
+          let A_abs : RegionAbs :=
+            { absId := aid', regions := [regions[i]],
+              vals := (A_in regions[i]).1 ++ (A_out regions[i]).1,
+              projs := (A_in regions[i]).2 ++ (A_out regions[i]).2 }
+          refine .inr ⟨A_abs, ?_, ?_⟩
+          · refine List.mem_append_right _ (List.mem_map.mpr ?_)
+            exact ⟨(aid', regions[i]), List.mem_iff_getElem.mpr ⟨i, by simp [hlen, hi], by simp [aid']⟩, rfl⟩
+          · exact List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds
       _ _ _ _ _ _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys mainChildTys =>
     intro ℓ_s w_s ℓ hf hb
@@ -1504,6 +1527,25 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
         dsimp only [buildNestedAbsList] at hAm
         rw [List.mem_flatMap] at hAm
         obtain ⟨ρ, hρ, hmem⟩ := hAm
+        have hfind_out : ∀ {ρ₀ : RegionVar} {z₀ : Val}, z₀ ∈ (A_out ρ₀).1 →
+            z₀.findSharedLoan? ℓ_s = some w_s →
+            (Ω.pushAbsList (buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy)
+              absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun _ => [])
+              (fun ρ => P_in ρ ++ P_out ρ) (fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
+              (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) pipeChildTys mainChildTys)).containsLoanShr ℓ := by
+          intro ρ₀ z₀ hout_m hfz₀
+          obtain ⟨ρ', hρ', u, hu, hls⟩ :=
+            sem_projOutputNested_abs_findSharedLoan?_has_loanShr hout hout_m hfz₀ hb
+          have hreg := hret_regs ρ' hρ'
+          by_cases hni : (nestedInnerRegionsOf regions paramTys retTy).contains ρ'
+          · right
+            refine ⟨_, List.mem_append_right _ (List.mem_flatMap.mpr ⟨ρ', hreg, by
+              dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩),
+              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+          · right
+            refine ⟨_, List.mem_append_right _ (List.mem_flatMap.mpr ⟨ρ', hreg, by
+              dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩),
+              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
         split at hmem
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
           rcases hmem with rfl | rfl
@@ -1511,15 +1553,13 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
           · rcases List.mem_append.mp hzm with hin_m | hout_m
             · rw [hA_in_vals ρ hρ] at hin_m
               rw [((hin ρ hρ).no_loanShr hin_m).1 ℓ_s] at hfz; cases hfz
-            · rw [sem_projOutputNested_abs_findSharedLoan?_containsBorrowShrRes_false hout hout_m hfz] at hb
-              cases hb
+            · exact hfind_out hout_m hfz
         · simp only [List.mem_singleton] at hmem
           subst hmem
           rcases List.mem_append.mp hzm with hin_m | hout_m
           · rw [hA_in_vals ρ hρ] at hin_m
             rw [((hin ρ hρ).no_loanShr hin_m).1 ℓ_s] at hfz; cases hfz
-          · rw [sem_projOutputNested_abs_findSharedLoan?_containsBorrowShrRes_false hout hout_m hfz] at hb
-            cases hb
+          · exact hfind_out hout_m hfz
 
 theorem InstSig.preserves_borrowsHaveLoan {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
@@ -1531,7 +1571,7 @@ theorem InstSig.preserves_borrowsHaveLoan {Ω : State} {regions : List RegionVar
       (Ω.pushAbsList As).SharedLoansBorrowsHaveLoan ∧
       (∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ) ∧
       (∀ ℓ, v_out.containsBorrowShrRes ℓ = Bool.true → (Ω.pushAbsList As).containsLoanShr ℓ) := by
-  obtain ⟨hno', hshr', hkeep⟩ := hinst.pushAbsList_borrowsHaveLoan hno hshr
+  obtain ⟨hno', hshr', hkeep⟩ := hinst.pushAbsList_borrowsHaveLoan hret_regs hno hshr
   refine ⟨hno', hshr', hkeep, fun ℓ hb => ?_⟩
   cases hinst with
   | @mk A_in A_out absIds _ hlen _ _ _ _ hout _ _ _ _ =>

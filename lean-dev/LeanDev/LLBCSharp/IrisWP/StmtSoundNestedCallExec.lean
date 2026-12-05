@@ -111,7 +111,7 @@ structure NestedCallRsPure (a : NestedCallRsArgs) (effBackHVs : List (BackClosur
     a.projMutInNestOf r = [] ∧
     a.projShrInNestOf r = [] ∧
     a.projShrOutNestOf r = []
-  hin_bsr : ∀ r, ∀ ℓ, ((a.A_in_dir r ++ a.A_in_nest r).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
+  hin_bsr : ∀ r, ∀ ℓ, ((a.A_in_dir r ++ a.A_in_nest r).any (Val.containsTopBorrowShrRes ℓ)) = Bool.true ↔
     ∃ x ∈ a.inShrs, x.1 = r ∧ x.2.1 = ℓ
 
 section NestedAbsAssembly

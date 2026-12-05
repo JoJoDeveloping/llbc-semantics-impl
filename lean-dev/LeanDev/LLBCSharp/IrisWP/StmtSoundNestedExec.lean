@@ -509,16 +509,45 @@ private theorem pairRegionsWithNestedBacks_spec {regions nestedInner : List Regi
             exact ⟨bm, List.mem_cons_of_mem _ hbm⟩
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInput_loans_in_val {r : RegionVar} :
+private theorem projInput_activeBorrowMutTys_eq_nil_of_hasMutBorrows_false {Ω : State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
-      ProjInput r v τ vals projs →
+      τ.hasMutBorrows = Bool.false → ProjInput Ω r v τ vals projs →
+      vals.flatMap activeBorrowMutTys = [] := by
+  intro v τ vals projs hnm hpi
+  induction hpi with
+  | ignore _ | symProj _ _ _ _ _ => simp
+  | shared _ => simp [activeBorrowMutTys]
+  | sharedOpaque _ _ _ _ _ => split <;> simp [activeBorrowMutTys]
+  | «mut» _ => simp [Ty.hasMutBorrows] at hnm
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
+    simp [ih₀ hnm.1, ih₁ hnm.2]
+  | sumLeft _ _ _ ih =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm; exact ih hnm.1
+  | sumRight _ _ _ ih =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm; exact ih hnm.2
+  | sharedNested _ hunf _ _ _ ih =>
+    have hnil := ih (Ty.canUnfoldShared_hasMutBorrows_false hunf)
+    simp only [List.flatMap_append, hnil, List.append_nil]
+    split <;> simp [activeBorrowMutTys]
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem projInput_loans_in_val {Ω : State} {r : RegionVar} :
+    ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
+      ProjInput Ω r v τ vals projs →
       ∀ p ∈ vals.flatMap activeBorrowMutTys, 1 ≤ v.countBorrowMut p.1 := by
   intro v τ vals projs hpi
   induction hpi with
-  | ignore _ | shared _ | symProj _ _ _ _ =>
+  | ignore _ | shared _ | symProj _ _ _ _ _ =>
     intro p hp; cases hp
-  | sharedOpaque _ _ _ =>
+  | sharedOpaque _ _ _ _ _ =>
     intro p hp; split at hp <;> simp [activeBorrowMutTys] at hp
+  | sharedNested _ hunf _ _ hinner _ =>
+    intro p hp
+    have hnil := projInput_activeBorrowMutTys_eq_nil_of_hasMutBorrows_false
+      (Ty.canUnfoldShared_hasMutBorrows_false hunf) hinner
+    simp only [List.flatMap_append, hnil, List.append_nil] at hp
+    split at hp <;> simp [activeBorrowMutTys] at hp
   | «mut» _ =>
     intro p hp
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, activeBorrowMutTys,
@@ -534,9 +563,9 @@ private theorem projInput_loans_in_val {r : RegionVar} :
     intro p hp; exact ih p hp
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInputNested_loans_in_val {r : RegionVar} :
+private theorem projInputNested_loans_in_val {Ω : State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       (∀ p ∈ dir.flatMap activeBorrowMutTys, 1 ≤ v.countBorrowMut p.1) ∧
       (∀ p ∈ pipe, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r] ∧ 1 ≤ v.countBorrowMut ℓ) := by
   intro allowAny v τ dir nest projs pipe hpi
@@ -574,9 +603,9 @@ private theorem projInputNested_loans_in_val {r : RegionVar} :
       · simp only [Bool.eq_false_iff.mpr hcond, Bool.false_eq_true, ↓reduceIte] at hp; cases hp
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInputsNested_loans_in_argVals {r : RegionVar} :
+private theorem projInputsNested_loans_in_argVals {Ω : State} {r : RegionVar} :
     ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputsNested r vs τs dir nest projs pipe →
+      ProjInputsNested Ω r vs τs dir nest projs pipe →
       (∀ p ∈ dir.flatMap activeBorrowMutTys, 1 ≤ (vs.map (·.countBorrowMut p.1)).sum) ∧
       (∀ p ∈ pipe, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r] ∧ 1 ≤ (vs.map (·.countBorrowMut ℓ)).sum) := by
   intro vs τs dir nest projs pipe hpis
@@ -1471,9 +1500,9 @@ theorem pipe_lookupPendingLoanInVal_eq
     exact False.elim (hne activeMuts[i].ℓ_out activeMuts[i].τ [r] hget_po)
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInput_empty_of_containsRegion_false {r : RegionVar} :
+private theorem projInput_empty_of_containsRegion_false {Ω : State} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
-      τ.containsRegion r = Bool.false → ProjInput r v τ vals projs → vals = [] ∧ projs = [] := by
+      τ.containsRegion r = Bool.false → ProjInput Ω r v τ vals projs → vals = [] ∧ projs = [] := by
   intro v τ vals projs hno hpi
   induction hpi with
   | ignore _ => exact ⟨rfl, rfl⟩
@@ -1484,6 +1513,11 @@ private theorem projInput_empty_of_containsRegion_false {r : RegionVar} :
     rcases ‹_ = _ ∨ Ty.containsRegion r _ = Bool.true› with rfl | hcr
     · exact False.elim (hno.1 rfl)
     · rw [hcr] at hno; cases hno.2
+  | sharedNested _ _ _ _ _ ih =>
+    simp only [Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hno
+    have hneq : (r == _) = Bool.false := beq_false_of_ne hno.1
+    obtain ⟨h0, h1⟩ := ih hno.2
+    simp [hneq, h0, h1]
   | pair _ _ ih₀ ih₁ =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at hno
     obtain ⟨h0, h1⟩ := ih₀ hno.1
@@ -1493,15 +1527,15 @@ private theorem projInput_empty_of_containsRegion_false {r : RegionVar} :
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at hno; exact ih hno.1
   | sumRight _ _ _ ih =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at hno; exact ih hno.2
-  | symProj _ _ _ _ =>
+  | symProj _ _ _ _ _ =>
     rename_i τ_p _ _ _ _ _
     simp [hno] at *
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInputNested_empty_of_containsRegion_false {r : RegionVar} :
+private theorem projInputNested_empty_of_containsRegion_false {Ω : State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
       τ.containsRegion r = Bool.false →
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       dir = [] ∧ nest = [] ∧ projs = [] ∧ pipe = [] := by
   intro allowAny v τ dir nest projs pipe hno hpi
   induction hpi with
@@ -1537,10 +1571,10 @@ private theorem eraseDups_append_eq_nil {α : Type _} [BEq α] [LawfulBEq α] {x
   exact List.append_eq_nil_iff.mp happ
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInputNested_nest_empty_of_collectNestedOuter_empty {r : RegionVar} :
+private theorem projInputNested_nest_empty_of_collectNestedOuter_empty {Ω : State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
       allowAny = Bool.false → τ.collectNestedOuterRegions r = [] →
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       nest = [] ∧ pipe = [] := by
   intro allowAny v τ dir nest projs pipe ha hc hpi
   induction hpi with
@@ -1578,10 +1612,10 @@ private theorem projInputNested_nest_empty_of_collectNestedOuter_empty {r : Regi
   | symProjInner => cases ha
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem projInputsNested_nest_empty_of_not_inner {r : RegionVar} :
+theorem projInputsNested_nest_empty_of_not_inner {Ω : State} {r : RegionVar} :
     ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
       (∀ τ ∈ τs, τ.collectNestedOuterRegions r = []) →
-      ProjInputsNested r vs τs dir nest projs pipe →
+      ProjInputsNested Ω r vs τs dir nest projs pipe →
       nest = [] ∧ pipe = [] := by
   intro vs τs dir nest projs pipe hc hpis
   induction hpis with
@@ -1897,62 +1931,6 @@ private theorem noNestedMutUnderRegion_llbcBorrowsOutAtNested {r : RegionVar} :
   | .bool, v, _, _, hp | .int, v, _, _, hp | .unit, v, _, _, hp | .rawPtr _, v, _, _, hp
   | .sum _ _, v, _, _, hp | .ref _ _, v, _, _, hp | .unsafeCell _, v, _, _, hp
   | .adt _, v, _, _, hp => by cases v <;> simp [llbcBorrowsOutAtNested] at hp
-
-omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projOutput_proj_containsLoan_false {Ω : State} :
-    ∀ {τ : Ty} {v : Val} {A_out : RegionVar → List Val × List AbsProj},
-      ProjOutput Ω τ v A_out → ∀ r p, p ∈ (A_out r).2 → p.containsLoan ℓ = Bool.false
-  | _, _, _, .symbolic _ _, _, _, hp => by cases hp
-  | _, _, _, .shared _ _ _ _ _, _, _, hp => by cases hp
-  | _, _, _, .«mut» _ _ _, _, _, hp => by cases hp
-  | _, _, _, .symProj _ _ _ _ _, _, p, hp => by
-    dsimp only at hp; split at hp
-    · simp only [List.mem_singleton] at hp; subst hp; rfl
-    · cases hp
-  | _, _, _, .pair h₀ h₁ _, r, p, hp => by
-    rcases List.mem_append.mp hp with hp₀ | hp₁
-    · exact projOutput_proj_containsLoan_false h₀ r p hp₀
-    · exact projOutput_proj_containsLoan_false h₁ r p hp₁
-
-omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projOutputNested_containsLoan_abs_iff {Ω : State}
-    {τ : Ty} {v : Val} {A_out : RegionVar → List Val × List AbsProj} {P_out : RegionVar → List AbsProj}
-    (hproj : ProjOutputNested Ω τ v A_out P_out) (ℓ_q : Loan) :
-    v.containsLoan ℓ_q = Bool.true ↔ ∃ r w, w ∈ (A_out r).1 ∧ w.containsLoan ℓ_q = Bool.true := by
-  induction hproj with
-  | base h =>
-    have heq := (ProjOutput.containsLoan_abs_iff h ℓ_q).symm
-    refine heq.trans ⟨fun ⟨r, hr⟩ => ?_, fun ⟨r, w, hw, hc⟩ => ?_⟩
-    · rcases hr with ⟨w, hw, hc⟩ | ⟨p, hp, hc⟩
-      · exact ⟨r, w, hw, hc⟩
-      · have hpf := projOutput_proj_containsLoan_false (ℓ := ℓ_q) h r p hp
-        dsimp only [AbsProj.containsLoan] at hpf hc
-        rw [hpf] at hc; cases hc
-    · exact ⟨r, .inl ⟨w, hw, hc⟩⟩
-  | pair _ _ _ ih₀ ih₁ =>
-    dsimp only [Val.containsLoan]
-    rw [Bool.or_eq_true, ih₀, ih₁]
-    constructor
-    · rintro (⟨r, w, hw, hc⟩ | ⟨r, w, hw, hc⟩)
-      · exact ⟨r, w, List.mem_append_left _ hw, hc⟩
-      · exact ⟨r, w, List.mem_append_right _ hw, hc⟩
-    · rintro ⟨r, w, hw, hc⟩
-      rcases List.mem_append.mp hw with hw₀ | hw₁
-      · exact .inl ⟨r, w, hw₀, hc⟩
-      · exact .inr ⟨r, w, hw₁, hc⟩
-  | @refMutNested ρ' τ_in ℓ₀ _ _ _ _ _ _ _ =>
-    dsimp only [Val.containsLoan, Val.containsLoanMut, Val.containsLoanShr]
-    simp only [Bool.or_false, beq_iff_eq]
-    constructor
-    · rintro hleq
-      refine ⟨ρ', .loanMut ℓ₀ τ_in, ?_, ?_⟩
-      · simp
-      · simp [Val.containsLoan, hleq]
-    · rintro ⟨r, w, hw, hc⟩
-      by_cases hrr : r = ρ'
-      · subst hrr; simp only [↓reduceIte, List.mem_singleton] at hw
-        subst hw; simpa [Val.containsLoan] using hc
-      · simp only [hrr, ↓reduceIte] at hw; cases hw
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem valShrNodes_mkSym_false (σ : SymId) (τ : Ty) (ℓ : LLBC.Loan) (p : LLBC.ValHole) :
@@ -2449,7 +2427,7 @@ theorem flat_call_projG_to_ownAbsList
       let r : RegionVar := q.2.1
       ρ_abs.getBack q.1 = some q.2.2 ∧
       (∀ ℓ, (fracsReq' q.1 ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true) ∧
-      (∀ ℓ, (fracsOut' q.1 ℓ).isSome = A.containsBorrowShrRes ℓ) ∧
+      (∀ ℓ, (fracsOut' q.1 ℓ).isSome = A.containsTopBorrowShrRes ℓ) ∧
       (∀ hvs, absMutLoanInputs (GF := GF) γt L' (regionAbsLoanMutTys A) hvs ⊢
         absMutLoanInputs (GF := GF) γt id (loansInFn r) hvs) ∧
       (loansInFn r).length = A.numLoansMut ∧

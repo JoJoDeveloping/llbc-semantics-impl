@@ -2652,8 +2652,23 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
             ih (fun v' hv' => hvs v' (List.mem_cons_of_mem v hv')) (fun v' hv' => hns_vs v' (List.mem_cons_of_mem v hv'))]
       exact hfm A.vals (hsym_ty.2 A hA) fun v hv hm =>
         hnsymB (List.mem_append_right _ (List.mem_flatMap.mpr ⟨A, hA, List.mem_flatMap.mpr ⟨v, hv, hm⟩⟩))
-    · intro ℓ; simp only [RegionAbs.containsBorrowShrRes, RegionAbs.substSym, List.any_map]
-      congr 1; funext v; exact (hvp v).2.2.1 ℓ
+    · have htop_eq : ∀ (v : Val) (ℓ : Loan),
+          (Val.substSym σ w v).containsTopBorrowShrRes ℓ = v.containsTopBorrowShrRes ℓ := by
+        intro v ℓ
+        induction v with
+        | sym _ _ | symB _ _ =>
+          dsimp only [Val.substSym]
+          first
+          | rfl
+          | (split
+             · exact Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hw_bshr ℓ)
+             · rfl)
+        | pair _ _ ih₀ ih₁ => simp [Val.substSym, Val.containsTopBorrowShrRes, ih₀, ih₁]
+        | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+          simpa [Val.substSym, Val.containsTopBorrowShrRes] using ih
+        | _ => rfl
+      intro ℓ; simp only [RegionAbs.containsTopBorrowShrRes, RegionAbs.substSym, List.any_map]
+      congr 1; funext v; exact htop_eq v ℓ
     · intro ℓ hq; simp only [RegionAbs.containsLoanShr, RegionAbs.substSym, List.any_map]
       have : ∃ x ∈ A.vals, x.containsLoanShr ℓ = Bool.true := List.any_eq_true.mp (hreq ℓ hq)
       simpa [Function.comp_def, (hvp _).2.2.2.1] using this

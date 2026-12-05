@@ -3735,7 +3735,7 @@ theorem concreteAbsInterpProjG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFuncto
     {q_req f_out : FracMap}
     (hρ_back : ρ_abs.getBack A.absId = some v_back)
     (hq_dom : ∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true)
-    (hf_dom : ∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)
+    (hf_dom : ∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ)
     (hmut_in : ∀ hvs, absMutLoanInputs (GF := GF) γt L' (regionAbsLoanMutTys A) hvs ⊢
       absMutLoanInputs (GF := GF) γt id loansIn hvs)
     (hmut_len : loansIn.length = A.numLoansMut)
@@ -3843,7 +3843,7 @@ theorem concreteAbsInterpProjG_list_to_ownAbsList {hlc : HasLC} {GF : BundledGFu
         let r : RegionVar := q.2.1
         ρ_abs.getBack q.1 = some q.2.2 ∧
         (∀ ℓ, (fracsReq' q.1 ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true) ∧
-        (∀ ℓ, (fracsOut' q.1 ℓ).isSome = A.containsBorrowShrRes ℓ) ∧
+        (∀ ℓ, (fracsOut' q.1 ℓ).isSome = A.containsTopBorrowShrRes ℓ) ∧
         (∀ hvs, absMutLoanInputs (GF := GF) γt L' (regionAbsLoanMutTys A) hvs ⊢
           absMutLoanInputs (GF := GF) γt id (loansInFn r) hvs) ∧
         (loansInFn r).length = A.numLoansMut ∧

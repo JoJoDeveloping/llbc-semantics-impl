@@ -106,7 +106,7 @@ theorem InterpAbsNested.congr_abs {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl) :
     InterpAbsNested (GF := GF) γt M L S S_sym ctx A v_back q_req rawHeld appliedTable
@@ -128,7 +128,7 @@ theorem OwnAbsEntryNested.congr_abs {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hlshr : ∀ ℓ, (q_req ℓ).isSome = Bool.true → A'.containsLoanShr ℓ = Bool.true)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
@@ -153,7 +153,7 @@ theorem OwnAbsEntryNested.extract_dom {γt : LLBC.ThreadId} {M : CoPset}
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ∗
       ⌜(∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true) ∧
-       (∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)⌝ := by
+       (∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ)⌝ := by
   refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
   iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
@@ -271,7 +271,7 @@ theorem InterpAbsNested.move_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ', A'.containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ')
+    (hbshr : ∀ ℓ', A'.containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ')
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl) :
     let q_req' : FracMap := fun ℓ' => if ℓ' == ℓ then none else q_req ℓ'
@@ -356,7 +356,7 @@ theorem OwnAbsEntryNested.move_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ', A'.containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ')
+    (hbshr : ∀ ℓ', A'.containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ')
     (hlshr : ∀ ℓ', ℓ' ≠ ℓ → A.containsLoanShr ℓ' = Bool.true → A'.containsLoanShr ℓ' = Bool.true)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
@@ -393,7 +393,7 @@ theorem OwnAbsEntryNested.deposit_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPs
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ', A'.containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ')
+    (hbshr : ∀ ℓ', A'.containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ')
     (hlshr : ∀ ℓ', ℓ' ≠ ℓ → A.containsLoanShr ℓ' = Bool.true → A'.containsLoanShr ℓ' = Bool.true)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
@@ -426,13 +426,13 @@ theorem InterpAbsNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
     (hL_mut : ∀ p ∈ regionAbsLoanMutTys A, L' p.1 = L p.1 := by intros; rfl)
     (hL_bor : ∀ p ∈ regionAbsBorrowMutTys A, L' p.1 = L p.1 := by intros; rfl)
-    (hL_out : ∀ ℓ, A.containsBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
-    (hS_out : ∀ ℓ, A.containsBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl) :
+    (hL_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
+    (hS_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl) :
     (∀ ls_in',
       ⌜ls_in'.Nodup ∧ ∀ ℓ, (q_req' ℓ).isSome = Bool.true → ℓ ∈ ls_in'⌝ -∗
       shrTokBag (GF := GF) γt L' S' q_req' ls_in' ={M}=∗
@@ -506,14 +506,14 @@ theorem OwnAbsEntryNested.precompose_req_ag {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hlshr : ∀ ℓ, (q_req' ℓ).isSome = Bool.true → A'.containsLoanShr ℓ = Bool.true)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
     (hL_mut : ∀ p ∈ regionAbsLoanMutTys A, L' p.1 = L p.1 := by intros; rfl)
     (hL_bor : ∀ p ∈ regionAbsBorrowMutTys A, L' p.1 = L p.1 := by intros; rfl)
-    (hL_out : ∀ ℓ, A.containsBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
-    (hS_out : ∀ ℓ, A.containsBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl) :
+    (hL_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
+    (hS_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl) :
     (∀ ls_in',
       ⌜ls_in'.Nodup ∧ ∀ ℓ, (q_req' ℓ).isSome = Bool.true → ℓ ∈ ls_in'⌝ -∗
       shrTokBag (GF := GF) γt L' S' q_req' ls_in' ={M}=∗
@@ -541,14 +541,14 @@ theorem OwnAbsEntryNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hlshr : ∀ ℓ, (q_req' ℓ).isSome = Bool.true → A'.containsLoanShr ℓ = Bool.true)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
     (hL_mut : ∀ p ∈ regionAbsLoanMutTys A, L' p.1 = L p.1 := by intros; rfl)
     (hL_bor : ∀ p ∈ regionAbsBorrowMutTys A, L' p.1 = L p.1 := by intros; rfl)
-    (hL_out : ∀ ℓ, A.containsBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
-    (hS_out : ∀ ℓ, A.containsBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl)
+    (hL_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
+    (hS_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl)
     (htrip : ∀ ℓ_s p ℓ, NestedShrTriple A'.vals ℓ_s p ℓ →
       ∃ ℓ_s₀ ℓ₀, NestedShrTriple A.vals ℓ_s₀ p ℓ₀ ∧ L' ℓ_s = L ℓ_s₀ ∧ L' ℓ = L ℓ₀ ∧ S' ℓ_s = S ℓ_s₀ := by
       intro ℓ_s p ℓ h; exact ⟨ℓ_s, ℓ, h, rfl, rfl, rfl⟩) :
@@ -578,7 +578,7 @@ theorem OwnAbsEntryNested.carve_subloan_from_pool {γt : LLBC.ThreadId} {M : CoP
     (hid : A'.absId = A.absId)
     (hmut : regionAbsLoanMutTys A' = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A)
-    (hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hlshr_other : ∀ ℓ, ℓ ≠ ℓ_new → A.containsLoanShr ℓ = Bool.true → A'.containsLoanShr ℓ = Bool.true)
     (hlshr_new : q_use_new.isSome = Bool.true → A'.containsLoanShr ℓ_new = Bool.true)
     (hL_old : ∀ ℓ, A.containsLoan ℓ = Bool.true → L' ℓ = L ℓ)
@@ -615,8 +615,8 @@ theorem OwnAbsEntryNested.carve_subloan_from_pool {γt : LLBC.ThreadId} {M : CoP
   iapply (OwnAbsEntryNested.precompose_req_ag hid hmut hbor hbshr hlshr' hprojs hwaits
     (fun p hp => hL_old p.1 (mem_regionAbsLoanMutTys_containsLoan hp))
     (fun p hp => hL_old p.1 (mem_regionAbsBorrowMutTys_containsLoan hp))
-    (fun ℓ hb => hL_old ℓ (regionAbs_containsLoan_of_containsBorrowShrRes hb))
-    (fun ℓ hb => hS_old ℓ (regionAbs_containsLoan_of_containsBorrowShrRes hb))) $$ [Hwand] Hag_tr HA
+    (fun ℓ hb => hL_old ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes hb))
+    (fun ℓ hb => hS_old ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes hb))) $$ [Hwand] Hag_tr HA
   iintro %ls_in' ⟨%hnodup_in', %hcov_in'⟩ Hbag'
   icases shrTokBag_extract_opt γt L' S' (f := q_req') ℓ_new hnodup_in' hcov_in' $$ Hbag' with
     ⟨Htok_new, Hbag_no_new⟩
@@ -2419,13 +2419,14 @@ private theorem Val.expandPair_props {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
     (∀ ℓ, v'.containsBorrowShrRes ℓ = v.containsBorrowShrRes ℓ ∧
           v'.containsLoanShr ℓ = v.containsLoanShr ℓ ∧
           v'.containsLoan ℓ = v.containsLoan ℓ ∧
-          v'.containsLoanMut ℓ = v.containsLoanMut ℓ) := by
+          v'.containsLoanMut ℓ = v.containsLoanMut ℓ) ∧
+    (∀ ℓ, v'.containsTopBorrowShrRes ℓ = v.containsTopBorrowShrRes ℓ) := by
   induction v generalizing vh v' with
   | sym σ' τ' =>
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, _, rfl⟩
     · simp only [Val.lookup, Val.update, Option.some.injEq, Val.sym.injEq] at hlook hupd
       rcases hlook with ⟨rfl, rfl⟩; subst hupd
-      exact ⟨rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩⟩
+      exact ⟨rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun _ => rfl⟩
     · rw [Val.lookup_prepend] at hlook; cases δ₀ <;> cases hlook
   | pair _ _ ih₀ ih₁ =>
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
@@ -2433,30 +2434,35 @@ private theorem Val.expandPair_props {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
     · rw [Val.lookup_prepend] at hlook; rw [Val.update_prepend] at hupd
       cases δ₀ <;> simp only [Val.lookup, Option.bind_some, Option.bind_none,
         Option.map_eq_some_iff] at hlook hupd <;> try contradiction
-      · obtain ⟨v₀', h₀, rfl⟩ := hupd; obtain ⟨p0, p1, p2, p3, p4⟩ := ih₀ hlook h₀
+      · obtain ⟨v₀', h₀, rfl⟩ := hupd; obtain ⟨p0, p1, p2, p3, p4, p5⟩ := ih₀ hlook h₀
         exact ⟨by simp [Val.ty, p0], by simp [activeLoanMutTys, p1],
           by simp [activeBorrowMutTys, p2], by simp [valAllSymBs, p3],
           fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan,
-            Val.containsLoanMut, p4 ℓ]⟩
-      · obtain ⟨v₁', h₁, rfl⟩ := hupd; obtain ⟨p0, p1, p2, p3, p4⟩ := ih₁ hlook h₁
+            Val.containsLoanMut, p4 ℓ],
+          fun ℓ => by simp [Val.containsTopBorrowShrRes, p5 ℓ]⟩
+      · obtain ⟨v₁', h₁, rfl⟩ := hupd; obtain ⟨p0, p1, p2, p3, p4, p5⟩ := ih₁ hlook h₁
         exact ⟨by simp [Val.ty, p0], by simp [activeLoanMutTys, p1],
           by simp [activeBorrowMutTys, p2], by simp [valAllSymBs, p3],
           fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan,
-            Val.containsLoanMut, p4 ℓ]⟩
+            Val.containsLoanMut, p4 ℓ],
+          fun ℓ => by simp [Val.containsTopBorrowShrRes, p5 ℓ]⟩
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
     · simp [Val.lookup] at hlook
     · rw [Val.lookup_prepend] at hlook; rw [Val.update_prepend] at hupd
       cases δ₀ <;> simp only [Val.lookup, Option.bind_some, Option.bind_none,
         Option.map_eq_some_iff] at hlook hupd <;> try contradiction
-      obtain ⟨v₀', h₀, rfl⟩ := hupd; obtain ⟨p0, p1, p2, p3, p4⟩ := ih hlook h₀
+      obtain ⟨v₀', h₀, rfl⟩ := hupd; obtain ⟨p0, p1, p2, p3, p4, p5⟩ := ih hlook h₀
       first
       | exact ⟨by simp [Val.ty, p0], p1, p2, p3,
-          fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan, Val.containsLoanMut, p4 ℓ]⟩
+          fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan, Val.containsLoanMut, p4 ℓ],
+          fun ℓ => by simp [Val.containsTopBorrowShrRes, p5 ℓ]⟩
       | exact ⟨by simp [Val.ty, p0], p1, by simp [activeBorrowMutTys, p0], p3,
-          fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan, Val.containsLoanMut, p4 ℓ]⟩
+          fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan, Val.containsLoanMut, p4 ℓ],
+          fun ℓ => by simp [Val.containsTopBorrowShrRes, p5 ℓ]⟩
       | exact ⟨p0, p1, p2, p3,
-          fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan, Val.containsLoanMut, p4 ℓ]⟩
+          fun ℓ => by simp [Val.containsBorrowShrRes, Val.containsLoanShr, Val.containsLoan, Val.containsLoanMut, p4 ℓ],
+          fun ℓ => by simp [Val.containsTopBorrowShrRes]⟩
   | _ =>
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, _, rfl⟩
     · simp [Val.lookup] at hlook
@@ -2736,7 +2742,7 @@ private theorem expandPair_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     abs_lookup_update_of_insideAbs_true hia hlook hupd
   have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfind
   have hAid : A.absId = absId := by simpa [State.findAbs?] using List.find?_some hfind
-  obtain ⟨_, hlm_eq, hbm_eq, hsymbs_eq, hloan_eq⟩ := Val.expandPair_props hvl hvu
+  obtain ⟨_, hlm_eq, hbm_eq, hsymbs_eq, hloan_eq, htbr_eq⟩ := Val.expandPair_props hvl hvu
   have hflat_eq : ∀ {α : Type} (f : Val → List α) (vs : List Val) (i : Nat),
       vs[i]? = some v_r → f v_r' = f v_r → (vs.set i v_r').flatMap f = vs.flatMap f := by
     intro α f vs i; induction vs generalizing i <;> cases i <;> simp_all
@@ -2748,6 +2754,8 @@ private theorem expandPair_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hA'_bm : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A := hflat_eq _ A.vals idx hidx hbm_eq
   have hA'_br : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ :=
     fun ℓ => hany_eq (Val.containsBorrowShrRes ℓ) A.vals idx hidx (hloan_eq ℓ).1
+  have hA'_tbr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ :=
+    fun ℓ => hany_eq (Val.containsTopBorrowShrRes ℓ) A.vals idx hidx (htbr_eq ℓ)
   have hA'_ls : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ :=
     fun ℓ => hany_eq (Val.containsLoanShr ℓ) A.vals idx hidx (hloan_eq ℓ).2.1
   have hA'_cl : ∀ ℓ, A'.containsLoan ℓ = A.containsLoan ℓ := fun ℓ => by
@@ -2793,7 +2801,7 @@ private theorem expandPair_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   icases OwnAbsEntryNested.extract_dom $$ HabsA with ⟨HabsA, ⟨%hq_req, _⟩⟩
   ihave HabsA' : OwnAbsEntryNested γt M L S S_sym ρ' ctx (fracsReq A.absId) (fracsOut A.absId) A'
       (edgesExtraOuts edges' A.absId) (edgesExtraIns edges' A.absId) $$ [HabsA]
-  · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hA'_lm hA'_bm hA'_br
+  · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hA'_lm hA'_bm hA'_tbr
       (fun ℓ hq' => by rw [hA'_ls]; exact hq_req ℓ hq') rfl rfl
       (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl hvu
         (ShrSkelLe.of_noLoanShr (by simp [valHasNoLoanShr]))))) $$ HabsA
@@ -2934,7 +2942,7 @@ private theorem expandPair_nonAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   let ρ' := (ρ.setVar (.sym σ₀) hv₀).setVar (.sym σ₁) hv₁
   have hwf' := hwf.preserves_expandPair hm hlook hfresh₀ hfresh₁ hne hupd huniq hwt₀ hwt₁
   obtain ⟨id, v_r, v_r', _, hget, hvl, hvu, rfl⟩ := id_lookup_update_of_insideAbs_false hna hlook hupd
-  obtain ⟨_, _, _, hsymbs_eq, hloan_eq⟩ := Val.expandPair_props hvl hvu
+  obtain ⟨_, _, _, hsymbs_eq, hloan_eq, _⟩ := Val.expandPair_props hvl hvu
   have hcs_r : v_r.containsSym σ = Bool.true :=
     containsSym_of_valContainsSymWithTy (valContainsSymWithTy_of_lookup (τ := τ₀.pair τ₁) hvl (by simp [valContainsSymWithTy]))
   have hnot_fresh_σ : ¬ Ω.FreshSym σ := fun hfr => hfr (Or.inl ⟨id, v_r, hget, hcs_r⟩)

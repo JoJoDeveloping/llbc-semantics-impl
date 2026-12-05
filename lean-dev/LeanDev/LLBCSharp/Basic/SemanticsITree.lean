@@ -1869,7 +1869,9 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
       (hupd : Ω.update h v = some Ω')
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ := by intro h; cases h)
-      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide)
+      (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false := by
+        intro h; first | cases h | rfl | decide) :
       ReorgCoreI m Ω Ω'
   | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ τ_b : Ty} {v : Val}
@@ -2027,7 +2029,9 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
       (hupd : Ω.update h v = some Ω')
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ := by intro h; cases h)
-      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide)
+      (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false := by
+        intro h; first | cases h | rfl | decide) :
       ReorgITreeM m Ω Ω' k (applyReorgEndShrLoanITree Ω h k)
   | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ τ_b : Ty} {v : Val} {k : ContITree E R}
@@ -2170,8 +2174,8 @@ theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : Stat
     exact .endMutBorrow hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot
   | endSharedReservedBorrow hlook hv hnb hna hloan hupd =>
     exact .endSharedReservedBorrow hlook hv hnb hna hloan hupd
-  | endSharedLoan hlook hnoBor hupd hfres huniq =>
-    exact .endSharedLoan hlook hnoBor hupd hfres huniq
+  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr =>
+    exact .endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr
   | activateReserved hloan hbor hlna hbna hv hns hc₁ hc₂ hnl hu₁ hu₂ hs ht =>
     exact .activateReserved hloan hbor hlna hbna hv hns hc₁ hc₂ hnl hu₁ hu₂ hs ht
   | expandPair hm hlook hf₀ hf₁ hne hupd huniq =>

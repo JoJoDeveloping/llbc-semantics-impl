@@ -1652,7 +1652,7 @@ private theorem joinNested_outer_entry {γt : LLBC.ThreadId} {M : CoPset}
   isplitl []; · ipureintro; trivial
   isplitl []; · ipureintro; trivial
   isplitl [Hauth]; · iexact Hauth
-  dsimp only [InterpAbsNested]; isplitl []; · ipureintro; intro _; simp [FracMap.empty, A_outer, RegionAbs.containsBorrowShrRes, Val.containsBorrowShrRes]
+  dsimp only [InterpAbsNested]; isplitl []; · ipureintro; intro _; simp [FracMap.empty, A_outer, RegionAbs.containsTopBorrowShrRes, Val.containsTopBorrowShrRes]
   isplit
   · iintro _ %ls_in ⟨%hls, _⟩ Hshr _ _ _ _ _; imodintro; iexists ls_in; isplitl []; · ipureintro; exact ⟨hls, fun _ h => by simp [FracMap.empty] at h⟩
     iframe Hshr; isplitl [] <;> (simp [A_outer, absProjShrOutputs, absPendingProjShrOutputs]; ipureintro; trivial)
@@ -1789,7 +1789,7 @@ private theorem joinNested_pipe_entry {γt : LLBC.ThreadId} {M : CoPset}
   isplitl []; · ipureintro; trivial
   isplitl []; · ipureintro; trivial
   isplitl []; · ipureintro; trivial
-  dsimp only [InterpAbsNested]; isplitl []; · ipureintro; intro _; simp [FracMap.empty, A_pipe, RegionAbs.containsBorrowShrRes]
+  dsimp only [InterpAbsNested]; isplitl []; · ipureintro; intro _; simp [FracMap.empty, A_pipe, RegionAbs.containsTopBorrowShrRes]
   isplit
   · iintro _ %ls_in ⟨%hls, _⟩ Hshr _ _ _ Hpend _; imodintro; iexists ls_in; isplitl []; · ipureintro; exact ⟨hls, fun _ h => by simp [FracMap.empty] at h⟩
     iframe Hshr; isplitl []
@@ -1920,7 +1920,7 @@ private theorem joinNested_main_entry {γt : LLBC.ThreadId} {M : CoPset}
   isplitl []; · ipureintro; trivial
   isplitl []; · ipureintro; trivial
   isplitl []; · ipureintro; trivial
-  dsimp only [InterpAbsNested]; isplitl []; · ipureintro; intro ℓ; rw [hfb_isSome ℓ]; simp only [A_main, RegionAbs.containsBorrowShrRes]; exact (hbr_eq ℓ).symm
+  dsimp only [InterpAbsNested]; isplitl []; · ipureintro; intro ℓ; rw [RegionAbs.containsTopBorrowShrRes_eq_containsBorrowShrRes_of_no_loanShr (fun ℓ' => by simpa [A_main, RegionAbs.containsLoanShr] using hls_eq ℓ'), hfb_isSome ℓ]; simp only [A_main, RegionAbs.containsBorrowShrRes]; exact (hbr_eq ℓ).symm
   isplit
   · iintro _ %ls_in _ _ _ _ Hpsi _ _; irevert Hpsi; rw [hprojs_main]; iintro Hpsi
     imod hshr_bag $$ Hpsi with ⟨%ls_out, %hls, Hbag⟩; imodintro; iexists ls_out; isplitl []; · ipureintro; exact hls

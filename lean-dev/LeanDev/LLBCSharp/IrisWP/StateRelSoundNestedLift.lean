@@ -1059,16 +1059,115 @@ theorem NestedReorgBaseWF.preserves_freshSharedBorrow {Eff : LeanDev.ITree.Effec
     · exact hwf.symWT σ τ' (.inl ⟨id, w, hid, hw⟩)
   · exact hwf.symWT σ τ' (.inr ⟨A, hA, w, hw, hws⟩)
 
+private theorem val_isShrDropVal_proj_props {v : Val} (h : v.isShrDropVal = Bool.true) :
+    v.activeLoansMutData = [] ∧ v.activeBorrowsMutData = [] ∧
+      valAllSymBs v = [] ∧ (∀ σ τ, valContainsSymBWithTy v σ τ = Bool.false) := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ | borrowShr _ _ =>
+    exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+    obtain ⟨hm₀, hb₀, hs₀, ht₀⟩ := ih₀ h.1
+    obtain ⟨hm₁, hb₁, hs₁, ht₁⟩ := ih₁ h.2
+    exact ⟨by simp [Val.activeLoansMutData, hm₀, hm₁],
+      by simp [Val.activeBorrowsMutData, hb₀, hb₁],
+      by simp [valAllSymBs, hs₀, hs₁],
+      fun σ τ => by simp [valContainsSymBWithTy, ht₀ σ τ, ht₁ σ τ]⟩
+  | left _ _ ih | right _ _ ih =>
+    obtain ⟨hm, hb, hs, ht⟩ := ih h
+    exact ⟨hm, hb, hs, fun σ τ => ht σ τ⟩
+  | loanShr _ _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | symB _ _ =>
+    simp [Val.isShrDropVal] at h
+
+theorem NestedReorgBaseWF.preserves_absEndSharedLoanDrop {Eff : LeanDev.ITree.Effect}
+    {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {v : Val} {pre suf : List Val} {ρ : SemEnv Eff}
+    (hwf : NestedReorgBaseWF Ω_l ρ) (hA : Ω_l.findAbs? A.absId = some A)
+    (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+    (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hdrop : v.isShrDropVal = Bool.true)
+    (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = Bool.true → Ω_l.containsLoanShr ℓ') :
+    NestedReorgBaseWF (Ω_l.updateAbsVals A.absId (pre ++ suf)) ρ := by
+  have hmemA := List.mem_of_find?_eq_some hA
+  have hsub : ∀ u ∈ pre ++ suf, u ∈ A.vals := fun u hu => by
+    rw [hvals]
+    rcases List.mem_append.mp hu with hp | hs
+    · exact List.mem_append_left _ (List.mem_append_left _ hp)
+    · exact List.mem_append_right _ hs
+  obtain ⟨hdrop_lm, hdrop_bm, hdrop_sb, hdrop_sbt⟩ := val_isShrDropVal_proj_props hdrop
+  have hproj' : StateProjWF (Ω_l.updateAbsVals A.absId (pre ++ suf)) := by
+    refine hwf.projWF.preserves_updateAbsVals hwf.wf.allUniqueAbs hA ?_ ?_ ?_ ?_
+    · have hnd := hwf.projWF.inSlotNodup A hmemA
+      simp only [RegionAbs.inSlotData, RegionAbs.loansMutData, RegionAbs.projLoansData] at hnd ⊢
+      simpa [hvals, Val.activeLoansMutData, hdrop_lm] using hnd
+    · have hnd := hwf.projWF.outSlotNodup A hmemA
+      simp only [RegionAbs.outSlotData, RegionAbs.borrowsMutData, RegionAbs.projBorrowsData] at hnd ⊢
+      simpa [hvals, Val.activeBorrowsMutData, hdrop_bm] using hnd
+    · intro σ hm
+      simp only [List.mem_flatMap] at hm ⊢
+      obtain ⟨w, hw, hσ⟩ := hm
+      exact ⟨w, hsub w hw, hσ⟩
+    · intro σ τ
+      constructor
+      · rintro ⟨w, hw, hcw⟩
+        exact ⟨w, hsub w hw, hcw⟩
+      · rintro ⟨w, hw, hcw⟩
+        rw [hvals] at hw
+        rcases List.mem_append.mp hw with hm | hs
+        · rcases List.mem_append.mp hm with hp | hp
+          · exact ⟨w, List.mem_append_left _ hp, hcw⟩
+          · simp only [List.mem_singleton] at hp; subst hp
+            simp [valContainsSymBWithTy, hdrop_sbt] at hcw
+        · exact ⟨w, List.mem_append_right _ hs, hcw⟩
+  refine nestedReorgBaseWF_of_stateRel hwf
+    (.absEndSharedLoanDrop (E := Eff) (k_r := fun _ => LeanDev.ITree.ITree.ret ())
+      hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan)
+    (fun σ τ hc => ?_)
+    hproj'
+    (hwf.waitsOnWF.updateAbsVals _ _)
+    (PendingProjWF.of_updateAbsVals hwf.pendingProjWF hwf.wf.allUniqueAbs hA
+      (fun ℓ' τ hbm => by
+        rw [hvals] at hbm
+        rcases List.mem_append.mp hbm with hm | hs
+        · rcases List.mem_append.mp hm with hp | hp
+          · exact List.mem_append_left _ hp
+          · simp at hp
+        · exact List.mem_append_right _ hs)
+      (fun ℓ' hc => by
+        rcases hc with ⟨id, z, hg, hcz⟩ | ⟨B, hB, hcz⟩
+        · exact .inl ⟨id, z, hg, hcz⟩
+        · refine .inr ⟨if B.absId == A.absId then { B with vals := pre ++ suf } else B,
+            List.mem_map_of_mem hB, ?_⟩
+          by_cases hBid : B.absId = A.absId
+          · have hBA := abs_eq_of_nodup_absId hwf.wf.allUniqueAbs hB hmemA hBid; subst B
+            simp only [beq_self_eq_true, ↓reduceIte]
+            simp only [RegionAbs.containsLoanMut, List.any_eq_true] at hcz ⊢
+            obtain ⟨z, hz, hcz'⟩ := hcz
+            rw [hvals] at hz
+            rcases List.mem_append.mp hz with hm | hs
+            · rcases List.mem_append.mp hm with hp | hp
+              · exact ⟨z, List.mem_append_left _ hp, hcz'⟩
+              · simp only [List.mem_singleton] at hp; subst hp
+                simp [Val.containsLoanMut, Val.isShrDropVal_containsLoanMut_false hdrop] at hcz'
+            · exact ⟨z, List.mem_append_right _ hs, hcz'⟩
+          · simp [beq_false_of_ne hBid, hcz]))
+    (absNoNestedRef_updateAbsVals_lift hwf.absNoNestedRef A.absId (pre ++ suf)
+      fun w hw => hwf.absNoNestedRef A hmemA w (hsub w hw))
+  rcases stateContainsSymWithTy_of_updateAbsVals_lift hc with hold | ⟨w, hw, hws⟩
+  · exact hwf.symWT σ τ hold
+  · exact hwf.symWT σ τ (.inr ⟨A, hmemA, w, hsub w hw, hws⟩)
+
 theorem NestedReorgBaseWF.preserves_absEndSharedLoan {Eff : LeanDev.ITree.Effect}
     {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val} {ρ : SemEnv Eff}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hinAbs : h.insideAbs = Bool.true)
     (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
     (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
-    (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l) :
+    (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l)
+    (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false) :
     NestedReorgBaseWF Ω_r ρ := by
   refine nestedReorgBaseWF_of_stateRel hwf
     (.absEndSharedLoan (E := Eff) (k_r := fun _ => LeanDev.ITree.ITree.ret ())
-      hinAbs hlook hnoBor hupd hfreshLoan huniq)
+      hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr)
     (fun σ τ hc => ?_)
     (StateProjWF.preserves_endSharedLoan hwf.wf.allUniqueAbs hwf.projWF hlook hupd)
     (hwf.waitsOnWF.of_update hupd)
@@ -1261,7 +1360,9 @@ private theorem OwnAbsListNested_frac_none {γt : LLBC.ThreadId} {M : CoPset}
       | none => rfl
       | some q =>
         have h1 : (fracsOut A.absId ℓ).isSome = Bool.true := by rw [h]; rfl
-        rw [hf ℓ, hno A List.mem_cons_self] at h1; cases h1
+        rw [hf ℓ, RegionAbs.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false
+          (hno A List.mem_cons_self)] at h1
+        cases h1
     ihave Hrest0 : OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut rest
         extraOutsOf extraInOf ∗ ⌜foldAbsFrac rest fracsOut ℓ = none⌝ $$ [Hrest]
     · iapply (ih fun B hB => hno B (List.mem_cons_of_mem _ hB))
@@ -1846,7 +1947,9 @@ theorem stateRel_clearAbs_nested_frame_sound {γt : LLBC.ThreadId} {M : CoPset}
     | none => rfl
     | some _ =>
       have h1 : (fracsOut A.absId ℓ).isSome = Bool.true := by rw [h]; rfl
-      rw [hf_dom ℓ, hA_no_br ℓ] at h1; cases h1
+      rw [hf_dom ℓ, RegionAbs.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false
+        (hA_no_br ℓ)] at h1
+      cases h1
   have hft_eq : ∀ ℓ,
       FracMap.add f_pool (FracMap.add (foldEnvFrac (Ω_l.removeAbs A.absId).env fracsEnv)
         (foldAbsFrac (Ω_l.removeAbs A.absId).abs fracsOut)) ℓ =
@@ -2072,6 +2175,7 @@ theorem stateRel_updateAbsVals_agree_nested_sound {γt : LLBC.ThreadId} {M : CoP
     (hmut : regionAbsLoanMutTys { A with vals := vals' } = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys { A with vals := vals' } = regionAbsBorrowMutTys A)
     (hbshr : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshrTop : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hlshr : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsLoanShr ℓ = A.containsLoanShr ℓ)
     (hlmut : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsLoanMut ℓ = A.containsLoanMut ℓ)
     (hloan_eq : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsLoan ℓ = A.containsLoan ℓ)
@@ -2134,7 +2238,7 @@ theorem stateRel_updateAbsVals_agree_nested_sound {γt : LLBC.ThreadId} {M : CoP
       · exact ⟨B₀, List.mem_map.mpr ⟨B₀, hB₀, by simp [hBid]⟩, hc⟩
   ihave HA' : OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId)
       A' (edgesExtraOuts edges' A.absId) (edgesExtraIns edges' A.absId) $$ [HA]
-  · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hmut hbor hbshr
+  · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hmut hbor hbshrTop
       (fun ℓ hs => by rw [hlshr ℓ]; exact hq_req ℓ hs) rfl rfl htrip) $$ HA
   dsimp only [OwnStateNestedBaseFrameAt]
   isplitl []; · ipureintro; exact hwf'
@@ -2194,6 +2298,7 @@ theorem stateRel_updateAbsVals_congr_nested_sound {γt : LLBC.ThreadId} {M : CoP
     (hmut : regionAbsLoanMutTys { A with vals := vals' } = regionAbsLoanMutTys A)
     (hbor : regionAbsBorrowMutTys { A with vals := vals' } = regionAbsBorrowMutTys A)
     (hbshr : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ)
+    (hbshrTop : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ)
     (hlshr : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsLoanShr ℓ = A.containsLoanShr ℓ)
     (hlmut : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsLoanMut ℓ = A.containsLoanMut ℓ)
     (hloan_eq : ∀ ℓ, ({ A with vals := vals' } : RegionAbs).containsLoan ℓ = A.containsLoan ℓ)
@@ -2213,7 +2318,7 @@ theorem stateRel_updateAbsVals_congr_nested_sound {γt : LLBC.ThreadId} {M : CoP
     exact List.map_congr_left fun B _ => by dsimp only [Function.comp_def]; split <;> rfl
   have hnd : (Ω_l.abs.map RegionAbs.absId).Nodup := hmap ▸ hwf'.wf.allUniqueAbs
   have hfind_st := findSome?_updateAbsVals_eq_lift hnd (List.mem_of_find?_eq_some hA) hfind
-  exact stateRel_updateAbsVals_agree_nested_sound hA hwf' hmut hbor hbshr hlshr hlmut hloan_eq
+  exact stateRel_updateAbsVals_agree_nested_sound hA hwf' hmut hbor hbshr hbshrTop hlshr hlmut hloan_eq
     (FindSharedLoanCompatLift.of_eq hfind_st)
     (fun hagree => hagree.congr_state (fun ℓ _ _ => hfind_st ℓ) (fun ℓ _ => hfind_st ℓ))
     htrip hperm hvals_nosym
@@ -2254,10 +2359,12 @@ theorem stateRel_absClearValue_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           (Ω_l.updateAbsVals A.absId (pre ++ suf)) ρ S_sym_ext := by
   obtain ⟨hlm, hbm, hbr, hls, hl, hfl, hsb⟩ := val_props_of_hasNoLoansOrBorrows_lift hno
   refine stateRel_updateAbsVals_congr_nested_sound hA (hwf.preserves_absClearValue hA hno hvals huniq)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
   · simp [regionAbsLoanMutTys, hvals, hlm]
   · simp [regionAbsBorrowMutTys, hvals, hbm]
   · intro ℓ; simp [RegionAbs.containsBorrowShrRes, hvals, hbr ℓ]
+  · intro ℓ; simp [RegionAbs.containsTopBorrowShrRes, hvals,
+      Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hbr ℓ)]
   · intro ℓ; simp [RegionAbs.containsLoanShr, hvals, hls ℓ]
   · intro ℓ
     have hcm : ∀ u : Val, u.hasNoLoansOrBorrows = Bool.true → u.containsLoanMut ℓ = Bool.false := by
@@ -2304,10 +2411,11 @@ theorem stateRel_absEndDupSharedBorrow_nested_sound {γt : LLBC.ThreadId} {M : C
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
           (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ suf)) ρ S_sym_ext := by
   refine stateRel_updateAbsVals_congr_nested_sound hA
-    (hwf.preserves_absEndDupSharedBorrow hA hvals hloan huniq) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (hwf.preserves_absEndDupSharedBorrow hA hvals hloan huniq) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
   · simp [regionAbsLoanMutTys, hvals, activeLoanMutTys]
   · simp [regionAbsBorrowMutTys, hvals, activeBorrowMutTys]
   · intro ℓ'; simp [RegionAbs.containsBorrowShrRes, hvals, Val.containsBorrowShrRes]
+  · intro ℓ'; simp [RegionAbs.containsTopBorrowShrRes, hvals, Val.containsTopBorrowShrRes]
   · intro ℓ'; simp [RegionAbs.containsLoanShr, hvals, Val.containsLoanShr]
   · intro ℓ'; simp [RegionAbs.containsLoanMut, hvals, Val.containsLoanMut]
   · intro ℓ'
@@ -2348,10 +2456,13 @@ theorem stateRel_absDeconstructPair_nested_sound {γt : LLBC.ThreadId} {M : CoPs
   obtain ⟨hbm₀, hbr₀, _⟩ := val_props_of_hasNoBorrows_lift hno₀
   obtain ⟨hbm₁, hbr₁, _⟩ := val_props_of_hasNoBorrows_lift hno₁
   refine stateRel_updateAbsVals_congr_nested_sound hA
-    (hwf.preserves_absDeconstructPair hA hvals hno₀ hno₁ huniq) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (hwf.preserves_absDeconstructPair hA hvals hno₀ hno₁ huniq) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
   · simp [regionAbsLoanMutTys, hvals, activeLoanMutTys]
   · simp [regionAbsBorrowMutTys, hvals, activeBorrowMutTys, hbm₀, hbm₁]
   · intro ℓ; simp [RegionAbs.containsBorrowShrRes, hvals, Val.containsBorrowShrRes, hbr₀ ℓ, hbr₁ ℓ]
+  · intro ℓ; simp [RegionAbs.containsTopBorrowShrRes, hvals, Val.containsTopBorrowShrRes,
+      Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hbr₀ ℓ),
+      Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hbr₁ ℓ)]
   · intro ℓ; simp [RegionAbs.containsLoanShr, hvals, Val.containsLoanShr, Bool.or_assoc]
   · intro ℓ; simp [RegionAbs.containsLoanMut, hvals, Val.containsLoanMut, Bool.or_assoc]
   · intro ℓ
@@ -2405,11 +2516,14 @@ theorem stateRel_absDeconstructSum_nested_sound {γt : LLBC.ThreadId} {M : CoPse
           (Ω_l.updateAbsVals A.absId (pre ++ [v] ++ suf)) ρ S_sym_ext := by
   obtain ⟨hbm, hbr, _⟩ := val_props_of_hasNoBorrows_lift hno
   refine stateRel_updateAbsVals_congr_nested_sound hA
-    (hwf.preserves_absDeconstructSum hA hw_eq hvals hno huniq) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (hwf.preserves_absDeconstructSum hA hw_eq hvals hno huniq) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
   · rcases hw_eq with rfl | rfl <;> simp [regionAbsLoanMutTys, hvals, activeLoanMutTys]
   · rcases hw_eq with rfl | rfl <;> simp [regionAbsBorrowMutTys, hvals, activeBorrowMutTys, hbm]
   · intro ℓ; rcases hw_eq with rfl | rfl <;>
       simp [RegionAbs.containsBorrowShrRes, hvals, Val.containsBorrowShrRes, hbr ℓ]
+  · intro ℓ; rcases hw_eq with rfl | rfl <;>
+      simp [RegionAbs.containsTopBorrowShrRes, hvals, Val.containsTopBorrowShrRes,
+        Val.containsTopBorrowShrRes_false_of_containsBorrowShrRes_false (hbr ℓ)]
   · intro ℓ; rcases hw_eq with rfl | rfl <;> simp [RegionAbs.containsLoanShr, hvals, Val.containsLoanShr]
   · intro ℓ; rcases hw_eq with rfl | rfl <;> simp [RegionAbs.containsLoanMut, hvals, Val.containsLoanMut]
   · intro ℓ; rcases hw_eq with rfl | rfl <;>
@@ -2462,6 +2576,8 @@ theorem stateRel_absClearSymB_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     simp [A', regionAbsBorrowMutTys, hvals, activeBorrowMutTys]
   have hbshr : ∀ ℓ, A'.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ := fun ℓ => by
     simp [A', RegionAbs.containsBorrowShrRes, hvals, Val.containsBorrowShrRes]
+  have hbshrTop : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := fun ℓ => by
+    simp [A', RegionAbs.containsTopBorrowShrRes, hvals, Val.containsTopBorrowShrRes]
   have hlshr : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ := fun ℓ => by
     simp [A', RegionAbs.containsLoanShr, hvals, Val.containsLoanShr]
   have hlmut : ∀ ℓ, A'.containsLoanMut ℓ = A.containsLoanMut ℓ := fun ℓ => by
@@ -2618,7 +2734,7 @@ theorem stateRel_absClearSymB_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       dsimp only [State.updateAbsVals]
       iapply (OwnAbsListNested.updateAbsVals (vals' := pre ++ suf) hnd hmemA).mpr
       isplitl [HA]
-      · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hmut hbor hbshr
+      · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hmut hbor hbshrTop
           (fun ℓ hs => by rw [hlshr ℓ]; exact hq_req ℓ hs) rfl rfl htrip) $$ HA
       · iexact Hrest
     isplitl [Hpool]
@@ -3199,9 +3315,9 @@ private theorem ownAbsEntryNested_absPerm_lift {γt : LLBC.ThreadId} {M : CoPset
   iframe Hraw Hpsh Hpmh Hres
   isplitl []
   · ipureintro; intro ℓ
-    have hany : vals'.any (Val.containsBorrowShrRes ℓ) = A.vals.any (Val.containsBorrowShrRes ℓ) :=
+    have hany : vals'.any (Val.containsTopBorrowShrRes ℓ) = A.vals.any (Val.containsTopBorrowShrRes ℓ) :=
       Bool.eq_iff_iff.mpr (by simp [List.any_eq_true, hperm.mem_iff])
-    simpa [A', RegionAbs.containsBorrowShrRes, hany] using hf_out ℓ
+    simpa [A', RegionAbs.containsTopBorrowShrRes, hany] using hf_out ℓ
   · isplit
     · iapply BI.and_elim_l $$ Hboth
     icases BI.and_elim_r $$ Hboth with Hfun

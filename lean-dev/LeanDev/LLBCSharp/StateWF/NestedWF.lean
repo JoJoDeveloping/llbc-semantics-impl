@@ -1592,6 +1592,7 @@ theorem StateRelITree.preserves_waitsOnWF {E : LeanDev.ITree.Effect} {R : Type}
     exact (RewriteBorrowShrList.preserves_waitsOnWF hrewSplits
       (RewriteBorrowShrRes.preserves_waitsOnWF hrew (hwf.of_update hupd))).pushAbs_nil rfl
   | absEndSharedLoan _ _ _ hupd => exact hwf.of_update hupd
+  | absEndSharedLoanDrop => exact hwf.updateAbsVals _ _
   | absEndDupSharedBorrow => exact hwf.updateAbsVals _ _
   | reborrowSharedBorrow _ _ _ _ hupd hrew _ _ _ _ _ _ _ hrewSplits =>
     exact (RewriteBorrowShrList.preserves_waitsOnWF hrewSplits
@@ -1735,7 +1736,8 @@ private theorem InitExtern.no_pending {Ω : State} {τ : Ty}
     ∀ p ∈ (A ρ).2, p.isPending = Bool.false := by
   induction h with
   | symbolic _ => simp
-  | shared _ _ | sharedOpaque _ _ _ _ | «mut» _ _ => dsimp only; split <;> simp
+  | shared _ _ | sharedOpaque _ _ _ _ _ | «mut» _ _ => dsimp only; split <;> simp
+  | sharedUnfold _ _ _ _ _ ih => exact ih
   | symProj _ _ _ _ => dsimp only; split <;> simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows]
   | pair _ _ _ _ ih₀ ih₁ =>
     intro p hp
@@ -1759,6 +1761,7 @@ private theorem ProjOutput.no_pending {Ω : State} {τ : Ty} {v : Val}
     ∀ p ∈ (A ρ).2, p.isPending = Bool.false := by
   induction h with
   | symbolic _ _ | shared _ _ _ | «mut» _ _ _ => simp
+  | sharedUnfold _ _ _ _ _ ih => exact ih
   | symProj _ _ _ _ => dsimp only; split <;> simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows]
   | pair _ _ _ ih₀ ih₁ =>
     intro p hp
@@ -1777,12 +1780,13 @@ private theorem ProjOutputList.no_pending {Ω : State} {τs : List Ty} {vs : Lis
     · exact hh.no_pending ρ p h₀
     · exact ih p h₁
 
-private theorem ProjInput.no_pending {ρ : RegionVar}
+private theorem ProjInput.no_pending {Ω : State} {ρ : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput ρ v τ vals projs) :
+    (h : ProjInput Ω ρ v τ vals projs) :
     ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => simp
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ => simp
+  | sharedNested _ _ _ _ _ ih => exact ih
   | symProj _ _ _ _ => simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows]
   | pair _ _ ih₀ ih₁ =>
     intro p hp
@@ -1791,9 +1795,9 @@ private theorem ProjInput.no_pending {ρ : RegionVar}
     · exact ih₁ p h₁
   | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
 
-private theorem ProjInputs.no_pending {ρ : RegionVar}
+private theorem ProjInputs.no_pending {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ vs τs vals projs) :
+    (h : ProjInputs Ω ρ vs τs vals projs) :
     ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
   | nil => simp
@@ -2128,9 +2132,9 @@ theorem InitSym.pendingProjWF {fd : FunDecl} {absIds : List AbsId}
   | mkNested _ _ hlenAbs _ _ hext hparams _ _ hA_in _ hndReg =>
     exact InitSym.mkNested_pendingProjWF hlenAbs hext hparams hA_in hndReg hparams_regs
 
-private theorem ProjInputNested.no_pending {ρ : RegionVar}
+private theorem ProjInputNested.no_pending {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dirVals nestVals projs pipe) :
+    (h : ProjInputNested Ω ρ allowAny v τ dirVals nestVals projs pipe) :
     ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
   | base hb => exact hb.no_pending
@@ -2146,10 +2150,10 @@ private theorem ProjInputNested.no_pending {ρ : RegionVar}
     · cases hp
     · exact ih p hp
 
-private theorem ProjInputsNested.main_no_pending {ρ : RegionVar}
+private theorem ProjInputsNested.main_no_pending {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty} {dirVals nestVals : List Val}
     {projs pipe : List AbsProj}
-    (h : ProjInputsNested ρ vs τs dirVals nestVals projs pipe) :
+    (h : ProjInputsNested Ω ρ vs τs dirVals nestVals projs pipe) :
     ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
   | nil => simp
@@ -2159,9 +2163,9 @@ private theorem ProjInputsNested.main_no_pending {ρ : RegionVar}
     · exact hh.no_pending p h₀
     · exact ih p h₁
 
-private theorem ProjInputNested.pipe_pendingProjLoans_only {ρ : RegionVar}
+private theorem ProjInputNested.pipe_pendingProjLoans_only {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dirVals nestVals projs pipe) :
+    (h : ProjInputNested Ω ρ allowAny v τ dirVals nestVals projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | base _ | symProjInner _ _ _ _ => simp
@@ -2178,10 +2182,10 @@ private theorem ProjInputNested.pipe_pendingProjLoans_only {ρ : RegionVar}
       · exact ih p htl
     · cases hp
 
-private theorem ProjInputsNested.pipe_pendingProjLoans_only {ρ : RegionVar}
+private theorem ProjInputsNested.pipe_pendingProjLoans_only {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty}
     {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested ρ vs τs dirVals nestVals projs pipe) :
+    (h : ProjInputsNested Ω ρ vs τs dirVals nestVals projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | nil => simp
@@ -2191,17 +2195,17 @@ private theorem ProjInputsNested.pipe_pendingProjLoans_only {ρ : RegionVar}
     · exact hh.pipe_pendingProjLoans_only p h₀
     · exact ih p h₁
 
-private theorem ProjInput.vals_borrowMut_of_ignore_false {ρ' : RegionVar}
+private theorem ProjInput.vals_borrowMut_of_ignore_false {Ω : State} {ρ' : RegionVar}
     {ℓ : Loan} {v_in : Val} {τ_in : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput ρ' (.borrowMut ℓ v_in) (.refMut ρ' τ_in) vals projs) :
+    (h : ProjInput Ω ρ' (.borrowMut ℓ v_in) (.refMut ρ' τ_in) vals projs) :
     Val.borrowMut ℓ (.ignored τ_in) ∈ vals := by
   cases h with
   | ignore hno => simp [Ty.containsRegion] at hno
   | «mut» => exact List.mem_cons_self
 
-private theorem ProjInputNested.pipe_empty_of_hasNoBorrows {ρ : RegionVar}
+private theorem ProjInputNested.pipe_empty_of_hasNoBorrows {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dirVals nestVals projs pipe)
+    (h : ProjInputNested Ω ρ allowAny v τ dirVals nestVals projs pipe)
     (hnb : v.hasNoBorrows = Bool.true) : ∀ p ∈ pipe, False := by
   induction h with
   | base _ | symProjInner _ _ _ _ => intro p hp; cases hp
@@ -2214,14 +2218,14 @@ private theorem ProjInputNested.pipe_empty_of_hasNoBorrows {ρ : RegionVar}
   | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih hnb
   | mutNested => simp [Val.hasNoBorrows] at hnb
 
-private theorem ProjInputNested.pendingProjLoans_witness {ρ : RegionVar}
+private theorem ProjInputNested.pendingProjLoans_witness {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
+    (h : ProjInputNested Ω ρ allowAny v τ dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
     {R : List RegionVar} (hp : AbsProj.pendingProjLoans ℓ τ_in R ∈ pipe) :
     τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true ∧
     ∃ ρ' ∈ τ.allRegions, τ.containsRegion ρ' = Bool.true ∧ ρ' ∈ τ.collectNestedOuterRegions ρ ∧
       ∀ {allowAny' dirVals' nestVals' projs' pipe'},
-        ProjInputNested ρ' allowAny' v τ dirVals' nestVals' projs' pipe' →
+        ProjInputNested Ω ρ' allowAny' v τ dirVals' nestVals' projs' pipe' →
         Val.borrowMut ℓ (.ignored τ_in) ∈ dirVals' ++ nestVals' := by
   induction h with
   | base _ | symProjInner _ _ _ _ => cases hp
@@ -2309,15 +2313,15 @@ private theorem ProjInputNested.pendingProjLoans_witness {ρ : RegionVar}
             exact hmem hinner'
     · cases hp
 
-private theorem ProjInputsNested.pendingProjLoans_witness {ρ : RegionVar}
+private theorem ProjInputsNested.pendingProjLoans_witness {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty}
     {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested ρ vs τs dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
+    (h : ProjInputsNested Ω ρ vs τs dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
     {R : List RegionVar} (hp : AbsProj.pendingProjLoans ℓ τ_in R ∈ pipe) :
     τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true ∧
     ∃ τ ∈ τs, ∃ ρ' ∈ τ.allRegions, ρ' ∈ τ.collectNestedOuterRegions ρ ∧
       ∀ {dirVals' nestVals' projs' pipe'},
-        ProjInputsNested ρ' vs τs dirVals' nestVals' projs' pipe' →
+        ProjInputsNested Ω ρ' vs τs dirVals' nestVals' projs' pipe' →
         Val.borrowMut ℓ (.ignored τ_in) ∈ dirVals' ++ nestVals' := by
   induction h with
   | nil => cases hp
@@ -6015,6 +6019,20 @@ private theorem State.PendingProjWF.pushAbs_no_pending {Ω : State} {A : RegionA
     · rw [List.mem_singleton.mp hA] at hp
       have := hnp _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
 
+private theorem val_isShrDropVal_containsLoanMut_false :
+    ∀ {v : Val} (ℓ : Loan), v.isShrDropVal = Bool.true → v.containsLoanMut ℓ = Bool.false
+  | .lit _, _, _ | .rawPtr _ _ _, _, _ | .sym _ _, _, _ | .ignored _, _, _ | .bot _, _, _
+  | .borrowShr _ _, _, _ => rfl
+  | .pair v₀ v₁, ℓ, h => by
+      simp only [Val.isShrDropVal, Bool.and_eq_true] at h
+      simp [Val.containsLoanMut, val_isShrDropVal_containsLoanMut_false ℓ h.1,
+        val_isShrDropVal_containsLoanMut_false ℓ h.2]
+  | .left v₀ _, ℓ, h | .right v₀ _, ℓ, h =>
+      by simpa only [Val.containsLoanMut] using
+        val_isShrDropVal_containsLoanMut_false (v := v₀) ℓ h
+  | .loanShr _ _, _, h | .loanMut _ _, _, h | .borrowMut _ _, _, h
+  | .borrowRes _ _, _, h | .symB _ _, _, h => by simp [Val.isShrDropVal] at h
+
 theorem StateRelITree.preserves_pendingProjWF {E : LeanDev.ITree.Effect} {R : Type}
     {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
     (hrel : StateRelITree Ω_l Ω_r k_r k_l)
@@ -6133,9 +6151,21 @@ theorem StateRelITree.preserves_pendingProjWF {E : LeanDev.ITree.Effect} {R : Ty
         have htf := (hpart.treeSum_fLoanMut_zero ℓ').2.2
         simp [Val.treeSum, nestedFLoanMut, ht, htf])
     exact ((hrewSplits.preserves_pendingProjWF (hrew.preserves_pendingProjWF hwf₁)).pushAbs_no_pending (by simp))
-  | absEndSharedLoan _ hlook _ hupd _ huniq =>
+  | absEndSharedLoan _ hlook _ hupd _ huniq _ =>
     exact hwf.of_update_simple huniq hlook hupd (by intro _ _ h; cases h) (by intro _ h; cases h)
       (fun _ => by simp [Val.treeSum, nestedFLoanMut])
+  | @absEndSharedLoanDrop _ A ℓ v pre suf _ hA hvals _ hdrop _ huniq _ =>
+    refine hwf.of_updateAbsVals hA huniq ?_ ?_
+    · intro ℓ' τ' hbm; rw [hvals] at hbm
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hbm ⊢
+      rcases hbm with (hp | h) | hs
+      · exact .inl hp
+      · cases h
+      · exact .inr hs
+    · intro ℓ' hc; dsimp only [RegionAbs.containsLoanMut] at hc; rw [hvals] at hc
+      simp only [List.any_append, List.any_cons, List.any_nil,
+        Bool.or_false, Val.containsLoanMut, val_isShrDropVal_containsLoanMut_false ℓ' hdrop] at hc ⊢
+      simpa using hc
   | @absEndDupSharedBorrow _ A ℓ τ₁ τ₂ pre suf _ hA hvals _ huniq =>
     refine hwf.of_updateAbsVals hA huniq ?_ ?_
     · intro ℓ' τ' hbm; rw [hvals] at hbm
@@ -6434,6 +6464,7 @@ theorem StateRelITree.preserves_pendingProjSlotWF {E : LeanDev.ITree.Effect} {R 
       rw [RewriteBorrowShrList.abs_projs_eq hrewSplits, RewriteBorrowShrRes.abs_projs_eq hrew])).pushAbs_no_pending
       (by simp)
   | absEndSharedLoan _ _ _ hupd => exact hwf.of_update hupd
+  | absEndSharedLoanDrop => exact hwf.updateAbsVals _ _
   | absEndDupSharedBorrow => exact hwf.updateAbsVals _ _
   | reborrowSharedBorrow _ _ _ _ hupd hrew _ _ _ _ _ _ _ hrewSplits =>
     exact ((hwf.of_update hupd).of_abs_projs_eq (by
@@ -6602,9 +6633,9 @@ private theorem ProjOutputNestedList.pipe_slot_spec {Ω : State} {τs : List Ty}
     · exact Bool.eq_false_iff.mpr fun hql =>
         (hdisj.2 ℓ (.inr (.inr ⟨ρ, p, hp, hpl⟩))).2.2 ⟨ρ, q, hq, hql⟩
 
-private theorem ProjInputNested.pipe_slot_spec {ρ : RegionVar}
+private theorem ProjInputNested.pipe_slot_spec {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dirVals nestVals projs pipe)
+    (h : ProjInputNested Ω ρ allowAny v τ dirVals nestVals projs pipe)
     (huniq : ∀ ℓ, v.countBorrowMut ℓ ≤ 1) (hnoRef : τ.noRefInRef = Bool.true) :
     (∀ p ∈ pipe, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [ρ] ∧
       τ_in.noRefInRef = Bool.true ∧ v.containsBorrowMut ℓ = Bool.true) ∧
@@ -6674,10 +6705,10 @@ private theorem listSumCnt_elem_le_aux (f : Val → Nat) (w : Val) (vs : List Va
     · omega
     · have := ih hxs; simp only [listSumCnt] at this; omega
 
-private theorem ProjInputsNested.pipe_slot_spec {ρ : RegionVar}
+private theorem ProjInputsNested.pipe_slot_spec {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty}
     {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested ρ vs τs dirVals nestVals projs pipe)
+    (h : ProjInputsNested Ω ρ vs τs dirVals nestVals projs pipe)
     (huniq : ∀ ℓ, listSumCnt (Val.countBorrowMut ℓ) vs ≤ 1)
     (hnoRef : ∀ τ ∈ τs, τ.noRefInRef = Bool.true) :
     (∀ p ∈ pipe, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [ρ] ∧
@@ -6909,7 +6940,7 @@ private theorem InstSig.mkNested_pendingProjSlotWF {Ω : State} {regions : List 
     {absIds pipeIds : List AbsId}
     {pipeChildTys mainChildTys : RegionVar → List DataTy}
     (hndReg : regions.Nodup)
-    (hin : ∀ ρ ∈ regions, ProjInputsNested ρ argVals paramTys
+    (hin : ∀ ρ ∈ regions, ProjInputsNested Ω ρ argVals paramTys
       (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ))
     (hout : ProjOutputNested Ω retTy v_out A_out P_out)
     (hwf_pp : Ω.PendingProjWF) (hwf : Ω.PendingProjSlotWF)

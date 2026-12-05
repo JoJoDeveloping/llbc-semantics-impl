@@ -405,13 +405,13 @@ theorem funSpecPostNested_rs_mainNest_prep
 
 omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem funSpecPostNested_rs_mainOut_slots_nil
-    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {Ω : State} {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
     {A_in_dir A_in_nest : RegionVar → List Val}
     {A_in_projs P_in : RegionVar → List AbsProj}
     {v_ret_llbc : LLBC.Val} {r : RegionVar}
     (hr : r ∈ fd.regions)
     (hnf : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains r = Bool.false)
-    (hpin : ProjInputsNested r argVals (fd.params.map Prod.snd)
+    (hpin : ProjInputsNested Ω r argVals (fd.params.map Prod.snd)
       (A_in_dir r) (A_in_nest r) (A_in_projs r) (P_in r))
     (hslots_split : ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
       ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
@@ -557,9 +557,9 @@ theorem funSpecPostNested_rs_mainNest_one
     (hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
     (hshrs_mem : ∀ e ∈ shrs, e.ρ = r →
       (RegionAbs.mk aid_m [r] ((a_in_dir ++ a_in_nest) ++ a_out_vals) (projs_in ++ projs_out) [aid_p] []).containsLoanShr e.ℓ_out = Bool.true)
-    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
+    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsTopBorrowShrRes ℓ)) = Bool.true ↔
       ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
-    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false)
+    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false)
     (hno_triples : ∀ w ∈ (a_in_dir ++ a_in_nest) ++ a_out_vals, ∀ ℓs p ℓ, ¬ valShrTriples w ℓs p ℓ) :
     let A_m : RegionAbs := ⟨aid_m, [r], (a_in_dir ++ a_in_nest) ++ a_out_vals, projs_in ++ projs_out, [aid_p], []⟩
     ConcreteAbsInterpMainNestedG γt E remAbs r
@@ -667,9 +667,9 @@ theorem funSpecPostNested_rs_mainOut_one
     (hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
     (hshrs_mem : ∀ e ∈ shrs, e.ρ = r →
       (RegionAbs.mk aid_m [r] ((a_in_dir ++ a_in_nest) ++ a_out_vals) (projs_in ++ projs_out) [] []).containsLoanShr e.ℓ_out = Bool.true)
-    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
+    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsTopBorrowShrRes ℓ)) = Bool.true ↔
       ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
-    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false)
+    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false)
     (hno_triples : ∀ w ∈ (a_in_dir ++ a_in_nest) ++ a_out_vals, ∀ ℓs p ℓ, ¬ valShrTriples w ℓs p ℓ) :
     let A_m : RegionAbs := ⟨aid_m, [r], (a_in_dir ++ a_in_nest) ++ a_out_vals, projs_in ++ projs_out, [], []⟩
     ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
@@ -853,9 +853,9 @@ theorem to_ownAbsList_mainNest_br
     (hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
     (hshrs_mem : ∀ e ∈ shrs, e.ρ = r →
       (RegionAbs.mk aid_m [r] (a_in_vals ++ a_out_vals) (projs_in ++ projs_out) [aid_p] []).containsLoanShr e.ℓ_out = Bool.true)
-    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
+    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsTopBorrowShrRes ℓ)) = Bool.true ↔
       ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
-    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false)
+    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false)
     (hno_triples : ∀ w ∈ a_in_vals ++ a_out_vals, ∀ ℓs p ℓ, ¬ valShrTriples w ℓs p ℓ) :
     let A_m : RegionAbs := ⟨aid_m, [r], a_in_vals ++ a_out_vals, projs_in ++ projs_out, [aid_p], []⟩
     ConcreteAbsInterpMainNestedG γt E remAbs r
@@ -945,9 +945,9 @@ theorem to_ownAbsList_mainOut_br
     (hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
     (hshrs_mem : ∀ e ∈ shrs, e.ρ = r →
       (RegionAbs.mk aid_m [r] (a_in_vals ++ a_out_vals) (projs_in ++ projs_out) [] []).containsLoanShr e.ℓ_out = Bool.true)
-    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
+    (hin_bsr : ∀ ℓ, ((a_in_dir ++ a_in_nest).any (Val.containsTopBorrowShrRes ℓ)) = Bool.true ↔
       ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
-    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false)
+    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false)
     (hno_triples : ∀ w ∈ a_in_vals ++ a_out_vals, ∀ ℓs p ℓ, ¬ valShrTriples w ℓs p ℓ) :
     let A_m : RegionAbs := ⟨aid_m, [r], a_in_vals ++ a_out_vals, projs_in ++ projs_out, [], []⟩
     ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
@@ -987,6 +987,59 @@ theorem to_ownAbsList_mainOut_br
     hshrs_perm hall_shrs_perm hS_shrs hS_in hshrs_mem hin_bsr hout_no_bsr hno_triples
 
 omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem valShrNodes_false_of_noLoanShr :
+    ∀ {v : Val}, (∀ ℓ', v.containsLoanShr ℓ' = Bool.false) → ∀ ℓ p, ¬ valShrNodes v ℓ p := by
+  intro v hno ℓ p
+  induction v generalizing p with
+  | loanShr ℓ₀ _ _ =>
+    have h := hno ℓ₀; simp [Val.containsLoanShr] at h
+  | pair a b iha ihb =>
+    have ha : ∀ ℓ', a.containsLoanShr ℓ' = Bool.false := fun ℓ' => by
+      have h := hno ℓ'; simp [Val.containsLoanShr, Bool.or_eq_false_iff] at h; exact h.1
+    have hb : ∀ ℓ', b.containsLoanShr ℓ' = Bool.false := fun ℓ' => by
+      have h := hno ℓ'; simp [Val.containsLoanShr, Bool.or_eq_false_iff] at h; exact h.2
+    rintro (⟨q, _, hq⟩ | ⟨q, _, hq⟩)
+    · exact iha ha q hq
+    · exact ihb hb q hq
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    rintro ⟨q, _, hq⟩
+    exact ih hno q hq
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ =>
+    simp [valShrNodes]
+
+omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem valShrTriples_false_of_noLoanShr :
+    ∀ {v : Val}, (∀ ℓ', v.containsLoanShr ℓ' = Bool.false) → ∀ ℓs p ℓ, ¬ valShrTriples v ℓs p ℓ := by
+  intro v hno ℓs p ℓ
+  induction v with
+  | loanShr ℓ₀ _ _ =>
+    have h := hno ℓ₀; simp [Val.containsLoanShr] at h
+  | pair a b iha ihb =>
+    have ha : ∀ ℓ', a.containsLoanShr ℓ' = Bool.false := fun ℓ' => by
+      have h := hno ℓ'; simp [Val.containsLoanShr, Bool.or_eq_false_iff] at h; exact h.1
+    have hb : ∀ ℓ', b.containsLoanShr ℓ' = Bool.false := fun ℓ' => by
+      have h := hno ℓ'; simp [Val.containsLoanShr, Bool.or_eq_false_iff] at h; exact h.2
+    rintro (h | h)
+    · exact iha ha h
+    · exact ihb hb h
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    exact ih hno
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ =>
+    simp [valShrTriples]
+
+omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem retUnfoldedValMatch_activeBorrowMutTys_nil {syms : List RetSymLeafN} {shrs : List RetShrLeafN} :
+    ∀ {τ : Ty} {v : Val} {u_pl : LLBC.Val} {hv : DataVal},
+      RetUnfoldedValMatch syms shrs τ v u_pl hv → activeBorrowMutTys v = []
+  | _, _, _, _, .sym _ _ _ _ _ => rfl
+  | _, _, _, _, .pair h₀ h₁ => by
+    simp [activeBorrowMutTys, retUnfoldedValMatch_activeBorrowMutTys_nil h₀,
+      retUnfoldedValMatch_activeBorrowMutTys_nil h₁]
+  | _, _, _, _, .borrowShr _ => rfl
+
+omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem to_ownAbsList_pure_facts
     {L L' : Loan → LLBC.Loan} {_S_sym _S_sym' : SymCtx}
     {absIds pipeIds : List AbsId} {fd : FunDecl}
@@ -1019,7 +1072,7 @@ theorem to_ownAbsList_pure_facts
       (shrTokAt r (shrs.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)) ++ shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets))) ∧
     (∀ r, (shrTokAt r allShrs).Perm
       (shrTokAt r (inShrs.map fun x => (x.1, L' x.2.1, x.2.2)) ++ shrTokAt r symShrs)) ∧
-    (∀ r, ∀ v ∈ (A_out r).1, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false) ∧
+    (∀ r, ∀ v ∈ (A_out r).1, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false) ∧
     (∀ r, ∀ v ∈ (A_out r).1, activeBorrowMutTys v = []) ∧
     (∀ r, ∀ p ∈ (A_out r).2, p.isProjBorrows = Bool.false ∧ p.isPending = Bool.false) ∧
     (∀ r ∈ fd.regions, ∀ w ∈ (A_in r).1 ++ (A_out r).1, ∀ ℓs p ℓ, ¬ valShrTriples w ℓs p ℓ) ∧
@@ -1051,12 +1104,15 @@ theorem to_ownAbsList_pure_facts
     have hp := ((hperm_all.filter (fun x => x.1 == r)).map (fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)))
     simpa [shrTokAt, List.filter_append, List.map_append] using hp
   · intro r v hv ℓ
-    rcases (hb.out_mem r v).mp hv with ⟨e, _, _, rfl⟩ | ⟨m, _, _, rfl⟩
-    · simp only [Val.containsBorrowShrRes]; dsimp only [Val.mkSym]; cases e.τ.hasBorrows <;> rfl
-    · rfl
+    rcases (hb.out_mem r v).mp hv with ⟨e, _, _, rfl⟩ | ⟨m, _, _, rfl⟩ <;> rfl
   · intro r v hv
-    rcases (hb.out_mem r v).mp hv with ⟨e, _, _, rfl⟩ | ⟨m, _, _, rfl⟩
-    · dsimp only [Val.mkSym]; cases e.τ.hasBorrows <;> rfl
+    rcases (hb.out_mem r v).mp hv with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
+    · have hm := hb.shr_match e he
+      by_cases hu : e.isUnfolded = Bool.true
+      · simp only [hu, ↓reduceIte] at hm
+        simp [activeBorrowMutTys, retUnfoldedValMatch_activeBorrowMutTys_nil hm.2.2.2.2]
+      · simp only [Bool.eq_false_iff.mpr hu, Bool.false_eq_true, ↓reduceIte] at hm
+        rw [hm.1]; dsimp only [activeBorrowMutTys, Val.mkSym]; cases e.τ.hasBorrows <;> rfl
     · rfl
   · intro r p hp
     obtain ⟨σ_p, τ_p, rfl, _⟩ := hb.out_projs_wf r p hp
@@ -1065,12 +1121,20 @@ theorem to_ownAbsList_pure_facts
     rcases List.mem_append.mp hw with hw_in | hw_out
     · rw [hA_in_vals r hr] at hw_in
       exact hno_triples_in r hr w hw_in ℓs p ℓ
-    · rcases (hb.out_mem r w).mp hw_out with ⟨e, _, _, rfl⟩ | ⟨m, _, _, rfl⟩
-      · exact valShrTriples_loanShr_mkSym_false e.ℓ_out e.σ e.τ ℓs p ℓ
+    · rcases (hb.out_mem r w).mp hw_out with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
+      · have hm := hb.shr_match e he
+        by_cases hu : e.isUnfolded = Bool.true
+        · simp only [hu, ↓reduceIte] at hm
+          have hno := hm.2.2.2.2.valProps.1
+          rintro (⟨_, hn⟩ | ht)
+          · exact valShrNodes_false_of_noLoanShr hno ℓ p hn
+          · exact valShrTriples_false_of_noLoanShr hno ℓs p ℓ ht
+        · simp only [Bool.eq_false_iff.mpr hu, Bool.false_eq_true, ↓reduceIte] at hm
+          rw [hm.1]; exact valShrTriples_loanShr_mkSym_false e.ℓ_out e.σ e.τ ℓs p ℓ
       · exact valShrTriples_loanMut_false m.ℓ_out m.τ ℓs p ℓ
   · intro r _ e he heρ
     refine regionAbs_containsLoanShr_of_mem_vals (List.mem_append_right _
-      ((hb.out_mem r (.loanShr e.ℓ_out (Val.mkSym e.σ e.τ))).mpr (.inl ⟨e, he, heρ, rfl⟩))) ?_
+      ((hb.out_mem r (.loanShr e.ℓ_out e.v_in)).mpr (.inl ⟨e, he, heρ, rfl⟩))) ?_
     simp [Val.containsLoanShr]
   · intro m hm hnm
     have hmw := hb.mut_wf m hm

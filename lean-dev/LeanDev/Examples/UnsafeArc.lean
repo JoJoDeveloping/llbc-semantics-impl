@@ -3341,10 +3341,15 @@ local macro "llbc_conv_simp" : conv =>
       LLBC.Ty.isSend, LLBC.Ty.isSync,
       LLBCSharp.Val.sizeof, LLBCSharp.Ty.sizeof, LLBCSharp.Ty.projTy,
       LLBCSharp.Ty.containsRegion, LLBCSharp.Ty.hasBorrows, LLBCSharp.Val.ty,
+      LLBCSharp.Ty.canUnfoldShared, LLBCSharp.Ty.hasTopRef, LLBCSharp.Ty.flatMut,
+      LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
+      LLBC.Ty.hasBorrows, LLBC.Ty.hasMutBorrowsIn, LLBC.Ty.allRegions, LLBC.Ty.flatMut,
       LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions, LLBC.AdtSpec.regionArgs,
       LLBC.AdtSpec.typeArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.hasBorrows,
+      LLBC.AdtSpec.flatMut,
       LLBC.TyList.allRegions, LLBC.TyList.hasMutBorrowsIn, LLBC.TyList.hasBorrows,
+      LLBC.TyList.flatMut,
       arcSpec, mutexSpec, atomicI32Spec, joinHandleSpec, cellSpec,
       Bool.true_and, Bool.and_true, Bool.false_or, Bool.or_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
@@ -3364,7 +3369,8 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.identKey,
       LLBCSharp.FunDecl.initSymState, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
       LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
-      LLBCSharp.Val.isBot, LLBCSharp.Val.expandShrLoans,
+      LLBCSharp.Val.isBot,
+      LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
       LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym, LLBCSharp.Val.true,
       LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
       LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
@@ -4278,7 +4284,17 @@ local macro "amj_prep_conv" : conv =>
        LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
        LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
        LLBCSharp.projOutputAbs, LLBCSharp.Val.flattenProjInput, LLBCSharp.projInputsMap,
-       LLBCSharp.Val.true, LLBCSharp.Val.expandShrLoans, LLBCSharp.Val.isBot,
+       LLBCSharp.Val.true,
+       LLBCSharp.Val.expandShrLoans_lit, LLBCSharp.Val.expandShrLoans_rawPtr,
+       LLBCSharp.Val.expandShrLoans_left, LLBCSharp.Val.expandShrLoans_right,
+       LLBCSharp.Val.expandShrLoans_pair, LLBCSharp.Val.expandShrLoans_bot,
+       LLBCSharp.Val.expandShrLoans_loanMut, LLBCSharp.Val.expandShrLoans_borrowMut,
+       LLBCSharp.Val.expandShrLoans_loanShr, LLBCSharp.Val.expandShrLoans_borrowRes,
+       LLBCSharp.Val.expandShrLoans_sym, LLBCSharp.Val.expandShrLoans_symB,
+       LLBCSharp.Val.expandShrLoans_ignored, LLBCSharp.Val.expandShrLoans_mkSym,
+       LLBCSharp.Val.expandShrLoans_borrowShr,
+       LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
+       LLBCSharp.Val.isBot,
        LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym,
        LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
        LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
@@ -5257,7 +5273,17 @@ local macro "amd_prep_conv" : conv =>
        LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
        LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
        LLBCSharp.projOutputAbs, LLBCSharp.Val.flattenProjInput, LLBCSharp.projInputsMap,
-       LLBCSharp.Val.true, LLBCSharp.Val.expandShrLoans, LLBCSharp.Val.isBot,
+       LLBCSharp.Val.true,
+       LLBCSharp.Val.expandShrLoans_lit, LLBCSharp.Val.expandShrLoans_rawPtr,
+       LLBCSharp.Val.expandShrLoans_left, LLBCSharp.Val.expandShrLoans_right,
+       LLBCSharp.Val.expandShrLoans_pair, LLBCSharp.Val.expandShrLoans_bot,
+       LLBCSharp.Val.expandShrLoans_loanMut, LLBCSharp.Val.expandShrLoans_borrowMut,
+       LLBCSharp.Val.expandShrLoans_loanShr, LLBCSharp.Val.expandShrLoans_borrowRes,
+       LLBCSharp.Val.expandShrLoans_sym, LLBCSharp.Val.expandShrLoans_symB,
+       LLBCSharp.Val.expandShrLoans_ignored, LLBCSharp.Val.expandShrLoans_mkSym,
+       LLBCSharp.Val.expandShrLoans_borrowShr,
+       LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
+       LLBCSharp.Val.isBot,
        LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym,
        LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
        LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
@@ -5418,8 +5444,6 @@ private theorem wp_amd_worker {hlc : HasLC} {GF : BundledGFunctors}
   try (conv => arg 2; arg 4; amd_step_conv)
   try dsimp only [holdITree]
   try itree_steps
-  try imodintro
-  ipureintro; trivial
 
 private theorem wp_amd_main_bump_drop {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -5485,8 +5509,6 @@ private theorem wp_amd_main_bump_drop {hlc : HasLC} {GF : BundledGFunctors}
   try (conv => arg 2; arg 4; amd_step_conv)
   try dsimp only [holdITree]
   try itree_steps
-  try imodintro
-  ipureintro; trivial
 
 private theorem wpWith_mono_panic {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect.{0}} {MSpecs : MagicSpecs GF E} {M : CoPset} {R : Type}
@@ -6232,7 +6254,17 @@ local macro "aa_step_conv" : conv =>
        LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
        LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
        LLBCSharp.projOutputAbs, LLBCSharp.Val.flattenProjInput, LLBCSharp.projInputsMap,
-       LLBCSharp.Val.true, LLBCSharp.Val.expandShrLoans, LLBCSharp.Val.isBot,
+       LLBCSharp.Val.true,
+       LLBCSharp.Val.expandShrLoans_lit, LLBCSharp.Val.expandShrLoans_rawPtr,
+       LLBCSharp.Val.expandShrLoans_left, LLBCSharp.Val.expandShrLoans_right,
+       LLBCSharp.Val.expandShrLoans_pair, LLBCSharp.Val.expandShrLoans_bot,
+       LLBCSharp.Val.expandShrLoans_loanMut, LLBCSharp.Val.expandShrLoans_borrowMut,
+       LLBCSharp.Val.expandShrLoans_loanShr, LLBCSharp.Val.expandShrLoans_borrowRes,
+       LLBCSharp.Val.expandShrLoans_sym, LLBCSharp.Val.expandShrLoans_symB,
+       LLBCSharp.Val.expandShrLoans_ignored, LLBCSharp.Val.expandShrLoans_mkSym,
+       LLBCSharp.Val.expandShrLoans_borrowShr,
+       LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
+       LLBCSharp.Val.isBot,
        LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym,
        LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
        LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
@@ -7530,10 +7562,15 @@ local macro "mc_main_llbc_simp" : conv =>
       LLBC.Ty.isSend, LLBC.Ty.isSync,
       LLBCSharp.Val.sizeof, LLBCSharp.Ty.sizeof, LLBCSharp.Ty.projTy,
       LLBCSharp.Ty.containsRegion, LLBCSharp.Ty.hasBorrows, LLBCSharp.Val.ty,
+      LLBCSharp.Ty.canUnfoldShared, LLBCSharp.Ty.hasTopRef, LLBCSharp.Ty.flatMut,
+      LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
+      LLBC.Ty.hasBorrows, LLBC.Ty.hasMutBorrowsIn, LLBC.Ty.allRegions, LLBC.Ty.flatMut,
       LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions, LLBC.AdtSpec.regionArgs,
       LLBC.AdtSpec.typeArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.hasBorrows,
+      LLBC.AdtSpec.flatMut,
       LLBC.TyList.allRegions, LLBC.TyList.hasMutBorrowsIn, LLBC.TyList.hasBorrows,
+      LLBC.TyList.flatMut,
       arcSpec, mutexSpec, atomicI32Spec, joinHandleSpec, cellSpec,
       Bool.true_and, Bool.and_true, Bool.false_or, Bool.or_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
@@ -7553,7 +7590,8 @@ local macro "mc_main_llbc_simp" : conv =>
       LLBCSharp.identKey,
       LLBCSharp.FunDecl.initSymState, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
       LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
-      LLBCSharp.Val.isBot, LLBCSharp.Val.expandShrLoans,
+      LLBCSharp.Val.isBot,
+      LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
       LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym, LLBCSharp.Val.true,
       LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
       LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,

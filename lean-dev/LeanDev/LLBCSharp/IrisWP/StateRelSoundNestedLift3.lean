@@ -5539,6 +5539,17 @@ private theorem absPendingProjOutputs_substSymB_lift {hlc : HasLC} {GF : Bundled
     | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       exact ih hvs
 
+private theorem valContainsTopBorrowShrRes_substSymB (σ_new σ_old : SymId)
+    (ℓ : Loan) (v : Val) :
+    (v.substSymB σ_new σ_old).containsTopBorrowShrRes ℓ = v.containsTopBorrowShrRes ℓ := by
+  induction v <;> simp [Val.substSymB, Val.containsTopBorrowShrRes, *]
+
+private theorem regionAbs_containsTopBorrowShrRes_substSymB (σ_new σ_old : SymId)
+    (ℓ : Loan) (A : RegionAbs) :
+    (A.substSymB σ_new σ_old).containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := by
+  simp only [RegionAbs.containsTopBorrowShrRes, RegionAbs.substSymB, List.any_map]
+  congr 1; funext v; exact valContainsTopBorrowShrRes_substSymB σ_new σ_old ℓ v
+
 private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFunctors}
     {Eff : LeanDev.ITree.Effect} [LLBC.Iris.LLBCGS hlc GF]
     [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -5603,7 +5614,7 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
   iframe Hraw Hpsh Hpmut_h Hres
   rw [hmut, hbor, hmut_len, hbor_len, hnin, hnout, hppl, hall_out_len, hall_in_len, hpl_len, hwaits]
   isplitl []
-  · ipureintro; intro ℓ; rw [regionAbs_containsBorrowShrRes_substSymB, hfout]
+  · ipureintro; intro ℓ; rw [regionAbs_containsTopBorrowShrRes_substSymB, hfout]
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel
     iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi' Hpend_s Hch_s

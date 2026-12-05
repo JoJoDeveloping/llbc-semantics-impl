@@ -772,10 +772,10 @@ section NestedPairInnerMatch
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
 
-theorem projInputNested_dir_eq_nil_of_giveBack_none {r : RegionVar} :
+theorem projInputNested_dir_eq_nil_of_giveBack_none {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       giveBackDataTy? [r] τ = none →
       dir.flatMap activeBorrowMutTys = [] := by
   intro allowAny v τ dir nest projs pipe hpi hg
@@ -805,10 +805,10 @@ theorem projInputNested_dir_eq_nil_of_giveBack_none {r : RegionVar} :
       simp [hrf]
   | symProjInner _ _ _ _ => rfl
 
-theorem projInputNested_noMutProjBorrows_of_giveBack_none {r : RegionVar} :
+theorem projInputNested_noMutProjBorrows_of_giveBack_none {Ω : LLBCSharp.State} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
       τ.hasNestedMut = Bool.false →
       giveBackDataTy? [r] τ = none →
       ∀ p ∈ projs, p.isProjBorrows = Bool.false ∨
@@ -906,6 +906,34 @@ theorem TyFlattenTargetMatch.giveBack_eq_of_some {r : RegionVar} {τ : Ty} {dty 
     (h : giveBackDataTy? [r] τ = some dty) : giveBackDataTy [r] τ = dty := by
   simp [giveBackDataTy, h]
 
+private theorem hasMutBorrows_false_of_canUnfoldShared_pi :
+    ∀ {τ : Ty}, τ.canUnfoldShared = Bool.true → τ.hasMutBorrows = Bool.false := by
+  intro τ h
+  induction τ with
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at h
+    simp [Ty.hasMutBorrows, ih₀ h.1, ih₁ h.2]
+  | ref _ _ ih =>
+    simp only [Ty.canUnfoldShared] at h
+    exact ih h
+  | bool | int | unit => rfl
+  | rawPtr _ | refMut _ _ | sum _ _ | unsafeCell _ | adt _ =>
+    simp [Ty.canUnfoldShared] at h
+
+private theorem projInput_projs_eq_nil_of_canUnfoldShared_pi {Ω : LLBCSharp.State} {r : RegionVar} :
+    ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
+      ProjInput Ω r v τ dir projs → τ.canUnfoldShared = Bool.true → projs = [] := by
+  intro v τ dir projs hpi hunf
+  induction hpi with
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ => rfl
+  | sharedNested _ hunf_in _ _ _ ih => exact ih hunf_in
+  | «mut» _ | sumLeft _ _ _ _ | sumRight _ _ _ _ => simp [Ty.canUnfoldShared] at hunf
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hunf
+    simp [ih₀ hunf.1, ih₁ hunf.2]
+  | @symProj _ _ τ _ _ _ hhead _ =>
+    cases τ <;> first | (simp [Ty.isSymProjHead] at hhead; done) | simp [Ty.canUnfoldShared] at hunf
+
 theorem projInput_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
     {regions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
     ∀ {allowAny : Bool} {v_in : Val} {τ_in : Ty} {v_in_llbc : LLBC.Val}
@@ -916,7 +944,7 @@ theorem projInput_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBCSharp.
       τ_in.noNestedMutInSum = Bool.true →
       τ_in.nestedPairCleanAt r = Bool.true →
       !(subHasConcreteMutAt r v_in τ_in && subHasSymMutAt r v_in τ_in) = Bool.true →
-      ProjInput r v_in τ_in innerDir innerProjs →
+      ProjInput Ω r v_in τ_in innerDir innerProjs →
       (giveBackDataTy? [r] τ_in = none →
         subHasConcreteMutAt r v_in τ_in = Bool.false ∧
         subHasSymMutAt r v_in τ_in = Bool.false ∧
@@ -1192,7 +1220,7 @@ theorem projInput_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBCSharp.
     | pair hw₀ hw₁ => exact pairComb hw₀ hw₁
   | @sumLeft _ _ τ₀ τ₁ _ _ h_s heq₁ hnm _ =>
     have hg : giveBackDataTy? [r] (.sum τ₀ τ₁) = none := hnm
-    have hpi' : ProjInput r _ (.sum τ₀ τ₁) _ _ := .sumLeft h_s heq₁ hnm
+    have hpi' : ProjInput Ω r _ (.sum τ₀ τ₁) _ _ := .sumLeft h_s heq₁ hnm
     obtain ⟨hsc, hss⟩ := pi_subHasMutAt_false_of_giveBack_none _ _ hg
     obtain ⟨hf, hent⟩ := absProjMutOutputs_of_noMutProjBorrows (hlc := hlc) (GF := GF) (γt := γt)
       (S_sym := S_sym) (projInput_noMutProjBorrows_of_giveBack_none hpi' hg)
@@ -1200,7 +1228,7 @@ theorem projInput_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBCSharp.
       fun _ h => by rw [hg] at h; cases h⟩
   | @sumRight _ _ τ₀ τ₁ _ _ h_s heq₀ hnm _ =>
     have hg : giveBackDataTy? [r] (.sum τ₀ τ₁) = none := hnm
-    have hpi' : ProjInput r _ (.sum τ₀ τ₁) _ _ := .sumRight h_s heq₀ hnm
+    have hpi' : ProjInput Ω r _ (.sum τ₀ τ₁) _ _ := .sumRight h_s heq₀ hnm
     obtain ⟨hsc, hss⟩ := pi_subHasMutAt_false_of_giveBack_none _ _ hg
     obtain ⟨hf, hent⟩ := absProjMutOutputs_of_noMutProjBorrows (hlc := hlc) (GF := GF) (γt := γt)
       (S_sym := S_sym) (projInput_noMutProjBorrows_of_giveBack_none hpi' hg)
@@ -1209,9 +1237,18 @@ theorem projInput_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBCSharp.
   | shared _ =>
     exact ⟨fun _ => ⟨rfl, rfl, by simp [activeBorrowMutTys], rfl, .rfl⟩,
       fun _ h => by simp [giveBackDataTy?] at h⟩
-  | sharedOpaque _ _ _ _ =>
+  | sharedOpaque _ _ _ _ _ =>
     exact ⟨fun _ => ⟨rfl, rfl, by split <;> simp [activeBorrowMutTys], rfl, .rfl⟩,
       fun _ h => by simp [giveBackDataTy?] at h⟩
+  | sharedNested _ hunf _ _ hinner =>
+    have hdir_nil := projInput_dir_eq_nil_of_giveBack_none hinner
+      (giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false r
+        (hasMutBorrows_false_of_canUnfoldShared_pi hunf))
+    have hprojs_nil := projInput_projs_eq_nil_of_canUnfoldShared_pi hinner hunf
+    refine ⟨fun _ => ⟨rfl, rfl, ?_, ?_, ?_⟩, fun _ h => by simp [giveBackDataTy?] at h⟩
+    · rw [List.flatMap_append, hdir_nil, List.append_nil]; split <;> simp [activeBorrowMutTys]
+    · rw [hprojs_nil]; rfl
+    · rw [hprojs_nil]; exact .rfl
   | @«mut» ℓ v_leaf τ_leaf _ =>
     simp only [Ty.flatMut, Bool.not_eq_true'] at hflat
     obtain ⟨vin, rfl, _⟩ := hfacts
@@ -1267,7 +1304,7 @@ theorem projInputNested_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBC
       τ_in.noNestedMutInSum = Bool.true →
       τ_in.nestedPairCleanAt r = Bool.true →
       !(subHasConcreteMutAt r v_in τ_in && subHasSymMutAt r v_in τ_in) = Bool.true →
-      ProjInputNested r allowAny v_in τ_in innerDir innerNest innerProjs pipeInner →
+      ProjInputNested Ω r allowAny v_in τ_in innerDir innerNest innerProjs pipeInner →
       (giveBackDataTy? [r] τ_in = none →
         subHasConcreteMutAt r v_in τ_in = Bool.false ∧
         subHasSymMutAt r v_in τ_in = Bool.false ∧
@@ -1541,7 +1578,7 @@ theorem projInputNested_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBC
     | pair hw₀ hw₁ => exact pairComb hw₀ hw₁
   | @sumLeft _ _ _ τ₀ τ₁ _ _ _ _ h_s heq₁ hnm _ =>
     have hg : giveBackDataTy? [r] (.sum τ₀ τ₁) = none := hnm
-    have hpi' : ProjInputNested r _ _ (.sum τ₀ τ₁) _ _ _ _ := .sumLeft h_s heq₁ hnm
+    have hpi' : ProjInputNested Ω r _ _ (.sum τ₀ τ₁) _ _ _ _ := .sumLeft h_s heq₁ hnm
     obtain ⟨hsc, hss⟩ := pi_subHasMutAt_false_of_giveBack_none _ _ hg
     obtain ⟨hf, hent⟩ := absProjMutOutputs_of_noMutProjBorrows (hlc := hlc) (GF := GF) (γt := γt)
       (S_sym := S_sym) (projInputNested_noMutProjBorrows_of_giveBack_none hpi' hnn hg)
@@ -1549,7 +1586,7 @@ theorem projInputNested_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBC
       fun _ h => by rw [hg] at h; cases h⟩
   | @sumRight _ _ _ τ₀ τ₁ _ _ _ _ h_s heq₀ hnm _ =>
     have hg : giveBackDataTy? [r] (.sum τ₀ τ₁) = none := hnm
-    have hpi' : ProjInputNested r _ _ (.sum τ₀ τ₁) _ _ _ _ := .sumRight h_s heq₀ hnm
+    have hpi' : ProjInputNested Ω r _ _ (.sum τ₀ τ₁) _ _ _ _ := .sumRight h_s heq₀ hnm
     obtain ⟨hsc, hss⟩ := pi_subHasMutAt_false_of_giveBack_none _ _ hg
     obtain ⟨hf, hent⟩ := absProjMutOutputs_of_noMutProjBorrows (hlc := hlc) (GF := GF) (γt := γt)
       (S_sym := S_sym) (projInputNested_noMutProjBorrows_of_giveBack_none hpi' hnn hg)

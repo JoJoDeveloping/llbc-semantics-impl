@@ -41,11 +41,12 @@ theorem InstSig.preserves_waitsOnWF_ws2 {Ω : State} {regions : List RegionVar}
     List.contains_iff_mem.mpr hρ
   simp only [hni_ρ, hρ'_all.2, Bool.false_eq_true, ↓reduceIte]; omega
 
-private theorem ProjInput.no_pending_nl {r : RegionVar}
+private theorem ProjInput.no_pending_nl {Ω : State} {r : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r v τ vals projs) : ∀ p ∈ projs, p.isPending = Bool.false := by
+    (h : ProjInput Ω r v τ vals projs) : ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => intro _ hp; cases hp
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ => intro _ hp; cases hp
+  | sharedNested _ _ _ _ _ ih => exact ih
   | pair _ _ ih₀ ih₁ =>
     intro p hp; rcases List.mem_append.mp hp with h | h
     · exact ih₀ p h
@@ -54,18 +55,18 @@ private theorem ProjInput.no_pending_nl {r : RegionVar}
   | symProj _ _ _ _ _ =>
     intro p hp; simp only [List.mem_singleton] at hp; subst hp; rfl
 
-private theorem ProjInputs.no_pending_nl {r : RegionVar} :
+private theorem ProjInputs.no_pending_nl {Ω : State} {r : RegionVar} :
     ∀ {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj},
-      ProjInputs r vs τs vals projs → ∀ p ∈ projs, p.isPending = Bool.false
+      ProjInputs Ω r vs τs vals projs → ∀ p ∈ projs, p.isPending = Bool.false
   | _, _, _, _, .nil, _, hp => by cases hp
   | _, _, _, _, .cons hh htl, p, hp => by
     rcases List.mem_append.mp hp with h | h
     · exact ProjInput.no_pending_nl hh p h
     · exact ProjInputs.no_pending_nl htl p h
 
-private theorem ProjInputNested.main_no_pending_nl {r : RegionVar}
+private theorem ProjInputNested.main_no_pending_nl {Ω : State} {r : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω r allowAny v τ dir nest projs pipe) :
     ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
   | base hb => exact ProjInput.no_pending_nl hb
@@ -81,9 +82,9 @@ private theorem ProjInputNested.main_no_pending_nl {r : RegionVar}
     · cases hp
     · exact ih p hp
 
-private theorem ProjInputsNested.main_no_pending_nl {r : RegionVar} :
+private theorem ProjInputsNested.main_no_pending_nl {Ω : State} {r : RegionVar} :
     ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputsNested r vs τs dir nest projs pipe →
+      ProjInputsNested Ω r vs τs dir nest projs pipe →
       ∀ p ∈ projs, p.isPending = Bool.false
   | _, _, _, _, _, _, .nil, _, hp => by cases hp
   | _, _, _, _, _, _, .cons hh htl, p, hp => by
@@ -97,6 +98,7 @@ private theorem ProjOutput.no_pending_nl {Ω : State} :
   | _, _, _, .symbolic _ _, _, _, hp => by cases hp
   | _, _, _, .«mut» _ _ _, _, _, hp => by dsimp only at hp; cases hp
   | _, _, _, .shared _ _ _ _ _, _, _, hp => by dsimp only at hp; cases hp
+  | _, _, _, .sharedUnfold _ _ _ hinner _, r, p, hp => ProjOutput.no_pending_nl hinner r p hp
   | _, _, _, .symProj _ _ _ _ _, _, _, hp => by
     dsimp only at hp; split at hp
     · simp only [List.mem_singleton] at hp; subst hp; rfl
@@ -106,9 +108,9 @@ private theorem ProjOutput.no_pending_nl {Ω : State} :
     · exact ProjOutput.no_pending_nl h₀ r p h
     · exact ProjOutput.no_pending_nl h₁ r p h
 
-private theorem projInput_pipe_empty_of_hasNoBorrows_nl {ρ : RegionVar}
+private theorem projInput_pipe_empty_of_hasNoBorrows_nl {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω ρ allowAny v τ dir nest projs pipe) :
     v.hasNoBorrows = Bool.true → ∀ p ∈ pipe, False := by
   induction h with
   | base _ | symProjInner _ _ _ _ => intro _ _ hp; cases hp
@@ -121,9 +123,9 @@ private theorem projInput_pipe_empty_of_hasNoBorrows_nl {ρ : RegionVar}
   | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
   | mutNested _ _ _ _ _ => intro hnb; simp [Val.hasNoBorrows] at hnb
 
-private theorem projInput_vals_borrowMut_of_ignore_false_nl {ρ' : RegionVar}
+private theorem projInput_vals_borrowMut_of_ignore_false_nl {Ω : State} {ρ' : RegionVar}
     {ℓ : Loan} {v_in : Val} {τ_in : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput ρ' (.borrowMut ℓ v_in) (.refMut ρ' τ_in) vals projs) :
+    (h : ProjInput Ω ρ' (.borrowMut ℓ v_in) (.refMut ρ' τ_in) vals projs) :
     Val.borrowMut ℓ (.ignored τ_in) ∈ vals := by
   cases h with
   | ignore hno => simp [Ty.containsRegion] at hno
@@ -135,9 +137,9 @@ private theorem mem_collectNestedOuterRegions_refMut_nl {ρ ρ' : RegionVar} {τ
     ρ' ∈ (Ty.refMut ρ' τ_in).collectNestedOuterRegions ρ := by
   simp [Ty.collectNestedOuterRegions, hne, hbor, hflat, hreg]
 
-private theorem ProjInputNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar}
+private theorem ProjInputNested.pipe_pendingProjLoans_only_nl {Ω : State} {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω ρ allowAny v τ dir nest projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | base _ | symProjInner _ _ _ _ => intro _ hp; cases hp
@@ -153,9 +155,9 @@ private theorem ProjInputNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar}
       · exact ih p htl
     · cases hp
 
-private theorem ProjInputsNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar} :
+private theorem ProjInputsNested.pipe_pendingProjLoans_only_nl {Ω : State} {ρ : RegionVar} :
     ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputsNested ρ vs τs dir nest projs pipe →
+      ProjInputsNested Ω ρ vs τs dir nest projs pipe →
       ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true
   | _, _, _, _, _, _, .nil, _, hp => by cases hp
   | _, _, _, _, _, _, .cons hh htl, p, hp => by
@@ -164,15 +166,15 @@ private theorem ProjInputsNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar} 
     · exact ProjInputsNested.pipe_pendingProjLoans_only_nl htl p hp₁
 
 private theorem ProjInputNested.pendingProjLoans_outer_nl
-    {ρ : RegionVar} :
+    {Ω : State} {ρ : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested ρ allowAny v τ dir nest projs pipe →
+      ProjInputNested Ω ρ allowAny v τ dir nest projs pipe →
       ∀ {ℓ : Loan} {τ_in : Ty} {R : List RegionVar},
         AbsProj.pendingProjLoans ℓ τ_in R ∈ pipe →
         τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true ∧
         ∃ ρ', τ.containsRegion ρ' = Bool.true ∧ ρ' ∈ τ.collectNestedOuterRegions ρ ∧
           ∀ {allowAny' dir' nest' projs' pipe'},
-            ProjInputNested ρ' allowAny' v τ dir' nest' projs' pipe' →
+            ProjInputNested Ω ρ' allowAny' v τ dir' nest' projs' pipe' →
             Val.borrowMut ℓ (.ignored τ_in) ∈ dir' ++ nest' := by
   intro allowAny v τ dir nest projs pipe hpi
   induction hpi with
@@ -261,15 +263,15 @@ private theorem ProjInputNested.pendingProjLoans_outer_nl
             exact hmem hinner'
     · cases hp
 
-private theorem ProjInputsNested.pendingProjLoans_outer_nl {ρ : RegionVar}
+private theorem ProjInputsNested.pendingProjLoans_outer_nl {Ω : State} {ρ : RegionVar}
     {vs : List Val} {τs : List Ty}
     {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested ρ vs τs dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
+    (h : ProjInputsNested Ω ρ vs τs dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
     {R : List RegionVar} (hp : AbsProj.pendingProjLoans ℓ τ_in R ∈ pipe) :
     τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true ∧
     ∃ τ ∈ τs, ∃ ρ', ρ' ∈ τ.collectNestedOuterRegions ρ ∧
       ∀ {dirVals' nestVals' projs' pipe'},
-        ProjInputsNested ρ' vs τs dirVals' nestVals' projs' pipe' →
+        ProjInputsNested Ω ρ' vs τs dirVals' nestVals' projs' pipe' →
         Val.borrowMut ℓ (.ignored τ_in) ∈ dirVals' ++ nestVals' := by
   induction h with
   | nil => cases hp
@@ -427,7 +429,7 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
     obtain ⟨ρ, hρ, hmem⟩ := hA
     split at hmem
     · rename_i hni
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+      simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
       rcases hmem with rfl | rfl
       · constructor
         · intro hp
@@ -1242,17 +1244,50 @@ private theorem sum_countBorrowMutAt_le_nl {regions : List RegionVar} (hnd : reg
     | _ => simp [countBorrowMutAt, list_map_zero_sum_nl]
   | _ => intro τ; simp [countBorrowMutAt, list_map_zero_sum_nl]
 
-private theorem projInput_listSumCnt_countBorrowMut_le_nl {r : RegionVar}
+private theorem projInput_listSumCnt_countBorrowMut_zero_of_hasMutBorrows_false_nl
+    {Ω : State} {r : RegionVar} (ℓ : Loan) :
+    ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
+      τ.hasMutBorrows = Bool.false → ProjInput Ω r v τ vals projs →
+      listSumCnt (Val.countBorrowMut ℓ) vals = 0 := by
+  intro v τ vals projs hnm h
+  induction h with
+  | ignore _ | symProj _ _ _ _ _ => simp [listSumCnt]
+  | shared _ => simp [listSumCnt, Val.countBorrowMut]
+  | sharedOpaque _ _ _ _ _ => split <;> simp [listSumCnt, Val.countBorrowMut]
+  | «mut» _ => simp [Ty.hasMutBorrows] at hnm
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
+    have h0 := ih₀ hnm.1
+    have h1 := ih₁ hnm.2
+    dsimp only [listSumCnt] at h0 h1 ⊢
+    rw [List.map_append, List.sum_append, h0, h1]
+  | sumLeft _ _ _ ih =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm; exact ih hnm.1
+  | sumRight _ _ _ ih =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm; exact ih hnm.2
+  | sharedNested _ hunf _ _ _ ih =>
+    have h0 := ih (Ty.canUnfoldShared_hasMutBorrows_false hunf)
+    dsimp only [listSumCnt] at h0 ⊢
+    rw [List.map_append, List.sum_append, h0]
+    split <;> simp [Val.countBorrowMut]
+
+private theorem projInput_listSumCnt_countBorrowMut_le_nl {Ω : State} {r : RegionVar}
     (ℓ : Loan) {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r v τ vals projs) :
+    (h : ProjInput Ω r v τ vals projs) :
     listSumCnt (Val.countBorrowMut ℓ) vals ≤ countBorrowMutAt r ℓ v τ := by
   induction h with
   | ignore _ | symProj _ _ _ _ _ =>
     dsimp only [listSumCnt]; simp [Nat.zero_le]
   | shared _ =>
     simp [listSumCnt, Val.countBorrowMut]
-  | sharedOpaque _ _ _ _ =>
+  | sharedOpaque _ _ _ _ _ =>
     split <;> simp [listSumCnt, Val.countBorrowMut]
+  | sharedNested _ hunf _ _ hinner _ =>
+    have h0 := projInput_listSumCnt_countBorrowMut_zero_of_hasMutBorrows_false_nl ℓ
+      (Ty.canUnfoldShared_hasMutBorrows_false hunf) hinner
+    dsimp only [listSumCnt] at h0 ⊢
+    rw [List.map_append, List.sum_append, h0]
+    split <;> simp [Val.countBorrowMut]
   | pair _ _ ih₀ ih₁ =>
     simp only [listSumCnt, List.map_append, List.sum_append] at ih₀ ih₁ ⊢
     dsimp only [countBorrowMutAt]; omega
@@ -1261,9 +1296,9 @@ private theorem projInput_listSumCnt_countBorrowMut_le_nl {r : RegionVar}
     dsimp only [countBorrowMutAt, listSumCnt]
     by_cases hℓ : ℓ == ℓ₀ <;> simp [hℓ, Val.countBorrowMut]
 
-private theorem projInputNested_listSumCnt_countBorrowMut_le_nl {r : RegionVar}
+private theorem projInputNested_listSumCnt_countBorrowMut_le_nl {Ω : State} {r : RegionVar}
     (ℓ : Loan) {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω r allowAny v τ dir nest projs pipe) :
     listSumCnt (Val.countBorrowMut ℓ) (dir ++ nest) ≤ countBorrowMutAt r ℓ v τ := by
   induction h with
   | base hb => simpa using projInput_listSumCnt_countBorrowMut_le_nl ℓ hb
@@ -1279,9 +1314,9 @@ private theorem projInputNested_listSumCnt_countBorrowMut_le_nl {r : RegionVar}
     · simp only [hre, Bool.false_eq_true, ↓reduceIte, Bool.false_and, List.nil_append, Nat.zero_add]
       simpa [listSumCnt] using ih
 
-private theorem projInputs_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan)
+private theorem projInputs_listSumCnt_le_nl {Ω : State} {r : RegionVar} (ℓ : Loan)
     {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs r vs τs vals projs) :
+    (h : ProjInputs Ω r vs τs vals projs) :
     listSumCnt (Val.countBorrowMut ℓ) vals ≤ (List.zipWith (countBorrowMutAt r ℓ) vs τs).sum := by
   induction h with
   | nil => simp [listSumCnt]
@@ -1290,9 +1325,9 @@ private theorem projInputs_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan)
     have hhd := projInput_listSumCnt_countBorrowMut_le_nl ℓ hh
     dsimp only [listSumCnt] at hhd; omega
 
-private theorem projInputsNested_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan)
+private theorem projInputsNested_listSumCnt_le_nl {Ω : State} {r : RegionVar} (ℓ : Loan)
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested r vs τs dir nest projs pipe) :
+    (h : ProjInputsNested Ω r vs τs dir nest projs pipe) :
     listSumCnt (Val.countBorrowMut ℓ) (dir ++ nest) ≤ (List.zipWith (countBorrowMutAt r ℓ) vs τs).sum := by
   induction h with
   | nil => simp [listSumCnt]
@@ -1301,10 +1336,10 @@ private theorem projInputsNested_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan)
     simp only [listSumCnt, List.map_append, List.sum_append, List.zipWith_cons_cons, List.sum_cons] at hhd ih ⊢
     omega
 
-private theorem projInputs_sum_countBorrowMut_le_nl {regions : List RegionVar} (hnd : regions.Nodup)
+private theorem projInputs_sum_countBorrowMut_le_nl {Ω : State} {regions : List RegionVar} (hnd : regions.Nodup)
     (ℓ : Loan) :
     ∀ {vs : List Val} {τs : List Ty} {A_v : RegionVar → List Val × List AbsProj},
-      (∀ r ∈ regions, ProjInputs r vs τs (A_v r).1 (A_v r).2) →
+      (∀ r ∈ regions, ProjInputs Ω r vs τs (A_v r).1 (A_v r).2) →
       (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_v r).1).sum ≤
         (vs.map (Val.countBorrowMut ℓ)).sum := by
   intro vs τs A_v hpis
@@ -1342,11 +1377,11 @@ private theorem projInputs_sum_countBorrowMut_le_nl {regions : List RegionVar} (
         rw [hsplit]; omega
   exact Nat.le_trans hsum_le hswap
 
-private theorem projInputsNested_sum_countBorrowMut_le_nl {regions : List RegionVar} (hnd : regions.Nodup)
+private theorem projInputsNested_sum_countBorrowMut_le_nl {Ω : State} {regions : List RegionVar} (hnd : regions.Nodup)
     (ℓ : Loan) :
     ∀ {vs : List Val} {τs : List Ty}
       {A_dir A_nest : RegionVar → List Val} {P_m P_p : RegionVar → List AbsProj},
-      (∀ r ∈ regions, ProjInputsNested r vs τs (A_dir r) (A_nest r) (P_m r) (P_p r)) →
+      (∀ r ∈ regions, ProjInputsNested Ω r vs τs (A_dir r) (A_nest r) (P_m r) (P_p r)) →
       (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_dir r ++ A_nest r)).sum ≤
         (vs.map (Val.countBorrowMut ℓ)).sum := by
   intro vs τs A_dir A_nest P_m P_p hpis
@@ -1396,15 +1431,20 @@ private structure CallInstWFInfo (Ω_n : State) (argVals : List Val) (As : List 
     (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
     (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) ∨
     (∃ ℓ τ', w = .loanMut ℓ τ' ∧ Ω_n.FreshLoan ℓ) ∨
-    (∃ ℓ σ τ', w = .loanShr ℓ (Val.mkSym σ τ') ∧ Ω_n.FreshLoan ℓ ∧ Ω_n.FreshSym σ)
+    (∃ ℓ v_in, w = .loanShr ℓ v_in ∧ Ω_n.FreshLoan ℓ ∧
+      w.noStackedLoanShr = Bool.true ∧ w.badLoanShrClean = 0 ∧
+      (∀ ℓ', v_in.countBorrowMut ℓ' = 0))
   as_sym : ∀ σ, absSumCnt (Val.countSym σ) As ≤ 1 ∧ (1 ≤ absSumCnt (Val.countSym σ) As → Ω_n.FreshSym σ ∧ v_out.containsSym σ = Bool.false)
   as_lm : ∀ ℓ, absSumCnt (Val.countLoanMut ℓ) As ≤ 1 ∧ (1 ≤ absSumCnt (Val.countLoanMut ℓ) As → Ω_n.FreshLoan ℓ)
   as_bm : ∀ ℓ, absSumCnt (Val.countBorrowMut ℓ) As ≤ (argVals.map (Val.countBorrowMut ℓ)).sum
   as_lshr : ∀ ℓ, absSumCnt (Val.countLoanShr ℓ) As ≤ 1 ∧
     (1 ≤ absSumCnt (Val.countLoanShr ℓ) As → Ω_n.FreshLoan ℓ ∧ absSumCnt (Val.countBorrowMut ℓ) As = 0)
-  canon : ∀ ℓ, ∃ τ_c, absSumCnt (Val.badLoanShrTy ℓ τ_c) As = 0 ∧ v_out.badBorrowShrResTy ℓ τ_c = 0
-  a_in_bad_bsr : ∀ ℓ τ_ref, (∀ v ∈ argVals, v.badBorrowShrResTy ℓ τ_ref = 0) →
-    (∀ A ∈ As, ∀ w ∈ A.vals, w.badBorrowShrResTy ℓ τ_ref = 0) ∧
+  canon : ∀ ℓ, ∃ τ_c, absSumCnt (Val.badLoanShrTy ℓ τ_c) As = 0 ∧ v_out.badBorrowShrResTy ℓ τ_c = 0 ∧
+    (IsZeroOf (Val.badBorrowShrResTy ℓ τ_c) Ω_n → (∀ v ∈ argVals, v.badBorrowShrResTy ℓ τ_c = 0) →
+      ∀ A ∈ As, ∀ w ∈ A.vals, w.badBorrowShrResTy ℓ τ_c = 0)
+  a_in_bad_bsr : ∀ ℓ τ_ref, IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω_n →
+    (∀ v ∈ argVals, v.badBorrowShrResTy ℓ τ_ref = 0) →
+    (absSumCnt (Val.countLoanShr ℓ) As = 0 → ∀ A ∈ As, ∀ w ∈ A.vals, w.badBorrowShrResTy ℓ τ_ref = 0) ∧
     (absSumCnt (Val.countLoanShr ℓ) As = 0 → v_out.badBorrowShrResTy ℓ τ_ref = 0)
   arg_bsr_not_fresh : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → Ω_n.containsLoanShr ℓ
   as_mix : ∀ ℓ A₀, A₀ ∈ As → ∀ A₁, A₁ ∈ As → ∀ w₀ ∈ A₀.vals, ∀ w₁ ∈ A₁.vals,
@@ -1527,14 +1567,20 @@ private structure ProjOutWFInfo (Ω_n : State) (regions : List RegionVar)
   v_out_fbor : ∀ ℓ, 1 ≤ v_out.treeSum (fBorMut ℓ) → Ω_n.FreshLoan ℓ ∧ ∀ r, ∀ w ∈ (A_out r).1, w.containsLoanShr ℓ = Bool.false
   a_out_vals : ∀ r, ∀ w ∈ (A_out r).1,
     (∃ ℓ τ', w = .loanMut ℓ τ' ∧ Ω_n.FreshLoan ℓ) ∨
-    (∃ ℓ σ τ', w = .loanShr ℓ (Val.mkSym σ τ') ∧ Ω_n.FreshLoan ℓ ∧ Ω_n.FreshSym σ)
+    (∃ ℓ v_in, w = .loanShr ℓ v_in ∧ Ω_n.FreshLoan ℓ ∧
+      w.noStackedLoanShr = Bool.true ∧ w.badLoanShrClean = 0 ∧
+      (∀ ℓ', v_in.countBorrowMut ℓ' = 0) ∧
+      (∀ ℓ', v_in.containsBorrowShrRes ℓ' = Bool.true →
+        1 ≤ (regions.map fun r => listSumCnt (Val.countLoanShr ℓ') (A_out r).1).sum))
   a_out_sym : ∀ σ, (regions.map fun r => listSumCnt (Val.countSym σ) (A_out r).1).sum ≤ 1 ∧
     (1 ≤ (regions.map fun r => listSumCnt (Val.countSym σ) (A_out r).1).sum → Ω_n.FreshSym σ ∧ v_out.containsSym σ = Bool.false)
   a_out_lm : ∀ ℓ, (regions.map fun r => listSumCnt (Val.countLoanMut ℓ) (A_out r).1).sum ≤ 1 ∧
     (1 ≤ (regions.map fun r => listSumCnt (Val.countLoanMut ℓ) (A_out r).1).sum → Ω_n.FreshLoan ℓ)
   a_out_lshr : ∀ ℓ, (regions.map fun r => listSumCnt (Val.countLoanShr ℓ) (A_out r).1).sum ≤ 1 ∧
     (1 ≤ (regions.map fun r => listSumCnt (Val.countLoanShr ℓ) (A_out r).1).sum → Ω_n.FreshLoan ℓ)
-  canon : ∀ ℓ, ∃ τ_c, (regions.map fun r => listSumCnt (Val.badLoanShrTy ℓ τ_c) (A_out r).1).sum = 0 ∧ v_out.badBorrowShrResTy ℓ τ_c = 0
+  canon : ∀ ℓ, ∃ τ_c, (regions.map fun r => listSumCnt (Val.badLoanShrTy ℓ τ_c) (A_out r).1).sum = 0 ∧
+    v_out.badBorrowShrResTy ℓ τ_c = 0 ∧
+    (∀ r, ∀ w ∈ (A_out r).1, w.badBorrowShrResTy ℓ τ_c = 0)
   a_out_mix : ∀ ℓ r₀ r₁, ∀ w₀ ∈ (A_out r₀).1, ∀ w₁ ∈ (A_out r₁).1,
     w₀.containsLoanShr ℓ = Bool.true → w₁.containsLoanMut ℓ = Bool.false
 
@@ -1697,8 +1743,14 @@ private theorem projOutWFInfo_pair_nl {Ω_n : State} {regions : List RegionVar}
           rw [not_absMap_containsLoan_imp_nl hnot₀ r w hw₀] at hlo; cases hlo
       · exact ha₁ r w hw₁
   · rcases List.mem_append.mp hw with hw₀ | hw₁
-    · exact h₀.a_out_vals r w hw₀
-    · exact h₁.a_out_vals r w hw₁
+    · rcases h₀.a_out_vals r w hw₀ with hlm | ⟨ℓ', v_in, hw_eq, hfr, hnstk, hcl, hbm, hbsr⟩
+      · exact .inl hlm
+      · exact .inr ⟨ℓ', v_in, hw_eq, hfr, hnstk, hcl, hbm, fun ℓ₀ hc => by
+          have hs := hbsr ℓ₀ hc; rw [hsum_add]; omega⟩
+    · rcases h₁.a_out_vals r w hw₁ with hlm | ⟨ℓ', v_in, hw_eq, hfr, hnstk, hcl, hbm, hbsr⟩
+      · exact .inl hlm
+      · exact .inr ⟨ℓ', v_in, hw_eq, hfr, hnstk, hcl, hbm, fun ℓ₀ hc => by
+          have hs := hbsr ℓ₀ hc; rw [hsum_add]; omega⟩
   · rw [hsum_add]
     obtain ⟨hle₀, hf₀⟩ := h₀.a_out_sym σ
     obtain ⟨hle₁, hf₁⟩ := h₁.a_out_sym σ
@@ -1765,20 +1817,26 @@ private theorem projOutWFInfo_pair_nl {Ω_n : State} {regions : List RegionVar}
       · exact ⟨by omega, fun h => by omega⟩
   · by_cases hc₀ : v₀.containsLoan ℓ = Bool.true ∨ AbsMap.containsLoan A₀ ℓ
     · have hnd := hdisj.2 ℓ hc₀
-      obtain ⟨τ_c, ha₀, hv₀⟩ := h₀.canon ℓ
-      refine ⟨τ_c, ?_, ?_⟩
+      obtain ⟨τ_c, ha₀, hv₀, hbsr₀⟩ := h₀.canon ℓ
+      refine ⟨τ_c, ?_, ?_, fun r w hw => ?_⟩
       · rw [hsum_add, ha₀, Nat.zero_add]
         exact regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw =>
           val_badLoanShrTy_eq_zero_of_containsLoan_false_nl τ_c (not_absMap_containsLoan_imp_nl hnd.2 r w hw)
       · simp [Val.badBorrowShrResTy, hv₀, val_badBorrowShrResTy_eq_zero_of_containsLoan_false_nl τ_c hnd.1]
+      · rcases List.mem_append.mp hw with hw₀ | hw₁
+        · exact hbsr₀ r w hw₀
+        · exact val_badBorrowShrResTy_eq_zero_of_containsLoan_false_nl τ_c (not_absMap_containsLoan_imp_nl hnd.2 r w hw₁)
     · have hv₀f : v₀.containsLoan ℓ = Bool.false := Bool.eq_false_iff.mpr fun h => hc₀ (.inl h)
       have ha₀f : ¬ AbsMap.containsLoan A₀ ℓ := fun h => hc₀ (.inr h)
-      obtain ⟨τ_c, ha₁, hv₁⟩ := h₁.canon ℓ
-      refine ⟨τ_c, ?_, ?_⟩
+      obtain ⟨τ_c, ha₁, hv₁, hbsr₁⟩ := h₁.canon ℓ
+      refine ⟨τ_c, ?_, ?_, fun r w hw => ?_⟩
       · rw [hsum_add, ha₁, Nat.add_zero]
         exact regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw =>
           val_badLoanShrTy_eq_zero_of_containsLoan_false_nl τ_c (not_absMap_containsLoan_imp_nl ha₀f r w hw)
       · simp [Val.badBorrowShrResTy, hv₁, val_badBorrowShrResTy_eq_zero_of_containsLoan_false_nl τ_c hv₀f]
+      · rcases List.mem_append.mp hw with hw₀ | hw₁
+        · exact val_badBorrowShrResTy_eq_zero_of_containsLoan_false_nl τ_c (not_absMap_containsLoan_imp_nl ha₀f r w hw₀)
+        · exact hbsr₁ r w hw₁
   · rcases List.mem_append.mp hw₀ with h0₀ | h0₁ <;> rcases List.mem_append.mp hw₁ with h1₀ | h1₁
     · exact h₀.a_out_mix ℓ r₀ r₁ w₀ h0₀ w₁ h1₀ hs
     · have hnd := hdisj.2 ℓ (.inr ⟨r₀, .inl ⟨w₀, h0₀, val_containsLoan_of_containsLoanShr_nl hs⟩⟩)
@@ -1818,7 +1876,7 @@ private theorem projOutWFInfo_sym_leaf_nl {Ω_n : State} {regions : List RegionV
     fun hp => by rw [regions_sum_listSumCnt_eq_zero_nl regions fun r _ _ hw => by rw [ha_empty r] at hw; cases hw] at hp; cases hp⟩
   a_out_lshr := fun _ => ⟨by rw [regions_sum_listSumCnt_eq_zero_nl regions fun r _ _ hw => by rw [ha_empty r] at hw; cases hw]; exact Nat.zero_le _,
     fun hp => by rw [regions_sum_listSumCnt_eq_zero_nl regions fun r _ _ hw => by rw [ha_empty r] at hw; cases hw] at hp; cases hp⟩
-  canon := fun ℓ => ⟨.int, (regions_sum_listSumCnt_eq_zero_nl regions (cnt := Val.badLoanShrTy ℓ .int) (f := fun r => (A_out r).1) fun r _ _ hw => by rw [ha_empty r] at hw; cases hw), hbsr ℓ .int⟩
+  canon := fun ℓ => ⟨.int, (regions_sum_listSumCnt_eq_zero_nl regions (cnt := Val.badLoanShrTy ℓ .int) (f := fun r => (A_out r).1) fun r _ _ hw => by rw [ha_empty r] at hw; cases hw), hbsr ℓ .int, fun r _ hw => by rw [ha_empty r] at hw; cases hw⟩
   a_out_mix := fun _ r₀ _ _ hw => by rw [ha_empty r₀] at hw; cases hw
 
 private theorem projOutWFInfo_mut_leaf_nl {Ω_n : State} {regions : List RegionVar} (hnd : regions.Nodup)
@@ -1878,22 +1936,118 @@ private theorem projOutWFInfo_mut_leaf_nl {Ω_n : State} {regions : List RegionV
     fun hp => by rw [regions_sum_listSumCnt_eq_zero_nl regions (f := fun r => if r == ρ then [.loanMut ℓ₀ τ] else []) fun r _ w hw => by
       split at hw; simp only [List.mem_singleton] at hw; subst hw; rfl; cases hw] at hp; cases hp⟩
   canon := fun ℓ => ⟨.int, (regions_sum_listSumCnt_eq_zero_nl regions (cnt := Val.badLoanShrTy ℓ .int) (f := fun r => if r == ρ then [.loanMut ℓ₀ τ] else []) fun r _ w hw => by
-    split at hw; simp only [List.mem_singleton] at hw; subst hw; rfl; cases hw), hi_bsr ℓ .int⟩
+    split at hw; simp only [List.mem_singleton] at hw; subst hw; rfl; cases hw), hi_bsr ℓ .int, fun r w hw => by
+    split at hw
+    · simp only [List.mem_singleton] at hw; subst hw; rfl
+    · cases hw⟩
   a_out_mix := fun ℓ r₀ _ w₀ hw₀ _ _ hs => by
     split at hw₀
     · simp only [List.mem_singleton] at hw₀; subst hw₀; simp [Val.containsLoanShr] at hs
     · cases hw₀
 
+private theorem list_sum_map_pos_of_mem_pos_nl {α : Type} {f : α → Nat} {x : α} :
+    ∀ {xs : List α}, x ∈ xs → 1 ≤ f x → 1 ≤ (xs.map f).sum
+  | [], hm, _ => by cases hm
+  | y :: ys, hm, hp => by
+    simp only [List.map_cons, List.sum_cons]
+    rcases List.mem_cons.mp hm with rfl | htl
+    · omega
+    · have ih := list_sum_map_pos_of_mem_pos_nl htl hp; omega
+
+private theorem projOutput_bsr_imp_lshr_pos_nl {Ω_n : State} {regions : List RegionVar} {ℓ : Loan} :
+    ∀ {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val × List AbsProj},
+      ProjOutput Ω_n τ v_out A_out → (∀ ρ ∈ τ.allRegions, ρ ∈ regions) →
+      v_out.containsBorrowShrRes ℓ = Bool.true →
+      1 ≤ (regions.map fun r => listSumCnt (Val.countLoanShr ℓ) (A_out r).1).sum
+  | _, _, _, .symbolic _ _, _, hc => by simp [Val.containsBorrowShrRes] at hc
+  | _, _, _, .«mut» _ _ _, _, hc => by simp [Val.containsBorrowShrRes] at hc
+  | _, _, _, .symProj _ _ _ _ _, _, hc => by simp [Val.containsBorrowShrRes] at hc
+  | _, _, _, .pair h₀ h₁ _, hregs, hc => by
+    simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hc
+    dsimp only; simp only [listSumCnt_append_nl, list_map_add_sum_nl]
+    rcases hc with hc₀ | hc₁
+    · have := projOutput_bsr_imp_lshr_pos_nl h₀ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])) hc₀; omega
+    · have := projOutput_bsr_imp_lshr_pos_nl h₁ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])) hc₁; omega
+  | _, _, _, .shared (ρ := ρ) (ℓ := ℓ₀) _ _ _ _ _, hregs, hc => by
+    simp only [Val.containsBorrowShrRes] at hc
+    have hρ : ρ ∈ regions := hregs ρ (by simp [Ty.allRegions])
+    exact list_sum_map_pos_of_mem_pos_nl hρ (by simp [listSumCnt, Val.countLoanShr, hc])
+  | _, _, _, .sharedUnfold (ρ := ρ) (ℓ := ℓ₀) _ _ _ _ _, hregs, hc => by
+    simp only [Val.containsBorrowShrRes] at hc
+    have hρ : ρ ∈ regions := hregs ρ (by simp [Ty.allRegions])
+    refine list_sum_map_pos_of_mem_pos_nl hρ ?_
+    simp only [listSumCnt, List.map_append, List.sum_append, beq_self_eq_true, ↓reduceIte,
+      List.map_cons, List.sum_cons, Val.countLoanShr, hc]
+    omega
+
+private theorem projOutput_ty_eqUpToRegions_nl {Ω : State} :
+    ∀ {τ : Ty} {v : Val} {A : RegionVar → List Val × List AbsProj},
+      ProjOutput Ω τ v A → EqUpToRegions v.ty τ
+  | _, _, _, .symbolic _ _ => EqUpToRegions.refl _
+  | _, _, _, .pair h₀ h₁ _ => EqUpToRegions.pair (projOutput_ty_eqUpToRegions_nl h₀) (projOutput_ty_eqUpToRegions_nl h₁)
+  | _, _, _, .shared _ _ _ _ _ => EqUpToRegions.ref _ _ (EqUpToRegions.refl _)
+  | _, _, _, .sharedUnfold _ _ _ _ _ => EqUpToRegions.ref _ _ (EqUpToRegions.refl _)
+  | _, _, _, .«mut» _ _ _ => EqUpToRegions.refMut _ _ (EqUpToRegions.refl _)
+  | _, _, _, .symProj _ _ _ _ _ => EqUpToRegions.refl _
+
+private theorem projOutput_canUnfoldShared_badInShared_nl {Ω : State} :
+    ∀ {τ : Ty} {v : Val} {A : RegionVar → List Val × List AbsProj},
+      τ.canUnfoldShared = Bool.true → ProjOutput Ω τ v A →
+      v.badInShared = 0 ∧ (∀ ℓ, v.countBorrowMut ℓ = 0)
+  | _, _, _, _, .symbolic _ _ => ⟨rfl, fun _ => rfl⟩
+  | _, _, _, hc, .pair h₀ h₁ _ => by
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hc
+    have ⟨a0, b0⟩ := projOutput_canUnfoldShared_badInShared_nl hc.1 h₀
+    have ⟨a1, b1⟩ := projOutput_canUnfoldShared_badInShared_nl hc.2 h₁
+    exact ⟨by simp [Val.badInShared, a0, a1], fun ℓ => by simp [Val.countBorrowMut, b0 ℓ, b1 ℓ]⟩
+  | _, _, _, _, .shared _ _ _ _ _ => ⟨rfl, fun _ => rfl⟩
+  | _, _, _, _, .sharedUnfold _ _ _ _ _ => ⟨rfl, fun _ => rfl⟩
+  | _, _, _, hc, .«mut» _ _ _ => by simp [Ty.canUnfoldShared] at hc
+  | τ, _, _, hc, .symProj _ _ _ hhead _ => by
+    cases τ <;> simp [Ty.isSymProjHead] at hhead <;> simp [Ty.canUnfoldShared] at hc
+
+private theorem val_badLoanShrClean_eq_zero_of_lshr_zero_nl :
+    ∀ {v : Val}, (∀ ℓ, v.treeSum (fLoanShr ℓ) = 0) → v.badLoanShrClean = 0 := by
+  intro v; induction v with
+  | loanShr ℓ u _ => intro h; have := h ℓ; simp [Val.treeSum, fLoanShr] at this
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    intro h; exact ih fun ℓ => by simpa [Val.treeSum, fLoanShr] using h ℓ
+  | pair _ _ ih₀ ih₁ =>
+    intro h
+    have h0 := ih₀ fun ℓ => by have := h ℓ; simp only [Val.treeSum] at this; omega
+    have h1 := ih₁ fun ℓ => by have := h ℓ; simp only [Val.treeSum] at this; omega
+    simp [Val.badLoanShrClean, h0, h1]
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ => intro _; rfl
+
+private theorem val_countBorrowShrRes_eq_zero_of_false_nl {ℓ : Loan} {v : Val}
+    (h : v.containsBorrowShrRes ℓ = Bool.false) : v.countBorrowShrRes ℓ = 0 := by
+  induction v with
+  | borrowShr _ _ | borrowRes _ _ =>
+    simp only [Val.containsBorrowShrRes] at h; simp [Val.countBorrowShrRes, h]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih h
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Val.containsBorrowShrRes, Bool.or_eq_false_iff] at h
+    simp [Val.countBorrowShrRes, ih₀ h.1, ih₁ h.2]
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | symB _ _ | ignored _ => rfl
+
 private theorem ProjOutput.wfInfo_nl {Ω_n : State} {regions : List RegionVar} (hnd : regions.Nodup)
     {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val × List AbsProj}
-    (h : ProjOutput Ω_n τ v_out A_out) :
+    (h : ProjOutput Ω_n τ v_out A_out) (hregs : ∀ ρ ∈ τ.allRegions, ρ ∈ regions) :
     ProjOutWFInfo Ω_n regions v_out A_out := by
+  revert hregs
   induction h with
   | @symbolic τ σ _ hfresh =>
+    intro _
     exact projOutWFInfo_sym_leaf_nl hfresh (fun _ => rfl) (fun _ => ⟨rfl, rfl⟩)
       ⟨rfl, rfl, fun _ _ => rfl⟩ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) (fun _ => rfl)
-  | pair _ _ hdisj ih₀ ih₁ => exact projOutWFInfo_pair_nl ih₀ ih₁ hdisj
+  | pair _ _ hdisj ih₀ ih₁ =>
+    intro hregs
+    exact projOutWFInfo_pair_nl
+      (ih₀ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])))
+      (ih₁ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ]))) hdisj
   | @shared ρ τ σ ℓ₀ hflat hfreshSym hfreshLoan _ _ =>
+    intro _
     have hmk_sym : ∀ σ', (Val.mkSym σ τ).countSym σ' ≤ 1 ∧
         (1 ≤ (Val.mkSym σ τ).countSym σ' → σ' = σ) := fun σ' => by
       unfold Val.mkSym; split
@@ -1919,7 +2073,11 @@ private theorem ProjOutput.wfInfo_nl {Ω_n : State} {regions : List RegionVar} (
       a_out_vals := fun r w hw => by
         split at hw
         · simp only [List.mem_singleton] at hw; subst hw
-          exact .inr ⟨ℓ₀, σ, τ, rfl, hfreshLoan, hfreshSym⟩
+          refine .inr ⟨ℓ₀, Val.mkSym σ τ, rfl, hfreshLoan, ?_, ?_, ?_, ?_⟩
+          · unfold Val.mkSym; split <;> rfl
+          · unfold Val.mkSym; split <;> rfl
+          · intro _; unfold Val.mkSym; split <;> rfl
+          · intro _; unfold Val.mkSym; split <;> simp [Val.containsBorrowShrRes]
         · cases hw
       a_out_sym := fun σ' => by
         have hfn : (regions.map fun r => listSumCnt (Val.countSym σ') (if r == ρ then [.loanShr ℓ₀ (Val.mkSym σ τ)] else [])).sum =
@@ -1953,7 +2111,7 @@ private theorem ProjOutput.wfInfo_nl {Ω_n : State} {regions : List RegionVar} (
           · simp [beq_false_of_ne he] at hrp
         · omega
       canon := fun ℓ => by
-        refine ⟨τ, regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw => ?_, ?_⟩
+        refine ⟨τ, regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw => ?_, ?_, fun r w hw => ?_⟩
         · split at hw
           · simp only [List.mem_singleton] at hw; subst hw
             simp only [Val.badLoanShrTy, Val.mkSym_ty, Val.mkSym_badLoanShrTy, Nat.add_zero]
@@ -1965,6 +2123,10 @@ private theorem ProjOutput.wfInfo_nl {Ω_n : State} {regions : List RegionVar} (
           by_cases he : ℓ = ℓ₀
           · subst he; simp [EqUpToRegions.refl]
           · simp [beq_false_of_ne he]
+        · split at hw
+          · simp only [List.mem_singleton] at hw; subst hw
+            simpa [Val.badBorrowShrResTy] using Val.mkSym_badBorrowShrResTy σ τ τ ℓ
+          · cases hw
       a_out_mix := fun ℓ r₀ r₁ w₀ hw₀ w₁ hw₁ _ => by
         split at hw₁
         · simp only [List.mem_singleton] at hw₁; subst hw₁
@@ -1973,52 +2135,321 @@ private theorem ProjOutput.wfInfo_nl {Ω_n : State} {regions : List RegionVar} (
             have h2 := (val_containsLoanMut_iff_countLoanMut_pos_nl (v := Val.loanShr ℓ₀ (Val.mkSym σ τ))).mp hm
             simp only [Val.countLoanMut] at h2; omega
         · cases hw₁ }
+  | @sharedUnfold ρ τ ℓ₀ v_in A_in _ hunf hfreshLoan hinner hdisjLoan ih =>
+    intro hregs
+    have hregs_in : ∀ ρ' ∈ τ.allRegions, ρ' ∈ regions := fun ρ' hρ' => hregs ρ' (by simp [Ty.allRegions, hρ'])
+    have hih := ih hregs_in
+    obtain ⟨hbad_in, hbm_in⟩ := projOutput_canUnfoldShared_badInShared_nl hunf hinner
+    have hv_clean : v_in.badLoanShrClean = 0 := val_badLoanShrClean_eq_zero_of_lshr_zero_nl hih.v_out_lshr
+    have hv_outer : v_in.outerLoanShr?.isNone = Bool.true :=
+      Val.outerLoanShr?_isNone_iff.mpr fun ℓ' w' h => by
+        have ht := hih.v_out_lshr ℓ'; rw [h] at ht; simp [Val.treeSum, fLoanShr] at ht
+    have hv_lshr_z : ∀ ℓ', v_in.countLoanShr ℓ' = 0 := fun ℓ' => by
+      rw [← treeSum_fLoanShr_eq_countLoanShr_nl]; exact hih.v_out_lshr ℓ'
+    have hsum_add : ∀ (cnt : Val → Nat),
+        (regions.map fun r => listSumCnt cnt ((if r == ρ then [.loanShr ℓ₀ v_in] else []) ++ (A_in r).1)).sum =
+        (regions.map fun r => if r == ρ then cnt (.loanShr ℓ₀ v_in) else 0).sum +
+        (regions.map fun r => listSumCnt cnt (A_in r).1).sum := fun cnt => by
+      simp only [listSumCnt_append_nl, list_map_add_sum_nl]
+      congr 1; congr 1; apply List.map_congr_left; intro r _
+      split <;> simp [listSumCnt]
+    exact {
+      v_out_lshr := fun _ => rfl
+      v_out_lmut := fun _ => ⟨rfl, rfl⟩
+      v_out_env := ⟨rfl, rfl, fun _ _ => rfl⟩
+      v_out_sym := fun _ => ⟨by simp [Val.countSym], fun hp => by simp [Val.countSym] at hp⟩
+      v_out_bm := fun _ => ⟨by simp [Val.countBorrowMut], fun hp => by simp [Val.countBorrowMut] at hp⟩
+      v_out_fbor := fun _ hp => by simp [Val.treeSum, fBorMut] at hp
+      a_out_vals := fun r w hw => by
+        rcases List.mem_append.mp hw with hw_l | hw_in
+        · split at hw_l
+          · simp only [List.mem_singleton] at hw_l; subst hw_l
+            refine .inr ⟨ℓ₀, v_in, rfl, hfreshLoan,
+              by simp [Val.noStackedLoanShr, hv_outer, hih.v_out_env.1],
+              by simp [Val.badLoanShrClean, hbad_in, hv_clean],
+              hbm_in, fun ℓ' hc => ?_⟩
+            have hs := projOutput_bsr_imp_lshr_pos_nl hinner hregs_in hc
+            rw [hsum_add]; omega
+          · cases hw_l
+        · rcases hih.a_out_vals r w hw_in with hlm | ⟨ℓ', v', hw', hfr, hnstk, hcl, hbm, hbsr⟩
+          · exact .inl hlm
+          · exact .inr ⟨ℓ', v', hw', hfr, hnstk, hcl, hbm, fun ℓ₁ hc => by
+              have hs := hbsr ℓ₁ hc; rw [hsum_add]; omega⟩
+      a_out_sym := fun σ' => by
+        rw [hsum_add]
+        obtain ⟨hle_v, hf_v⟩ := hih.v_out_sym σ'
+        obtain ⟨hle_a, hf_a⟩ := hih.a_out_sym σ'
+        by_cases hp_v : 1 ≤ v_in.countSym σ'
+        · obtain ⟨hfr, ha0⟩ := hf_v hp_v
+          have hsum_in : (regions.map fun r => listSumCnt (Val.countSym σ') (A_in r).1).sum = 0 :=
+            regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw =>
+              listSumCnt_mem_eq_zero_nl (ha0 r) w hw
+          have hle1 : (regions.map fun r => if r == ρ then (Val.loanShr ℓ₀ v_in).countSym σ' else 0).sum ≤ 1 := by
+            have hle_ite := list_sum_ite_eq_le_one_nl ρ hnd (Val.countSym σ' (Val.loanShr ℓ₀ v_in))
+            have hcnt : (Val.loanShr ℓ₀ v_in).countSym σ' = v_in.countSym σ' := rfl
+            omega
+          exact ⟨by omega, fun _ => ⟨hfr, rfl⟩⟩
+        · have hz_v : (Val.loanShr ℓ₀ v_in).countSym σ' = 0 := by
+            dsimp only [Val.countSym]; omega
+          have hz_sum : (regions.map fun r => if r == ρ then (Val.loanShr ℓ₀ v_in).countSym σ' else 0).sum = 0 :=
+            regions_sum_listSumCnt_eq_zero_nl regions (cnt := fun _ => 0) (f := fun _ => []) (fun _ _ _ _ => rfl) |> fun _ => by
+              have hz' : (regions.map fun r => if r == ρ then (Val.loanShr ℓ₀ v_in).countSym σ' else 0) =
+                  regions.map (fun _ => 0) :=
+                List.map_congr_left fun r _ => by split <;> simp [hz_v]
+              rw [hz', list_map_zero_sum_nl]
+          rw [hz_sum, Nat.zero_add]
+          exact ⟨hle_a, fun hp => ⟨(hf_a hp).1, rfl⟩⟩
+      a_out_lm := fun ℓ => by
+        rw [hsum_add]
+        have hz' : (regions.map fun r => if r == ρ then (Val.loanShr ℓ₀ v_in).countLoanMut ℓ else 0) =
+            regions.map (fun _ => 0) :=
+          List.map_congr_left fun r _ => by
+            split
+            · exact (hih.v_out_lmut ℓ).2
+            · rfl
+        rw [hz', list_map_zero_sum_nl, Nat.zero_add]
+        exact hih.a_out_lm ℓ
+      a_out_lshr := fun ℓ => by
+        rw [hsum_add]
+        by_cases he : ℓ = ℓ₀
+        · subst he
+          have hsum_in : (regions.map fun r => listSumCnt (Val.countLoanShr ℓ) (A_in r).1).sum = 0 :=
+            regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw => by
+              have hnl := not_absMap_containsLoan_imp_nl hdisjLoan.2 r w hw
+              cases hc : w.countLoanShr ℓ with
+              | zero => rfl
+              | succ k =>
+                have := val_containsLoan_of_containsLoanShr_nl
+                  ((Val.containsLoanShr_iff_countLoanShr_pos (v := w)).mpr (by rw [hc]; exact Nat.succ_le_succ (Nat.zero_le k)))
+                rw [hnl] at this; cases this
+          have hle1 : (regions.map fun r => if r == ρ then (Val.loanShr ℓ v_in).countLoanShr ℓ else 0).sum ≤ 1 := by
+            have hcnt : (Val.loanShr ℓ v_in).countLoanShr ℓ = 1 := by
+              simp [Val.countLoanShr, hv_lshr_z ℓ]
+            simpa [hcnt] using list_sum_ite_eq_le_one_nl ρ hnd 1
+          exact ⟨by omega, fun _ => hfreshLoan⟩
+        · have hz' : (regions.map fun r => if r == ρ then (Val.loanShr ℓ₀ v_in).countLoanShr ℓ else 0) =
+              regions.map (fun _ => 0) :=
+            List.map_congr_left fun r _ => by
+              split
+              · simp [Val.countLoanShr, beq_false_of_ne he, hv_lshr_z ℓ]
+              · rfl
+          rw [hz', list_map_zero_sum_nl, Nat.zero_add]
+          exact hih.a_out_lshr ℓ
+      canon := fun ℓ => by
+        by_cases he : ℓ = ℓ₀
+        · subst he
+          refine ⟨τ, ?_, ?_, fun r w hw => ?_⟩
+          · rw [hsum_add]
+            have hz1 : (regions.map fun r => if r == ρ then (Val.loanShr ℓ v_in).badLoanShrTy ℓ τ else 0) =
+                regions.map (fun _ => 0) :=
+              List.map_congr_left fun r _ => by
+                split
+                · simp [Val.badLoanShrTy, decide_eq_true (projOutput_ty_eqUpToRegions_nl hinner),
+                    hih.v_out_env.2.2 ℓ τ]
+                · rfl
+            have hz2 : (regions.map fun r => listSumCnt (Val.badLoanShrTy ℓ τ) (A_in r).1).sum = 0 :=
+              regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw =>
+                val_badLoanShrTy_eq_zero_of_containsLoan_false_nl τ (not_absMap_containsLoan_imp_nl hdisjLoan.2 r w hw)
+            rw [hz1, list_map_zero_sum_nl, hz2]
+          · simp [Val.badBorrowShrResTy, EqUpToRegions.refl]
+          · rcases List.mem_append.mp hw with hw_l | hw_in
+            · split at hw_l
+              · simp only [List.mem_singleton] at hw_l; subst hw_l
+                change v_in.badBorrowShrResTy ℓ τ = 0
+                exact val_badBorrowShrResTy_eq_zero_of_containsLoan_false_nl τ hdisjLoan.1
+              · cases hw_l
+            · exact val_badBorrowShrResTy_eq_zero_of_containsLoan_false_nl τ
+                (not_absMap_containsLoan_imp_nl hdisjLoan.2 r w hw_in)
+        · obtain ⟨τ_c, ha_in, hv_in, hbsr_in⟩ := hih.canon ℓ
+          refine ⟨τ_c, ?_, ?_, fun r w hw => ?_⟩
+          · rw [hsum_add]
+            have hz1 : (regions.map fun r => if r == ρ then (Val.loanShr ℓ₀ v_in).badLoanShrTy ℓ τ_c else 0) =
+                regions.map (fun _ => 0) :=
+              List.map_congr_left fun r _ => by
+                split
+                · simp [Val.badLoanShrTy, beq_false_of_ne he, hih.v_out_env.2.2 ℓ τ_c]
+                · rfl
+            rw [hz1, list_map_zero_sum_nl, Nat.zero_add, ha_in]
+          · simp [Val.badBorrowShrResTy, beq_false_of_ne he]
+          · rcases List.mem_append.mp hw with hw_l | hw_in
+            · split at hw_l
+              · simp only [List.mem_singleton] at hw_l; subst hw_l; exact hv_in
+              · cases hw_l
+            · exact hbsr_in r w hw_in
+      a_out_mix := fun ℓ r₀ r₁ w₀ hw₀ w₁ hw₁ hs => by
+        rcases List.mem_append.mp hw₁ with hw₁_l | hw₁_in
+        · split at hw₁_l
+          · simp only [List.mem_singleton] at hw₁_l; subst hw₁_l
+            exact Bool.eq_false_iff.mpr fun hm => by
+              have h1 := (hih.v_out_lmut ℓ).2
+              have h2 := (val_containsLoanMut_iff_countLoanMut_pos_nl (v := Val.loanShr ℓ₀ v_in)).mp hm
+              simp only [Val.countLoanMut] at h2; omega
+          · cases hw₁_l
+        · rcases List.mem_append.mp hw₀ with hw₀_l | hw₀_in
+          · split at hw₀_l
+            · simp only [List.mem_singleton] at hw₀_l; subst hw₀_l
+              have he : ℓ = ℓ₀ := by
+                simp only [Val.containsLoanShr, Bool.or_eq_true, beq_iff_eq] at hs
+                rcases hs with rfl | h_in
+                · rfl
+                · exfalso
+                  have hp := Val.containsLoanShr_iff_countLoanShr_pos.mp h_in
+                  have hz := hv_lshr_z ℓ; omega
+              subst he
+              exact Bool.eq_false_iff.mpr fun hm => by
+                have hc := val_containsLoan_of_containsLoanMut_nl hm
+                rw [not_absMap_containsLoan_imp_nl hdisjLoan.2 r₁ w₁ hw₁_in] at hc; cases hc
+            · cases hw₀_l
+          · exact hih.a_out_mix ℓ r₀ r₁ w₀ hw₀_in w₁ hw₁_in hs }
   | @«mut» ρ τ σ ℓ₀ _ hfreshSym hfreshLoan =>
+    intro _
     exact projOutWFInfo_mut_leaf_nl hnd hfreshSym hfreshLoan
       (fun _ => rfl) (fun _ => ⟨rfl, rfl⟩) ⟨rfl, rfl, fun _ _ => rfl⟩
       (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
   | @symProj τ σ _ _ hfresh _ _ =>
+    intro _
     exact projOutWFInfo_sym_leaf_nl hfresh (fun _ => rfl) (fun _ => ⟨rfl, rfl⟩)
       ⟨rfl, rfl, fun _ _ => rfl⟩ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
       (fun r => by split <;> rfl)
 
 private theorem ProjOutputNested.wfInfo_nl {Ω_n : State} {regions : List RegionVar} (hnd : regions.Nodup)
     {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val × List AbsProj} {P_out : RegionVar → List AbsProj}
-    (h : ProjOutputNested Ω_n τ v_out A_out P_out) :
+    (h : ProjOutputNested Ω_n τ v_out A_out P_out) (hregs : ∀ ρ ∈ τ.allRegions, ρ ∈ regions) :
     ProjOutWFInfo Ω_n regions v_out A_out := by
+  revert hregs
   induction h with
-  | base hb => exact ProjOutput.wfInfo_nl hnd hb
+  | base hb => exact fun hregs => ProjOutput.wfInfo_nl hnd hb hregs
   | pair _ _ hdisj ih₀ ih₁ =>
-    refine projOutWFInfo_pair_nl ih₀ ih₁ ⟨fun σ hc => ?_, fun ℓ hc => ?_⟩
+    intro hregs
+    refine projOutWFInfo_pair_nl
+      (ih₀ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])))
+      (ih₁ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])))
+      ⟨fun σ hc => ?_, fun ℓ hc => ?_⟩
     · have hnd' := hdisj.1 σ (hc.imp id Or.inl)
       exact ⟨hnd'.1, hnd'.2.1⟩
     · have hnd' := hdisj.2 ℓ (hc.imp id Or.inl)
       exact ⟨hnd'.1, hnd'.2.1⟩
   | @refMutNested ρ' τ_in ℓ₀ σ _ _ _ hfreshLoan hfreshSym _ =>
+    intro _
     exact projOutWFInfo_mut_leaf_nl hnd hfreshSym hfreshLoan
       (fun _ => rfl) (fun _ => ⟨rfl, rfl⟩) ⟨rfl, rfl, fun _ _ => rfl⟩
       (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
 
-private theorem projInput_vals_props_nl {r : RegionVar}
+private theorem list_findSome?_eq_some_nl {α β : Type} {f : α → Option β} {b : β} :
+    ∀ {xs : List α}, xs.findSome? f = some b → ∃ x ∈ xs, f x = some b
+  | [], h => by simp at h
+  | x :: xs, h => by
+    simp only [List.findSome?] at h
+    cases hx : f x with
+    | some y =>
+      rw [hx] at h; cases h; exact ⟨x, .head _, hx⟩
+    | none =>
+      rw [hx] at h
+      obtain ⟨y, hy, hfy⟩ := list_findSome?_eq_some_nl h
+      exact ⟨y, .tail _ hy, hfy⟩
+
+private theorem val_badBorrowShrResTy_le_of_findSharedLoan?_nl (ℓ : Loan) (τ_ref : Ty) (ℓ' : Loan) :
+    ∀ {v w : Val}, v.findSharedLoan? ℓ' = some w →
+      w.badBorrowShrResTy ℓ τ_ref ≤ v.badBorrowShrResTy ℓ τ_ref := by
+  intro v w h
+  induction v generalizing w with
+  | loanShr ℓ₀ u ih =>
+    dsimp only [Val.findSharedLoan?, Val.badBorrowShrResTy] at h ⊢
+    by_cases hb : ℓ₀ == ℓ'
+    · simp only [hb, ↓reduceIte] at h; cases h; exact Nat.le_refl _
+    · simp only [hb, Bool.false_eq_true, ↓reduceIte] at h; exact ih h
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    dsimp only [Val.findSharedLoan?, Val.badBorrowShrResTy] at h ⊢
+    cases h0 : v₀.findSharedLoan? ℓ' with
+    | some w₀ =>
+      rw [h0] at h; cases h
+      have hle := ih₀ h0; omega
+    | none =>
+      rw [h0] at h
+      have hle := ih₁ h; omega
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ => simp [Val.findSharedLoan?] at h
+
+private theorem isZeroOf_badBorrowShrResTy_of_findSharedLoanVal?_nl
+    {Ω : State} {ℓ ℓ' : Loan} {τ_ref : Ty} {w : Val}
+    (hz : IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω) (hfind : Ω.findSharedLoanVal? ℓ' = some w) :
+    w.badBorrowShrResTy ℓ τ_ref = 0 := by
+  dsimp only [State.findSharedLoanVal?] at hfind
+  cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome?
+      (fun (_, v) => v.findSharedLoan? ℓ') with
+  | some w' =>
+    rw [henv] at hfind; cases hfind
+    obtain ⟨⟨id, z⟩, hmem, hfz⟩ := list_findSome?_eq_some_nl henv
+    have hget : Ω id = some z :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := z)).mp hmem
+    have hzz := hz.1 id z hget
+    have hle := val_badBorrowShrResTy_le_of_findSharedLoan?_nl ℓ τ_ref ℓ' hfz
+    omega
+  | none =>
+    rw [henv] at hfind
+    obtain ⟨A, hA, hfa⟩ := list_findSome?_eq_some_nl hfind
+    obtain ⟨z, hz_m, hfz⟩ := list_findSome?_eq_some_nl hfa
+    have hzz := absSumCnt_mem_eq_zero_nl hz.2 A hA z hz_m
+    have hle := val_badBorrowShrResTy_le_of_findSharedLoan?_nl ℓ τ_ref ℓ' hfz
+    omega
+
+private theorem projInput_vals_kinds_nl {Ω : State} {r : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r v τ vals projs) :
-    (∀ w ∈ vals, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
-      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
-    (∀ ℓ τ_ref, v.badBorrowShrResTy ℓ τ_ref = 0 → ∀ w ∈ vals, w.badBorrowShrResTy ℓ τ_ref = 0) := by
+    (h : ProjInput Ω r v τ vals projs) :
+    ∀ w ∈ vals, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
+      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) := by
   induction h with
-  | ignore _ | symProj _ _ _ _ _ => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | ignore _ | symProj _ _ _ _ _ => intro _ hw; cases hw
   | @shared ℓ' τ' hnoBor =>
-    refine ⟨fun w hw => by
-      simp only [List.mem_singleton] at hw; subst hw
-      exact .inr ⟨ℓ', τ', rfl, Ty.flatMut_of_hasBorrows_false hnoBor⟩,
-      fun ℓ τ_ref hv w hw => by simp only [List.mem_singleton] at hw; subst hw; exact hv⟩
-  | @sharedOpaque ℓ' ρ_b τ_b τ_in _ hflat _ heq =>
-    refine ⟨fun w hw => ?_, fun ℓ τ_ref hv w hw => ?_⟩
-    · split at hw
-      · simp only [List.mem_singleton] at hw; subst hw; exact .inr ⟨ℓ', τ_in, rfl, hflat⟩
-      · cases hw
-    · split at hw
-      · simp only [List.mem_singleton] at hw; subst hw
+    intro w hw; simp only [List.mem_singleton] at hw; subst hw
+    exact .inr ⟨ℓ', τ', rfl, Ty.flatMut_of_hasBorrows_false hnoBor⟩
+  | @sharedOpaque ℓ' ρ_b τ_b τ_in _ hflat _ _ _ =>
+    intro w hw; split at hw
+    · simp only [List.mem_singleton] at hw; subst hw; exact .inr ⟨ℓ', τ_in, rfl, hflat⟩
+    · cases hw
+  | @sharedNested ℓ' ρ_b τ_b τ_in _ _ _ _ hunf _ _ _ ih =>
+    intro w hw
+    rcases List.mem_append.mp hw with hw_l | hw_r
+    · split at hw_l
+      · simp only [List.mem_singleton] at hw_l; subst hw_l
+        exact .inr ⟨ℓ', τ_in, rfl, Ty.canUnfoldShared_flatMut hunf⟩
+      · cases hw_l
+    · exact ih w hw_r
+  | @«mut» ℓ' _ τ' _ =>
+    intro w hw; simp only [List.mem_singleton] at hw; subst hw; exact .inl ⟨ℓ', τ', rfl⟩
+  | pair _ _ ih₀ ih₁ =>
+    intro w hw; rcases List.mem_append.mp hw with h0 | h1
+    · exact ih₀ w h0
+    · exact ih₁ w h1
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
+
+private theorem projInput_badBorrowShrResTy_zero_nl {Ω : State} {r : RegionVar}
+    {ℓ : Loan} {τ_ref : Ty} (hΩ : IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω) :
+    ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
+      ProjInput Ω r v τ vals projs →
+      v.badBorrowShrResTy ℓ τ_ref = 0 → ∀ w ∈ vals, w.badBorrowShrResTy ℓ τ_ref = 0 := by
+  intro v τ vals projs h hv
+  induction h with
+  | ignore _ | symProj _ _ _ _ _ => intro _ hw; cases hw
+  | @shared ℓ' τ' _ =>
+    intro w hw; simp only [List.mem_singleton] at hw; subst hw; exact hv
+  | @sharedOpaque ℓ' ρ_b τ_b τ_in _ _ _ heq _ =>
+    intro w hw; split at hw
+    · simp only [List.mem_singleton] at hw; subst hw
+      simp only [Val.badBorrowShrResTy] at hv ⊢
+      by_cases hℓ : (ℓ == ℓ') = Bool.true
+      · simp only [hℓ, Bool.true_and] at hv ⊢
+        cases hdec : decide (EqUpToRegions τ_b τ_ref)
+        · simp [hdec] at hv
+        · simp [decide_eq_true (EqUpToRegions.trans heq.symm (of_decide_eq_true hdec))]
+      · simp [Bool.eq_false_iff.mpr hℓ]
+    · cases hw
+  | @sharedNested ℓ' ρ_b τ_b τ_in v_shr _ _ _ _ heq hfind _ ih =>
+    intro w hw
+    rcases List.mem_append.mp hw with hw_l | hw_r
+    · split at hw_l
+      · simp only [List.mem_singleton] at hw_l; subst hw_l
         simp only [Val.badBorrowShrResTy] at hv ⊢
         by_cases hℓ : (ℓ == ℓ') = Bool.true
         · simp only [hℓ, Bool.true_and] at hv ⊢
@@ -2026,125 +2457,123 @@ private theorem projInput_vals_props_nl {r : RegionVar}
           · simp [hdec] at hv
           · simp [decide_eq_true (EqUpToRegions.trans heq.symm (of_decide_eq_true hdec))]
         · simp [Bool.eq_false_iff.mpr hℓ]
-      · cases hw
+      · cases hw_l
+    · exact ih (isZeroOf_badBorrowShrResTy_of_findSharedLoanVal?_nl hΩ hfind) w hw_r
   | @«mut» ℓ' _ τ' _ =>
-    refine ⟨fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact .inl ⟨ℓ', τ', rfl⟩,
-      fun _ _ _ w hw => by simp only [List.mem_singleton] at hw; subst hw; rfl⟩
+    intro w hw; simp only [List.mem_singleton] at hw; subst hw; rfl
   | pair _ _ ih₀ ih₁ =>
-    refine ⟨fun w hw => ?_, fun ℓ τ_ref hv w hw => ?_⟩
-    · rcases List.mem_append.mp hw with h0 | h1
-      · exact ih₀.1 w h0
-      · exact ih₁.1 w h1
-    · simp only [Val.badBorrowShrResTy] at hv
-      rcases List.mem_append.mp hw with h0 | h1
-      · exact ih₀.2 ℓ τ_ref (by omega) w h0
-      · exact ih₁.2 ℓ τ_ref (by omega) w h1
-  | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
-    exact ⟨ih.1, fun ℓ τ_ref hv => ih.2 ℓ τ_ref hv⟩
+    simp only [Val.badBorrowShrResTy] at hv
+    intro w hw; rcases List.mem_append.mp hw with h0 | h1
+    · exact ih₀ (by omega) w h0
+    · exact ih₁ (by omega) w h1
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih hv
 
-private theorem projInputNested_vals_props_nl {r : RegionVar}
+private theorem projInputNested_vals_kinds_nl {Ω : State} {r : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
-    (∀ w ∈ dir ++ nest, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
-      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
-    (∀ ℓ τ_ref, v.badBorrowShrResTy ℓ τ_ref = 0 → ∀ w ∈ dir ++ nest, w.badBorrowShrResTy ℓ τ_ref = 0) := by
+    (h : ProjInputNested Ω r allowAny v τ dir nest projs pipe) :
+    ∀ w ∈ dir ++ nest, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
+      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) := by
   induction h with
-  | base hb => simpa using projInput_vals_props_nl hb
-  | symProjInner _ _ _ _ => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | base hb => simpa using projInput_vals_kinds_nl hb
+  | symProjInner _ _ _ _ => intro _ hw; cases hw
   | pair _ _ ih₀ ih₁ =>
-    refine ⟨fun w hw => ?_, fun ℓ τ_ref hv w hw => ?_⟩
-    · rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
-      · exact ih₀.1 w (List.mem_append_left _ ha)
-      · exact ih₁.1 w (List.mem_append_left _ hb)
-      · exact ih₀.1 w (List.mem_append_right _ ha)
-      · exact ih₁.1 w (List.mem_append_right _ hb)
-    · simp only [Val.badBorrowShrResTy] at hv
-      rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
-      · exact ih₀.2 ℓ τ_ref (by omega) w (List.mem_append_left _ ha)
-      · exact ih₁.2 ℓ τ_ref (by omega) w (List.mem_append_left _ hb)
-      · exact ih₀.2 ℓ τ_ref (by omega) w (List.mem_append_right _ ha)
-      · exact ih₁.2 ℓ τ_ref (by omega) w (List.mem_append_right _ hb)
-  | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
-    exact ⟨ih.1, fun ℓ τ_ref hv => ih.2 ℓ τ_ref hv⟩
+    intro w hw
+    rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
+    · exact ih₀ w (List.mem_append_left _ ha)
+    · exact ih₁ w (List.mem_append_left _ hb)
+    · exact ih₀ w (List.mem_append_right _ ha)
+    · exact ih₁ w (List.mem_append_right _ hb)
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
   | @mutNested _ ℓ' v_in ρ' τ_in _ _ _ _ _ _ _ _ ih =>
-    refine ⟨fun w hw => ?_, fun ℓ τ_ref hv w hw => ?_⟩
-    · split at hw
-      · simp only [List.mem_append, List.mem_singleton, List.mem_nil_iff, _root_.or_false] at hw
-        subst hw; exact .inl ⟨ℓ', τ_in, rfl⟩
-      · simp only [List.nil_append] at hw; exact ih.1 w hw
-    · split at hw
-      · simp only [List.mem_append, List.mem_singleton, List.mem_nil_iff, _root_.or_false] at hw
-        subst hw; rfl
-      · simp only [List.nil_append] at hw
-        exact ih.2 ℓ τ_ref (by simpa [Val.badBorrowShrResTy] using hv) w hw
+    intro w hw
+    split at hw
+    · simp only [List.mem_append, List.mem_singleton, List.mem_nil_iff, _root_.or_false] at hw
+      subst hw; exact .inl ⟨ℓ', τ_in, rfl⟩
+    · simp only [List.nil_append] at hw; exact ih w hw
 
-private theorem projInputs_vals_props_nl {r : RegionVar}
+private theorem projInputNested_badBorrowShrResTy_zero_nl {Ω : State} {r : RegionVar}
+    {ℓ : Loan} {τ_ref : Ty} (hΩ : IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω) :
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputNested Ω r allowAny v τ dir nest projs pipe →
+      v.badBorrowShrResTy ℓ τ_ref = 0 → ∀ w ∈ dir ++ nest, w.badBorrowShrResTy ℓ τ_ref = 0 := by
+  intro allowAny v τ dir nest projs pipe h hv
+  induction h with
+  | base hb =>
+    simpa using projInput_badBorrowShrResTy_zero_nl hΩ hb hv
+  | symProjInner _ _ _ _ => intro _ hw; cases hw
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Val.badBorrowShrResTy] at hv
+    intro w hw
+    rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
+    · exact ih₀ (by omega) w (List.mem_append_left _ ha)
+    · exact ih₁ (by omega) w (List.mem_append_left _ hb)
+    · exact ih₀ (by omega) w (List.mem_append_right _ ha)
+    · exact ih₁ (by omega) w (List.mem_append_right _ hb)
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih hv
+  | @mutNested _ ℓ' v_in ρ' τ_in _ _ _ _ _ _ _ _ ih =>
+    intro w hw
+    split at hw
+    · simp only [List.mem_append, List.mem_singleton, List.mem_nil_iff, _root_.or_false] at hw
+      subst hw; rfl
+    · simp only [List.nil_append] at hw
+      exact ih (by simpa [Val.badBorrowShrResTy] using hv) w hw
+
+private theorem projInputs_vals_kinds_nl {Ω : State} {r : RegionVar}
     {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs r vs τs vals projs) :
-    (∀ w ∈ vals, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
-      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
-    (∀ ℓ τ_ref, (∀ v ∈ vs, v.badBorrowShrResTy ℓ τ_ref = 0) → ∀ w ∈ vals, w.badBorrowShrResTy ℓ τ_ref = 0) := by
+    (h : ProjInputs Ω r vs τs vals projs) :
+    ∀ w ∈ vals, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
+      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) := by
   induction h with
-  | nil => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | nil => intro _ hw; cases hw
   | cons hh _ ih =>
-    have hhd := projInput_vals_props_nl hh
-    refine ⟨fun w hw => ?_, fun ℓ τ_ref hvs w hw => ?_⟩
-    · rcases List.mem_append.mp hw with h0 | h1
-      · exact hhd.1 w h0
-      · exact ih.1 w h1
-    · rcases List.mem_append.mp hw with h0 | h1
-      · exact hhd.2 ℓ τ_ref (hvs _ (.head _)) w h0
-      · exact ih.2 ℓ τ_ref (fun v hv => hvs v (.tail _ hv)) w h1
+    intro w hw; rcases List.mem_append.mp hw with h0 | h1
+    · exact projInput_vals_kinds_nl hh w h0
+    · exact ih w h1
 
-private theorem projInputsNested_vals_props_nl {r : RegionVar}
+private theorem projInputs_badBorrowShrResTy_zero_nl {Ω : State} {r : RegionVar}
+    {ℓ : Loan} {τ_ref : Ty} (hΩ : IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω) :
+    ∀ {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj},
+      ProjInputs Ω r vs τs vals projs →
+      (∀ v ∈ vs, v.badBorrowShrResTy ℓ τ_ref = 0) → ∀ w ∈ vals, w.badBorrowShrResTy ℓ τ_ref = 0 := by
+  intro vs τs vals projs h hvs
+  induction h with
+  | nil => intro _ hw; cases hw
+  | cons hh _ ih =>
+    intro w hw; rcases List.mem_append.mp hw with h0 | h1
+    · exact projInput_badBorrowShrResTy_zero_nl hΩ hh (hvs _ (.head _)) w h0
+    · exact ih (fun v hv => hvs v (.tail _ hv)) w h1
+
+private theorem projInputsNested_vals_kinds_nl {Ω : State} {r : RegionVar}
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested r vs τs dir nest projs pipe) :
-    (∀ w ∈ dir ++ nest, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
-      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
-    (∀ ℓ τ_ref, (∀ v ∈ vs, v.badBorrowShrResTy ℓ τ_ref = 0) → ∀ w ∈ dir ++ nest, w.badBorrowShrResTy ℓ τ_ref = 0) := by
+    (h : ProjInputsNested Ω r vs τs dir nest projs pipe) :
+    ∀ w ∈ dir ++ nest, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
+      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) := by
   induction h with
-  | nil => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | nil => intro _ hw; cases hw
   | cons hh _ ih =>
-    have hhd := projInputNested_vals_props_nl hh
-    refine ⟨fun w hw => ?_, fun ℓ τ_ref hvs w hw => ?_⟩
-    · rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
-      · exact hhd.1 w (List.mem_append_left _ ha)
-      · exact ih.1 w (List.mem_append_left _ hb)
-      · exact hhd.1 w (List.mem_append_right _ ha)
-      · exact ih.1 w (List.mem_append_right _ hb)
-    · rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
-      · exact hhd.2 ℓ τ_ref (hvs _ (.head _)) w (List.mem_append_left _ ha)
-      · exact ih.2 ℓ τ_ref (fun v hv => hvs v (.tail _ hv)) w (List.mem_append_left _ hb)
-      · exact hhd.2 ℓ τ_ref (hvs _ (.head _)) w (List.mem_append_right _ ha)
-      · exact ih.2 ℓ τ_ref (fun v hv => hvs v (.tail _ hv)) w (List.mem_append_right _ hb)
+    intro w hw
+    rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
+    · exact projInputNested_vals_kinds_nl hh w (List.mem_append_left _ ha)
+    · exact ih w (List.mem_append_left _ hb)
+    · exact projInputNested_vals_kinds_nl hh w (List.mem_append_right _ ha)
+    · exact ih w (List.mem_append_right _ hb)
 
-private theorem list_sum_map_pos_of_mem_pos_nl {α : Type} {f : α → Nat} {x : α} :
-    ∀ {xs : List α}, x ∈ xs → 1 ≤ f x → 1 ≤ (xs.map f).sum
-  | [], hm, _ => by cases hm
-  | y :: ys, hm, hp => by
-    simp only [List.map_cons, List.sum_cons]
-    rcases List.mem_cons.mp hm with rfl | htl
-    · omega
-    · have ih := list_sum_map_pos_of_mem_pos_nl htl hp; omega
-
-private theorem projOutput_bsr_imp_lshr_pos_nl {Ω_n : State} {regions : List RegionVar} {ℓ : Loan} :
-    ∀ {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val × List AbsProj},
-      ProjOutput Ω_n τ v_out A_out → (∀ ρ ∈ τ.allRegions, ρ ∈ regions) →
-      v_out.containsBorrowShrRes ℓ = Bool.true →
-      1 ≤ (regions.map fun r => listSumCnt (Val.countLoanShr ℓ) (A_out r).1).sum
-  | _, _, _, .symbolic _ _, _, hc => by simp [Val.containsBorrowShrRes] at hc
-  | _, _, _, .mut _ _ _, _, hc => by simp [Val.containsBorrowShrRes] at hc
-  | _, _, _, .symProj _ _ _ _ _, _, hc => by simp [Val.containsBorrowShrRes] at hc
-  | _, _, _, .pair h₀ h₁ _, hregs, hc => by
-    simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hc
-    dsimp only; simp only [listSumCnt_append_nl, list_map_add_sum_nl]
-    rcases hc with hc₀ | hc₁
-    · have := projOutput_bsr_imp_lshr_pos_nl h₀ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])) hc₀; omega
-    · have := projOutput_bsr_imp_lshr_pos_nl h₁ (fun ρ hρ => hregs ρ (by simp [Ty.allRegions, hρ])) hc₁; omega
-  | _, _, _, .shared (ρ := ρ) (ℓ := ℓ₀) _ _ _ _ _, hregs, hc => by
-    simp only [Val.containsBorrowShrRes] at hc
-    have hρ : ρ ∈ regions := hregs ρ (by simp [Ty.allRegions])
-    exact list_sum_map_pos_of_mem_pos_nl hρ (by simp [listSumCnt, Val.countLoanShr, hc])
+private theorem projInputsNested_badBorrowShrResTy_zero_nl {Ω : State} {r : RegionVar}
+    {ℓ : Loan} {τ_ref : Ty} (hΩ : IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω) :
+    ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputsNested Ω r vs τs dir nest projs pipe →
+      (∀ v ∈ vs, v.badBorrowShrResTy ℓ τ_ref = 0) →
+      ∀ w ∈ dir ++ nest, w.badBorrowShrResTy ℓ τ_ref = 0 := by
+  intro vs τs dir nest projs pipe h hvs
+  induction h with
+  | nil => intro _ hw; cases hw
+  | cons hh _ ih =>
+    intro w hw
+    rcases List.mem_append.mp hw with h0 | h0 <;> rcases List.mem_append.mp h0 with ha | hb
+    · exact projInputNested_badBorrowShrResTy_zero_nl hΩ hh (hvs _ (.head _)) w (List.mem_append_left _ ha)
+    · exact ih (fun v hv => hvs v (.tail _ hv)) w (List.mem_append_left _ hb)
+    · exact projInputNested_badBorrowShrResTy_zero_nl hΩ hh (hvs _ (.head _)) w (List.mem_append_right _ ha)
+    · exact ih (fun v hv => hvs v (.tail _ hv)) w (List.mem_append_right _ hb)
 
 private theorem projOutputNested_bsr_imp_lshr_pos_nl {Ω_n : State} {regions : List RegionVar} {ℓ : Loan} :
     ∀ {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val × List AbsProj} {P_out : RegionVar → List AbsProj},
@@ -2212,13 +2641,14 @@ private theorem callInstWFInfo_of_projOutWFInfo_nl {Ω_n : State} {regions : Lis
       (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨ (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true))
     (h_in_bm : ∀ ℓ, (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in_vals r)).sum ≤
       (argVals.map (Val.countBorrowMut ℓ)).sum)
-    (h_in_bad : ∀ ℓ τ_ref, (∀ v ∈ argVals, v.badBorrowShrResTy ℓ τ_ref = 0) →
+    (h_in_bad : ∀ ℓ τ_ref, IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω_n →
+      (∀ v ∈ argVals, v.badBorrowShrResTy ℓ τ_ref = 0) →
       ∀ r ∈ regions, ∀ w ∈ A_in_vals r, w.badBorrowShrResTy ℓ τ_ref = 0)
     (h_bsr_lshr : ∀ ℓ, v_out.containsBorrowShrRes ℓ = Bool.true →
       1 ≤ (regions.map fun r => listSumCnt (Val.countLoanShr ℓ) (A_out r).1).sum)
-    (h_abs_loan : ∀ ℓ, ∀ r ∈ regions, ∀ w ∈ (A_out r).1, w.containsLoan ℓ = Bool.true → v_out.containsLoan ℓ = Bool.true)
     (h_bsr_ex : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → Ω_n.containsLoanShr ℓ)
-    (h_v_disj : ∀ v ∈ argVals, ∀ ℓ, v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false) :
+    (h_v_disj : ∀ v ∈ argVals, ∀ ℓ,
+      v_out.containsLoan ℓ = Bool.true ∨ AbsMap.containsLoan A_out ℓ → v.containsLoan ℓ = Bool.false) :
     CallInstWFInfo Ω_n argVals As v_out := by
   have hin_z : ∀ (cnt : Val → Nat), (∀ r ∈ regions, ∀ w ∈ A_in_vals r, cnt w = 0) →
       ∀ ℓ_as : RegionVar → List Val,
@@ -2242,9 +2672,9 @@ private theorem callInstWFInfo_of_projOutWFInfo_nl {Ω_n : State} {regions : Lis
     simp only [listSumCnt_append_nl, list_map_add_sum_nl]
     have hz : (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_out r).1).sum = 0 :=
       regions_sum_listSumCnt_eq_zero_nl regions fun r _ w hw => by
-        rcases hinfo.a_out_vals r w hw with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _, _⟩
+        rcases hinfo.a_out_vals r w hw with ⟨_, _, rfl, _⟩ | ⟨_, v_in, rfl, _, _, _, hbm, _⟩
         · rfl
-        · simp [Val.countBorrowMut, ← treeSum_fBorMut_eq_countBorrowMut_nl, Val.mkSym_treeSum_fBorMut]
+        · exact hbm ℓ
     omega
   refine {
     v_out_lshr := hinfo.v_out_lshr
@@ -2258,13 +2688,13 @@ private theorem callInstWFInfo_of_projOutWFInfo_nl {Ω_n : State} {regions : Lis
       refine ⟨hfr, ?_⟩
       rw [hAs_sum, ha_bm_z]
       have hz_args : (argVals.map (Val.countBorrowMut ℓ)).sum = 0 := by
-        clear hinfo habs hAs_mem hAs_sum h_in_kind h_in_bm h_in_bad h_bsr_lshr h_abs_loan h_bsr_ex
+        clear hinfo habs hAs_mem hAs_sum h_in_kind h_in_bm h_in_bad h_bsr_lshr h_bsr_ex
         induction argVals with
         | nil => rfl
         | cons v vs ih =>
           have hlo : v_out.containsLoan ℓ = Bool.true :=
             val_containsLoan_of_containsBorrowMut_nl (val_containsBorrowMut_iff_countBorrowMut_pos_nl.mpr hp)
-          have hvf := h_v_disj v (.head _) ℓ hlo
+          have hvf := h_v_disj v (.head _) ℓ (.inl hlo)
           have hcz : v.countBorrowMut ℓ = 0 := by
             cases hc : v.countBorrowMut ℓ with
             | zero => rfl
@@ -2294,9 +2724,9 @@ private theorem callInstWFInfo_of_projOutWFInfo_nl {Ω_n : State} {regions : Lis
         · rcases h_in_kind r hr w hin with h1 | h2
           · exact .inl h1
           · exact .inr (.inl h2)
-        · rcases hinfo.a_out_vals r w hout with h3 | h4
+        · rcases hinfo.a_out_vals r w hout with h3 | ⟨ℓ', v_in, hw_eq, hfr, hnstk, hcl, hbm, _⟩
           · exact .inr (.inr (.inl h3))
-          · exact .inr (.inr (.inr h4))
+          · exact .inr (.inr (.inr ⟨ℓ', v_in, hw_eq, hfr, hnstk, hcl, hbm⟩))
     as_sym := fun σ => by rw [hAs_sum, ha_sym_z]; exact hinfo.a_out_sym σ
     as_lm := fun ℓ => by rw [hAs_sum, ha_lm_z]; exact hinfo.a_out_lm ℓ
     as_bm := fun ℓ => by rw [hAs_sum, ha_bm_z]; exact h_in_bm ℓ
@@ -2304,16 +2734,16 @@ private theorem callInstWFInfo_of_projOutWFInfo_nl {Ω_n : State} {regions : Lis
       rw [hAs_sum, ha_lshr_z]
       refine ⟨(hinfo.a_out_lshr ℓ).1, fun hp => ⟨(hinfo.a_out_lshr ℓ).2 hp, ?_⟩⟩
       rw [hAs_sum, ha_bm_z]
-      obtain ⟨r, hr, hrp⟩ := exists_mem_of_sum_map_pos_nl hp
+      obtain ⟨r, _, hrp⟩ := exists_mem_of_sum_map_pos_nl hp
       obtain ⟨w, hw, hwp⟩ := exists_mem_of_listSumCnt_pos_nl hrp
-      have hlo : v_out.containsLoan ℓ = Bool.true :=
-        h_abs_loan ℓ r hr w hw (val_containsLoan_of_containsLoanShr_nl (Val.containsLoanShr_iff_countLoanShr_pos.mpr hwp))
+      have ha_lo : AbsMap.containsLoan A_out ℓ :=
+        ⟨r, .inl ⟨w, hw, val_containsLoan_of_containsLoanShr_nl (Val.containsLoanShr_iff_countLoanShr_pos.mpr hwp)⟩⟩
       have hz_args : (argVals.map (Val.countBorrowMut ℓ)).sum = 0 := by
-        clear hinfo habs hAs_mem hAs_sum h_in_kind h_in_bm h_in_bad h_bsr_lshr h_abs_loan h_bsr_ex hp r hr hrp w hw hwp
+        clear hinfo habs hAs_mem hAs_sum h_in_kind h_in_bm h_in_bad h_bsr_lshr h_bsr_ex hp hrp w hw hwp
         induction argVals with
         | nil => rfl
         | cons v vs ih =>
-          have hvf := h_v_disj v (.head _) ℓ hlo
+          have hvf := h_v_disj v (.head _) ℓ (.inr ha_lo)
           have hcz : v.countBorrowMut ℓ = 0 := by
             cases hc : v.countBorrowMut ℓ with
             | zero => rfl
@@ -2324,18 +2754,30 @@ private theorem callInstWFInfo_of_projOutWFInfo_nl {Ω_n : State} {regions : Lis
           exact ih (fun x hx => h_v_disj x (.tail _ hx))
       have hle := h_in_bm ℓ; omega
     canon := fun ℓ => by
-      obtain ⟨τ_c, ha, hv⟩ := hinfo.canon ℓ
-      exact ⟨τ_c, by rw [hAs_sum, ha_bad_z]; exact ha, hv⟩
-    a_in_bad_bsr := fun ℓ τ_ref hvs => by
-      refine ⟨fun A hA w hw => ?_, fun hls => ?_⟩
+      obtain ⟨τ_c, ha, hv, hbsr⟩ := hinfo.canon ℓ
+      exact ⟨τ_c, by rw [hAs_sum, ha_bad_z]; exact ha, hv, fun hz_n hvs A hA w hw => by
+        rcases hAs_mem A hA with h0 | ⟨r, hr, hvals⟩
+        · rw [h0] at hw; cases hw
+        · rw [hvals] at hw
+          rcases List.mem_append.mp hw with hin | hout
+          · exact h_in_bad ℓ τ_c hz_n hvs r hr w hin
+          · exact hbsr r w hout⟩
+    a_in_bad_bsr := fun ℓ τ_ref hz_n hvs => by
+      refine ⟨fun hz_as A hA w hw => ?_, fun hls => ?_⟩
       · rcases hAs_mem A hA with h0 | ⟨r, hr, hvals⟩
         · rw [h0] at hw; cases hw
         · rw [hvals] at hw
           rcases List.mem_append.mp hw with hin | hout
-          · exact h_in_bad ℓ τ_ref hvs r hr w hin
-          · rcases hinfo.a_out_vals r w hout with ⟨_, _, rfl, _⟩ | ⟨_, σ', τ', rfl, _, _⟩
+          · exact h_in_bad ℓ τ_ref hz_n hvs r hr w hin
+          · rcases hinfo.a_out_vals r w hout with ⟨_, _, rfl, _⟩ | ⟨_, v_in, rfl, _, _, _, _, hbsr⟩
             · rfl
-            · simpa [Val.badBorrowShrResTy] using Val.mkSym_badBorrowShrResTy σ' τ' τ_ref ℓ
+            · cases hcb : v_in.containsBorrowShrRes ℓ
+              · have hle := Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ_ref v_in
+                have hzc := val_countBorrowShrRes_eq_zero_of_false_nl hcb
+                dsimp only [Val.badBorrowShrResTy]; omega
+              · exfalso
+                have hp := hbsr ℓ hcb
+                rw [hAs_sum, ha_lshr_z] at hz_as; omega
       · apply Classical.byContradiction; intro hne
         have hpos : 1 ≤ v_out.badBorrowShrResTy ℓ τ_ref := Nat.pos_of_ne_zero hne
         have hls_pos := h_bsr_lshr ℓ (val_containsBorrowShrRes_of_badBorrowShrResTy_pos_nl hpos)
@@ -2385,7 +2827,7 @@ private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar
       { absId := id, regions := [ρ], vals := (A_in ρ).1 ++ (A_out ρ).1, projs := (A_in ρ).2 ++ (A_out ρ).2 }
     have hmap_id : ((absIds.zip regions).map fun (id, ρ) => fR id ρ).map RegionAbs.absId = absIds :=
       zip_map_absId_nl fR (fun _ _ => rfl) hlen
-    refine callInstWFInfo_of_projOutWFInfo_nl (ProjOutput.wfInfo_nl hnd hout)
+    refine callInstWFInfo_of_projOutWFInfo_nl (ProjOutput.wfInfo_nl hnd hout hret_regs)
       ⟨by rw [hmap_id]; exact hnd_ids, fun A hA => by
         obtain ⟨⟨id, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hA
         exact hfresh_ids id (List.of_mem_zip hp_mem).1⟩
@@ -2394,11 +2836,10 @@ private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar
         exact .inr ⟨ρ, (List.of_mem_zip hp_mem).2, rfl⟩)
       (fun cnt => absSumCnt_zip_regions_nl cnt (fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
         (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) hlen)
-      (fun r hr => (projInputs_vals_props_nl (hin r hr)).1)
+      (fun r hr => projInputs_vals_kinds_nl (hin r hr))
       (fun ℓ => projInputs_sum_countBorrowMut_le_nl hnd ℓ hin)
-      (fun ℓ τ_ref hvs r hr => (projInputs_vals_props_nl (hin r hr)).2 ℓ τ_ref hvs)
+      (fun ℓ τ_ref hz hvs r hr => projInputs_badBorrowShrResTy_zero_nl hz (hin r hr) hvs)
       (fun ℓ hc => projOutput_bsr_imp_lshr_pos_nl hout hret_regs hc)
-      (fun ℓ r _ w hw hc => (ProjOutput.containsLoan_abs_iff hout ℓ).mp ⟨r, .inl ⟨w, hw, hc⟩⟩)
       (fun v hv ℓ hc => let ⟨_, _, hl⟩ := h_bsr v hv ℓ hc; containsLoanShr_of_lookup_loanShr_nl hl)
       hv_disj
   · obtain ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
@@ -2414,7 +2855,7 @@ private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar
       (fun ρ => P_in ρ ++ P_out ρ) (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
       hndReg hsub hnd_ni hlen_a hlen_p hnd_all
       (pipeChildTys := pipeChildTys) (mainChildTys := mainChildTys)
-    refine callInstWFInfo_of_projOutWFInfo_nl (ProjOutputNested.wfInfo_nl hnd hout)
+    refine callInstWFInfo_of_projOutWFInfo_nl (ProjOutputNested.wfInfo_nl hnd hout hret_regs)
       ⟨hnd_ids.1, fun A hA => hfresh_all A.absId (hnd_ids.2 A hA)⟩
       (fun A hA => by
         dsimp only [buildNestedAbsList] at hA
@@ -2428,17 +2869,16 @@ private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar
         absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun ρ => P_in ρ ++ P_out ρ)
         (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
         pipeChildTys mainChildTys)
-      (fun r hr w hw => (projInputsNested_vals_props_nl (hin r hr)).1 w (hA_in_eq r hr ▸ hw))
+      (fun r hr w hw => projInputsNested_vals_kinds_nl (hin r hr) w (hA_in_eq r hr ▸ hw))
       (fun ℓ => by
         have hle := projInputsNested_sum_countBorrowMut_le_nl hnd ℓ hin
         have heq : (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in r).1).sum =
             (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in_dir r ++ A_in_nest r)).sum := by
           congr 1; apply List.map_congr_left; intro r hr; rw [hA_in_eq r hr]
         omega)
-      (fun ℓ τ_ref hvs r hr w hw =>
-        (projInputsNested_vals_props_nl (hin r hr)).2 ℓ τ_ref hvs w (hA_in_eq r hr ▸ hw))
+      (fun ℓ τ_ref hz hvs r hr w hw =>
+        projInputsNested_badBorrowShrResTy_zero_nl hz (hin r hr) hvs w (hA_in_eq r hr ▸ hw))
       (fun ℓ hc => projOutputNested_bsr_imp_lshr_pos_nl hout hret_regs hc)
-      (fun ℓ r _ w hw hc => (ProjOutputNested.containsLoan_abs_iff hout ℓ).mp (.inl ⟨r, .inl ⟨w, hw, hc⟩⟩))
       (fun v hv ℓ hc => let ⟨_, _, hl⟩ := h_bsr v hv ℓ hc; containsLoanShr_of_lookup_loanShr_nl hl)
       hv_disj
 
@@ -2502,20 +2942,6 @@ private theorem atMostOneOf_pushAbsList_nl {cnt : Val → Nat} {Ω : State} {As 
     · simp only [State.pushAbsList, absSumCnt, List.map_append, List.sum_append] at ha
       change absSumCnt cnt Ω.abs + absSumCnt cnt As ≥ 1 at ha; omega
 
-private theorem val_badLoanShrClean_eq_zero_of_lshr_zero_nl :
-    ∀ {v : Val}, (∀ ℓ, v.treeSum (fLoanShr ℓ) = 0) → v.badLoanShrClean = 0 := by
-  intro v; induction v with
-  | loanShr ℓ u _ => intro h; have := h ℓ; simp [Val.treeSum, fLoanShr] at this
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    intro h; exact ih fun ℓ => by simpa [Val.treeSum, fLoanShr] using h ℓ
-  | pair _ _ ih₀ ih₁ =>
-    intro h
-    have h0 := ih₀ fun ℓ => by have := h ℓ; simp only [Val.treeSum] at this; omega
-    have h1 := ih₁ fun ℓ => by have := h ℓ; simp only [Val.treeSum] at this; omega
-    simp [Val.badLoanShrClean, h0, h1]
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
-  | sym _ _ | symB _ _ | ignored _ => intro _; rfl
-
 private theorem absSumCnt_eq_zero_of_all_zero_nl {cnt : Val → Nat} :
     ∀ {As : List RegionAbs}, (∀ A ∈ As, ∀ w ∈ A.vals, cnt w = 0) → absSumCnt cnt As = 0
   | [], _ => rfl
@@ -2524,17 +2950,6 @@ private theorem absSumCnt_eq_zero_of_all_zero_nl {cnt : Val → Nat} :
     have ha := listSumCnt_eq_zero_of_all_zero_nl (h A (.head _))
     have htl := absSumCnt_eq_zero_of_all_zero_nl (fun B hB w hw => h B (.tail _ hB) w hw)
     dsimp only [absSumCnt] at htl; omega
-
-private theorem val_countBorrowShrRes_eq_zero_of_false_nl {ℓ : Loan} {v : Val}
-    (h : v.containsBorrowShrRes ℓ = Bool.false) : v.countBorrowShrRes ℓ = 0 := by
-  induction v with
-  | borrowShr _ _ | borrowRes _ _ =>
-    simp only [Val.containsBorrowShrRes] at h; simp [Val.countBorrowShrRes, h]
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih h
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.containsBorrowShrRes, Bool.or_eq_false_iff] at h
-    simp [Val.countBorrowShrRes, ih₀ h.1, ih₁ h.2]
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | symB _ _ | ignored _ => rfl
 
 private theorem val_noStackedLoanShr_of_lookup_nl :
     ∀ {vh : ValHole} {v u : Val}, v.noStackedLoanShr = Bool.true → v.lookup vh = some u →
@@ -2749,11 +3164,11 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     simp only [absSumCnt, List.map_append, List.sum_append]
     have ha : (As.map fun A => listSumCnt Val.badLoanShrClean A.vals).sum = 0 :=
       absSumCnt_eq_zero_of_all_zero_nl fun B hB w hw => by
-        rcases hwf.as_vals B hB w hw with ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ | ⟨ℓ', σ', τ', rfl, _, _⟩
+        rcases hwf.as_vals B hB w hw with ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _, _, hcl, _⟩
         · rfl
         · rfl
         · rfl
-        · unfold Val.mkSym; split <;> rfl
+        · exact hcl
     change absSumCnt Val.badLoanShrClean Ω_n.abs + (As.map fun A => listSumCnt Val.badLoanShrClean A.vals).sum = 0
     rw [hclean_n.2, ha]
   have hsym_abs : Ω_abs.UniqueSym := fun σ => by
@@ -2778,18 +3193,18 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     rw [habs]; refine ⟨hΩ_n.noStackedLoanShr.1, fun A hA w hw => ?_⟩
     rcases List.mem_append.mp hA with hΩ | hAs
     · exact hΩ_n.noStackedLoanShr.2 A hΩ w hw
-    · rcases hwf.as_vals A hAs w hw with ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ | ⟨_, σ', τ', rfl, _, _⟩
+    · rcases hwf.as_vals A hAs w hw with ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _, hnstk, _⟩
       · rfl
       · rfl
       · rfl
-      · unfold Val.mkSym; split <;> rfl
+      · exact hnstk
   have hshrt_abs : ∀ ℓ, ∃ τ_ref, IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω_abs ∧
       IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω_abs ∧ v_out.badBorrowShrResTy ℓ τ_ref = 0 := by
     intro ℓ
     by_cases hz : absSumCnt (Val.countLoanShr ℓ) As = 0
     · obtain ⟨τ_ref, hzl₀, hzb₀⟩ := hΩ₀.sharedLoansTyped ℓ
       obtain ⟨hzl_n, hzb_n, hvs⟩ := EvalArgs.preserves_badShr_zero_nl hΩ₀.allUniqueAbs hargs hzl₀ hzb₀
-      obtain ⟨has_bsr, hv_bsr⟩ := hwf.a_in_bad_bsr ℓ τ_ref (fun v hv => (hvs v hv).2)
+      obtain ⟨has_bsr, hv_bsr⟩ := hwf.a_in_bad_bsr ℓ τ_ref hzb_n (fun v hv => (hvs v hv).2)
       refine ⟨τ_ref, ?_, ?_, hv_bsr hz⟩
       · rw [habs]
         refine ⟨hzl_n.1, ?_⟩
@@ -2806,13 +3221,13 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
         refine ⟨hzb_n.1, ?_⟩
         change absSumCnt (Val.badBorrowShrResTy ℓ τ_ref) (Ω_n.abs ++ As) = 0
         simp only [absSumCnt, List.map_append, List.sum_append]
-        have ha := absSumCnt_eq_zero_of_all_zero_nl has_bsr
+        have ha := absSumCnt_eq_zero_of_all_zero_nl (has_bsr hz)
         dsimp only [absSumCnt] at ha
         change absSumCnt (Val.badBorrowShrResTy ℓ τ_ref) Ω_n.abs + (As.map fun A => listSumCnt (Val.badBorrowShrResTy ℓ τ_ref) A.vals).sum = 0
         rw [hzb_n.2, ha]
     · have hp : 1 ≤ absSumCnt (Val.countLoanShr ℓ) As := Nat.pos_of_ne_zero hz
       have hfr := ((hwf.as_lshr ℓ).2 hp).1
-      obtain ⟨τ_c, ha_c, hv_c⟩ := hwf.canon ℓ
+      obtain ⟨τ_c, ha_c, hv_c, has_bsr⟩ := hwf.canon ℓ
       obtain ⟨hzl_n, hzb_n⟩ := isZeroOf_badShr_of_freshLoan hfr τ_c
       have hvs : ∀ v ∈ argVals, v.badBorrowShrResTy ℓ τ_c = 0 := fun v hv => by
         cases hcb : v.containsBorrowShrRes ℓ
@@ -2820,7 +3235,6 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
           have hz_c := val_countBorrowShrRes_eq_zero_of_false_nl hcb
           omega
         · exfalso; exact hfr (State.containsLoan_of_containsLoanShr (hwf.arg_bsr_not_fresh v hv ℓ hcb))
-      obtain ⟨has_bsr, _⟩ := hwf.a_in_bad_bsr ℓ τ_c hvs
       refine ⟨τ_c, ?_, ?_, hv_c⟩
       · rw [habs]
         refine ⟨hzl_n.1, ?_⟩
@@ -2832,7 +3246,7 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
         refine ⟨hzb_n.1, ?_⟩
         change absSumCnt (Val.badBorrowShrResTy ℓ τ_c) (Ω_n.abs ++ As) = 0
         simp only [absSumCnt, List.map_append, List.sum_append]
-        have ha := absSumCnt_eq_zero_of_all_zero_nl has_bsr
+        have ha := absSumCnt_eq_zero_of_all_zero_nl (has_bsr hzb_n hvs)
         dsimp only [absSumCnt] at ha
         change absSumCnt (Val.badBorrowShrResTy ℓ τ_c) Ω_n.abs + (As.map fun A => listSumCnt (Val.badBorrowShrResTy ℓ τ_c) A.vals).sum = 0
         rw [hzb_n.2, ha]
@@ -3004,12 +3418,24 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
             have := absSumCnt_mem_eq_zero_nl hz.2 B hB w hw; omega
         · omega
   have hslot_fin : Ω_fin.PendingProjSlotWF := (hslot_abs.of_update hupd).set (.unnamed u) v_p
+  have hno_nr_bm : ∀ {v : Val}, (∀ ℓ', v.countBorrowMut ℓ' = 0) → absValNoNestedRef v = Bool.true := by
+    intro v
+    induction v with
+    | borrowMut ℓ' _ => intro h; have := h ℓ'; simp [Val.countBorrowMut] at this
+    | left _ _ ih | right _ _ ih | loanShr _ _ ih => exact ih
+    | pair _ _ ih₀ ih₁ =>
+      intro h
+      simp only [absValNoNestedRef, Bool.and_eq_true]
+      exact ⟨ih₀ fun ℓ' => by have := h ℓ'; simp [Val.countBorrowMut] at this; omega,
+             ih₁ fun ℓ' => by have := h ℓ'; simp [Val.countBorrowMut] at this; omega⟩
+    | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | ignored _ | loanMut _ _
+    | borrowShr _ _ | borrowRes _ _ | bot _ => intro _; rfl
   have has_nr : ∀ A ∈ As, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true := fun A hA w hw => by
-    rcases hwf.as_vals A hA w hw with ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ | ⟨_, σ, τ, rfl, _⟩
+    rcases hwf.as_vals A hA w hw with ⟨_, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _, _, _, hbm⟩
     · rfl
     · rfl
     · rfl
-    · cases hb : τ.hasBorrows <;> simp [Val.mkSym, hb, absValNoNestedRef]
+    · exact hno_nr_bm hbm
   have habs_nr_fin : ∀ A ∈ Ω_fin.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true := fun A hA w hw => by
     have habs_fin_eq : Ω_fin.abs = Ω_n.abs ++ As := by
       rw [State.set_abs, State.update_abs_eq_of_not_insideAbs hnotAbs hupd, habs]; rfl
@@ -3561,14 +3987,31 @@ private theorem ty_hasBorrows_false_imp_hasMutBorrows_false_nl :
       (fun _ hρ => by simpa [LLBC.AdtSpec.allRegions] using hρ) hargs
   | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
 
-private theorem projInput_noMut_info_nl {r : RegionVar}
+private theorem projInput_projs_eq_nil_of_canUnfoldShared_nl {Ω : State} {r : RegionVar} :
+    ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
+      τ.canUnfoldShared = Bool.true → ProjInput Ω r v τ vals projs → projs = [] := by
+  intro v τ vals projs hc h
+  induction h with
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ => rfl
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hc
+    simp [ih₀ hc.1, ih₁ hc.2]
+  | sumLeft _ _ _ | sumRight _ _ _ | «mut» _ => simp [Ty.canUnfoldShared] at hc
+  | sharedNested _ hunf _ _ _ ih => exact ih hunf
+  | @symProj _ _ τ_s _ _ _ hhead _ =>
+    cases τ_s <;> simp [Ty.isSymProjHead] at hhead <;> simp [Ty.canUnfoldShared] at hc
+
+private theorem projInput_noMut_info_nl {Ω : State} {r : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
     (hcond : τ.hasMutBorrows = Bool.false)
-    (h : ProjInput r v τ vals projs) :
+    (h : ProjInput Ω r v τ vals projs) :
     (∀ p ∈ projs, ∃ σ τ', p = .projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun p => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
   induction h with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ =>
+    exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
+  | sharedNested _ hunf _ _ hinner _ =>
+    rw [projInput_projs_eq_nil_of_canUnfoldShared_nl hunf hinner]
     exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
   | pair _ _ ih₀ ih₁ =>
     have h01 := ih₀ (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.1)
@@ -3584,7 +4027,7 @@ private theorem projInput_noMut_info_nl {r : RegionVar}
     exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.1)
   | sumRight _ _ _ ih =>
     exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.2)
-  | @symProj σ τ_sv τ _ _ =>
+  | @symProj σ τ_sv τ _ _ _ =>
     refine ⟨fun p hp => ?_, fun σ' => ?_⟩
     · simp only [List.mem_singleton] at hp; subst hp
       exact ⟨σ, τ, rfl, by simp [valCountSymB]⟩
@@ -3592,10 +4035,10 @@ private theorem projInput_noMut_info_nl {r : RegionVar}
         Bool.true_and, valCountSymB]
       by_cases he : σ = σ' <;> simp [he]
 
-private theorem projInputNested_noMut_info_nl {r : RegionVar} {allowAny : Bool}
+private theorem projInputNested_noMut_info_nl {Ω : State} {r : RegionVar} {allowAny : Bool}
     {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
     (hcond : τ.hasMutBorrows = Bool.false)
-    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω r allowAny v τ dir nest projs pipe) :
     (∀ p ∈ projs, ∃ σ τ', p = .projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun p => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
   induction h with
@@ -3615,7 +4058,7 @@ private theorem projInputNested_noMut_info_nl {r : RegionVar} {allowAny : Bool}
   | sumRight _ _ _ ih =>
     exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.2)
   | @mutNested _ _ _ ρ' _ _ _ _ _ _ _ _ _ _ => cases hcond
-  | @symProjInner σ τ_sv τ _ _ =>
+  | @symProjInner σ τ_sv τ _ _ _ =>
     refine ⟨fun p hp => ?_, fun σ' => ?_⟩
     · simp only [List.mem_singleton] at hp; subst hp
       exact ⟨σ, τ, rfl, by simp [valCountSymB]⟩
@@ -3627,11 +4070,11 @@ private theorem projInputs_symWFInfo_nl {Ω : State} {regions : List RegionVar}
     {argVals : List Val} {paramTys : List Ty}
     {A_in : RegionVar → List Val × List AbsProj}
     (hwt : WellTypedArgs Ω regions argVals paramTys)
-    (hin : ∀ r ∈ regions, ProjInputs r argVals paramTys (A_in r).1 (A_in r).2) :
+    (hin : ∀ r ∈ regions, ProjInputs Ω r argVals paramTys (A_in r).1 (A_in r).2) :
     ProjInSymWFInfo argVals regions (fun r => (A_in r).1) (fun r => (A_in r).2) := by
   have aux : ∀ r vs τs vals projs,
       WellTypedArgs Ω regions vs τs →
-      ProjInputs r vs τs vals projs →
+      ProjInputs Ω r vs τs vals projs →
       (∀ (p : AbsProj), p ∈ projs →
         ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ (vs.map (valCountSymB σ)).sum) ∧
       (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ (vs.map (valCountSymB σ)).sum) := by
@@ -3642,13 +4085,16 @@ private theorem projInputs_symWFInfo_nl {Ω : State} {regions : List RegionVar}
       cases hwt' with
       | cons hw_hd hw_tl =>
         have aux1 : ∀ {v τ vals' projs'}, WellTypedArg Ω regions v τ →
-            ProjInput r v τ vals' projs' →
+            ProjInput Ω r v τ vals' projs' →
             (∀ (p : AbsProj), p ∈ projs' →
               ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
             (∀ σ, (projs'.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
           intro v τ vals' projs' hw hpi
           induction hpi with
-          | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
+          | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ =>
+            exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
+          | sharedNested _ hunf _ _ hinner _ =>
+            rw [projInput_projs_eq_nil_of_canUnfoldShared_nl hunf hinner]
             exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
           | pair h₀ h₁ ih₀ ih₁ =>
             cases hw with
@@ -3705,21 +4151,25 @@ private theorem projInputs_symWFInfo_nl {Ω : State} {regions : List RegionVar}
             exact ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
         · simp only [List.countP_append, List.map_cons, List.sum_cons]
           have := h3 σ; have := (ih hw_tl).2 σ; omega
-  exact ⟨fun r hr => projInput_vals_noSym_nl (projInputs_vals_props_nl (hin r hr)).1,
+  exact ⟨fun r hr => projInput_vals_noSym_nl (projInputs_vals_kinds_nl (hin r hr)),
     fun r hr => (aux r argVals paramTys _ _ hwt (hin r hr)).1,
     fun r hr => (aux r argVals paramTys _ _ hwt (hin r hr)).2⟩
 
 private theorem projInput_projs_info_nl {Ω : State} {regions : List RegionVar} {r : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
     (hnsum : τ.noNestedMutInSum = Bool.true)
-    (hwt : WellTypedArgNested Ω regions allowAny v τ) (h : ProjInput r v τ vals projs) :
+    (hwt : WellTypedArgNested Ω regions allowAny v τ) (h : ProjInput Ω r v τ vals projs) :
     (∀ (p : AbsProj), p ∈ projs →
       ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
   revert hnsum hwt
-  induction h generalizing Ω with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
+  induction h with
+  | ignore _ | shared _ | sharedOpaque _ _ _ _ _ | «mut» _ =>
     intro _ _; exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
+  | sharedNested _ hunf _ _ hinner _ =>
+    intro _ _
+    rw [projInput_projs_eq_nil_of_canUnfoldShared_nl hunf hinner]
+    exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
   | pair h₀ h₁ ih₀ ih₁ =>
     intro hnsum hwt
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
@@ -3782,12 +4232,12 @@ private theorem projInputNested_projs_info_nl {Ω : State} {regions : List Regio
     {dir nest : List Val} {projs pipe : List AbsProj}
     (hnsum : τ.noNestedMutInSum = Bool.true)
     (hwt : WellTypedArgNested Ω regions allowAny v τ)
-    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω r allowAny v τ dir nest projs pipe) :
     (∀ (p : AbsProj), p ∈ projs →
       ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
   revert hnsum hwt
-  induction h generalizing Ω with
+  induction h with
   | base hb => intro hnsum hwt; exact projInput_projs_info_nl hnsum hwt hb
   | pair h₀ h₁ ih₀ ih₁ =>
     intro hnsum hwt
@@ -3871,12 +4321,12 @@ private theorem projInputsNested_symWFInfo_nl {Ω : State} {regions : List Regio
     (hnsum : paramTys.all Ty.noNestedMutInSum = Bool.true)
     (hwt : WellTypedArgsNested Ω regions argVals paramTys)
     (hin : ∀ r ∈ regions,
-      ProjInputsNested r argVals paramTys (A_in_dir r) (A_in_nest r) (A_in_projs r) (P_in r)) :
+      ProjInputsNested Ω r argVals paramTys (A_in_dir r) (A_in_nest r) (A_in_projs r) (P_in r)) :
     ProjInSymWFInfo argVals regions (fun r => A_in_dir r ++ A_in_nest r) A_in_projs := by
   have aux : ∀ r vs τs dir nest projs pipe,
       τs.all Ty.noNestedMutInSum = Bool.true →
       WellTypedArgsNested Ω regions vs τs →
-      ProjInputsNested r vs τs dir nest projs pipe →
+      ProjInputsNested Ω r vs τs dir nest projs pipe →
       (∀ (p : AbsProj), p ∈ projs →
         ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ (vs.map (valCountSymB σ)).sum) ∧
       (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ (vs.map (valCountSymB σ)).sum) := by
@@ -3897,7 +4347,7 @@ private theorem projInputsNested_symWFInfo_nl {Ω : State} {regions : List Regio
             exact ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
         · simp only [List.countP_append, List.map_cons, List.sum_cons]
           have := h3 σ; have := h5 σ; omega
-  exact ⟨fun r hr => projInput_vals_noSym_nl (projInputsNested_vals_props_nl (hin r hr)).1,
+  exact ⟨fun r hr => projInput_vals_noSym_nl (projInputsNested_vals_kinds_nl (hin r hr)),
     fun r hr => (aux r argVals paramTys _ _ _ _ hnsum hwt (hin r hr)).1,
     fun r hr => (aux r argVals paramTys _ _ _ _ hnsum hwt (hin r hr)).2⟩
 
@@ -4053,6 +4503,46 @@ private theorem projOutSymWFInfo_pair_of_disj_nl {Ω : State}
         exact hA₀p_no_A₁ r σ τ' _ hp rfl ⟨r, .inr ⟨_, hp', by simp [AbsProj.containsSym]⟩⟩
       rw [hno1, Nat.add_zero]; exact h₀.projsAtMostOne r σ
 
+private theorem projOutput_canUnfoldShared_noSymB_noProjs_nl {Ω : State} :
+    ∀ {τ : Ty} {v : Val} {A : RegionVar → List Val × List AbsProj},
+      τ.canUnfoldShared = Bool.true → ProjOutput Ω τ v A →
+      (∀ σ τ', valContainsSymBWithTy v σ τ' = Bool.false) ∧
+      (∀ r w σ τ', w ∈ (A r).1 → valContainsSymBWithTy w σ τ' = Bool.false) ∧
+      (∀ r, (A r).2 = []) := by
+  intro τ v A hc h
+  induction h with
+  | symbolic _ _ =>
+    exact ⟨(fun _ _ => rfl), (fun _ _ _ _ hw => by cases hw), (fun _ => rfl)⟩
+  | pair _ _ _ ih₀ ih₁ =>
+    simp only [Ty.canUnfoldShared, Bool.and_eq_true] at hc
+    obtain ⟨v0, a0, p0⟩ := ih₀ hc.1
+    obtain ⟨v1, a1, p1⟩ := ih₁ hc.2
+    refine ⟨fun σ τ' => by simp [valContainsSymBWithTy, v0 σ τ', v1 σ τ'],
+      fun r w σ τ' hw => ?_, fun r => by simp [p0 r, p1 r]⟩
+    rcases List.mem_append.mp hw with hw0 | hw1
+    · exact a0 r w σ τ' hw0
+    · exact a1 r w σ τ' hw1
+  | @shared ρ τ_sub σ₀ _ _ _ _ _ hnoTopRef =>
+    dsimp only [Ty.canUnfoldShared] at hc
+    have hnb : τ_sub.hasBorrows = Bool.false := by
+      rw [Ty.canUnfoldShared_hasBorrows_eq_hasTopRef hc, hnoTopRef]
+    refine ⟨fun _ _ => rfl, fun r w σ τ' hw => ?_, fun _ => rfl⟩
+    dsimp only at hw; split at hw
+    · simp only [List.mem_singleton] at hw; subst hw
+      simp [valContainsSymBWithTy, Val.mkSym, hnb]
+    · cases hw
+  | @sharedUnfold ρ _ _ v_in A_in _ hunf _ hinner _ ih =>
+    obtain ⟨v0, a0, p0⟩ := ih hunf
+    refine ⟨fun _ _ => rfl, fun r w σ τ' hw => ?_, p0⟩
+    rcases List.mem_append.mp hw with hw_l | hw_in
+    · split at hw_l
+      · simp only [List.mem_singleton] at hw_l; subst hw_l; exact v0 σ τ'
+      · cases hw_l
+    · exact a0 r w σ τ' hw_in
+  | «mut» _ _ _ => simp [Ty.canUnfoldShared] at hc
+  | @symProj τ_s _ _ _ _ hhead _ =>
+    cases τ_s <;> simp [Ty.isSymProjHead] at hhead <;> simp [Ty.canUnfoldShared] at hc
+
 private theorem projOutput_symWFInfo_nl {Ω : State} {τ : Ty} {v_out : Val}
     {A_out : RegionVar → List Val × List AbsProj}
     (h : ProjOutput Ω τ v_out A_out) : ProjOutSymWFInfo Ω v_out A_out := by
@@ -4083,6 +4573,30 @@ private theorem projOutput_symWFInfo_nl {Ω : State} {τ : Ty} {v_out : Val}
       · cases hw₁
     · intro r p hp; cases hp
     · intro r σ'; simp
+  | @sharedUnfold ρ τ ℓ v_in A_in _ hunf _ hinner _ =>
+    obtain ⟨hv_no, ha_no, hp_nil⟩ := projOutput_canUnfoldShared_noSymB_noProjs_nl hunf hinner
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · simp [valContainsSymBWithTy]
+    · simp [valContainsSymBWithTy]
+    · simp [valContainsSymBWithTy]
+    · intro r w σ' τ' hw hcw
+      rcases List.mem_append.mp hw with hw_l | hw_in
+      · split at hw_l
+        · simp only [List.mem_singleton] at hw_l; subst hw_l
+          simp only [valContainsSymBWithTy] at hcw
+          rw [hv_no σ' τ'] at hcw; cases hcw
+        · cases hw_l
+      · rw [ha_no r w σ' τ' hw_in] at hcw; cases hcw
+    · intro r₁ w₁ σ' τ₁ hw₁ hcw₁
+      rcases List.mem_append.mp hw₁ with hw_l | hw_in
+      · split at hw_l
+        · simp only [List.mem_singleton] at hw_l; subst hw_l
+          simp only [valContainsSymBWithTy] at hcw₁
+          rw [hv_no σ' τ₁] at hcw₁; cases hcw₁
+        · cases hw_l
+      · rw [ha_no r₁ w₁ σ' τ₁ hw_in] at hcw₁; cases hcw₁
+    · intro r p hp; rw [hp_nil r] at hp; cases hp
+    · intro r σ'; simp [hp_nil r]
   | @«mut» ρ τ σ ℓ _ _ _ =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · simp [valContainsSymBWithTy]
@@ -4291,6 +4805,14 @@ private theorem projOutput_containsSym_fresh_nl {Ω : State} {τ : Ty} {v_out : 
     · subst hw; simp only [Val.containsSym] at hcw
       rw [val_mkSym_containsSym_nl hcw]; exact hf
     · cases hw
+  | @sharedUnfold ρ _ _ v_in A_in _ _ _ _ _ ih =>
+    refine ⟨fun _ hc => by simp [Val.containsSym] at hc, fun r w σ' hw hcw => ?_⟩
+    rcases List.mem_append.mp hw with hw_l | hw_in
+    · split at hw_l
+      · simp only [List.mem_singleton] at hw_l; subst hw_l
+        exact ih.1 σ' hcw
+      · cases hw_l
+    · exact ih.2 r w σ' hw_in hcw
   | @«mut» ρ _ σ _ _ hf _ =>
     refine ⟨fun σ' hc => ?_, fun r w _ hw hcw => ?_⟩
     · simp only [Val.containsSym, beq_iff_eq] at hc; subst hc; exact hf
@@ -4325,9 +4847,9 @@ private theorem projOutputNested_containsSym_fresh_nl {Ω : State} {τ : Ty} {v_
       · rw [hw] at hcw; simp [Val.containsSym] at hcw
       · cases hw
 
-private theorem projInputNested_pending_only_nl {r : RegionVar} {allowAny : Bool}
+private theorem projInputNested_pending_only_nl {Ω : State} {r : RegionVar} {allowAny : Bool}
     {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested Ω r allowAny v τ dir nest projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | base _ | symProjInner _ _ => intro _ hp; cases hp
@@ -4345,9 +4867,9 @@ private theorem projInputNested_pending_only_nl {r : RegionVar} {allowAny : Bool
       · exact ih p htl
     · cases hp
 
-private theorem projInputsNested_pending_only_nl {r : RegionVar}
+private theorem projInputsNested_pending_only_nl {Ω : State} {r : RegionVar}
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested r vs τs dir nest projs pipe) :
+    (h : ProjInputsNested Ω r vs τs dir nest projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | nil => intro _ hp; cases hp

@@ -341,6 +341,35 @@ private theorem MergeAbs.containsBorrowShrRes_cancel_imp_loanShr {A₀ A₁ A : 
       exact ih h1' hA
   | projCancel _ _ _ _ _ ih => exact ih h1 hA
 
+private theorem MergeAbs.containsTopBorrowShrRes_cancel_imp_loanShr {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan}
+    (h1 : A₁.containsTopBorrowShrRes ℓ = Bool.true)
+    (hA : A.containsTopBorrowShrRes ℓ = Bool.false) :
+    A₀.containsLoanShr ℓ = Bool.true := by
+  induction hm with
+  | union _ _ _ =>
+    simp only [LLBCSharp.RegionAbs.containsTopBorrowShrRes, List.any_append, Bool.or_eq_false_iff] at hA
+    dsimp only [LLBCSharp.RegionAbs.containsTopBorrowShrRes] at h1
+    rw [hA.2] at h1; cases h1
+  | @mutCancel A₀' A₁' A' ℓ_c τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
+    have h1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).containsTopBorrowShrRes ℓ = Bool.true := by
+      simpa only [LLBCSharp.RegionAbs.containsTopBorrowShrRes, hvals₁, List.any_append, List.any_cons,
+        List.any_nil, LLBCSharp.Val.containsTopBorrowShrRes, Bool.or_false] using h1
+    have h0' := ih h1' hA
+    simpa only [LLBCSharp.RegionAbs.containsLoanShr, hvals₀, List.any_append, List.any_cons,
+      List.any_nil, LLBCSharp.Val.containsLoanShr, Bool.or_false] using h0'
+  | @sharedCancel A₀' A₁' A' ℓ_c τ v pre₁ suf₁ hloan hvals₁ _ ih =>
+    by_cases heq : ℓ = ℓ_c
+    · subst heq
+      simp only [LLBCSharp.RegionAbs.containsLoanShr, List.any_eq_true]
+      exact ⟨.loanShr ℓ v, hloan, by simp [LLBCSharp.Val.containsLoanShr]⟩
+    · have h1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).containsTopBorrowShrRes ℓ = Bool.true := by
+        simpa only [LLBCSharp.RegionAbs.containsTopBorrowShrRes, hvals₁, List.any_append, List.any_cons,
+          List.any_nil, LLBCSharp.Val.containsTopBorrowShrRes, Bool.or_false,
+          beq_false_of_ne (Ne.symm heq), Bool.false_or] using h1
+      exact ih h1' hA
+  | projCancel _ _ _ _ _ ih => exact ih h1 hA
+
 private theorem MergeAbs.vals_symBs_perm' {A₀ A₁ A : RegionAbs}
     (hm : LLBCSharp.MergeAbs A₀ A₁ A) :
     (A.vals.flatMap valAllSymBs).Perm (A₀.vals.flatMap valAllSymBs ++ A₁.vals.flatMap valAllSymBs) := by
@@ -1709,8 +1738,8 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
     rw [hget₀] at h0; cases h0
     rw [hget₁] at h1; cases h1
     exact hgetA'
-  let rem₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ then none else fracsAbsOut A₁.absId ℓ
-  let keep₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ then fracsAbsOut A₁.absId ℓ else none
+  let rem₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ then none else fracsAbsOut A₁.absId ℓ
+  let keep₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ then fracsAbsOut A₁.absId ℓ else none
   let fracsAbsReq' : AbsId → FracMap := fun a =>
     if a == A.absId then FracMap.add (fun ℓ => optQpSub (fracsAbsReq A₀.absId ℓ) (rem₁ ℓ)) (fracsAbsReq A₁.absId)
     else fracsAbsReq a
@@ -1723,7 +1752,7 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
     · simp at hs
     · rename_i hA
       rw [hfdom₁ ℓ] at hs
-      exact MergeAbs.containsBorrowShrRes_cancel_imp_loanShr hm hs (Bool.eq_false_iff.mpr hA)
+      exact MergeAbs.containsTopBorrowShrRes_cancel_imp_loanShr hm hs (Bool.eq_false_iff.mpr hA)
   have hrem₁_none : ∀ ℓ, A₀.containsLoanShr ℓ = Bool.false → rem₁ ℓ = none := fun ℓ h =>
     Option.not_isSome_iff_eq_none.mp (fun hs => by rw [hrem₁_loanShr ℓ (by simpa using hs)] at h; cases h)
   have hqreq_none : ∀ {B : RegionAbs} {fr : FracMap},

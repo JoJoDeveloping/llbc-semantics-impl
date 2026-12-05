@@ -763,7 +763,7 @@ def InterpAbsNested (γt : LLBC.ThreadId) (M : CoPset)
     (extraOuts : List (AbsId × (List DataVal → IProp GF)) := [])
     (extraIn : List (AbsId × (List DataVal → IProp GF)) := []) : IProp GF :=
   iprop(
-    ⌜∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ⌝ ∗
+    ⌜∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ⌝ ∗
     ((⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
       ∀ (ls_in : List LLBCSharp.Loan),
         ⌜ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
@@ -1267,7 +1267,7 @@ theorem InterpAbsNested.congr_loanMap {γt : LLBC.ThreadId} {M : CoPset}
     isplitl []; · ipureintro; exact hls_out
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L' S f_out ls_out :=
       shrTokBag_congr_loanMap fun ℓ _ hsome =>
-        (hL ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+        (hL ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes (by rw [← hfout]; exact hsome))).symm
     iframe Hpso Hpend_so
     iapply Hshrout'; iexact Hshr_out
   · icases BI.and_elim_r $$ Hboth with Hfun
@@ -1300,7 +1300,7 @@ theorem InterpAbsNested.congr_loanMap {γt : LLBC.ThreadId} {M : CoPset}
         hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp)
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L' S f_out ls_out :=
       shrTokBag_congr_loanMap fun ℓ _ hsome =>
-        (hL ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+        (hL ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes (by rw [← hfout]; exact hsome))).symm
     iframe HΨ Hpout Hpend_out HresLoan Hrem Hpso Hextra
     isplitl [Hbm]; · iapply Hout'; iexact Hbm
     · iapply Hshrout'; iexact Hshr_out
@@ -1354,7 +1354,7 @@ theorem InterpAbsNested.congr_shrCtx {γt : LLBC.ThreadId} {M : CoPset}
     isplitl []; · ipureintro; exact hls_out
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L S' f_out ls_out :=
       shrTokBag_congr_shrCtx fun ℓ _ hsome =>
-        (hS ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+        (hS ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes (by rw [← hfout]; exact hsome))).symm
     iframe Hpso Hpend_so
     iapply Hshrout'; iexact Hshr_out
   · icases BI.and_elim_r $$ Hboth with Hfun
@@ -1372,7 +1372,7 @@ theorem InterpAbsNested.congr_shrCtx {γt : LLBC.ThreadId} {M : CoPset}
     isplitl []; · ipureintro; exact hout
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L S' f_out ls_out :=
       shrTokBag_congr_shrCtx fun ℓ _ hsome =>
-        (hS ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+        (hS ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes (by rw [← hfout]; exact hsome))).symm
     iframe HΨ Hbm Hpout Hpend_out HresLoan Hrem Hpso Hextra
     iapply Hshrout'; iexact Hshr_out
 
@@ -1606,8 +1606,8 @@ theorem OwnAbsEntryNested.transform_waitsOn {γt : LLBC.ThreadId} {M : CoPset}
     simp [LLBCSharp.RegionAbs.allOutSlotData, LLBCSharp.RegionAbs.outSlotData,
       LLBCSharp.RegionAbs.borrowsMutData, LLBCSharp.RegionAbs.projBorrowsData,
       LLBCSharp.RegionAbs.pendingProjBorrowsData, hvals, hprojs]
-  have hcb : ∀ ℓ, A_new.containsBorrowShrRes ℓ = A.containsBorrowShrRes ℓ := by
-    intro ℓ; simp [LLBCSharp.RegionAbs.containsBorrowShrRes, hvals]
+  have hcb : ∀ ℓ, A_new.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := by
+    intro ℓ; simp [LLBCSharp.RegionAbs.containsTopBorrowShrRes, hvals]
   have hcl : ∀ ℓ, A_new.containsLoanShr ℓ = A.containsLoanShr ℓ := by
     intro ℓ; simp [LLBCSharp.RegionAbs.containsLoanShr, hvals]
   dsimp only [OwnAbsEntryNested]

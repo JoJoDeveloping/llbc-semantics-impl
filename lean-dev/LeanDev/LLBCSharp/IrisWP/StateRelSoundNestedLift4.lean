@@ -138,6 +138,27 @@ private theorem val_substLoan_props_lift (ℓ_new ℓ_old : Loan) {v : Val}
       fun ℓ => by simp only [Val.substLoan, Val.findSharedLoan?, fl₀ ℓ, fl₁ ℓ]; cases v₀.findSharedLoan? _ <;> simp,
       by simp [Val.substLoan, valHasNoBorrowMutAndLoans, n₀, n₁], rfl⟩
 
+private theorem val_containsTopBorrowShrRes_substLoan_lift (ℓ_new ℓ_old : Loan) {v : Val}
+    (hno : v.containsLoan ℓ_new = Bool.false) :
+    ∀ ℓ, (v.substLoan ℓ_new ℓ_old).containsTopBorrowShrRes ℓ =
+      v.containsTopBorrowShrRes (swapLoan_lift ℓ_new ℓ_old ℓ) := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | ignored _ | loanMut _ _ | loanShr _ _ =>
+    exact fun _ => rfl
+  | borrowMut _ v ih =>
+    simp only [Val.containsLoan, Bool.or_eq_false_iff] at hno
+    exact ih hno.2
+  | borrowShr ℓ τ | borrowRes ℓ τ =>
+    have hne : ℓ ≠ ℓ_new := fun he => by subst he; simp [Val.containsLoan] at hno
+    intro ℓ'
+    simp only [Val.substLoan, Val.containsTopBorrowShrRes, swapLoan_subst_self_lift hne]
+    exact Bool.eq_iff_iff.mpr (by simp only [beq_iff_eq]; exact swapLoan_eq_iff_lift ℓ_new ℓ_old _ _)
+  | left v _ ih | right v _ ih => exact ih hno
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsLoan, Bool.or_eq_false_iff] at hno
+    intro ℓ
+    simp [Val.substLoan, Val.containsTopBorrowShrRes, ih₀ hno.1 ℓ, ih₁ hno.2 ℓ]
+
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem shrTokBag_map_lift {γt : LLBC.ThreadId} (σ : Loan → Loan)
     (L : Loan → LLBC.Loan) (S : ShrCtx) (f : FracMap) (ls : List Loan) :
@@ -415,6 +436,19 @@ private theorem regionAbs_substLoan_props_lift (ℓ_new ℓ_old : Loan) {A : Reg
     obtain ⟨ih1, ih2, ih3, ih4⟩ := ih hno.2
     exact ⟨by simp [h1, ih1], by simp [h2, ih2], fun ℓ => by simp [h3 ℓ, ih3 ℓ],
       fun ℓ => by simp [h4.1 ℓ, ih4 ℓ]⟩
+
+private theorem regionAbs_containsTopBorrowShrRes_substLoan_lift (ℓ_new ℓ_old : Loan) {A : RegionAbs}
+    (hno : ∀ v ∈ A.vals, v.containsLoan ℓ_new = Bool.false) :
+    ∀ ℓ, (A.substLoan ℓ_new ℓ_old).containsTopBorrowShrRes ℓ =
+      A.containsTopBorrowShrRes (swapLoan_lift ℓ_new ℓ_old ℓ) := by
+  intro ℓ
+  simp only [RegionAbs.containsTopBorrowShrRes, RegionAbs.substLoan, List.any_map]
+  rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
+  constructor
+  · rintro ⟨v, hv, hc⟩
+    exact ⟨v, hv, (val_containsTopBorrowShrRes_substLoan_lift ℓ_new ℓ_old (hno v hv) ℓ).symm.trans hc⟩
+  · rintro ⟨v, hv, hc⟩
+    exact ⟨v, hv, (val_containsTopBorrowShrRes_substLoan_lift ℓ_new ℓ_old (hno v hv) ℓ).trans hc⟩
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem foldEnvFrac_map_subst_lift {env : Env} (g : Val → Val) (fracs : Ident → FracMap) (σ : Loan → Loan) :
@@ -1000,6 +1034,7 @@ private theorem ownAbsEntryNested_substLoan_lift {γt : LLBC.ThreadId} {M : CoPs
         simp [RegionAbs.containsLoan, RegionAbs.containsProjsLoan]; exact .inr ⟨p, hp, hc⟩
       rw [ht] at hno; cases hno
   obtain ⟨hmut, hbor, hbr, hls⟩ := regionAbs_substLoan_props_lift ℓ_new ℓ_old hno_vals
+  have hbrTop := regionAbs_containsTopBorrowShrRes_substLoan_lift ℓ_new ℓ_old hno_vals
   have hmut_len : (A.substLoan ℓ_new ℓ_old).numLoansMut = A.numLoansMut := by
     rw [← regionAbsLoanMutTys_length, hmut, List.length_map, regionAbsLoanMutTys_length]
   have hbor_len : (A.substLoan ℓ_new ℓ_old).numBorrowsMut = A.numBorrowsMut := by
@@ -1054,7 +1089,7 @@ private theorem ownAbsEntryNested_substLoan_lift {γt : LLBC.ThreadId} {M : CoPs
   · ipureintro; refine ⟨hvb, fun ℓ hs => by rw [hls]; exact hq _ hs, hdisj, hexIn⟩
   iframe Hraw Hpsh Hpmh Hres
   rw [hall_in_len, hmut_len, hbor_len, hnin, hnout, hppl_len, hall_out_len, hpl_len, hwaits, habsId]
-  isplitl []; · ipureintro; exact fun ℓ => by rw [hbr]; exact hf _
+  isplitl []; · ipureintro; exact fun ℓ => by rw [hbrTop]; exact hf _
   isplit
   · have hch_s_eq : absChildOutShrInputs (GF := GF) (ctx.swapLoan ℓ_new ℓ_old) A.waitsOn =
         absChildOutShrInputs ctx A.waitsOn := by cases A.waitsOn <;> rfl
@@ -1975,6 +2010,52 @@ private theorem MergeAbs.slot_decomp_lift {A₀ A₁ A : RegionAbs} (hm : MergeA
       · subst he; exact hA₀ℓ
       · simp [he] at h; exact hc₃ ℓ' h h'
     · exact hc₄ ℓ' (by rw [hs1]; exact h)
+  | projCancel _ _ _ _ _ ih => exact ih
+
+private theorem MergeAbs.topBorrowShrRes_decomp_lift {A₀ A₁ A : RegionAbs}
+    (hm : MergeAbs A₀ A₁ A) :
+    (∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true →
+      (A₀.containsTopBorrowShrRes ℓ || A₁.containsTopBorrowShrRes ℓ) = Bool.true) ∧
+    (∀ ℓ, A₀.containsTopBorrowShrRes ℓ = Bool.true → A.containsTopBorrowShrRes ℓ = Bool.true) ∧
+    (∀ ℓ, A₁.containsTopBorrowShrRes ℓ = Bool.true → A.containsTopBorrowShrRes ℓ = Bool.false →
+      A₀.containsLoanShr ℓ = Bool.true) := by
+  induction hm with
+  | union A₀ A₁ absId =>
+    refine ⟨?_, ?_, ?_⟩
+    · intro ℓ h; simpa [RegionAbs.containsTopBorrowShrRes, List.any_append] using h
+    · intro ℓ h; simp [RegionAbs.containsTopBorrowShrRes, List.any_append] at h ⊢; exact .inl h
+    · intro ℓ h₁ h; simp only [RegionAbs.containsTopBorrowShrRes, List.any_append, Bool.or_eq_false_iff] at h₁ h
+      rw [h₁] at h; cases h.2
+  | @mutCancel A₀ A₁ A ℓ τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ hmerge ih =>
+    obtain ⟨hc₁, hc₂, hc₃⟩ := ih
+    have hb0 : ∀ ℓ', ({ A₀ with vals := pre₀ ++ suf₀ } : RegionAbs).containsTopBorrowShrRes ℓ' =
+        A₀.containsTopBorrowShrRes ℓ' := fun ℓ' => by
+      simp [RegionAbs.containsTopBorrowShrRes, hvals₀, List.any_append, Val.containsTopBorrowShrRes]
+    have hb1 : ∀ ℓ', ({ A₁ with vals := pre₁ ++ suf₁ } : RegionAbs).containsTopBorrowShrRes ℓ' =
+        A₁.containsTopBorrowShrRes ℓ' := fun ℓ' => by
+      simp [RegionAbs.containsTopBorrowShrRes, hvals₁, List.any_append, Val.containsTopBorrowShrRes]
+    have hs0 : ∀ ℓ', ({ A₀ with vals := pre₀ ++ suf₀ } : RegionAbs).containsLoanShr ℓ' =
+        A₀.containsLoanShr ℓ' := fun ℓ' => by
+      simp [RegionAbs.containsLoanShr, hvals₀, List.any_append, Val.containsLoanShr]
+    refine ⟨fun ℓ' h => ?_, fun ℓ' h => ?_, fun ℓ' h h' => ?_⟩
+    · have := hc₁ ℓ' h; rwa [hb0, hb1] at this
+    · exact hc₂ ℓ' (by rw [hb0]; exact h)
+    · rw [← hs0]; exact hc₃ ℓ' (by rw [hb1]; exact h) h'
+  | @sharedCancel A₀ A₁ A ℓ τ v pre₁ suf₁ hloan hvals₁ hmerge ih =>
+    obtain ⟨hc₁, hc₂, hc₃⟩ := ih
+    have hb1 : ∀ ℓ', A₁.containsTopBorrowShrRes ℓ' = ((ℓ == ℓ') ||
+        ({ A₁ with vals := pre₁ ++ suf₁ } : RegionAbs).containsTopBorrowShrRes ℓ') := fun ℓ' => by
+      simp only [RegionAbs.containsTopBorrowShrRes, hvals₁, List.any_append, List.any_cons, List.any_nil,
+        Val.containsTopBorrowShrRes, Bool.or_false]
+      cases (pre₁.any fun v => v.containsTopBorrowShrRes ℓ') <;> cases (ℓ == ℓ') <;> simp
+    have hA₀ℓ : A₀.containsLoanShr ℓ = Bool.true :=
+      List.any_eq_true.mpr ⟨_, hloan, by simp [Val.containsLoanShr]⟩
+    refine ⟨fun ℓ' h => ?_, hc₂, fun ℓ' h h' => ?_⟩
+    · have := hc₁ ℓ' h; rw [hb1]; cases h0 : A₀.containsTopBorrowShrRes ℓ' <;> simp_all
+    · rw [hb1] at h
+      by_cases he : ℓ = ℓ'
+      · subst he; exact hA₀ℓ
+      · simp [he] at h; exact hc₃ ℓ' h h'
   | projCancel _ _ _ _ _ ih => exact ih
 
 private theorem mrg_le_listSumCnt_of_mem_lift {cnt : Val → Nat} :
@@ -2900,8 +2981,8 @@ private theorem ownAbsEntryNested_mergeAbs_lift
           let mergedOutVals := A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
           LeanDev.ITree.ITree.ret mergedOutVals
     let ρ' := ρ.setBack A.absId back
-    let c : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ = Bool.true then none else f_out₁ ℓ
-    let keep₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ = Bool.true then f_out₁ ℓ else none
+    let c : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ = Bool.true then none else f_out₁ ℓ
+    let keep₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ = Bool.true then f_out₁ ℓ else none
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ ctx q_req₀ f_out₀ A₀ [] [] -∗
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ ctx q_req₁ f_out₁ A₁ [] [] -∗
     OwnAbsEntryNested γt E L S S_sym ρ' (rbFreshCtx ctx A.absId)
@@ -2922,6 +3003,7 @@ private theorem ownAbsEntryNested_mergeAbs_lift
   have ⟨hallInA, hallOutA⟩ := allInSlotData_eq_of_noTail_lift4 ctx'.childTys hwaits_A hnop_A
   obtain ⟨canc, lm₀_rem, bm₁_rem, hp_lm0, hp_lmA, hp_bm1, hp_bmA, hcb₁, hcb₂, _, hcs₄⟩ :=
     MergeAbs.slot_decomp_lift hm
+  obtain ⟨htop₁, htop₂, _⟩ := MergeAbs.topBorrowShrRes_decomp_lift hm
   obtain ⟨U_in₀_shr, U_out₁_shr, hshr_1, hshr_2, hshr_3⟩ :=
     absProjShr_merge_step (GF := GF) (γt := γt) (S_sym := S_sym) hm
   obtain ⟨U_in0_mut, U_out1_mut, hmut_1, hmut_2, hmut_3⟩ :=
@@ -2979,14 +3061,14 @@ private theorem ownAbsEntryNested_mergeAbs_lift
     isplitl []
     · ipureintro; intro ℓ
       rw [FracMap.add_apply, mrg_optQpAdd_isSome]
-      by_cases hA : A.containsBorrowShrRes ℓ = Bool.true
-      · have h01 := hcb₁ ℓ hA
+      by_cases hA : A.containsTopBorrowShrRes ℓ = Bool.true
+      · have h01 := htop₁ ℓ hA
         simp only [keep₁, hA, ↓reduceIte, hf_out₀ ℓ, hf_out₁ ℓ]; exact h01
       · have h0 : (f_out₀ ℓ).isSome = Bool.false := by
-          rw [hf_out₀ ℓ]; cases h0' : A₀.containsBorrowShrRes ℓ
+          rw [hf_out₀ ℓ]; cases h0' : A₀.containsTopBorrowShrRes ℓ
           · rfl
-          · exact absurd (hcb₂ ℓ h0') hA
-        have hA' : A.containsBorrowShrRes ℓ = Bool.false := Bool.eq_false_iff.mpr hA
+          · exact absurd (htop₂ ℓ h0') hA
+        have hA' : A.containsTopBorrowShrRes ℓ = Bool.false := Bool.eq_false_iff.mpr hA
         simp only [keep₁, hA', Bool.false_eq_true, ↓reduceIte, h0, Option.isSome_none, Bool.or_false]
     · isplit
       · icases BI.and_elim_l $$ Hboth₀ with Hrel₀
@@ -3513,8 +3595,8 @@ private theorem ownAbsEntry_mergeAbs_lift
           let mergedOutVals := A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
           LeanDev.ITree.ITree.ret mergedOutVals
     let ρ' := ρ.setBack A.absId back
-    let c : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ = Bool.true then none else f_out₁ ℓ
-    let keep₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ = Bool.true then f_out₁ ℓ else none
+    let c : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ = Bool.true then none else f_out₁ ℓ
+    let keep₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ = Bool.true then f_out₁ ℓ else none
     OwnAbsEntry (GF := GF) γt E L S S_sym ρ q_req₀ f_out₀ A₀ -∗
     OwnAbsEntry (GF := GF) γt E L S S_sym ρ q_req₁ f_out₁ A₁ -∗
     OwnAbsEntry γt E L S S_sym ρ' (FracMap.add (fun ℓ => optQpSub (q_req₀ ℓ) (c ℓ)) q_req₁)
@@ -3522,6 +3604,7 @@ private theorem ownAbsEntry_mergeAbs_lift
   intro back ρ' c keep₁
   obtain ⟨canc, lm₀_rem, bm₁_rem, hp_lm0, hp_lmA, hp_bm1, hp_bmA, hcb₁, hcb₂, _, hcs₄⟩ :=
     MergeAbs.slot_decomp_lift hm
+  obtain ⟨htop₁, htop₂, _⟩ := MergeAbs.topBorrowShrRes_decomp_lift hm
   obtain ⟨U_in₀_shr, U_out₁_shr, hshr_1, hshr_2, hshr_3⟩ :=
     absProjShr_merge_step (GF := GF) (γt := γt) (S_sym := S_sym) hm
   obtain ⟨U_in0_mut, U_out1_mut, hmut_1, hmut_2, hmut_3⟩ :=
@@ -3568,14 +3651,14 @@ private theorem ownAbsEntry_mergeAbs_lift
     isplitl []
     · ipureintro; intro ℓ
       rw [FracMap.add_apply, mrg_optQpAdd_isSome]
-      by_cases hA : A.containsBorrowShrRes ℓ = Bool.true
-      · have h01 := hcb₁ ℓ hA
+      by_cases hA : A.containsTopBorrowShrRes ℓ = Bool.true
+      · have h01 := htop₁ ℓ hA
         simp only [keep₁, hA, ↓reduceIte, hf_out₀ ℓ, hf_out₁ ℓ]; exact h01
       · have h0 : (f_out₀ ℓ).isSome = Bool.false := by
-          rw [hf_out₀ ℓ]; cases h0' : A₀.containsBorrowShrRes ℓ
+          rw [hf_out₀ ℓ]; cases h0' : A₀.containsTopBorrowShrRes ℓ
           · rfl
-          · exact absurd (hcb₂ ℓ h0') hA
-        have hA' : A.containsBorrowShrRes ℓ = Bool.false := Bool.eq_false_iff.mpr hA
+          · exact absurd (htop₂ ℓ h0') hA
+        have hA' : A.containsTopBorrowShrRes ℓ = Bool.false := Bool.eq_false_iff.mpr hA
         simp only [keep₁, hA', Bool.false_eq_true, ↓reduceIte, h0, Option.isSome_none, Bool.or_false]
     · isplit
       · icases BI.and_elim_l $$ Hboth₀ with Hrel₀
@@ -4013,8 +4096,8 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
   isplitr [Hwp]
   · let mergeF : (AbsId → FracMap) → AbsId → FracMap := fun fr a =>
       if a == A.absId then FracMap.add (fr A₀.absId) (fr A₁.absId) else fr a
-    let cF : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ = Bool.true then none else fracsOut A₁.absId ℓ
-    let keepF : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ = Bool.true then fracsOut A₁.absId ℓ else none
+    let cF : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ = Bool.true then none else fracsOut A₁.absId ℓ
+    let keepF : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ = Bool.true then fracsOut A₁.absId ℓ else none
     let fracsReq' : AbsId → FracMap := fun a => if a == A.absId then
         FracMap.add (fun ℓ => optQpSub (fracsReq A₀.absId ℓ) (cF ℓ)) (fracsReq A₁.absId) else fracsReq a
     let fracsOut' : AbsId → FracMap := fun a => if a == A.absId then FracMap.add (fracsOut A₀.absId) keepF
@@ -4128,7 +4211,7 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q f B [] [] ⊢
           OwnAbsEntryNested γt M L S S_sym ρ ctx q f B [] [] ∗
           ⌜(∀ ℓ, (q ℓ).isSome = Bool.true → B.containsLoanShr ℓ = Bool.true) ∧
-           (∀ ℓ, (f ℓ).isSome = B.containsBorrowShrRes ℓ)⌝ := fun B f q => by
+           (∀ ℓ, (f ℓ).isSome = B.containsTopBorrowShrRes ℓ)⌝ := fun B f q => by
       refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
       dsimp only [OwnAbsEntryNested, InterpAbsNested]
       iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨_, %hq, _⟩, _, _, _, _, ⟨%hf, _⟩⟩
@@ -4158,12 +4241,13 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
       iapply Hwand1; iexact HA₁
     obtain ⟨canc, lm₀_rem, bm₁_rem, hp_lm0, hp_lmA, hp_bm1, hp_bmA, _, hcb₂, hcb₃, _⟩ :=
       MergeAbs.slot_decomp_lift hm0
+    obtain ⟨_, _, htop₃⟩ := MergeAbs.topBorrowShrRes_decomp_lift hm0
     have hwaits_A : A.waitsOn = [] := MergeAbs.waitsOn_nil_lift hm0 hwaits₀ hwaits₁
     have hchild_A : A.childOutTys = [] := MergeAbs.childOutTys_nil_lift4 hm0 hchild₀ hchild₁
     have hcF : ∀ ℓ, (cF ℓ).isSome = Bool.true → A₀.containsLoanShr ℓ = Bool.true := fun ℓ hs => by
       simp only [cF] at hs; split at hs
       · simp at hs
-      · rename_i hA; rw [hdom₁.2 ℓ] at hs; exact hcb₃ ℓ hs (Bool.eq_false_iff.mpr hA)
+      · rename_i hA; rw [hdom₁.2 ℓ] at hs; exact htop₃ ℓ hs (Bool.eq_false_iff.mpr hA)
     have hcF_none : ∀ ℓ, A₀.containsLoanShr ℓ = Bool.false → cF ℓ = none := fun ℓ h =>
       Option.not_isSome_iff_eq_none.mp (fun hs => by rw [hcF ℓ (by simpa using hs)] at h; cases h)
     have hreq_none : ∀ {B : RegionAbs} {fr : FracMap},

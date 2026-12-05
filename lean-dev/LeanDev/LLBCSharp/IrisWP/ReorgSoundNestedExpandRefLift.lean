@@ -1085,11 +1085,58 @@ private theorem val_mutLists_update_refRegionEquiv {u w : Val} (hrew : RefRegion
       exact ⟨h1, .cons ⟨rfl, htya⟩ .nil, h3,
         by simp [Val.activeBorrowsMutData, htya.eraseTyData_eq]⟩
 
-private theorem OwnAbsEntryNested.update_insideSharedValue_addBorShr_refChange
+private theorem valHole_insideSharedValue_prepend (δ₀ : ValStep) (vh : ValHole) :
+    (Hole.ValHole.prepend δ₀ vh).insideSharedValue = (δ₀.isShared || vh.insideSharedValue) := by
+  induction vh with
+  | here => simp [Hole.ValHole.prepend, ValHole.insideSharedValue]
+  | step vh δ ih =>
+    simp only [Hole.ValHole.prepend, ValHole.insideSharedValue, ih]
+    cases δ.isShared <;> cases δ₀.isShared <;> simp
+
+private theorem val_containsTopBorrowShrRes_update_insideSharedValue_eq
+    {v w v' : Val} {vh : ValHole}
+    (hvu : v.update vh w = some v') (hsh : vh.insideSharedValue = Bool.true) :
+    ∀ ℓ', v'.containsTopBorrowShrRes ℓ' = v.containsTopBorrowShrRes ℓ' := by
+  induction v generalizing vh v' with
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, _, rfl⟩
+    · simp [ValHole.insideSharedValue] at hsh
+    · cases δ <;> simp only [Val.update_prepend] at hvu <;> cases hvu
+  | left a _ ih | right a _ ih | borrowMut _ a ih =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp [ValHole.insideSharedValue] at hsh
+    · cases δ <;> simp only [Val.update_prepend] at hvu <;> try contradiction
+      cases ha : a.update vh' w <;> simp [ha] at hvu
+      subst hvu
+      have hsh' : vh'.insideSharedValue = Bool.true := by
+        simpa [valHole_insideSharedValue_prepend, ValStep.isShared] using hsh
+      intro ℓ'; simp [Val.containsTopBorrowShrRes, ih ha hsh' ℓ']
+  | loanShr _ a _ =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp [ValHole.insideSharedValue] at hsh
+    · cases δ <;> simp only [Val.update_prepend] at hvu <;> try contradiction
+      cases ha : a.update vh' w <;> simp [ha] at hvu
+      subst hvu; intro ℓ'; rfl
+  | pair a b iha ihb =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp [ValHole.insideSharedValue] at hsh
+    · cases δ <;> simp only [Val.update_prepend] at hvu <;> try contradiction
+      · cases ha : a.update vh' w <;> simp [ha] at hvu
+        subst hvu
+        have hsh' : vh'.insideSharedValue = Bool.true := by
+          simpa [valHole_insideSharedValue_prepend, ValStep.isShared] using hsh
+        intro ℓ'; simp [Val.containsTopBorrowShrRes, iha ha hsh' ℓ']
+      · cases hb : b.update vh' w <;> simp [hb] at hvu
+        subst hvu
+        have hsh' : vh'.insideSharedValue = Bool.true := by
+          simpa [valHole_insideSharedValue_prepend, ValStep.isShared] using hsh
+        intro ℓ'; simp [Val.containsTopBorrowShrRes, ihb hb hsh' ℓ']
+
+private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
     {γt : LLBC.ThreadId} {M : CoPset}
     {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {S_sym S_sym' : SymCtx} {ρ ρ' : SemEnv Eff}
     {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs} {vals' : List Val}
-    {ℓ_new : Loan} {q_new : ShrFrac}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
     (hL : ∀ ℓ, A.containsLoan ℓ = Bool.true → L' ℓ = L ℓ)
     (hS : ∀ ℓ, A.containsLoan ℓ = Bool.true → S' ℓ = S ℓ)
@@ -1098,16 +1145,11 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_addBorShr_refChange
     (hmut : regionAbsLoanMutTys { A with vals := vals' } = regionAbsLoanMutTys A)
     (hbor : List.Forall₂ (fun p q => p.1 = q.1 ∧ RefRegionEquiv p.2 q.2)
       (regionAbsBorrowMutTys { A with vals := vals' }) (regionAbsBorrowMutTys A))
-    (hbr_old_f : A.containsBorrowShrRes ℓ_new = Bool.false)
-    (hbr_new_t : ({ A with vals := vals' } : RegionAbs).containsBorrowShrRes ℓ_new = Bool.true)
-    (hbshr : ∀ ℓ', ℓ' ≠ ℓ_new → ({ A with vals := vals' } : RegionAbs).containsBorrowShrRes ℓ' = A.containsBorrowShrRes ℓ')
+    (hbshr : ∀ ℓ', ({ A with vals := vals' } : RegionAbs).containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ')
     (hlshr : ∀ ℓ', ({ A with vals := vals' } : RegionAbs).containsLoanShr ℓ' = A.containsLoanShr ℓ')
     (htrip : ∀ ℓ_s p ℓ', NestedShrTriple vals' ℓ_s p ℓ' → NestedShrTriple A.vals ℓ_s p ℓ') :
-    let f_out' : FracMap := fun ℓ' => if ℓ' == ℓ_new then some q_new else f_out ℓ'
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ∗
-      optShrTok γt L' S' ℓ_new (some q_new) ⊢
-      OwnAbsEntryNested γt M L' S' S_sym' ρ' ctx q_req f_out' { A with vals := vals' } extraOuts extraIn := by
-  intro f_out'
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
+      OwnAbsEntryNested γt M L' S' S_sym' ρ' ctx q_req f_out { A with vals := vals' } extraOuts extraIn := by
   let A' : RegionAbs := { A with vals := vals' }
   have hS_sym' : ∀ σ, A.containsProjsSym σ = Bool.true → S_sym' σ = S_sym σ := fun σ hc => by
     simp only [RegionAbs.containsProjsSym, List.any_eq_true] at hc
@@ -1153,7 +1195,7 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_addBorShr_refChange
       rw [h1, h2, hmut]
     simp [RegionAbs.allInSlotData, RegionAbs.inSlotData, RegionAbs.projLoansData,
       RegionAbs.pendingProjLoansData, RegionAbs.childOutSlotData, hlm_d, A']
-  iintro ⟨HA, Hnew_tok⟩
+  iintro HA
   ihave HA₁ := (OwnAbsEntryNested.congr_loanMap (GF := GF) (A := A) (L' := L') hL).trans
     ((OwnAbsEntryNested.congr_shrCtx (GF := GF) (A := A) (S' := S') hS).trans
       ((OwnAbsEntryNested.congr_symCtx (GF := GF) (A := A) hS_sym').trans
@@ -1164,50 +1206,23 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_addBorShr_refChange
     ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
   isplitl []
   · iapply (TriplesAddrAgree.mono htrip) $$ Hag
-  iexists v_back, rawHeld, appliedTable, iprop(projShrHeld ∗ optShrTok γt L' S' ℓ_new (some q_new)), projMutHeld, resHeld
+  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
   isplitl []; · ipureintro; exact ⟨hlook, fun ℓ hs => (hlshr ℓ).symm ▸ hq ℓ hs, hdisj, hex⟩
   isplitl [Hraw]; · iexact Hraw
-  isplitl [Hpsh Hnew_tok]; · iframe Hpsh Hnew_tok
+  isplitl [Hpsh]; · iexact Hpsh
   isplitl [Hpmh]; · iexact Hpmh
   isplitl [Hres]; · iexact Hres
   irevert Hinterp; dsimp only [InterpAbsNested]
   iintro ⟨%hfout, Hboth⟩
-  have hfout_ℓ : f_out ℓ_new = none := by
-    cases h : f_out ℓ_new with
-    | none => rfl
-    | some _ => have h1 := hfout ℓ_new; simp [h, hbr_old_f] at h1
-  have hdep_eq : (fun ℓ' => if ℓ' == ℓ_new then none else f_out' ℓ') = f_out :=
-    funext fun ℓ' => by by_cases he : ℓ' = ℓ_new <;> simp [f_out', he, hfout_ℓ]
-  have hfout' : ∀ ℓ, (f_out' ℓ).isSome = A'.containsBorrowShrRes ℓ := fun ℓ => by
-    dsimp only [A']
-    by_cases he : ℓ = ℓ_new
-    · subst he; simp [f_out', hbr_new_t]
-    · simp only [f_out', beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte, hbshr ℓ he, hfout ℓ]
+  have hfout' : ∀ ℓ, (f_out ℓ).isSome = A'.containsTopBorrowShrRes ℓ := fun ℓ => by
+    dsimp only [A']; rw [hbshr ℓ, hfout ℓ]
   isplitl []; · ipureintro; exact hfout'
-  have hdep_tok : ∀ (ls_out : List Loan), ls_out.Nodup → (∀ ℓ', (f_out ℓ').isSome = Bool.true → ℓ' ∈ ls_out) →
-      (optShrTok (GF := GF) γt L' S' ℓ_new (some q_new) ∗ shrTokBag γt L' S' f_out ls_out) ⊢
-        ∃ ls_out', ⌜ls_out'.Nodup ∧ ∀ ℓ', (f_out' ℓ').isSome = Bool.true → ℓ' ∈ ls_out'⌝ ∗
-          shrTokBag γt L' S' f_out' ls_out' := by
-    intro ls_out hnd_out hcov_out
-    have hcov_dep : ∀ ℓ', ℓ' ≠ ℓ_new → (f_out' ℓ').isSome = Bool.true → ℓ' ∈ ls_out := fun ℓ' hne hs =>
-      hcov_out ℓ' (by simpa [f_out', hne] using hs)
-    iintro ⟨Htok0, Hshr_out⟩
-    icases (shrTokBag_deposit_opt γt L' S' ℓ_new (f := f_out') hnd_out hcov_dep) $$ [Htok0 Hshr_out] with
-      ⟨%hnc_dep, Hbag'⟩
-    · simp only [f_out', beq_self_eq_true, ↓reduceIte]; rw [hdep_eq]; iframe Htok0 Hshr_out
-    · iexists _; isplitl []; · ipureintro; exact hnc_dep
-      · iexact Hbag'
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel
-    iintro %hp %ls_in %hnc Hshr Hraw0 ⟨Hpsh0, Htok0⟩ Hpsi Hpend_s Hch_s
-    imod Hrel $$ %hp %ls_in %hnc Hshr Hraw0 Hpsh0 Hpsi Hpend_s Hch_s with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out, Hpso, Hpend_so⟩
-    icases (hdep_tok ls_out hnd_out hcov_out) $$ [Htok0 Hshr_out] with ⟨%ls_out', %hnc', Hbag'⟩
-    · iframe Htok0 Hshr_out
-    imodintro; iexists ls_out'; isplitl []; · ipureintro; exact hnc'
-    iframe Hbag' Hpso Hpend_so
+    iexact Hrel
   · icases BI.and_elim_r $$ Hboth with Hfun
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
-      Hwp Hmut Hpmut Hpend Hch Hpm Hres0 HexIn Hshr Hraw0 ⟨Hpsh0, Htok0⟩ Hpsi
+      Hwp Hmut Hpmut Hpend Hch Hpm Hres0 HexIn Hshr Hraw0 Hpsh0 Hpsi
     have hlen_eq : (A'.allInSlotData ctx.childTys).length = (A.allInSlotData ctx.childTys).length := by rw [hallIn]
     have hprojL_eq : A'.projLoansData.length = A.projLoansData.length := rfl
     have hpendL_eq : A'.pendingProjLoansData.length = A.pendingProjLoansData.length := rfl
@@ -1220,14 +1235,12 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_addBorShr_refChange
     imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
       Hwp Hmut Hpmut Hpend Hch Hpm Hres0 HexIn Hshr Hraw0 Hpsh0 Hpsi with
       ⟨%allOuts, %ls_out, ⟨%hret, %hnd_out, %hcov_out⟩, HΨ, Hout, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
-    icases (hdep_tok ls_out hnd_out hcov_out) $$ [Htok0 Hshr_out] with ⟨%ls_out', %hnc', Hbag'⟩
-    · iframe Htok0 Hshr_out
-    imodintro; iexists allOuts, ls_out'
-    isplitl []; · ipureintro; exact ⟨by rw [hallOut]; exact hret, hnc'⟩
+    imodintro; iexists allOuts, ls_out
+    isplitl []; · ipureintro; exact ⟨by rw [hallOut]; exact hret, hnd_out, hcov_out⟩
     irevert Hout Hpout Hpend_out Hrem
     rw [hallOut, hnout, hnbm]
     iintro Hout Hpout Hpend_out Hrem
-    iframe HΨ Hpout Hpend_out HresLoan Hrem Hbag' Hpso Hextra
+    iframe HΨ Hpout Hpend_out HresLoan Hrem Hshr_out Hpso Hextra
     have hbor_rev : List.Forall₂ (fun p q => p.1 = q.1 ∧ RefRegionEquiv p.2 q.2)
         (regionAbsBorrowMutTys A) (regionAbsBorrowMutTys { A with vals := vals' }) := by
       generalize regionAbsBorrowMutTys { A with vals := vals' } = l₁ at hbor
@@ -2203,8 +2216,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       let S' : ShrCtx := S.put ℓ (some (u_pl, hv))
       let S_sym' : SymCtx := S_sym.put σ₀ (.shared u_pl [])
       let ρ₁ := ρ.setVar (.sym σ₀) hv
-      iprop(optShrTok γt L' S' ℓ (some q.half.toShrFrac) ∗
-        (if h.insideAbs then optShrTok γt L' S' ℓ (some q.half.toShrFrac) else iprop(emp)) ∗
+      iprop(optShrTok γt L' S' ℓ (some (if h.insideAbs then q.toShrFrac else q.half.toShrFrac)) ∗
         iprop(∀ (ρ₂ : SemEnv Eff), ⌜ρ₂.vars = ρ₁.vars⌝ -∗
           ([∗map] id' ↦ w' ∈ Ω₁.env, OwnIdEntry γt L' S' S_sym' ρ₂.vars uMap bMap fracsEnv' loanFracsEnv id' w') ∗
           symRawShrBagOf γt S_sym' (stateValSymBs Ω')))) $$ [Henv Hsb]
@@ -2316,8 +2328,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         simp [fracsEnv', FracMap.add, FracMap.single, hnone₀, optQpAdd]
       iexists ℓ_pl, q, u_pl, hu, (.owned (.borrowShr ℓ_pl) shrOrig), fracsEnv'
       isplitl []; · ipureintro; refine ⟨hmatch_u, hsz_u, hwt_hv, hρ_σ, hS_σ, rfl, hshr_eq, hfold_ne, ?_⟩; simp [hna, hfold_eq]
-      isplitl [Htok_pool]; · iexact Htok_pool
-      isplitl []; · simp [hna]; ipureintro; trivial
+      isplitl [Htok_pool]; · simp only [hna, Bool.false_eq_true, ↓reduceIte]; iexact Htok_pool
       iintro %ρ₂ %hρ₂_vars
       let L' : Loan → LLBC.Loan := fun ℓ' => if ℓ' == ℓ then ℓ_pl else L ℓ'
       let S' : ShrCtx := S.put ℓ (some (u_pl, hu))
@@ -2421,21 +2432,21 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       · rw [hS_σ]; dsimp only [SymReal.shrOrig]; rw [hshr_eq]; iexact Hraw
       dsimp only [symRawShrTokBag, symRawShrTok]
       icases Hraw' with ⟨⟨%a_pl, Htok_s, #Haddr⟩, _⟩
-      icases (shrLoanTokFrac_half (GF := GF)).mp $$ Htok_s with ⟨Htok_1, Htok_2⟩
-      have hhalf : q.toShrFrac.half = q.half.toShrFrac := Subtype.ext rfl
-      ihave Htok_1' : shrLoanTokFrac (GF := GF) γt ℓ_pl q.half.toShrFrac u_pl $$ [Htok_1]
-      · rw [← hhalf]; iexact Htok_1
-      ihave Htok_2' : shrLoanTokFrac (GF := GF) γt ℓ_pl q.half.toShrFrac u_pl $$ [Htok_2]
-      · rw [← hhalf]; iexact Htok_2
       let L' : Loan → LLBC.Loan := fun ℓ' => if ℓ' == ℓ then ℓ_pl else L ℓ'
       let S' : ShrCtx := S.put ℓ (some (u_pl, hu))
       let S_sym' : SymCtx := S_sym.put σ₀ (.shared u_pl [])
       have hL'_self : L' ℓ = ℓ_pl := by simp [L']
       have hS'_self : S' ℓ = some (u_pl, hu) := ShrCtx.put_self _ _ _
-      ihave Htok_pool : optShrTok (GF := GF) γt L' S' ℓ (some q.half.toShrFrac) $$ [Htok_1']
-      · dsimp only [optShrTok]; iexists a_pl, u_pl, hu; rw [hL'_self]; iframe Htok_1' Haddr; ipureintro; exact hS'_self
       cases hia : h.insideAbs with
       | false =>
+        icases (shrLoanTokFrac_half (GF := GF)).mp $$ Htok_s with ⟨Htok_1, Htok_2⟩
+        have hhalf : q.toShrFrac.half = q.half.toShrFrac := Subtype.ext rfl
+        ihave Htok_1' : shrLoanTokFrac (GF := GF) γt ℓ_pl q.half.toShrFrac u_pl $$ [Htok_1]
+        · rw [← hhalf]; iexact Htok_1
+        ihave Htok_2' : shrLoanTokFrac (GF := GF) γt ℓ_pl q.half.toShrFrac u_pl $$ [Htok_2]
+        · rw [← hhalf]; iexact Htok_2
+        ihave Htok_pool : optShrTok (GF := GF) γt L' S' ℓ (some q.half.toShrFrac) $$ [Htok_1']
+        · dsimp only [optShrTok]; iexists a_pl, u_pl, hu; rw [hL'_self]; iframe Htok_1' Haddr; ipureintro; exact hS'_self
         obtain ⟨id₀, v_r, v_r', _, hget, hvl, hvu, hΩ₁⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
         have hget_m : Iris.Std.get? Ω.env id₀ = some v_r := hget
         let fracsEnv' : Ident → FracMap := fun id' =>
@@ -2473,8 +2484,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           simp [fracsEnv', FracMap.add, FracMap.single, hnone₀, optQpAdd]
         iexists ℓ_pl, q, u_pl, hu, (.shared (.borrowShr ℓ_pl) shrOrig), fracsEnv'
         isplitl []; · ipureintro; refine ⟨hmatch_u, hsz_u, hwt_hv, hρ_σ, hS_σ, rfl, hshr_eq, hfold_ne, ?_⟩; simp [hfold_eq]
-        isplitl [Htok_pool]; · iexact Htok_pool
-        isplitl []; · simp; ipureintro; trivial
+        isplitl [Htok_pool]; · simp only [Bool.false_eq_true, ↓reduceIte]; iexact Htok_pool
         iintro %ρ₂ %hρ₂_vars
         have hvh_s : (holeToValHole h).insideSharedValue = Bool.true := by
           rw [holeToValHole_insideSharedValue]; exact h_inShr
@@ -2565,12 +2575,11 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         have henv_eq₁ : Ω₁.env = Ω.env := by rw [hΩ₁]; rfl
         have hfold_ne : ∀ ℓ', ℓ' ≠ ℓ → foldEnvFrac Ω₁.env fracsEnv ℓ' = foldEnvFrac Ω.env fracsEnv ℓ' := fun _ _ => by rw [henv_eq₁]
         have hfold_none : foldEnvFrac Ω₁.env fracsEnv ℓ = none := by rw [henv_eq₁]; exact foldEnvFrac_eval_none hfracEnv_none
-        ihave Htok_abs : optShrTok (GF := GF) γt L' S' ℓ (some q.half.toShrFrac) $$ [Htok_2']
-        · dsimp only [optShrTok]; iexists a_pl, u_pl, hu; rw [hL'_self]; iframe Htok_2' Haddr; ipureintro; exact hS'_self
+        ihave Htok_pool : optShrTok (GF := GF) γt L' S' ℓ (some q.toShrFrac) $$ [Htok_s]
+        · dsimp only [optShrTok]; iexists a_pl, u_pl, hu; rw [hL'_self]; iframe Htok_s Haddr; ipureintro; exact hS'_self
         iexists ℓ_pl, q, u_pl, hu, (.shared (.borrowShr ℓ_pl) shrOrig), fracsEnv
         isplitl []; · ipureintro; refine ⟨hmatch_u, hsz_u, hwt_hv, hρ_σ, hS_σ, rfl, hshr_eq, hfold_ne, ?_⟩; simp [hfold_none]
-        isplitl [Htok_pool]; · iexact Htok_pool
-        isplitl [Htok_abs]; · simp only [↓reduceIte]; iexact Htok_abs
+        isplitl [Htok_pool]; · simp only [↓reduceIte]; iexact Htok_pool
         iintro %ρ₂ %hρ₂_vars
         isplitl [Henv]
         · rw [henv_eq₁]
@@ -2596,7 +2605,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           · iapply (symRawShrBagOf_congr_symCtx (γt := γt) fun s hs => hS_old_erase s hs u_pl); iexact Hsb_rem
   icases Hprep with ⟨%ℓ_pl, %q, %u_pl, %hv, %r_sym, %fracsEnv',
       ⟨%hmatch_u, %hsz_u, %hwt_hv, %hρ_σ, %hS_σ, %hlv_eq, %hshr_eq, %hfold_env_ne, %hfold_env_ℓ⟩,
-      Htok_pool, Htok_abs, Hcont⟩
+      Htok_pool, Hcont⟩
   have hrd : readHoleStateData? Ω ρ.vars h = some hv := by
     have hmap : (Ω.lookup h).map Val.stripLoans = some (.symB σ (.ref r τ₀)) := by simp [hlook, Val.stripLoans]
     simpa [readHoleStateData?, hmap] using hρ_σ
@@ -2641,7 +2650,8 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   let S_sym' : SymCtx := S_sym.put σ₀ (.shared u_pl [])
   have hL'_self : L' ℓ = ℓ_pl := by simp [L']
   have hS'_self : S' ℓ = some (u_pl, hv) := ShrCtx.put_self _ _ _
-  let f_pool' : FracMap := fun ℓ' => if ℓ' == ℓ then some q.half.toShrFrac else f_pool ℓ'
+  let f_pool' : FracMap := fun ℓ' =>
+    if ℓ' == ℓ then some (if h.insideAbs then q.toShrFrac else q.half.toShrFrac) else f_pool ℓ'
   let ls_pool' : List Loan := if ℓ ∈ ls_pool then ls_pool else ℓ :: ls_pool
   have hpool_eq_no : (fun ℓ' => if ℓ' == ℓ then none else f_pool' ℓ') =
       (fun ℓ' => if ℓ' == ℓ then none else f_pool ℓ') := funext fun ℓ' => by
@@ -2661,7 +2671,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   · iapply (shrTokBag_deposit_opt (GF := GF) γt L' S' (f := f_pool') (ls := ls_pool) ℓ hls_nodup
       fun ℓ' hne hs => hpool_mem ℓ' (by dsimp only [f_pool'] at hs; rw [beq_false_of_ne hne] at hs; exact hs))
     rw [hpool_eq_no]
-    have hfp'_self : f_pool' ℓ = some q.half.toShrFrac := by simp [f_pool']
+    have hfp'_self : f_pool' ℓ = some (if h.insideAbs then q.toShrFrac else q.half.toShrFrac) := by simp [f_pool']
     rw [hfp'_self]; iframe Htok_pool Hpool_no
   icases Hpool_res' with ⟨⟨%hls_nodup', %hpool_mem'⟩, Hpool'⟩
   let fracsReq' : AbsId → FracMap := fun aid =>
@@ -2885,10 +2895,9 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           exact hS_other p hp hnp hne_σ)) $$ Hmid
   ihave Habs_res : iprop(∃ (fracsOut' : AbsId → FracMap),
       ⌜(∀ ℓ', ℓ' ≠ ℓ → foldAbsFrac Ω'.abs fracsOut' ℓ' = foldAbsFrac Ω.abs fracsOut ℓ') ∧
-       (if h.insideAbs then foldAbsFrac Ω'.abs fracsOut' ℓ = some q.half.toShrFrac
-        else foldAbsFrac Ω'.abs fracsOut' ℓ = none)⌝ ∗
+       foldAbsFrac Ω'.abs fracsOut' ℓ = none⌝ ∗
       OwnAbsListNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx fracsReq' fracsOut' Ω'.abs
-        (edgesExtraOuts edges) (edgesExtraIns edges)) $$ [Habs Htok_abs]
+        (edgesExtraOuts edges) (edgesExtraIns edges)) $$ [Habs]
   · cases hia : h.insideAbs with
     | false =>
       have hfold_ne : ∀ ℓ', ℓ' ≠ ℓ → foldAbsFrac Ω'.abs fracsOut ℓ' = foldAbsFrac Ω.abs fracsOut ℓ' := fun ℓ' _ =>
@@ -2898,7 +2907,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         exact foldAbsFrac_eval_none hfracOut_none
       obtain ⟨_, _, _, _, _, _, _, hΩ₁⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
       iexists fracsOut
-      isplitl []; · ipureintro; refine ⟨hfold_ne, ?_⟩; simp only [Bool.false_eq_true, ↓reduceIte, hfold_none]
+      isplitl []; · ipureintro; exact ⟨hfold_ne, hfold_none⟩
       · dsimp only [Ω', State.expandSymRefProjs]; rw [hΩ₁]; dsimp only [State.set, OwnAbsListNested]
         let f_abs : RegionAbs → RegionAbs := fun B =>
           let B' := B.expandSymRef σ σ₀ r τ₀
@@ -2934,7 +2943,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       obtain ⟨hlm_v, hbm_v, hlmd_v, hbmd_v⟩ :=
         val_mutLists_update_refRegionEquiv (u := .symB σ (.ref r τ₀)) (w := .borrowShr ℓ τ₀)
           (.ref 0 r τ₀) rfl rfl rfl rfl rfl rfl rfl rfl hvl hvu
-      obtain ⟨hbr_v, hls_v, _, _⟩ := val_contains_or_of_lookup_update hvl hvu
+      obtain ⟨_, hls_v, _, _⟩ := val_contains_or_of_lookup_update hvl hvu
       have htr_v := val_update_noLoanShr_triples (fun _ => rfl) hvl hvu
       have hset_any_eq : ∀ (P : Val → Bool), (∀ _ : Unit, P v_r' = P v_r) →
           (A_h.vals.set idx v_r').any P = A_h.vals.any P := fun P hP => by
@@ -2948,15 +2957,11 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           · subst hj; have : z = v_r := by have hg := List.getElem?_eq_some_iff.mpr ⟨hj_lt, hj_eq⟩; rw [hidx] at hg; cases hg; rfl
             subst this; exact ⟨v_r', List.mem_iff_getElem.mpr ⟨j, by simpa using hj_lt, List.getElem_set_self ..⟩, by simpa [hP ()] using hpz⟩
           · exact ⟨z, List.mem_iff_getElem.mpr ⟨j, by simpa using hj_lt, by rw [List.getElem_set_ne (Ne.symm hj)]; exact hj_eq⟩, hpz⟩
-      have hbr_A_ne : ∀ ℓ', ℓ' ≠ ℓ →
-          ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsBorrowShrRes ℓ' = A_h.containsBorrowShrRes ℓ' := fun ℓ' hne =>
-        hset_any_eq (·.containsBorrowShrRes ℓ') fun _ => by
-          have hbeq : (ℓ' == ℓ) = Bool.false := beq_false_of_ne hne
-          rw [hbr_v ℓ' rfl]; simp [Val.containsBorrowShrRes, hbeq]
-      have hbr_A_true : ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsBorrowShrRes ℓ = Bool.true := by
-        simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true]
-        refine ⟨v_r', List.mem_iff_getElem.mpr ⟨idx, by have := List.getElem?_eq_some_iff.mp hidx; rw [List.length_set]; omega, List.getElem_set_self ..⟩, ?_⟩
-        rw [hbr_v ℓ rfl]; simp [Val.containsBorrowShrRes]
+      have hbr_A : ∀ ℓ', ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsTopBorrowShrRes ℓ' =
+          A_h.containsTopBorrowShrRes ℓ' := fun ℓ' =>
+        hset_any_eq (·.containsTopBorrowShrRes ℓ') fun _ =>
+          val_containsTopBorrowShrRes_update_insideSharedValue_eq hvu
+            (by rw [holeToValHole_insideSharedValue]; exact habsShr hia) ℓ'
       have hls_A : ∀ ℓ', ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).containsLoanShr ℓ' = A_h.containsLoanShr ℓ' := fun ℓ' =>
         hset_any_eq (·.containsLoanShr ℓ') (fun _ => by simpa [Val.containsLoanShr] using hls_v ℓ' rfl)
       have hmut_A : ({ A_h with vals := A_h.vals.set idx v_r' } : RegionAbs).loansMutData = A_h.loansMutData ∧
@@ -2972,32 +2977,13 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           exact ⟨v_r, List.mem_of_getElem? hidx, htr_v ℓ_s p ℓ' hzt⟩
         · rw [List.getElem_set_ne (Ne.symm hj)] at hj_eq
           exact ⟨z, List.mem_iff_getElem.mpr ⟨j, by simpa using hj_lt, hj_eq⟩, hzt⟩
-      let fracsOut' : AbsId → FracMap := fun aid =>
-        if aid == absId then (fun ℓ' => if ℓ' == ℓ then some q.half.toShrFrac else fracsOut absId ℓ') else fracsOut aid
-      have hfold_ne : ∀ ℓ', ℓ' ≠ ℓ → foldAbsFrac Ω'.abs fracsOut' ℓ' = foldAbsFrac Ω.abs fracsOut ℓ' := fun ℓ' hne =>
-        foldAbsFrac_congr_absId_at' hmap_ids fun B _ => by
-          by_cases he : B.absId = absId
-          · subst he; simp only [fracsOut', beq_self_eq_true, ↓reduceIte, beq_false_of_ne hne, Bool.false_eq_true]
-          · simp only [fracsOut', beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte]
-      have hfold_eq : foldAbsFrac Ω'.abs fracsOut' ℓ = some q.half.toShrFrac := by
-        have hmem_exp : (let A_mid := { A_h with vals := A_h.vals.set idx v_r' }
-            let A' := A_mid.expandSymRef σ σ₀ r τ₀
-            if A_mid.absId == ownerId then { A' with vals := A'.vals ++ [Val.loanShr ℓ (Val.mkSym σ₀ τ₀)] } else A') ∈ Ω'.abs := by
-          dsimp only [Ω', State.expandSymRefProjs]; rw [List.mem_map]; refine ⟨{ A_h with vals := A_h.vals.set idx v_r' }, ?_, rfl⟩
-          rw [hΩ₁]; dsimp only [State.updateAbsVals]; exact List.mem_map.mpr ⟨A_h, hA_h, by simp [hAid_h]⟩
-        have hnd_exp : (Ω'.abs.map RegionAbs.absId).Nodup := by rw [hmap_ids]; exact habs_nodup
-        have hid_exp : (let A_mid := { A_h with vals := A_h.vals.set idx v_r' }
-            let A' := A_mid.expandSymRef σ σ₀ r τ₀
-            if A_mid.absId == ownerId then { A' with vals := A'.vals ++ [Val.loanShr ℓ (Val.mkSym σ₀ τ₀)] } else A').absId = absId := by
-          dsimp only [RegionAbs.expandSymRef]; split <;> exact hAid_h
-        have hother_exp : ∀ B ∈ Ω'.abs, B.absId ≠ absId → fracsOut' B.absId ℓ = none := by
-          intro B hB hne_a; simp only [fracsOut', beq_false_of_ne hne_a, Bool.false_eq_true, ↓reduceIte]
-          obtain ⟨C, hC, hCe⟩ := List.mem_map.mp (hmap_ids ▸ List.mem_map_of_mem (f := RegionAbs.absId) hB)
-          rw [← hCe]; exact hfracOut_none C hC
-        rw [foldAbsFrac_eval_single' fracsOut' hmem_exp hnd_exp (fun B hB hne => hother_exp B hB (by rwa [hid_exp] at hne))]
-        rw [hid_exp]; simp [fracsOut']
-      iexists fracsOut'
-      isplitl []; · ipureintro; refine ⟨hfold_ne, ?_⟩; simp only [↓reduceIte, hfold_eq]
+      have hfold_ne : ∀ ℓ', ℓ' ≠ ℓ → foldAbsFrac Ω'.abs fracsOut ℓ' = foldAbsFrac Ω.abs fracsOut ℓ' := fun ℓ' _ =>
+        congrArg (fun m => m ℓ') (foldAbsFrac_congr_absId hmap_ids fun _ _ => rfl)
+      have hfold_none : foldAbsFrac Ω'.abs fracsOut ℓ = none := by
+        rw [congrArg (fun m => m ℓ) (foldAbsFrac_congr_absId hmap_ids fun _ _ => rfl)]
+        exact foldAbsFrac_eval_none hfracOut_none
+      iexists fracsOut
+      isplitl []; · ipureintro; exact ⟨hfold_ne, hfold_none⟩
       · dsimp only [Ω', State.expandSymRefProjs]; rw [hΩ₁]; dsimp only [State.updateAbsVals]
         let f_abs : RegionAbs → RegionAbs := fun B =>
           let B_mid := if B.absId == absId then { B with vals := A_h.vals.set idx v_r' } else B
@@ -3038,9 +3024,8 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
               have hne_ℓ : ℓ' ≠ ℓ := fun he => by rw [he, hno_ℓ_abs B hB] at hc; cases hc
               exact ⟨by dsimp only [L']; rw [beq_false_of_ne hne_ℓ]; rfl, ShrCtx.put_ne _ _ hne_ℓ⟩)
         have hA_h_one : OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq A_h.absId) (fracsOut A_h.absId) A_h
-              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId) ∗
-            optShrTok γt L' S' ℓ (some q.half.toShrFrac) ⊢
-            OwnAbsEntryNested γt M L' S' S_sym' ρ₂ ctx (fracsReq' (f_abs A_h).absId) (fracsOut' (f_abs A_h).absId) (f_abs A_h)
+              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId) ⊢
+            OwnAbsEntryNested γt M L' S' S_sym' ρ₂ ctx (fracsReq' (f_abs A_h).absId) (fracsOut (f_abs A_h).absId) (f_abs A_h)
               (edgesExtraOuts edges (f_abs A_h).absId) (edgesExtraIns edges (f_abs A_h).absId) := by
           let A_mid : RegionAbs := { A_h with vals := A_h.vals.set idx v_r' }
           have hA_mid_mem₁ : A_mid ∈ Ω₁.abs := by
@@ -3054,28 +3039,26 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           have hS_old_h : ∀ ℓ', A_h.containsLoan ℓ' = Bool.true → S' ℓ' = S ℓ' := fun ℓ' hc => by
             have hne_ℓ : ℓ' ≠ ℓ := fun he => by rw [he, hno_ℓ_abs A_h hA_h] at hc; cases hc
             exact ShrCtx.put_ne _ _ hne_ℓ
-          have hfout_eq : fracsOut' A_mid.absId = fun ℓ' => if ℓ' == ℓ then some q.half.toShrFrac else fracsOut A_h.absId ℓ' := by
-            funext ℓ'; simp [fracsOut', A_mid, hAid_h]
-          iintro ⟨HA, Htk⟩
-          ihave Hmid : OwnAbsEntryNested (GF := GF) γt M L' S' S_sym ρ ctx (fracsReq A_h.absId) (fracsOut' A_mid.absId) A_mid
-              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId) $$ [HA Htk]
-          · rw [hfout_eq]
-            iapply (OwnAbsEntryNested.update_insideSharedValue_addBorShr_refChange hL_old_h hS_old_h
-              (fun _ _ _ => rfl) rfl hmut_A.2 hbor_A (hno_ℓ_nbr_abs A_h hA_h) hbr_A_true hbr_A_ne hls_A htrip_A)
-            iframe HA Htk
+          iintro HA
+          ihave Hmid : OwnAbsEntryNested (GF := GF) γt M L' S' S_sym ρ ctx (fracsReq A_h.absId) (fracsOut A_mid.absId) A_mid
+              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId) $$ [HA]
+          · rw [show A_mid.absId = A_h.absId from rfl]
+            iapply (OwnAbsEntryNested.update_insideSharedValue_eq_refChange hL_old_h hS_old_h
+              (fun _ _ _ => rfl) rfl hmut_A.2 hbor_A hbr_A hls_A htrip_A)
+            iexact HA
           have hf_id_A : (f_abs A_h).absId = A_mid.absId := by
             dsimp only [f_abs, A_mid, RegionAbs.expandSymRef]; simp only [hAid_h, beq_self_eq_true, ↓reduceIte]; split <;> rfl
           rw [hf_id_A, hf_eq]
-          iapply (habs_expand_step (f_outB := fracsOut' A_mid.absId) (L_in := L') (S_in := S')
+          iapply (habs_expand_step (f_outB := fracsOut A_mid.absId) (L_in := L') (S_in := S')
             hA_h hA_mid_mem₁ rfl rfl rfl hmut_A.1 (fun _ _ => ⟨rfl, rfl⟩))
           iexact Hmid
-        irevert Habs Htok_abs; rw [hΩ_split]; simp only [↓reduceIte]; iintro Habs Htok
+        irevert Habs; rw [hΩ_split]; iintro Habs
         icases BI.BigSepL.bigSepL_append.mp $$ Habs with ⟨Hpre, Htail⟩
         icases BI.BigSepL.bigSepL_cons.mp $$ Htail with ⟨HA_h, Hsuf⟩
-        ihave HA_h' := hA_h_one $$ [HA_h Htok]
-        · iframe HA_h Htok
+        ihave HA_h' := hA_h_one $$ [HA_h]
+        · iexact HA_h
         ihave Hpre' : ([∗list] x ∈ pre_a, OwnAbsEntryNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx
-            (fracsReq' (f_abs x).absId) (fracsOut' (f_abs x).absId) (f_abs x)
+            (fracsReq' (f_abs x).absId) (fracsOut (f_abs x).absId) (f_abs x)
             (edgesExtraOuts edges (f_abs x).absId) (edgesExtraIns edges (f_abs x).absId)) $$ [Hpre]
         · iapply (BI.BigSepL.bigSepL_mono
             (Φ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId)
@@ -3089,13 +3072,11 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
               have hf_eq : f_abs B = (let B' := B.expandSymRef σ σ₀ r τ₀
                   if B.absId == ownerId then { B' with vals := B'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else B') := by
                 dsimp only [f_abs]; simp [beq_false_of_ne hne_id]
-              have hfeq_out : fracsOut B.absId = fracsOut' B.absId := by
-                simp only [fracsOut', beq_false_of_ne hne_id, Bool.false_eq_true, ↓reduceIte]
-              rw [hf_id, hf_eq, ← hfeq_out]
+              rw [hf_id, hf_eq]
               exact hB_mono_step hBΩ hne_id)
           iexact Hpre
         ihave Hsuf' : ([∗list] x ∈ suf_a, OwnAbsEntryNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx
-            (fracsReq' (f_abs x).absId) (fracsOut' (f_abs x).absId) (f_abs x)
+            (fracsReq' (f_abs x).absId) (fracsOut (f_abs x).absId) (f_abs x)
             (edgesExtraOuts edges (f_abs x).absId) (edgesExtraIns edges (f_abs x).absId)) $$ [Hsuf]
         · iapply (BI.BigSepL.bigSepL_mono
             (Φ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId)
@@ -3109,9 +3090,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
               have hf_eq : f_abs B = (let B' := B.expandSymRef σ σ₀ r τ₀
                   if B.absId == ownerId then { B' with vals := B'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else B') := by
                 dsimp only [f_abs]; simp [beq_false_of_ne hne_id]
-              have hfeq_out : fracsOut B.absId = fracsOut' B.absId := by
-                simp only [fracsOut', beq_false_of_ne hne_id, Bool.false_eq_true, ↓reduceIte]
-              rw [hf_id, hf_eq, ← hfeq_out]
+              rw [hf_id, hf_eq]
               exact hB_mono_step hBΩ hne_id)
           iexact Hsuf
         iapply BI.BigSepL.bigSepL_append.mpr
@@ -3244,7 +3223,8 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         fun ℓ' hs => ?_, hval', hagree', fun ℓ' ℓ_pl' hLe => ?_, fun ℓ' us hSe => ?_,
         hchildTys', hremAbs'⟩, hedges'⟩
       · by_cases he : ℓ' = ℓ
-        · subst he; simp only [f_pool', beq_self_eq_true, ↓reduceIte]; exact optFracIsPos_some_toShrFrac q.half
+        · subst he; simp only [f_pool', beq_self_eq_true, ↓reduceIte]
+          cases h.insideAbs <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> exact optFracIsPos_some_toShrFrac _
         · simp only [f_pool', beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte]
           exact hpool_res ℓ' ((hls_eq_states.1 ℓ' he).mp hc')
       · have hne_ℓ : ℓ' ≠ ℓ := fun he => by
@@ -3260,13 +3240,20 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           have hBid_own : B'.absId = ownerId := expandSymRef_abs_not_owner_no_loanShr' habs_nodup hlook hupd hno_ℓ_ls_abs hB' hcl'
           have hreq_ℓ : fracsReq' B'.absId ℓ' = some q.toShrFrac := by simp [fracsReq', hBid_own]
           have hsum_ℓ : f_pool'.add ((foldEnvFrac Ω'.env fracsEnv').add (foldAbsFrac Ω'.abs fracsOut')) ℓ' = some q.toShrFrac := by
-            have hfp_self : f_pool' ℓ' = some q.half.toShrFrac := by simp [f_pool']
-            have h_ea : (foldEnvFrac Ω'.env fracsEnv').add (foldAbsFrac Ω'.abs fracsOut') ℓ' = some q.half.toShrFrac := by
-              dsimp only [FracMap.add]
-              cases hia : h.insideAbs <;> simp only [hia, Bool.false_eq_true, ↓reduceIte] at hfold_env_ℓ hfold_abs_ℓ <;>
-                (rw [show Ω'.env = Ω₁.env from rfl, hfold_env_ℓ, hfold_abs_ℓ]; rfl)
-            dsimp only [FracMap.add] at h_ea ⊢
-            change optQpAdd (f_pool' ℓ') _ = _; rw [hfp_self, h_ea]; simp [optQpAdd, ShrFrac.half_add_half]
+            dsimp only [FracMap.add]
+            cases hia : h.insideAbs
+            · simp only [hia, Bool.false_eq_true, ↓reduceIte] at hfold_env_ℓ
+              have hfp_self : f_pool' ℓ' = some q.half.toShrFrac := by simp [f_pool', hia]
+              have h_ea : optQpAdd (foldEnvFrac Ω'.env fracsEnv' ℓ') (foldAbsFrac Ω'.abs fracsOut' ℓ') = some q.half.toShrFrac := by
+                rw [show Ω'.env = Ω₁.env from rfl, hfold_env_ℓ, hfold_abs_ℓ]; rfl
+              change optQpAdd (f_pool' ℓ') _ = _
+              rw [hfp_self, h_ea]; simp [optQpAdd, ShrFrac.half_add_half]
+            · simp only [hia, ↓reduceIte] at hfold_env_ℓ
+              have hfp_self : f_pool' ℓ' = some q.toShrFrac := by simp [f_pool', hia]
+              have h_ea : optQpAdd (foldEnvFrac Ω'.env fracsEnv' ℓ') (foldAbsFrac Ω'.abs fracsOut' ℓ') = none := by
+                rw [show Ω'.env = Ω₁.env from rfl, hfold_env_ℓ, hfold_abs_ℓ]; rfl
+              change optQpAdd (f_pool' ℓ') _ = _
+              rw [hfp_self, h_ea]; rfl
           rw [hreq_ℓ, hsum_ℓ]; exact optQpLe_refl _
         · have hne_ℓ : ℓ' ≠ ℓ := he
           have hfp_ne : f_pool' ℓ' = f_pool ℓ' := by simp only [f_pool', beq_false_of_ne hne_ℓ, Bool.false_eq_true, ↓reduceIte]
