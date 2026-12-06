@@ -611,8 +611,8 @@ private theorem BorrowChecksSafeNested.sig_facts {Eff : LeanDev.ITree.Effect}
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
     LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true ∧
     LLBCSharp.hasSelfNestedMut fd.params fd.retTy = Bool.false := by
-  rcases h with ⟨_, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, _, hnested⟩ |
-      ⟨_, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, _⟩
+  rcases h with ⟨_, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, hnested⟩ |
+      ⟨_, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _⟩
   · refine ⟨LLBCSharp.IrisWP.InitSym.nodup_regions hinit, hregs_p, hregs_r,
       LLBCSharp.IrisWP.wellShapedNested2Sig_of_nestedInnerRegions_nil fd hnested, ?_⟩
     cases hinit with
@@ -626,17 +626,6 @@ private theorem BorrowChecksSafeNested.sig_facts {Eff : LeanDev.ITree.Effect}
     · cases hinit with
       | mk _ _ _ _ _ _ _ _ _ _ hself _ => exact hself
       | mkNested _ hself => exact hself
-
-private theorem BorrowChecksSafeNested.noEmitBackCalls {Eff : LeanDev.ITree.Effect}
-    {prog : LLBCSharp.Prog} {fnEnv : LLBCSharp.FnEnv Eff}
-    {fd : LLBCSharp.FunDecl} {fSem : LLBCSharp.FnSem Eff}
-    (h : BorrowChecksSafeNested prog fnEnv fd fSem) :
-    fd.params.any (fun p => p.2.hasShrBorrows) = Bool.true →
-    fd.body.noEmitBackCalls prog = Bool.true := by
-  rcases h with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hno, _⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hno⟩
-  · exact hno
-  · exact fun hs => hno (by rw [hs])
 
 private theorem nestedBackInDataTysList_eq_map_of_flat (fd : LLBCSharp.FunDecl)
     (hnested : fd.nestedInnerRegions = []) :
@@ -707,7 +696,7 @@ private theorem borrowChecksSemNested_to_borrowChecksSem_of_flat {Eff : LeanDev.
     (h : LLBCSharp.BorrowChecksSemNested prog fnEnv fd fSem) :
     LLBCSharp.BorrowChecksSem prog fnEnv fd fSem := by
   rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen,
-    hregs_p, hregs_r, hsem_eq, hexit, hno_emit⟩
+    hregs_p, hregs_r, hsem_eq, hexit⟩
   have hΩ₀_ids : Ω₀.abs.map LLBCSharp.RegionAbs.absId = absIds := by
     cases hinit with
     | mk hlenAbs _ _ _ _ _ hA_in _ _ _ _ _ =>
@@ -729,7 +718,7 @@ private theorem borrowChecksSemNested_to_borrowChecksSem_of_flat {Eff : LeanDev.
     | mkNested hne => exact absurd hnested hne
   refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hregs_p, hregs_r,
     fun args => by simpa [hΩ₀_ids] using hsem_eq args,
-    fun idx hi => ?_, fun hs => hno_emit (by rw [hs]), hnested⟩
+    fun idx hi => ?_, hnested⟩
   rcases hexit idx hi with ⟨Ω', hs, hk⟩ | ⟨Ω', Ω₁, hs, hfin, hrel⟩
   · exact .inl ⟨Ω', hs, hk⟩
   · refine .inr ⟨Ω', Ω₁, hs, hfin, ?_⟩
@@ -787,11 +776,9 @@ private theorem linkedProgNested_progWF_and_ws2 {Eff : LeanDev.ITree.Effect} {lp
 
 /-- Stage 1b discharge of `SafeFnBodySoundNestedProp` via `Stage1bSound`
     (`stage1b_stateRel_inv`, `stage1b_stmt_inv`, `fn_body_sound_sym_flat_in_nested`,
-    `stage1b_fn_body_sound_sym_nested`) using per-function `instBody`
-    (`pureShr := params.any hasShrBorrows` for flat functions via `BorrowChecksSafeNested.noEmitBackCalls`,
-    and `params.any hasShrBorrows || retTy.hasShrBorrows` for nested functions directly from
-    `BorrowChecksSemNested`), under `hext_wf`, decidable `hsafe_sig` (`funDeclNestedSigWF`,
-    checked by `decide`), and `hbc` (`BorrowChecksSafeNested`). -/
+    `stage1b_fn_body_sound_sym_nested`) using per-function `instBody` (`pureShr := Bool.true`),
+    under `hext_wf`, decidable `hsafe_sig` (`funDeclNestedSigWF`, checked by `decide`), and
+    `hbc` (`BorrowChecksSafeNested`). -/
 theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
@@ -808,7 +795,7 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
   by_cases hflat : fd.toSymbolicFunDecl.nestedInnerRegions = []
   · let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
       { mspecs := MSpecs γt
-        pureShr := fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) }
+        pureShr := Bool.true }
     rw [LLBCSharp.IrisWP.progFnSpecsNested_congr_mspecs instOrig instBody rfl,
       LLBCSharp.IrisWP.funSpecPreBodyNested_congr_mspecs instOrig instBody rfl,
       show @LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff instOrig γt E lp.toSymbolicProg i =
@@ -829,17 +816,10 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     have hsym_eq : fd.toSymbolicFunDecl = LLBCSharp.toSymbolicFunDecl fd.decl := by
       simp [LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl, hrem_nil, hrem_edge_nil]
     rw [hsym_eq] at hi_fd hflat hbc_fd
-    have hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-        (LLBCSharp.toSymbolicFunDecl fd.decl).body.noEmitBackCalls lp.toSymbolicProg = Bool.true :=
-      fun hp => hbc_fd.noEmitBackCalls hp
     have hpure_or_noshr :
         (LLBCSharp.toSymbolicFunDecl fd.decl).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
-        LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-      cases h : (LLBCSharp.toSymbolicFunDecl fd.decl).params.any (fun p => p.2.hasShrBorrows)
-      · exact .inl rfl
-      · right
-        change fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) = Bool.true
-        exact h
+        LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true :=
+      .inr rfl
     have hbc_flat : LLBCSharp.BorrowChecksSem lp.toSymbolicProg lp.fnEnv
         (LLBCSharp.toSymbolicFunDecl fd.decl) f_sem := by
       rcases hbc_fd with hsem | hnest
@@ -848,47 +828,24 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     exact LLBCSharp.IrisWP.fn_body_sound_sym_flat_in_nested hsub
       (LLBCSharp.IrisWP.stage1b_stateRel_inv GF Eff)
       (LLBCSharp.IrisWP.stage1b_stmt_inv GF Eff lp.toSymbolicProg hprog_wf)
-      hregions hws2_prog hi_fd hfind_sem hflat hbc_flat hnoEmit hpure_or_noshr
+      hregions hws2_prog hi_fd hfind_sem hflat hbc_flat hpure_or_noshr
   · have hbc_nest : LLBCSharp.BorrowChecksSemNested lp.toSymbolicProg lp.fnEnv
         fd.toSymbolicFunDecl f_sem := by
       rcases hbc_fd with hsem | hnest
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnil⟩ := hsem
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hnil⟩ := hsem
         exact absurd hnil hflat
       · exact hnest
     let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
       { mspecs := MSpecs γt
-        pureShr := fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) ||
-          fd.toSymbolicFunDecl.retTy.hasShrBorrows }
+        pureShr := Bool.true }
     rw [LLBCSharp.IrisWP.progFnSpecsNested_congr_mspecs instOrig instBody rfl,
       LLBCSharp.IrisWP.funSpecPreBodyNested_congr_mspecs instOrig instBody rfl,
       show @LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff instOrig γt E lp.toSymbolicProg i =
           @LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff instBody γt E lp.toSymbolicProg i from
         funext fun w => LLBCSharp.IrisWP.funSpecPostNested_congr_mspecs instOrig instBody rfl γt E i w]
     letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := instBody
-    have hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-        fd.toSymbolicFunDecl.body.noEmitBackCalls lp.toSymbolicProg = Bool.true := by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hshr⟩ := hbc_nest
-      exact fun hp => hshr hp
-    have hpure_or_noshr :
-        fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
-        LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-      cases h : fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows)
-      · exact .inl rfl
-      · right
-        change (fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) ||
-          fd.toSymbolicFunDecl.retTy.hasShrBorrows) = Bool.true
-        rw [h]
-    have hret_noshr : fd.toSymbolicFunDecl.retTy.hasShrBorrows = Bool.false ∨
-        LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-      cases h : fd.toSymbolicFunDecl.retTy.hasShrBorrows
-      · exact .inl rfl
-      · right
-        change (fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) ||
-          fd.toSymbolicFunDecl.retTy.hasShrBorrows) = Bool.true
-        rw [h]; exact Bool.or_true _
     exact LLBCSharp.IrisWP.stage1b_fn_body_sound_sym_nested hsub
-      hprog_wf hws2_prog hi_fd hfind_sem hflat hbc_nest hnoEmit
-      hpure_or_noshr hret_noshr
+      hprog_wf hws2_prog hi_fd hfind_sem hflat hbc_nest rfl
 
 /-! ## 5. Closed Entry-Point Transfer & Plain-Return Specialization -/
 
@@ -1120,7 +1077,7 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadI
       · have hne_f : (LLBCSharp.nestedInnerRegionsOf sig.regions []
             (LLBCSharp.toSymbolicTy sig.retTy)).isEmpty = Bool.false := Bool.eq_false_iff.mpr hne
         simp only [hne_f, Bool.false_eq_true, ↓reduceIte]
-        iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %_, %_, %_, %_, %_, ⟨%hlen_vs, %_, %_, %_, %htm, %hlen_b, %_⟩, Hown, _, Hfupd, _⟩
+        iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %_, %_, %_, %_, %_, %_, %_, ⟨%hlen_vs, %_, %_, %_, %htm, %hlen_b, %_⟩, Hown, _, Hfupd, _⟩
         imod Hfupd; imodintro; iright; iexists vs_ret, v_ret_llbc, hv_ret, backHVs
         isplitl []; · ipureintro; exact ⟨rfl, hlen_vs.trans hret_sz, htm, hlen_b⟩
         · unfold LLBC.Iris.ownVal; icases Hown with ⟨Hvc, _⟩; iframe Hvc Hfupd

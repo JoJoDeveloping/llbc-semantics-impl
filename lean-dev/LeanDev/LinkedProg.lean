@@ -826,7 +826,7 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
     | some fd_sym =>
       rw [hsafe, Option.some_or] at hf; cases hf
       obtain ⟨fd, hmem, _, rfl⟩ := findFun?_safe_of_find?_symbolic hsafe
-      obtain ⟨f_sem, _, _, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, _, hflat⟩ :=
+      obtain ⟨f_sem, _, _, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, hflat⟩ :=
         hbc fd hmem
       exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false⟩
     | none =>

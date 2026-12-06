@@ -854,53 +854,69 @@ theorem StateRelITree.mergeParentChildWaits_preserves_waitsOnWF {Ω_l : State}
     (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
       A₁.absId ∉ C.waitsOn)
     (hwf : Ω_l.WaitsOnWF) :
-    ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-      { A' with childOutTys := A₀.childOutTys }).WaitsOnWF where
+    (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+      A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }).WaitsOnWF where
   targets_exist := by
     intro C hC w hw
     simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hC
     rcases hC with hC_rem | rfl
     · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter,
         bne_iff_ne, ne_eq] at hC_rem
-      obtain ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩ := hC_rem
+      obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩, rfl⟩ := hC_rem
       simp only [RegionAbs.rewriteWaitsOn, List.mem_map] at hw
-      obtain ⟨w₀, hw₀, rfl⟩ := hw
+      obtain ⟨w₁, hw₁, hw_eq⟩ := hw
+      obtain ⟨w₀, hw₀, hw₁_eq⟩ := hw₁
       by_cases hw₀0 : w₀ = A₀.absId
       · subst hw₀0
-        exact ⟨{ A' with childOutTys := A₀.childOutTys },
-          List.mem_append_right _ (List.mem_singleton_self _), by simp⟩
+        have hw_A' : w = A'.absId := by
+          rw [← hw_eq, ← hw₁_eq]
+          simp only [beq_self_eq_true, ↓reduceIte]
+          split <;> rfl
+        exact ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
+          List.mem_append_right _ (List.mem_singleton_self _), hw_A'.symm⟩
       · have hw₀1 : w₀ ≠ A₁.absId := fun he => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (he ▸ hw₀)
+        have hw_w₀ : w = w₀ := by
+          rw [← hw_eq, ← hw₁_eq]
+          simp [hw₀0, hw₀1]
         obtain ⟨B, hB, rfl⟩ := hwf.targets_exist C₀ hC₀ w₀ hw₀
-        refine ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+        exact ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
           List.mem_append_left _ (List.mem_map.mpr
-            ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
-              ⟨hB, by simp [bne, hw₀0]⟩, by simp [bne, hw₀1]⟩, rfl⟩), ?_⟩
-        simp [beq_false_of_ne hw₀0]
+            ⟨B.rewriteWaitsOn A'.absId A₀.absId, List.mem_map.mpr
+              ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
+                ⟨hB, by simp [bne, hw₀0]⟩, by simp [bne, hw₀1]⟩, rfl⟩, rfl⟩), hw_w₀.symm⟩
     · obtain ⟨hw_mem, hne₀, hne₁, _⟩ := hm.waitsOn_subset hw
       have hw_orig : w ∈ A₀.waitsOn ∨ w ∈ A₁.waitsOn :=
         hw_mem.imp (fun h => List.mem_of_mem_erase h) id
       obtain ⟨B, hB, rfl⟩ := hw_orig.elim
         (fun h => hwf.targets_exist A₀ (List.mem_of_find?_eq_some hA₀) w h)
         (fun h => hwf.targets_exist A₁ (List.mem_of_find?_eq_some hA₁) w h)
-      exact ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+      exact ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
         List.mem_append_left _ (List.mem_map.mpr
-          ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
-            ⟨hB, by simp [bne, hne₀]⟩, by simp [bne, hne₁]⟩, rfl⟩), rfl⟩
+          ⟨B.rewriteWaitsOn A'.absId A₀.absId, List.mem_map.mpr
+            ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
+              ⟨hB, by simp [bne, hne₀]⟩, by simp [bne, hne₁]⟩, rfl⟩, rfl⟩), rfl⟩
   irrefl := by
     intro C hC hc
     simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hC
     rcases hC with hC_rem | rfl
     · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter,
         bne_iff_ne, ne_eq] at hC_rem
-      obtain ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩ := hC_rem
+      obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩, rfl⟩ := hC_rem
       simp only [RegionAbs.rewriteWaitsOn, List.mem_map] at hc
-      obtain ⟨w₀, hw₀, hw_eq⟩ := hc
+      obtain ⟨w₁, hw₁, hw_eq⟩ := hc
+      obtain ⟨w₀, hw₀, hw₁_eq⟩ := hw₁
       have hC_neA : C₀.absId ≠ A'.absId := fun he =>
         hfreshAbs ⟨C₀, List.mem_filter.mpr
           ⟨List.mem_filter.mpr ⟨hC₀, by simp [bne, hne₀]⟩, by simp [bne, hne₁]⟩, he⟩
-      by_cases h0 : (w₀ == A₀.absId) = Bool.true
-      · simp only [h0, ↓reduceIte] at hw_eq; exact hC_neA hw_eq.symm
-      · simp only [h0, Bool.false_eq_true, ↓reduceIte] at hw_eq
+      by_cases h0 : w₀ = A₀.absId
+      · subst h0
+        simp only [beq_self_eq_true, ↓reduceIte] at hw₁_eq
+        subst hw₁_eq
+        split at hw_eq <;> exact hC_neA hw_eq.symm
+      · have h1 : w₀ ≠ A₁.absId := fun he => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (he ▸ hw₀)
+        simp only [beq_false_of_ne h0, Bool.false_eq_true, ↓reduceIte] at hw₁_eq
+        subst hw₁_eq
+        simp only [beq_false_of_ne h1, Bool.false_eq_true, ↓reduceIte] at hw_eq
         subst hw_eq; exact hwf.irrefl C₀ hC₀ hw₀
     · exact (hm.waitsOn_subset hc).2.2.2 rfl
   nodup := by
@@ -909,20 +925,34 @@ theorem StateRelITree.mergeParentChildWaits_preserves_waitsOnWF {Ω_l : State}
     rcases hC with hC_rem | rfl
     · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter,
         bne_iff_ne, ne_eq] at hC_rem
-      obtain ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩ := hC_rem
-      simp only [RegionAbs.rewriteWaitsOn]
+      obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩, rfl⟩ := hC_rem
+      simp only [RegionAbs.rewriteWaitsOn, List.map_map]
       refine nodup_map_on (fun x hx y hy he => ?_) (hwf.nodup C₀ hC₀)
+      have hx1 : x ≠ A₁.absId := fun h => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (h ▸ hx)
+      have hy1 : y ≠ A₁.absId := fun h => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (h ▸ hy)
+      have hfx : (if ((if (x == A₀.absId) = true then A'.absId else x) == A₁.absId) = true then A'.absId
+          else if (x == A₀.absId) = true then A'.absId else x) =
+          if x == A₀.absId then A'.absId else x := by
+        by_cases hx0 : x = A₀.absId
+        · simp only [hx0, beq_self_eq_true, ↓reduceIte]; split <;> rfl
+        · simp [hx0, hx1]
+      have hfy : (if ((if (y == A₀.absId) = true then A'.absId else y) == A₁.absId) = true then A'.absId
+          else if (y == A₀.absId) = true then A'.absId else y) =
+          if y == A₀.absId then A'.absId else y := by
+        by_cases hy0 : y = A₀.absId
+        · simp only [hy0, beq_self_eq_true, ↓reduceIte]; split <;> rfl
+        · simp [hy0, hy1]
+      dsimp only [Function.comp_def] at he
+      rw [hfx, hfy] at he
       by_cases hx0 : x = A₀.absId <;> by_cases hy0 : y = A₀.absId
       · subst hx0 hy0; rfl
       · subst hx0
         simp only [beq_self_eq_true, ↓reduceIte, beq_false_of_ne hy0, Bool.false_eq_true] at he
-        have hy1 : y ≠ A₁.absId := fun h => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (h ▸ hy)
         obtain ⟨B, hB, rfl⟩ := hwf.targets_exist C₀ hC₀ y hy
         exact False.elim (hfreshAbs ⟨B, List.mem_filter.mpr
           ⟨List.mem_filter.mpr ⟨hB, by simp [bne, hy0]⟩, by simp [bne, hy1]⟩, he.symm⟩)
       · subst hy0
         simp only [beq_false_of_ne hx0, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true] at he
-        have hx1 : x ≠ A₁.absId := fun h => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (h ▸ hx)
         obtain ⟨B, hB, rfl⟩ := hwf.targets_exist C₀ hC₀ x hx
         exact False.elim (hfreshAbs ⟨B, List.mem_filter.mpr
           ⟨List.mem_filter.mpr ⟨hB, by simp [bne, hx0]⟩, by simp [bne, hx1]⟩, he⟩)
@@ -935,22 +965,28 @@ theorem StateRelITree.mergeParentChildWaits_preserves_waitsOnWF {Ω_l : State}
     rcases hC with hC_rem | rfl
     · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter,
         bne_iff_ne, ne_eq] at hC_rem
-      obtain ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩ := hC_rem
+      obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩, rfl⟩ := hC_rem
       have hC_neA : C₀.absId ≠ A'.absId := fun he =>
         hfreshAbs ⟨C₀, List.mem_filter.mpr
           ⟨List.mem_filter.mpr ⟨hC₀, by simp [bne, hne₀]⟩, by simp [bne, hne₁]⟩, he⟩
       simp only [RegionAbs.rewriteWaitsOn, List.mem_map] at hw
-      obtain ⟨w₀, hw₀, rfl⟩ := hw
+      obtain ⟨w₁, hw₁, rfl⟩ := hw
+      obtain ⟨w₀, hw₀, hw₁_eq⟩ := hw₁
       have hlt₀ := hrank C₀ hC₀ w₀ hw₀
       simp only [RegionAbs.rewriteWaitsOn_absId, beq_false_of_ne hC_neA, Bool.false_eq_true, ↓reduceIte]
       by_cases hw₀0 : w₀ = A₀.absId
-      · subst hw₀0; simpa using hlt₀
+      · subst hw₀0
+        simp only [beq_self_eq_true, ↓reduceIte] at hw₁_eq
+        subst hw₁_eq
+        split <;> simpa using hlt₀
       · have hw₀1 : w₀ ≠ A₁.absId := fun he => hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (he ▸ hw₀)
         have hw₀_neA : w₀ ≠ A'.absId := fun he => by
           obtain ⟨B, hB, rfl⟩ := hwf.targets_exist C₀ hC₀ w₀ hw₀
           exact hfreshAbs ⟨B, List.mem_filter.mpr
             ⟨List.mem_filter.mpr ⟨hB, by simp [bne, hw₀0]⟩, by simp [bne, hw₀1]⟩, he⟩
-        simp [hw₀0, hw₀_neA]; exact hlt₀
+        simp only [beq_false_of_ne hw₀0, Bool.false_eq_true, ↓reduceIte] at hw₁_eq
+        subst hw₁_eq
+        simp [hw₀1, hw₀_neA]; exact hlt₀
     · obtain ⟨hw_mem, _, _, hneA⟩ := hm.waitsOn_subset hw
       simp only [beq_self_eq_true, ↓reduceIte, beq_false_of_ne hneA, Bool.false_eq_true]
       rcases hw_mem with hw₀ | hw₁
@@ -972,22 +1008,23 @@ theorem StateRelITree.joinNestedMutBor_preserves_waitsOnWF
     (((Ω_mid.pushAbs
       { absId := id_outer, regions := regions_outer,
         vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in],
-        projs := [], waitsOn := [] }).pushAbs
+        projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }).pushAbs
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }).pushAbs
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := vals_main, projs := projs_main, waitsOn := [id_pipe] }).WaitsOnWF := by
   have hwf_mid := hwf.of_update hupd
   let A_outer : RegionAbs :=
     { absId := id_outer, regions := regions_outer,
-      vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }
+      vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+      edgeOutTys := [(id_pipe, [])] }
   let A_pipe : RegionAbs :=
     { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
       projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-      waitsOn := [id_outer] }
+      waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }
   let A_main : RegionAbs :=
     { absId := id_main, regions := τ_in.distinctRegions,
       vals := vals_main, projs := projs_main, waitsOn := [id_pipe] }
@@ -1224,15 +1261,16 @@ theorem buildNestedAbsList_nodup_absId (regions nestedInner : List RegionVar)
     (hlen_main : absIds.length = regions.length) (hlen_pipe : pipeIds.length = nestedInner.length)
     (hnd_all : (absIds ++ pipeIds).Nodup)
     (pipeChildTys : RegionVar → List DataTy := fun _ => [])
-    (mainChildTys : RegionVar → List DataTy := fun _ => []) :
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+    (noPureShr : Bool := Bool.false) :
     (buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-      pipeChildTys mainChildTys |>.map RegionAbs.absId).Nodup ∧
+      pipeChildTys outerEdgeTys noPureShr |>.map RegionAbs.absId).Nodup ∧
     (∀ A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-      pipeChildTys mainChildTys,
+      pipeChildTys outerEdgeTys noPureShr,
       A.absId ∈ absIds ++ pipeIds) := by
   obtain ⟨hnd_abs, hnd_pipe, hdisj⟩ := List.nodup_append.mp hnd_all
   have hmem : ∀ A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-      pipeChildTys mainChildTys,
+      pipeChildTys outerEdgeTys noPureShr,
       A.absId ∈ absIds ++ pipeIds := by
     intro A hA
     dsimp only [buildNestedAbsList] at hA
@@ -1258,12 +1296,14 @@ theorem buildNestedAbsList_nodup_absId (regions nestedInner : List RegionVar)
           let id_pipe := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0
           let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions))
           [{ absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
-             waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+             waitsOn := pipeWaits, edgeOutTys := [(id_main, pipeChildTys ρ)], noPureShr := noPureShr },
            { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-             waitsOn := [id_pipe], childOutTys := mainChildTys ρ }]
+             waitsOn := [id_pipe], edgeOutTys := [], noPureShr := noPureShr }]
         else
+          let outEdges := (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+            (lookupRegionAbsId? (pipeIds.zip nestedInner) r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
           [{ absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-             waitsOn := [], childOutTys := mainChildTys ρ }]).map
+             waitsOn := [], edgeOutTys := outEdges, noPureShr := noPureShr }]).map
         RegionAbs.absId).Nodup := by
     intro rs hrs hsub_rs
     induction rs with
@@ -1340,12 +1380,13 @@ theorem buildNestedAbsList_waitsOnWF (regions nestedInner : List RegionVar)
     (hacycReg : ∃ rRank : RegionVar → Nat,
       ∀ ρ ∈ nestedInner, ∀ ρ' ∈ outerOf ρ, ρ' ∈ regions → rRank ρ' < rRank ρ)
     (pipeChildTys : RegionVar → List DataTy := fun _ => [])
-    (mainChildTys : RegionVar → List DataTy := fun _ => []) :
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+    (noPureShr : Bool := Bool.false) :
     { env := ∅, abs := (buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-        pipeChildTys mainChildTys) : State }.WaitsOnWF := by
+        pipeChildTys outerEdgeTys noPureShr) : State }.WaitsOnWF := by
   obtain ⟨hnd_abs, hnd_pipe, hdisj⟩ := List.nodup_append.mp hnd_all
   let As := buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-    pipeChildTys mainChildTys
+    pipeChildTys outerEdgeTys noPureShr
   refine {
     targets_exist := fun C hC w hw => by
       dsimp only [As, buildNestedAbsList] at hC
@@ -1370,21 +1411,25 @@ theorem buildNestedAbsList_waitsOnWF (regions nestedInner : List RegionVar)
                 vals := mainVals regions[i]
                 projs := mainProjs regions[i]
                 waitsOn := [(lookupRegionAbsId? (pipeIds.zip nestedInner) regions[i]).getD 0]
-                childOutTys := mainChildTys regions[i] }
+                edgeOutTys := []
+                noPureShr := noPureShr }
             exact ⟨B, List.mem_flatMap.mpr ⟨regions[i], hρ', by
               have hmem_i := List.contains_iff_mem.mp hni_i
               simp [hmem_i, B]⟩,
               by simp [B, heq_i]⟩
-          · let B : RegionAbs :=
+          · let outEdges := (nestedInner.filter (fun r_in => (outerOf r_in).contains regions[i])).filterMap fun r_in =>
+              (lookupRegionAbsId? (pipeIds.zip nestedInner) r_in).map fun id_pipe => (id_pipe, outerEdgeTys regions[i] r_in)
+            let B : RegionAbs :=
               { absId := (lookupRegionAbsId? (absIds.zip regions) regions[i]).getD 0
                 regions := [regions[i]]
                 vals := mainVals regions[i]
                 projs := mainProjs regions[i]
                 waitsOn := []
-                childOutTys := mainChildTys regions[i] }
+                edgeOutTys := outEdges
+                noPureShr := noPureShr }
             exact ⟨B, List.mem_flatMap.mpr ⟨regions[i], hρ', by
               have hnot_i : regions[i] ∉ nestedInner := fun hm => hni_i (List.contains_iff_mem.mpr hm)
-              simp [hnot_i, B]⟩,
+              simp [hnot_i, B, outEdges]⟩,
               by simp [B, heq_i]⟩
         · simp only [List.mem_singleton] at hw; subst hw
           let B : RegionAbs :=
@@ -1393,7 +1438,8 @@ theorem buildNestedAbsList_waitsOnWF (regions nestedInner : List RegionVar)
               vals := pipeVals ρ
               projs := pipeProjs ρ
               waitsOn := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions))
-              childOutTys := pipeChildTys ρ }
+              edgeOutTys := [((lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, pipeChildTys ρ)]
+              noPureShr := noPureShr }
           exact ⟨B, List.mem_flatMap.mpr ⟨ρ, hρ, by simp [hni', B]⟩,
             by simp [B, heq_p]⟩
       · simp only [List.mem_singleton] at hmem; subst hmem; cases hw
@@ -1583,6 +1629,8 @@ theorem StateRelITree.preserves_waitsOnWF {E : LeanDev.ITree.Effect} {R : Type}
   | mergeParentChildWaits hA₀ hA₁ _ hchild _ _ _ hmerge _ _ hfreshAbs _ _ _ _ _ _ hnoOtherWaiter₁ =>
     exact StateRelITree.mergeParentChildWaits_preserves_waitsOnWF hA₀ hA₁ hchild hmerge hfreshAbs
       hnoOtherWaiter₁ hwf
+  | absTaintNoPureShr =>
+    exact hwf.of_map_abs (fun A => by split <;> rfl) (fun A => by split <;> rfl)
   | clearAbs _ _ _ hnoWaiter => exact StateRelITree.clearAbs_preserves_waitsOnWF hnoWaiter hwf
   | freshMutLoan _ _ hupd => exact (hwf.of_update hupd).set _ _
   | freshSharedLoan _ _ hupd => exact hwf.of_update hupd
@@ -1634,6 +1682,7 @@ theorem InitSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
       fd.outerRegionsOfInner (fun _ => []) _ _ _
       hndReg hsub hnd_ni hlenAbs hlenPipe hnodupAll
       (fun ρ _ => outerRegionsOfInner_nodup fd.params fd.retTy ρ) hacycReg
+      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
 
 theorem InstSig.preserves_waitsOnWF {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
@@ -1650,7 +1699,7 @@ theorem InstSig.preserves_waitsOnWF {Ω : State} {regions : List RegionVar}
     · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hC; rfl
     · obtain ⟨⟨aid, ρ⟩, hp, rfl⟩ := List.mem_map.mp hA
       exact hfreshAbs aid (List.of_mem_zip hp).1
-  | mkNested _ _ hndReg hlen hlenPipe hndAll hfreshAbs _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | mkNested _ _ hndReg hlen hlenPipe hndAll hfreshAbs _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr =>
     have hnd_ni : (nestedInnerRegionsOf regions paramTys retTy).Nodup := hndReg.filter _
     have hsub : ∀ ρ ∈ nestedInnerRegionsOf regions paramTys retTy, ρ ∈ regions :=
       fun _ h => (List.mem_filter.mp h).1
@@ -1659,11 +1708,11 @@ theorem InstSig.preserves_waitsOnWF {Ω : State} {regions : List RegionVar}
         _ _ (outerRegionsOfInnerTys paramTys retTy) (fun _ => []) _ _ _
         hndReg hsub hnd_ni hlen hlenPipe hndAll
         (fun ρ _ => outerRegionsOfInner_nodup (paramTys.map (fun τ => ("", τ))) retTy ρ) hacycReg
-        pipeChildTys mainChildTys)
+        pipeChildTys outerEdgeTys noPureShr)
       (fun A hA => ?_)
     have hmem := (buildNestedAbsList_nodup_absId regions (nestedInnerRegionsOf regions paramTys retTy)
       _ _ (outerRegionsOfInnerTys paramTys retTy) (fun _ => []) _ _ _
-      hndReg hsub hnd_ni hlen hlenPipe hndAll pipeChildTys mainChildTys).2 A hA
+      hndReg hsub hnd_ni hlen hlenPipe hndAll pipeChildTys outerEdgeTys noPureShr).2 A hA
     exact hfreshAbs A.absId hmem
 
 theorem FinalSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
@@ -1691,6 +1740,7 @@ theorem FinalSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
       (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
       hndReg hsub hnd_ni hlenAbs hlenPipe hndAll
       (fun ρ _ => outerRegionsOfInner_nodup fd.params fd.retTy ρ) hacycReg
+      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
     refine hwf_As.of_abs_waitsOn_preserved ?_ ?_
     · intro C hC
       simp only [FunDecl.finalSymState, State.pushAbsList, State.set, State.empty, State.abs_bindBotVars,
@@ -1986,7 +2036,8 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
     (hA_in : A_in = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
       fd.outerRegionsOfInner
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2))
+      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
     (hndReg : fd.regions.Nodup)
     (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
     (fd.initSymState paramVals A_in).PendingProjWF := by
@@ -2018,7 +2069,9 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
                 regions := [ρ'],
                 vals := (A_ext ρ').fst ++ (A_out_params ρ').fst,
                 projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
-                waitsOn := [(lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ').getD 0] },
+                waitsOn := [(lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ').getD 0],
+                edgeOutTys := [],
+                noPureShr := !fd.isPureShrCallee },
               ?_, ?_, ?_⟩
             · rw [hA_in]
               exact List.mem_flatMap.mpr ⟨ρ', hρ'_reg, by simp [List.contains_iff_mem.mp hni']⟩
@@ -2029,7 +2082,10 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
               { absId := (lookupRegionAbsId? (absIds.zip fd.regions) ρ').getD 0,
                 regions := [ρ'],
                 vals := (A_ext ρ').fst ++ (A_out_params ρ').fst,
-                projs := (A_ext ρ').snd ++ (A_out_params ρ').snd },
+                projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
+                edgeOutTys := (fd.nestedInnerRegions.filter (fun r_in => (fd.outerRegionsOfInner r_in).contains ρ')).filterMap
+                  (fun r_in => (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, [])),
+                noPureShr := !fd.isPureShrCallee },
               ?_, ?_, ?_⟩
             · rw [hA_in]
               exact List.mem_flatMap.mpr ⟨ρ', hρ'_reg, by
@@ -2073,7 +2129,9 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
                 regions := [ρ'],
                 vals := (A_ext ρ').fst ++ (A_out_params ρ').fst,
                 projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
-                waitsOn := [(lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ').getD 0] },
+                waitsOn := [(lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ').getD 0],
+                edgeOutTys := [],
+                noPureShr := !fd.isPureShrCallee },
               ?_, ?_⟩
             · rw [hA_in]
               exact List.mem_flatMap.mpr ⟨ρ', hρ'_reg, by simp [List.contains_iff_mem.mp hni']⟩
@@ -2083,7 +2141,10 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
               { absId := (lookupRegionAbsId? (absIds.zip fd.regions) ρ').getD 0,
                 regions := [ρ'],
                 vals := (A_ext ρ').fst ++ (A_out_params ρ').fst,
-                projs := (A_ext ρ').snd ++ (A_out_params ρ').snd },
+                projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
+                edgeOutTys := (fd.nestedInnerRegions.filter (fun r_in => (fd.outerRegionsOfInner r_in).contains ρ')).filterMap
+                  (fun r_in => (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, [])),
+                noPureShr := !fd.isPureShrCallee },
               ?_, ?_⟩
             · rw [hA_in]
               have hnot' : ρ' ∉ fd.nestedInnerRegions := fun h => hni' (List.contains_iff_mem.mpr h)
@@ -2402,11 +2463,11 @@ theorem InstSig.preserves_pendingProjWF {Ω : State} {regions : List RegionVar}
         simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
       · have := hout.no_pending ρ _ h₂
         simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
-  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr =>
     let As' := buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
       (outerRegionsOfInnerTys paramTys retTy) (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
       (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-      pipeChildTys mainChildTys
+      pipeChildTys outerEdgeTys noPureShr
     have hmain_mem : ∀ ρ' ∈ regions,
         ∃ M ∈ As',
           M.absId = (lookupRegionAbsId? (absIds.zip regions) ρ').getD 0 ∧
@@ -3565,8 +3626,8 @@ theorem StateRelITree.mergeParentChildWaits_preserves_pendingProjWF {Ω_l : Stat
       (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
       A'.containsLoanMut ℓ = Bool.true)
     (hwf : Ω_l.PendingProjWF) :
-    ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-      { A' with childOutTys := A₀.childOutTys }).PendingProjWF := by
+    (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+      A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }).PendingProjWF := by
   have hA₀m := List.mem_of_find?_eq_some hA₀
   have hA₁m := List.mem_of_find?_eq_some hA₁
   have hnpA' : ∀ p ∈ A'.projs, p.isPending = Bool.false := fun p hp => by
@@ -3578,7 +3639,7 @@ theorem StateRelITree.mergeParentChildWaits_preserves_pendingProjWF {Ω_l : Stat
       simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hC
       rcases hC with hC_rem | rfl
       · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hC_rem
-        obtain ⟨C₀, ⟨⟨hC₀, _⟩, _⟩, rfl⟩ := hC_rem
+        obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, _⟩, _⟩, rfl⟩, rfl⟩ := hC_rem
         exact hwf.loan_ty C₀ hC₀ ℓ τ R hp
       · have := hnpA' _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
     loan_borrow := fun C hC ℓ τ R hp => by
@@ -3586,32 +3647,33 @@ theorem StateRelITree.mergeParentChildWaits_preserves_pendingProjWF {Ω_l : Stat
       rcases hC with hC_rem | rfl
       · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter,
           bne_iff_ne, ne_eq] at hC_rem
-        obtain ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩ := hC_rem
+        obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, hne₀⟩, hne₁⟩, rfl⟩, rfl⟩ := hC_rem
         obtain ⟨B, hB, hbm, hBw⟩ := hwf.loan_borrow C₀ hC₀ ℓ τ R hp
         by_cases h0 : (B.absId == A₀.absId) = Bool.true
         · have hBA_id : B.absId = A₀.absId := beq_iff_eq.mp h0
           have hBA := eq_of_find?_of_countP_le_one hA₀ huniq₀ hB h0
-          refine ⟨{ A' with childOutTys := A₀.childOutTys },
+          refine ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
             List.mem_append_right _ List.mem_cons_self,
             hnoCancelBorrow ℓ τ R ⟨C₀, hC₀, hp⟩ (.inl (hBA ▸ hbm)), ?_⟩
           simp only [RegionAbs.rewriteWaitsOn, List.mem_map]
-          exact ⟨A₀.absId, hBA_id ▸ hBw, by simp⟩
+          exact ⟨A'.absId, ⟨A₀.absId, hBA_id ▸ hBw, by simp⟩, by split <;> rfl⟩
         · have hne_B1 : B.absId ≠ A₁.absId := fun he =>
             hnoOtherWaiter₁ C₀ hC₀ hne₀ hne₁ (he ▸ hBw)
           have h1 : (B.absId == A₁.absId) = Bool.false := beq_false_of_ne hne_B1
-          refine ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+          refine ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
             List.mem_append_left _ (List.mem_map.mpr
-              ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
-                ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h0]⟩,
-                by simp [bne, h1]⟩, rfl⟩), hbm, ?_⟩
+              ⟨B.rewriteWaitsOn A'.absId A₀.absId, List.mem_map.mpr
+                ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
+                  ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h0]⟩,
+                  by simp [bne, h1]⟩, rfl⟩, rfl⟩), hbm, ?_⟩
           simp only [RegionAbs.rewriteWaitsOn, List.mem_map]
-          exact ⟨B.absId, hBw, by simp [Bool.eq_false_iff.mpr h0]⟩
+          exact ⟨B.absId, ⟨B.absId, hBw, by simp [Bool.eq_false_iff.mpr h0]⟩, by simp [h1]⟩
       · have := hnpA' _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
     borrow_ty := fun C hC ℓ τ R hp => by
       simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hC
       rcases hC with hC_rem | rfl
       · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hC_rem
-        obtain ⟨C₀, ⟨⟨hC₀, _⟩, _⟩, rfl⟩ := hC_rem
+        obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, _⟩, _⟩, rfl⟩, rfl⟩ := hC_rem
         exact hwf.borrow_ty C₀ hC₀ ℓ τ R hp
       · have := hnpA' _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
     borrow_loan := fun C hC ℓ τ R hp => by
@@ -3619,7 +3681,7 @@ theorem StateRelITree.mergeParentChildWaits_preserves_pendingProjWF {Ω_l : Stat
         simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hC
         rcases hC with hC_rem | rfl
         · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hC_rem
-          obtain ⟨C₀, ⟨⟨hC₀, _⟩, _⟩, rfl⟩ := hC_rem
+          obtain ⟨C₁, ⟨C₀, ⟨⟨hC₀, _⟩, _⟩, rfl⟩, rfl⟩ := hC_rem
           exact ⟨C₀, hC₀, hp⟩
         · have := hnpA' _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
       obtain ⟨C₀, hC₀, hp₀⟩ := hpend_orig
@@ -3628,20 +3690,21 @@ theorem StateRelITree.mergeParentChildWaits_preserves_pendingProjWF {Ω_l : Stat
       · by_cases h0 : (B.absId == A₀.absId) = Bool.true
         · have hBA := eq_of_find?_of_countP_le_one hA₀ huniq₀ hB h0
           rw [hBA] at hc
-          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
             List.mem_append_right _ List.mem_cons_self,
             hnoCancelLoan ℓ τ R ⟨C₀, hC₀, hp₀⟩ (.inl hc)⟩
         · by_cases h1 : (B.absId == A₁.absId) = Bool.true
           · have hBA := eq_of_find?_of_countP_le_one hA₁ huniq₁ hB h1
             rw [hBA] at hc
-            exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+            exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
               List.mem_append_right _ List.mem_cons_self,
               hnoCancelLoan ℓ τ R ⟨C₀, hC₀, hp₀⟩ (.inr hc)⟩
-          · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+          · exact .inr ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
               List.mem_append_left _ (List.mem_map.mpr
-                ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
-                  ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h0]⟩,
-                  by simp [bne, Bool.eq_false_iff.mpr h1]⟩, rfl⟩), hc⟩
+                ⟨B.rewriteWaitsOn A'.absId A₀.absId, List.mem_map.mpr
+                  ⟨B, List.mem_filter.mpr ⟨List.mem_filter.mpr
+                    ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h0]⟩,
+                    by simp [bne, Bool.eq_false_iff.mpr h1]⟩, rfl⟩, rfl⟩), hc⟩
   }
 
 private def Val.nestedCountLoanMut (ℓ : Loan) : Val → Nat
@@ -3721,11 +3784,11 @@ theorem StateRelITree.joinNestedMutBor_preserves_pendingProjWF
     (((Ω_mid.pushAbs
       { absId := id_outer, regions := regions_outer,
         vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in],
-        projs := [], waitsOn := [] }).pushAbs
+        projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }).pushAbs
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }).pushAbs
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := As.flatMap RegionAbs.vals,
         projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -3735,11 +3798,11 @@ theorem StateRelITree.joinNestedMutBor_preserves_pendingProjWF
     (((Ω_mid.pushAbs
       { absId := id_outer, regions := regions_outer,
         vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in],
-        projs := [], waitsOn := [] }).pushAbs
+        projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }).pushAbs
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }).pushAbs
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := As.flatMap RegionAbs.vals,
         projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -5136,11 +5199,11 @@ theorem StateRelITree.joinNestedMutBor_preserves_pendingProjSlotWF
     (((Ω_mid.pushAbs
       { absId := id_outer, regions := regions_outer,
         vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in],
-        projs := [], waitsOn := [] }).pushAbs
+        projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }).pushAbs
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }).pushAbs
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := As.flatMap RegionAbs.vals,
         projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -6110,6 +6173,29 @@ theorem StateRelITree.preserves_pendingProjWF {E : LeanDev.ITree.Effect} {R : Ty
   | mergeParentChildWaits hA₀ hA₁ _ _ _ hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ _ _ _ _ _ _ _ hnoOtherWaiter₁ _ _ hnoCancelBorrow hnoCancelLoan =>
     exact StateRelITree.mergeParentChildWaits_preserves_pendingProjWF hA₀ hA₁ hnoPending₀ hnoPending₁
       hmerge huniq₀ huniq₁ hnoOtherWaiter₁ hnoCancelBorrow hnoCancelLoan hwf
+  | @absTaintNoPureShr Ω_l A _ _ _ _ _ =>
+    refine {
+      loan_ty := fun C hC ℓ' τ' R' hp => by
+        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+        split at hEq <;> subst hEq <;> exact hwf.loan_ty C₀ hC₀ ℓ' τ' R' hp
+      loan_borrow := fun C hC ℓ' τ' R' hp => by
+        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+        have hres : ∃ B ∈ Ω_l.abs, Val.borrowMut ℓ' (.ignored τ') ∈ B.vals ∧ B.absId ∈ C.waitsOn := by
+          split at hEq <;> subst hEq <;> exact hwf.loan_borrow C₀ hC₀ ℓ' τ' R' hp
+        obtain ⟨B, hB, hbm, hBw⟩ := hres
+        exact ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hbm, by split <;> exact hBw⟩
+      borrow_ty := fun C hC ℓ' τ' R' hp => by
+        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+        split at hEq <;> subst hEq <;> exact hwf.borrow_ty C₀ hC₀ ℓ' τ' R' hp
+      borrow_loan := fun C hC ℓ' τ' R' hp => by
+        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+        have hres : (∃ id v, Ω_l id = some v ∧ v.containsLoanMut ℓ' = Bool.true) ∨
+            (∃ B ∈ Ω_l.abs, B.containsLoanMut ℓ' = Bool.true) := by
+          split at hEq <;> subst hEq <;> exact hwf.borrow_loan C₀ hC₀ ℓ' τ' R' hp
+        rcases hres with ⟨id, v, hid, hv⟩ | ⟨B, hB, hb⟩
+        · exact .inl ⟨id, v, hid, hv⟩
+        · exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hb⟩
+    }
   | clearAbs hA hempty _ hnoWaiter huniq =>
     exact StateRelITree.clearAbs_preserves_pendingProjWF hA hempty hnoWaiter huniq hwf
   | @freshMutLoan Ω_l Ω₁ h v ℓ τ u _ _ hlook _ hupd hfreshAnon _ _ _ hnotInAbs _ _ =>
@@ -6417,13 +6503,13 @@ theorem StateRelITree.mergeParentChildWaits_preserves_pendingProjSlotWF {Ω_l : 
     (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false)
     (hm : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A')
     (hwf : Ω_l.PendingProjSlotWF) :
-    ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-      { A' with childOutTys := A₀.childOutTys }).PendingProjSlotWF := by
+    (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+      A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }).PendingProjSlotWF := by
   let Ω_rem := (Ω_l.removeAbs A₀.absId).removeAbs A₁.absId
-  let Ω_rw := Ω_rem.rewriteWaitsOnAll A'.absId A₀.absId
+  let Ω_rw := (Ω_rem.rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId
   have hrem_wf : Ω_rem.PendingProjSlotWF := (hwf.removeAbs A₀.absId).removeAbs A₁.absId
   have hrw_projs : Ω_rw.abs.map RegionAbs.projs = Ω_rem.abs.map RegionAbs.projs := by
-    simp [Ω_rw, State.rewriteWaitsOnAll]
+    simp [Ω_rw, State.rewriteWaitsOnAll, List.map_map, Function.comp_def]
   refine (hrem_wf.of_abs_projs_eq hrw_projs).pushAbs_no_pending fun p hp => ?_
   rcases hm.mem_projs_imp hp with hp₀ | hp₁
   · exact hnoPending₀ p hp₀
@@ -6454,6 +6540,15 @@ theorem StateRelITree.preserves_pendingProjSlotWF {E : LeanDev.ITree.Effect} {R 
   | mergeParentChildWaits _ _ _ _ _ hnoPending₀ hnoPending₁ hmerge =>
     exact StateRelITree.mergeParentChildWaits_preserves_pendingProjSlotWF
       hnoPending₀ hnoPending₁ hmerge hwf
+  | @absTaintNoPureShr Ω₀ A _ _ _ _ _ =>
+    refine hwf.of_abs_projs_eq ?_
+    simp only [State.updateAbsNoPureShr]
+    generalize Ω₀.abs = As
+    induction As with
+    | nil => rfl
+    | cons B Bs ih =>
+      cases hB : B.absId == A.absId <;>
+        simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
   | clearAbs => exact hwf.removeAbs _
   | freshMutLoan _ _ hupd => exact (hwf.of_update hupd).set _ _
   | freshSharedLoan _ _ hupd => exact hwf.of_update hupd
@@ -6750,7 +6845,9 @@ private theorem buildNestedAbsList_pendingProjSlot_props
     (P_L P_R : RegionVar → List AbsProj)
     (mainVals : RegionVar → List Val)
     (mainProjs : RegionVar → List AbsProj)
-    (pipeChildTys mainChildTys : RegionVar → List DataTy)
+    (pipeChildTys : RegionVar → List DataTy)
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy)
+    (noPureShr : Bool := Bool.false)
     (hmain_np : ∀ ρ ∈ regions, ∀ p ∈ mainProjs ρ, p.isPending = Bool.false)
     (hPL_spec : ∀ ρ ∈ regions,
       (∀ p ∈ P_L ρ, ∃ ℓ τ, p = AbsProj.pendingProjLoans ℓ τ [ρ] ∧ τ.noRefInRef = Bool.true) ∧
@@ -6759,7 +6856,7 @@ private theorem buildNestedAbsList_pendingProjSlot_props
       (∀ p ∈ P_R ρ, p.isPendingProjBorrows = Bool.true) ∧
       (P_R ρ).Pairwise AbsProj.pipeLoanDisj) :
     let As := buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals
-      (fun ρ => P_L ρ ++ P_R ρ) mainVals mainProjs pipeChildTys mainChildTys
+      (fun ρ => P_L ρ ++ P_R ρ) mainVals mainProjs pipeChildTys outerEdgeTys noPureShr
     (∀ A ∈ As, A.pendingProjLoansData.Nodup) ∧
     (∀ A ∈ As, A.pendingProjBorrowsData.Nodup) ∧
     (∀ ℓ, (As.flatMap fun A =>
@@ -6890,13 +6987,14 @@ private theorem InitSym.mkNested_pendingProjSlotWF {fd : FunDecl} {absIds pipeId
     (hA_in : A_in = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
       fd.outerRegionsOfInner
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2))
+      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
     (hndReg : fd.regions.Nodup) :
     (fd.initSymState paramVals A_in).PendingProjSlotWF := by
   have hprops := buildNestedAbsList_pendingProjSlot_props fd.regions fd.nestedInnerRegions
     absIds pipeIds fd.outerRegionsOfInner (fun _ => []) P_ext P_out_params
     (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ => [])
+    (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
     (fun ρ _ p hp => by
       rcases List.mem_append.mp hp with h₁ | h₂
       · exact hext.main_no_pending ρ p h₁
@@ -6938,7 +7036,9 @@ private theorem InstSig.mkNested_pendingProjSlotWF {Ω : State} {regions : List 
     {A_in_dir A_in_nest : RegionVar → List Val}
     {P_in P_out : RegionVar → List AbsProj}
     {absIds pipeIds : List AbsId}
-    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
     (hndReg : regions.Nodup)
     (hin : ∀ ρ ∈ regions, ProjInputsNested Ω ρ argVals paramTys
       (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ))
@@ -6952,12 +7052,12 @@ private theorem InstSig.mkNested_pendingProjSlotWF {Ω : State} {regions : List 
       absIds pipeIds (outerRegionsOfInnerTys paramTys retTy)
       (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
       (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-      pipeChildTys mainChildTys)).PendingProjSlotWF := by
+      pipeChildTys outerEdgeTys noPureShr)).PendingProjSlotWF := by
   have hprops := buildNestedAbsList_pendingProjSlot_props regions
     (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds (outerRegionsOfInnerTys paramTys retTy)
     (fun _ => []) P_in P_out
     (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-    pipeChildTys mainChildTys
+    pipeChildTys outerEdgeTys noPureShr
     (fun ρ hρ p hp => by
       rcases List.mem_append.mp hp with h₁ | h₂
       · exact (hin ρ hρ).main_no_pending p h₁

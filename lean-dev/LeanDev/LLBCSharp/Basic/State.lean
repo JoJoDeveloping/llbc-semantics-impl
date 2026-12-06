@@ -65,6 +65,12 @@ def childTysOf (Ω : State) (absId : AbsId) : List LeanDev.LLBC.DataTy :=
   | some A => A.childOutTys
   | none => []
 
+/-- Look up per-edge child residual output data types from producer `prodId` to consumer `consId`. -/
+def edgeChildTysOf (Ω : State) (prodId consId : AbsId) : List LeanDev.LLBC.DataTy :=
+  match Ω.findAbs? prodId with
+  | some A => A.edgeOutTysFor consId
+  | none => []
+
 /-- Remove region abstraction `absId` from `Ω.abs`. -/
 def removeAbs (Ω : State) (absId : AbsId) : State :=
   { Ω with abs := Ω.abs.filter (fun A => A.absId != absId) }
@@ -80,6 +86,10 @@ def updateAbsProjs (Ω : State) (absId : AbsId) (projs' : List AbsProj) : State 
 /-- Replace both values and projectors of region abstraction `absId`. -/
 def updateAbs (Ω : State) (absId : AbsId) (vals' : List Val) (projs' : List AbsProj) : State :=
   { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals', projs := projs' } else A) }
+
+/-- Update `noPureShr` on abstraction `absId` in `Ω`. -/
+def updateAbsNoPureShr (Ω : State) (absId : AbsId) (b : Bool) : State :=
+  { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with noPureShr := b } else A) }
 
 /-- Remove `aid` from `waitsOn` of every region abstraction in `Ω.abs`. -/
 def removeWaitsOnAll (Ω : State) (aid : AbsId) : State :=
@@ -156,6 +166,10 @@ theorem updateAbsProjs_apply (Ω : State) (absId : AbsId) (projs' : List AbsProj
 @[simp]
 theorem updateAbs_apply (Ω : State) (absId : AbsId) (vals' : List Val) (projs' : List AbsProj) (id : Ident) :
     (Ω.updateAbs absId vals' projs') id = Ω id := rfl
+
+@[simp]
+theorem updateAbsNoPureShr_apply (Ω : State) (absId : AbsId) (b : Bool) (id : Ident) :
+    (Ω.updateAbsNoPureShr absId b) id = Ω id := rfl
 
 @[simp]
 theorem removeWaitsOnAll_apply (Ω : State) (aid : AbsId) (id : Ident) :
@@ -366,6 +380,10 @@ theorem set_updateAbs (Ω : State) (id : Ident) (w : Val) (absId : AbsId)
     (vals' : List Val) (projs' : List AbsProj) :
     (Ω.updateAbs absId vals' projs').set id w = (Ω.set id w).updateAbs absId vals' projs' := rfl
 
+@[simp]
+theorem set_updateAbsNoPureShr (Ω : State) (id : Ident) (w : Val) (absId : AbsId) (b : Bool) :
+    (Ω.updateAbsNoPureShr absId b).set id w = (Ω.set id w).updateAbsNoPureShr absId b := rfl
+
 theorem updateAbsVals_updateAbsVals (Ω : State) (absId : AbsId) (vals₁ vals₂ : List Val) :
     (Ω.updateAbsVals absId vals₁).updateAbsVals absId vals₂ = Ω.updateAbsVals absId vals₂ := by
   cases Ω with
@@ -525,6 +543,41 @@ theorem findAbs?_updateAbs_ne (Ω : State) {absId absId' : AbsId}
         have h' : (B.absId == absId') = Bool.false := beq_false_of_ne (hEq ▸ Ne.symm hne)
         simp only [↓reduceIte, h', ih]
 
+@[simp]
+theorem findAbs?_updateAbsNoPureShr_self {Ω : State} {absId : AbsId} {A : RegionAbs}
+    (hA : Ω.findAbs? absId = some A) (b : Bool) :
+    (Ω.updateAbsNoPureShr absId b).findAbs? absId = some { A with noPureShr := b } := by
+  cases Ω with
+  | mk env abs =>
+    simp only [findAbs?, updateAbsNoPureShr] at hA ⊢
+    induction abs with
+    | nil => simp at hA
+    | cons B Bs ih =>
+      simp only [List.find?_cons, List.map_cons] at hA ⊢
+      cases h : B.absId == absId
+      · simp only [h, Bool.false_eq_true, ↓reduceIte] at hA ⊢
+        exact ih hA
+      · simp only [h, ↓reduceIte, Option.some.injEq] at hA ⊢
+        subst hA
+        simp
+
+@[simp]
+theorem findAbs?_updateAbsNoPureShr_ne (Ω : State) {absId absId' : AbsId}
+    (hne : absId' ≠ absId) (b : Bool) :
+    (Ω.updateAbsNoPureShr absId b).findAbs? absId' = Ω.findAbs? absId' := by
+  cases Ω with
+  | mk env abs =>
+    simp only [findAbs?, updateAbsNoPureShr]
+    induction abs with
+    | nil => rfl
+    | cons B Bs ih =>
+      simp only [List.map_cons, List.find?_cons]
+      cases h : B.absId == absId
+      · simp only [Bool.false_eq_true, ↓reduceIte, ih]
+      · have hEq : B.absId = absId := eq_of_beq h
+        have h' : (B.absId == absId') = Bool.false := beq_false_of_ne (hEq ▸ Ne.symm hne)
+        simp only [↓reduceIte, h', ih]
+
 end State
 
 /-! ## Finite-Domain Freshness Existence (`FreshLoan`, `FreshSym`, `FreshAbsId`, `Unnamed`) -/
@@ -609,6 +662,45 @@ theorem State.abs_map_absId_updateAbs (Ω : State) (absId : AbsId)
   | cons B Bs ih =>
     cases hB : B.absId == absId <;>
       simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
+
+@[simp]
+theorem State.abs_map_absId_updateAbsNoPureShr (Ω : State) (absId : AbsId) (b : Bool) :
+    (Ω.updateAbsNoPureShr absId b).abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
+  simp only [State.updateAbsNoPureShr]
+  generalize Ω.abs = As
+  induction As with
+  | nil => rfl
+  | cons B Bs ih =>
+    cases hB : B.absId == absId <;>
+      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
+
+@[simp]
+theorem State.containsLoan_updateAbsNoPureShr (Ω : State) (absId : AbsId) (b : Bool) (ℓ : Loan) :
+    (Ω.updateAbsNoPureShr absId b).containsLoan ℓ ↔ Ω.containsLoan ℓ := by
+  simp only [State.containsLoan, State.updateAbsNoPureShr, List.mem_map]
+  constructor
+  · rintro (h | ⟨A', ⟨A, hA, hEq⟩, hc⟩)
+    · exact Or.inl h
+    · refine Or.inr ⟨A, hA, ?_⟩
+      split at hEq <;> subst hEq <;> exact hc
+  · rintro (h | ⟨A, hA, hc⟩)
+    · exact Or.inl h
+    · refine Or.inr ⟨_, ⟨A, hA, rfl⟩, ?_⟩
+      split <;> exact hc
+
+@[simp]
+theorem State.containsSym_updateAbsNoPureShr (Ω : State) (absId : AbsId) (b : Bool) (σ : SymId) :
+    (Ω.updateAbsNoPureShr absId b).containsSym σ ↔ Ω.containsSym σ := by
+  simp only [State.containsSym, State.updateAbsNoPureShr, List.mem_map]
+  constructor
+  · rintro (h | ⟨A', ⟨A, hA, hEq⟩, hc⟩)
+    · exact Or.inl h
+    · refine Or.inr ⟨A, hA, ?_⟩
+      split at hEq <;> subst hEq <;> exact hc
+  · rintro (h | ⟨A, hA, hc⟩)
+    · exact Or.inl h
+    · refine Or.inr ⟨_, ⟨A, hA, rfl⟩, ?_⟩
+      split <;> exact hc
 
 theorem State.findAbs?_removeAbs_ne (Ω : State) {absId₁ absId₂ : AbsId}
     (hne : absId₁ ≠ absId₂) :

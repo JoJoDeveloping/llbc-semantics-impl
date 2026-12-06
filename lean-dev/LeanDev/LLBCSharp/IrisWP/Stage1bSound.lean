@@ -354,11 +354,11 @@ theorem stage1b_stmt_inv {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS
       (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] →
         (fd.params.map Prod.snd).all Ty.noRefInRef = Bool.true)) :
     StmtNestedInvProp (hlc := hlc) GF Eff (fun ctx _ => UniversalNestedCtxWF ctx) prog := by
-  intro γt st E R fnEnv bMap env qTargets L_ext S_ext S_sym_ext ctx hsub hregs _hws2 henv Ω s S K e heval hnoEmit
+  intro γt st E R fnEnv bMap env qTargets L_ext S_ext S_sym_ext ctx hsub hregs _hws2 henv Ω s S K e heval
   ihave Hstmt := stmt_sound_nested (γt := γt) (st := st) (E := E) (GF := GF) (Eff := Eff)
     (CtxWF := UniversalNestedCtxWF) (qTargets := qTargets) (L_ext := L_ext)
     (S_ext := S_ext) (S_sym_ext := S_sym_ext) hsub hregs henv
-    (stage1b_stmt_hooks GF Eff prog hprog_wf) heval hnoEmit
+    (stage1b_stmt_hooks GF Eff prog hprog_wf) heval
   unfold StmtNestedInvGoal
   iintro #Hspecs %ρ %Φ_panic %Ψ %hpre Hfr Hwp
   irevert Hstmt; unfold StmtGoalNested; iintro Hstmt
@@ -404,7 +404,7 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
   rcases instM with ⟨ms, p₀⟩
   let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
     { mspecs := ms
-      pureShr := (toSymbolicFunDecl fd).params.any (fun (_, τ) => τ.hasShrBorrows) }
+      pureShr := Bool.true }
   rw [progFnSpecs_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
     funSpecPreBody_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
     funSpecPost_congr_mspecs ⟨ms, p₀⟩ instBody rfl]
@@ -433,15 +433,9 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
   have hnested_fd : (toSymbolicFunDecl fd).nestedInnerRegions = [] := by
     have h := (hflat_prog i.fnName i.fd i.hfd).1
     rwa [hi_fd] at h
-  have hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-      (toSymbolicFunDecl fd).body.noEmitBackCalls prog_sym = Bool.true := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hno_emit_fd, _⟩ := hbc
-    exact hno_emit_fd
   have hpure_or_noshr : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
-      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-    cases h : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows)
-    · exact .inl rfl
-    · exact .inr h
+      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true :=
+    .inr rfl
   let i_nest : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog_sym :=
     { fnName := i.fnName
       fd := i.fd
@@ -480,7 +474,7 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
   iapply (fn_body_sound_sym_flat_in_nested (γt := γt) (st := st) hsub
     (stage1b_stateRel_inv GF Eff)
     (stage1b_stmt_inv GF Eff prog_sym hprog_wf)
-    hregions hws2_prog (i := i_nest) hi_fd hfind_sem hnested_fd hbc hnoEmit hpure_or_noshr) $$
+    hregions hws2_prog (i := i_nest) hi_fd hfind_sem hnested_fd hbc hpure_or_noshr) $$
     Hall_nest Hpre_nest %calleeEnv %paramBlocks %localBlocks' %retBlock Hlens Hret_sz Hret_sl Hblocks
 
 theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
@@ -504,12 +498,7 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
     (hi_fd : i.fd = fd.toSymbolicFunDecl) (hfind_sem : fnEnv i.fnName = some f_sem)
     (hne : fd.toSymbolicFunDecl.nestedInnerRegions ≠ [])
     (hbc : BorrowChecksSemNested prog fnEnv fd.toSymbolicFunDecl f_sem)
-    (hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-      fd.toSymbolicFunDecl.body.noEmitBackCalls prog = Bool.true)
-    (hpure_or_noshr : fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
-      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
-    (hret_noshr : fd.toSymbolicFunDecl.retTy.hasShrBorrows = Bool.false ∨
-      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
       □ ProgFnSpecsNested γt st E prog fnEnv -∗
       funSpecPreBodyNested γt E fnEnv i -∗
@@ -532,7 +521,7 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
     (stage1b_stateRel_inv GF Eff)
     (stage1b_stmt_inv GF Eff prog hprog_wf)
     (fun fn fd' hf => (hprog_wf fn fd' hf).1)
-    hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hret_noshr
+    hws2_prog hi_fd hfind_sem hne hbc hpure
 
 end Stage1bAssembly
 

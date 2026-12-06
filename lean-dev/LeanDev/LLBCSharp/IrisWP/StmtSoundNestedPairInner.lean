@@ -390,9 +390,11 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
     {outerOf : RegionVar → List RegionVar}
     {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
     {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
-    {pipeChildTys mainChildTys : RegionVar → List DataTy} :
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool} :
     let As := buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
-      pipeVals pipeProjs mainVals mainProjs pipeChildTys mainChildTys
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr
     ∀ (backs : List (BackClosure Eff)) (ρ_in ρ_out : SemEnv Eff),
       (As.map RegionAbs.absId).Nodup →
       bindCallBacksFor fd As backs ρ_in = some ρ_out →
@@ -405,7 +407,8 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
             let srcTys := fd.mainOutDataTysAt entry.1
             let A_m : RegionAbs :=
               { absId := aid_m, regions := [entry.1], vals := mainVals entry.1,
-                projs := mainProjs entry.1, waitsOn := [aid_p], childOutTys := mainChildTys entry.1 }
+                projs := mainProjs entry.1, waitsOn := [aid_p], edgeOutTys := [],
+                noPureShr := noPureShr }
             let tgtTys := A_m.allOutSlotData.map Prod.snd
             let bm' := if fd.nestedInnerRegions.isEmpty then bm
               else if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm
@@ -426,24 +429,30 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
             let id_pipe := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ).getD 0
             let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
             [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
-                waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+                waitsOn := pipeWaits, edgeOutTys := [(id_main, pipeChildTys ρ)],
+                noPureShr := noPureShr },
               { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+                waitsOn := [id_pipe], edgeOutTys := [], noPureShr := noPureShr } ]
           else
+            let outEdges := (fd.nestedInnerRegions.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+              (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
             [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [], childOutTys := mainChildTys ρ } ]).map RegionAbs.absId).Nodup →
+                waitsOn := [], edgeOutTys := outEdges, noPureShr := noPureShr } ]).map RegionAbs.absId).Nodup →
         bindCallBacks (rs.flatMap fun ρ =>
           let id_main := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
           if fd.nestedInnerRegions.contains ρ then
             let id_pipe := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ).getD 0
             let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
             [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
-                waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+                waitsOn := pipeWaits, edgeOutTys := [(id_main, pipeChildTys ρ)],
+                noPureShr := noPureShr },
               { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+                waitsOn := [id_pipe], edgeOutTys := [], noPureShr := noPureShr } ]
           else
+            let outEdges := (fd.nestedInnerRegions.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+              (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
             [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [], childOutTys := mainChildTys ρ } ]) bs ρ_cur = some ρ_out →
+                waitsOn := [], edgeOutTys := outEdges, noPureShr := noPureShr } ]) bs ρ_cur = some ρ_out →
         ∀ e ∈ pairRegionsWithNestedBacks rs fd.nestedInnerRegions bs,
           let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) e.1).getD 0
           let aid_p := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) e.1).getD 0
@@ -496,24 +505,30 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
             let id_pipe := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ).getD 0
             let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
             [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
-                waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+                waitsOn := pipeWaits, edgeOutTys := [(id_main, pipeChildTys ρ)],
+                noPureShr := noPureShr },
               { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+                waitsOn := [id_pipe], edgeOutTys := [], noPureShr := noPureShr } ]
           else
+            let outEdges := (fd.nestedInnerRegions.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+              (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
             [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [], childOutTys := mainChildTys ρ } ]).map RegionAbs.absId).Nodup →
+                waitsOn := [], edgeOutTys := outEdges, noPureShr := noPureShr } ]).map RegionAbs.absId).Nodup →
         bindCallBacksNestedAux fd rs (rs.flatMap fun ρ =>
           let id_main := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
           if fd.nestedInnerRegions.contains ρ then
             let id_pipe := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ).getD 0
             let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
             [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
-                waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+                waitsOn := pipeWaits, edgeOutTys := [(id_main, pipeChildTys ρ)],
+                noPureShr := noPureShr },
               { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+                waitsOn := [id_pipe], edgeOutTys := [], noPureShr := noPureShr } ]
           else
+            let outEdges := (fd.nestedInnerRegions.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+              (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
             [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-                waitsOn := [], childOutTys := mainChildTys ρ } ]) bs ρ_cur = some ρ_out →
+                waitsOn := [], edgeOutTys := outEdges, noPureShr := noPureShr } ]) bs ρ_cur = some ρ_out →
         ∀ e ∈ pairRegionsWithNestedBacks rs fd.nestedInnerRegions bs,
           let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) e.1).getD 0
           let aid_p := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) e.1).getD 0
@@ -523,7 +538,8 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
               let srcTys := fd.mainOutDataTysAt e.1
               let A_m : RegionAbs :=
                 { absId := aid_m, regions := [e.1], vals := mainVals e.1,
-                  projs := mainProjs e.1, waitsOn := [aid_p], childOutTys := mainChildTys e.1 }
+                  projs := mainProjs e.1, waitsOn := [aid_p], edgeOutTys := [],
+                  noPureShr := noPureShr }
               let tgtTys := A_m.allOutSlotData.map Prod.snd
               let bm' := if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm
               ρ_out.getBack aid_p = some bp ∧ ρ_out.getBack aid_m = some bm'

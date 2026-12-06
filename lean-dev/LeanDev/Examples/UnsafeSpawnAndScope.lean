@@ -6401,7 +6401,7 @@ private theorem symEvalStmtITree_congr_noCalls {E : Effect} {prog₀ prog₁ : L
     .loop
       (symEvalStmtITree_congr_noCalls (fun fn => by simpa [LLBCSharp.Stmt.callsFun?] using hno fn) hbody)
       (symEvalLoopContITree_congr_noCalls (fun fn => by simpa [LLBCSharp.Stmt.callsFun?] using hno fn) hcont)
-  | .callSymbolic (fnName := fnName) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => by
+  | .callSymbolic (fnName := fnName) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => by
     have h := hno fnName
     simp [LLBCSharp.Stmt.callsFun?] at h
   | .expandSymSum hlook hfresh₀ hfresh₁ hupd₀ hupd₁ huniq heval₀ heval₁ habsShr =>
@@ -6457,7 +6457,7 @@ end
 private theorem borrowChecksSem_congr_prog_noCalls {E : Effect} {prog₀ prog₁ : LLBCSharp.Prog}
     {fnEnv₀ fnEnv₁ : LLBCSharp.FnEnv E} {fd : LLBCSharp.FunDecl} {fnSem : LLBCSharp.FnSem E}
     (hno : fd.body.calledFuns = [])
-    (hnosh : fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.false)
+    (_hnosh : fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.false)
     (h : LLBCSharp.BorrowChecksSem prog₀ fnEnv₀ fd fnSem) :
     LLBCSharp.BorrowChecksSem prog₁ fnEnv₁ fd fnSem := by
   have hnc : ∀ fn, fd.body.callsFun? fn = Bool.false := by
@@ -6466,10 +6466,9 @@ private theorem borrowChecksSem_congr_prog_noCalls {E : Effect} {prog₀ prog₁
     · rfl
     · have hm := LLBCSharp.Stmt.callsFun?_mem_calledFuns _ fn hc
       rw [hno] at hm; cases hm
-  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, _, hflat⟩
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
   exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit,
-    symEvalStmtITree_congr_noCalls hnc heval, hlen, hpr, hrr, hfn, hbr,
-    (fun hs => by rw [hnosh] at hs; cases hs), hflat⟩
+    symEvalStmtITree_congr_noCalls hnc heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
 
 theorem bump_locked_scope_borrowChecksSem :
     LLBCSharp.BorrowChecksSem scopeMutexLinkedProg.toSymbolicProg scopeMutexLinkedProg.fnEnv

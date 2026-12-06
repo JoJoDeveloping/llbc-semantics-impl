@@ -585,90 +585,101 @@ theorem MergeAbsITree.toMergeAbs {E : Effect} {R : Type} {A₀ A₁ A : RegionAb
   cases h with
   | mk hmerge => exact hmerge
 
-/-- Remap `SlotKey.childOut a₀ idx` and `SlotKey.childOut a₁ idx` to `SlotKey.childOut a_new`
+/-- Remap `SlotKey.childOut a₀ cid idx` and `SlotKey.childOut a₁ cid idx` to `SlotKey.childOut a_new cid idx`
     inside a waiting parent abstraction's `BackClosure`. -/
-def remapMergedChildOutBack {E : Effect} (a_new a₀ a₁ : AbsId) (off₁ : Nat)
+def remapMergedChildOutBack {E : Effect} (a_new a₀ a₁ : AbsId)
     (origSlots newSlots : List (SlotKey × DataTy))
     (backC : BackClosure E) : BackClosure E :=
   fun newVals =>
     let remapKey : SlotKey → SlotKey
-      | .childOut cid idx =>
-        if cid == a₀ then .childOut a_new idx
-        else if cid == a₁ then .childOut a_new (off₁ + idx)
-        else .childOut cid idx
+      | .childOut pid cid idx =>
+        if pid == a₀ || pid == a₁ then .childOut a_new cid idx
+        else .childOut pid cid idx
       | k => k
     let newTable := newSlots.zip newVals
     backC (origSlots.map (fun (k, τ) => lookupSlotDataVal newTable (remapKey k, τ)))
 
 /-- Remap waiting parent abstractions' `BackClosure`s when merging `A₀, A₁ ↦ A`. -/
-def remapWaitingBacks {E : Effect} (a_new a₀ a₁ : AbsId) (off₁ : Nat)
-    (childTys : AbsId → List DataTy) :
+def remapWaitingBacks {E : Effect} (a_new a₀ a₁ : AbsId)
+    (edgeTys : AbsId → AbsId → List DataTy) :
     List RegionAbs → SemEnv E → SemEnv E
   | [], ρ => ρ
   | C :: rest, ρ =>
-    let childTys' : AbsId → List DataTy := fun id =>
-      if id == a_new then childTys a₀ ++ childTys a₁ else childTys id
+    let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+      if pid == a_new then edgeTys a₀ cid ++ edgeTys a₁ cid
+      else if cid == a_new then edgeTys pid a₀ ++ edgeTys pid a₁
+      else edgeTys pid cid
     let C_after := (C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁
     let ρ' :=
       if C.absId != a₀ && C.absId != a₁ && (C.waitsOn.contains a₀ || C.waitsOn.contains a₁) then
         match ρ.getBack C.absId with
         | some backC =>
-          ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₁ off₁
-            (C.allInSlotData childTys) (C_after.allInSlotData childTys') backC)
+          ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₁
+            (C.allInSlotData edgeTys) (C_after.allInSlotData edgeTys') backC)
         | none => ρ
       else ρ
-    remapWaitingBacks a_new a₀ a₁ off₁ childTys rest ρ'
+    remapWaitingBacks a_new a₀ a₁ edgeTys rest ρ'
 
 /-- Synthesize the `SemEnv E` backward-closure transformer for `mergeAbsWaits` (`MergeAbs` with
     waiting parent abstractions), operating over `allInSlotData` / `allOutSlotData` and
-    `childVals₀ ++ childVals₁` while remapping `childOut` slots across waiting parents. -/
+    `childVals₀ ++ childVals₁` while remapping per-edge `childOut` slots across waiting parents. -/
 def synthesizeMergeAbsWaitsITree {E : Effect} {R : Type} (Ω_l : State) (A₀ A₁ A : RegionAbs)
     (k : ContITree E R) : ContITree E R :=
-  let childTys := Ω_l.childTysOf
-  let childTys' : AbsId → List DataTy := fun id =>
-    if id == A.absId then A₀.childOutTys ++ A₁.childOutTys else childTys id
+  let edgeTys := Ω_l.edgeChildTysOf
+  let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+    if pid == A.absId then A₀.edgeOutTysFor cid ++ A₁.edgeOutTysFor cid
+    else if cid == A.absId then edgeTys pid A₀.absId ++ edgeTys pid A₁.absId
+    else edgeTys pid cid
+  let remapCons (c_old : AbsId) : SlotKey → SlotKey
+    | .childOut p c idx => if c == c_old then .childOut p A.absId idx else .childOut p c idx
+    | k => k
   fun ρ =>
     match ρ.getBack A₁.absId, ρ.getBack A₀.absId with
     | some back₁, some back₀ =>
       let back : BackClosure E := fun allIns =>
-        let inTable := (A.allInSlotData childTys').zip allIns
-        let argsFor₁ := (A₁.allInSlotData childTys).map (lookupSlotDataVal inTable)
+        let inTable := (A.allInSlotData edgeTys').zip allIns
+        let argsFor₁ := (A₁.allInSlotData edgeTys).map
+          (fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ))
         ITree.bind (back₁ argsFor₁) fun allOuts₁ =>
           let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
           let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
           let outTable₁ := A₁.allOutSlotData.zip outVals₁
           let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
-          let argsFor₀ := (A₀.allInSlotData childTys).map
-            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable))
+          let argsFor₀ := (A₀.allInSlotData edgeTys).map
+            (fun (k, τ) =>
+              lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)
+                (remapCons A₀.absId k, τ))
           ITree.bind (back₀ argsFor₀) fun allOuts₀ =>
             let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
             let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
             let outTable₀ := A₀.allOutSlotData.zip outVals₀
             let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
             .ret (mergedOutVals ++ childVals₀ ++ childVals₁)
-      k (remapWaitingBacks A.absId A₀.absId A₁.absId A₀.childOutTys.length
-        childTys Ω_l.abs (ρ.setBack A.absId back))
+      k (remapWaitingBacks A.absId A₀.absId A₁.absId
+        edgeTys Ω_l.abs (ρ.setBack A.absId back))
     | _, _ => ITree.panic
 
 /-- Remap waiting parent abstractions' `BackClosure`s when merging `A₀, A₁ ↦ A` via
-    `mergeParentChildWaits` (preserving `childTys A₀.absId` on `A.absId`). -/
+    `mergeParentChildWaits` (preserving `edgeTys A₀.absId cid` on `A.absId`). -/
 def remapParentWaitingBacks {E : Effect} (a_new a₀ a₁ : AbsId)
-    (childTys : AbsId → List DataTy) :
+    (edgeTys : AbsId → AbsId → List DataTy) :
     List RegionAbs → SemEnv E → SemEnv E
   | [], ρ => ρ
   | C :: rest, ρ =>
-    let childTys' : AbsId → List DataTy := fun id =>
-      if id == a_new then childTys a₀ else childTys id
-    let C_after := C.rewriteWaitsOn a_new a₀
+    let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+      if pid == a_new then edgeTys a₀ cid
+      else if cid == a_new then edgeTys pid a₀ ++ edgeTys pid a₁
+      else edgeTys pid cid
+    let C_after := (C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁
     let ρ' :=
       if C.absId != a₀ && C.absId != a₁ && C.waitsOn.contains a₀ then
         match ρ.getBack C.absId with
         | some backC =>
-          ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₀ 0
-            (C.allInSlotData childTys) (C_after.allInSlotData childTys') backC)
+          ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₀
+            (C.allInSlotData edgeTys) (C_after.allInSlotData edgeTys') backC)
         | none => ρ
       else ρ
-    remapParentWaitingBacks a_new a₀ a₁ childTys rest ρ'
+    remapParentWaitingBacks a_new a₀ a₁ edgeTys rest ρ'
 
 /-- Synthesize the `SemEnv E` backward-closure transformer for `mergeParentChildWaits`
     (`A₀` waits directly on `A₁`): runs `back₁` on `A₁`'s inputs, feeds `A₁`'s cancelled
@@ -676,31 +687,39 @@ def remapParentWaitingBacks {E : Effect} (a_new a₀ a₁ : AbsId)
     any abstractions waiting on `A₀` to wait on `A`. -/
 def synthesizeMergeParentChildITree {E : Effect} {R : Type} (Ω_l : State) (A₀ A₁ A : RegionAbs)
     (k : ContITree E R) : ContITree E R :=
-  let childTys := Ω_l.childTysOf
-  let childTys' : AbsId → List DataTy := fun id =>
-    if id == A.absId then A₀.childOutTys else childTys id
+  let edgeTys := Ω_l.edgeChildTysOf
+  let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+    if pid == A.absId then A₀.edgeOutTysFor cid
+    else if cid == A.absId then edgeTys pid A₀.absId ++ edgeTys pid A₁.absId
+    else edgeTys pid cid
+  let remapCons (c_old : AbsId) : SlotKey → SlotKey
+    | .childOut p c idx => if c == c_old then .childOut p A.absId idx else .childOut p c idx
+    | k => k
   fun ρ =>
     match ρ.getBack A₁.absId, ρ.getBack A₀.absId with
     | some back₁, some back₀ =>
       let back : BackClosure E := fun allIns =>
-        let inTable := (A.allInSlotData childTys').zip allIns
-        let argsFor₁ := (A₁.allInSlotData childTys).map (lookupSlotDataVal inTable)
+        let inTable := (A.allInSlotData edgeTys').zip allIns
+        let argsFor₁ := (A₁.allInSlotData edgeTys).map
+          (fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ))
         ITree.bind (back₁ argsFor₁) fun allOuts₁ =>
           let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
           let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
           let outTable₁ := A₁.allOutSlotData.zip outVals₁
           let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
-          let childOutSlots₁ := (childTys A₁.absId).mapIdx fun idx dty => (.childOut A₁.absId idx, dty)
+          let childOutSlots₁ := (edgeTys A₁.absId A₀.absId).mapIdx fun idx dty => (.childOut A₁.absId A.absId idx, dty)
           let childOutTable₁ := childOutSlots₁.zip childVals₁
-          let argsFor₀ := (A₀.allInSlotData childTys).map
-            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ childOutTable₁ ++ inTable))
+          let argsFor₀ := (A₀.allInSlotData edgeTys).map
+            (fun (k, τ) =>
+              lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ childOutTable₁ ++ inTable)
+                (remapCons A₀.absId k, τ))
           ITree.bind (back₀ argsFor₀) fun allOuts₀ =>
             let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
             let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
             let outTable₀ := A₀.allOutSlotData.zip outVals₀
             let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
             .ret (mergedOutVals ++ childVals₀)
-      k (remapParentWaitingBacks A.absId A₀.absId A₁.absId childTys Ω_l.abs (ρ.setBack A.absId back))
+      k (remapParentWaitingBacks A.absId A₀.absId A₁.absId edgeTys Ω_l.abs (ρ.setBack A.absId back))
     | _, _ => ITree.panic
 
 /-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPerm` when permuting
@@ -851,13 +870,15 @@ def synthesizeJoinNestedMutBorITree {E : Effect} {R : Type}
       vals := []
       projs := regs_in.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                regs_in.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
-      waitsOn := [id_outer] }
+      waitsOn := [id_outer]
+      edgeOutTys := [(id_main, [])] }
   let A_main : RegionAbs :=
     { absId := id_main
       regions := regs_in
       vals := As.flatMap RegionAbs.vals
       projs := As.flatMap RegionAbs.projs ++ regs_in.map (fun r => .projLoans σ_pp τ_in [r])
-      waitsOn := [id_pipe] }
+      waitsOn := [id_pipe]
+      edgeOutTys := [] }
   let _ := regions_outer
   fun ρ =>
     ITree.bind (f_v ρ) fun dv =>
@@ -1281,10 +1302,7 @@ inductive StateRelCoreI : State → State → Prop where
           Val.borrowMut ℓ (.ignored τ) ∈ A.vals := by decide)
       (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
         (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
-          A.containsLoanMut ℓ = Bool.true := by decide)
-      (hmergeWaiters :
-        (Ω_l.abs.countP (fun C => C.absId != A₀.absId && C.absId != A₁.absId &&
-          (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId))) ≤ 1 := by decide) :
+          A.containsLoanMut ℓ = Bool.true := by decide) :
       StateRelCoreI Ω_l
         (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
           A.absId A₁.absId).pushAbs A)
@@ -1315,8 +1333,14 @@ inductive StateRelCoreI : State → State → Prop where
         (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
           A'.containsLoanMut ℓ = Bool.true := by decide) :
       StateRelCoreI Ω_l
-        ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-          { A' with childOutTys := A₀.childOutTys })
+        (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+          A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys })
+  | absTaintNoPureShr {Ω_l : State} {A : RegionAbs}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hfalse : A.noPureShr = Bool.false)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true := by decide) :
+      StateRelCoreI Ω_l (Ω_l.updateAbsNoPureShr A.absId Bool.true)
   | clearAbs {Ω_l : State} {A : RegionAbs}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
       (hwaits : A.waitsOn = [] := by decide)
@@ -1518,18 +1542,21 @@ inductive StateRelCoreI : State → State → Prop where
             regions := regions_outer
             vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in]
             projs := []
-            waitsOn := [] }).pushAbs
+            waitsOn := []
+            edgeOutTys := [(id_pipe, [])] }).pushAbs
           { absId := id_pipe
             regions := τ_in.distinctRegions
             vals := []
             projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                      τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
-            waitsOn := [id_outer] }).pushAbs
+            waitsOn := [id_outer]
+            edgeOutTys := [(id_main, [])] }).pushAbs
           { absId := id_main
             regions := τ_in.distinctRegions
             vals := As.flatMap RegionAbs.vals
             projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
-            waitsOn := [id_pipe] })
+            waitsOn := [id_pipe]
+            edgeOutTys := [] })
 
 /-- Step-by-step ITree continuation transformer for `StateRel`:
     given `Ω_l ≤ Ω_r` and continuation `k_r` for `Ω_r`, synthesizes continuation `k_l` for `Ω_l`. -/
@@ -1648,10 +1675,7 @@ inductive StateRelITree {E : Effect} {R : Type} :
           Val.borrowMut ℓ (.ignored τ) ∈ A.vals := by decide)
       (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
         (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
-          A.containsLoanMut ℓ = Bool.true := by decide)
-      (hmergeWaiters :
-        (Ω_l.abs.countP (fun C => C.absId != A₀.absId && C.absId != A₁.absId &&
-          (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId))) ≤ 1 := by decide) :
+          A.containsLoanMut ℓ = Bool.true := by decide) :
       StateRelITree Ω_l
         (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
           A.absId A₁.absId).pushAbs A)
@@ -1698,9 +1722,15 @@ inductive StateRelITree {E : Effect} {R : Type} :
         (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
           A'.containsLoanMut ℓ = Bool.true := by decide) :
       StateRelITree Ω_l
-        ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-          { A' with childOutTys := A₀.childOutTys })
-        k_r (synthesizeMergeParentChildITree Ω_l A₀ A₁ { A' with childOutTys := A₀.childOutTys } k_r)
+        (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+          A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys })
+        k_r (synthesizeMergeParentChildITree Ω_l A₀ A₁ { A' with edgeOutTys := A₀.edgeOutTys } k_r)
+  | absTaintNoPureShr {Ω_l : State} {A : RegionAbs} {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hfalse : A.noPureShr = Bool.false)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true := by decide) :
+      StateRelITree Ω_l (Ω_l.updateAbsNoPureShr A.absId Bool.true) k_r k_r
   | clearAbs {Ω_l : State} {A : RegionAbs} {k_r : ContITree E R}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
       (hwaits : A.waitsOn = [] := by decide)
@@ -1941,18 +1971,21 @@ inductive StateRelITree {E : Effect} {R : Type} :
             regions := regions_outer
             vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in]
             projs := []
-            waitsOn := [] }).pushAbs
+            waitsOn := []
+            edgeOutTys := [(id_pipe, [])] }).pushAbs
           { absId := id_pipe
             regions := τ_in.distinctRegions
             vals := []
             projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                      τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
-            waitsOn := [id_outer] }).pushAbs
+            waitsOn := [id_outer]
+            edgeOutTys := [(id_main, [])] }).pushAbs
           { absId := id_main
             regions := τ_in.distinctRegions
             vals := As.flatMap RegionAbs.vals
             projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
-            waitsOn := [id_pipe] })
+            waitsOn := [id_pipe]
+            edgeOutTys := [] })
         k_r (synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer v₀ As f_v k_r)
   | congr {Ω_l Ω_r : State} {k_r k_l k_l' : ContITree E R}
       (hrel : StateRelITree Ω_l Ω_r k_r k_l) (heq : ∀ ρ, k_l' ρ = k_l ρ) :
@@ -1972,10 +2005,12 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
     exact .toAbs hlook htoAbs.toToAbs hnodup hfresh hnonNested
   | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁ =>
     exact .mergeAbs hA₀ hA₁ hne hmerge.toMergeAbs huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁
-  | mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw =>
-    exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw
+  | mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL =>
+    exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL
   | mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL =>
     exact .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL
+  | absTaintNoPureShr hA hfalse huniq hnoPureWaiter =>
+    exact .absTaintNoPureShr hA hfalse huniq hnoPureWaiter
   | clearAbs hA hempty hwaits hnoWaiter huniq => exact .clearAbs hA hempty hwaits hnoWaiter huniq
   | freshMutLoan hlook hfreshLoan hupd hfreshAnon _ hsize hnotInShr hnotInAbs hty _ =>
     exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty

@@ -640,7 +640,7 @@ theorem reorg_endSharedReservedBorrow_nested_sound {γt : LLBC.ThreadId} {M : Co
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut,
       %f_pool, %ls_pool, %edges, %hExt, ⟨%hpure, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
   rcases hpure with ⟨hnd, hsb_nd, hsb_dom, hproj_dom, hls, hcov, hpool_res, hshr_e, hshr_a,
-    hqt, hS, hval, hagree, hL_ext, hS_ext, hchildTys, hremAbs⟩
+    hqt, hS, hval, hagree, hL_ext, hS_ext, hdag⟩
   icases (BI.BigSepM.bigSepM_delete (M := LLBCSharp.StateF) hget).1 $$ Henv with ⟨Hid, Hrest⟩
   icases OwnIdEntry.lookup_acc hvl hns_vh_s $$ Hid with
     ⟨%v_llbc, %hv_root, %u_llbc, %hu, %f_u, %f_ctx, %fl_u, %fl_ctx, %loc?,
@@ -772,8 +772,7 @@ theorem reorg_endSharedReservedBorrow_nested_sound {γt : LLBC.ThreadId} {M : Co
   · ipureintro
     refine ⟨⟨by simpa [State.set] using hnd, hsb_nd', hsb_dom', hproj_dom', hnd_ls', hcov',
       ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext,
-      by simpa [State.set] using hchildTys,
-      by simpa [State.set, State.removeAbs] using hremAbs⟩, by simpa [HandoffEdgesWF, State.set] using hedges⟩
+      by simpa [State.set] using hdag⟩, by simpa [HandoffEdgesWF, State.set] using hedges⟩
     · intro ℓ' hc'
       exact optFracIsPos_add_right (hpool_res ℓ' (hcls_back ℓ' hc'))
     · intro ℓ' ⟨id', u', hg, hcs⟩
@@ -1466,17 +1465,19 @@ private theorem activateReserved_nested_finish
     (hL_ext : ∀ ℓ' ℓ_pl, L_ext ℓ' = some ℓ_pl →
       Ω.containsLoan ℓ' ∧ ¬ Ω.containsLoanShr ℓ' ∧ ¬ Ω.containsLoanMut ℓ' ∧ L ℓ' = ℓ_pl)
     (hS_ext : ∀ ℓ' us, S_ext ℓ' = some us → (qTargets ℓ').isSome = Bool.true ∧ S ℓ' = some us)
-    (hchildTys : ∀ B ∈ Ω.abs, ctx.childTys B.absId = B.childOutTys)
-    (hremAbs : ∀ A ∈ Ω.abs,
-      (∀ vs, ctx.remAbs A.absId vs ⊢ ctx.remAbs A.absId vs ∗ ctx.remAbs A.absId vs) ∨
-      ((Ω.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) ≤ 1)
+    (hdag : ∀ P ∈ Ω.abs,
+      (ctx.consumers P.absId).Nodup ∧
+      (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ Ω.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+      (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+      ctx.consumers P.absId = P.consumers)
     (hedges : HandoffEdgesWF Ω edges)
     (habs_eq : Ω'.abs = Ω.abs)
     (hfold_ne : ∀ ℓ', ℓ' ≠ ℓ → foldEnvFrac Ω'.env fracsEnv' ℓ' = foldEnvFrac Ω.env fracsEnv ℓ')
     (hfold_l_ne : ∀ ℓ', ℓ' ≠ ℓ → foldEnvFrac Ω'.env loanFracsEnv' ℓ' = foldEnvFrac Ω.env loanFracsEnv ℓ') :
     ([∗map] id' ↦ w' ∈ Ω'.env, OwnIdEntry γt L S S_sym ρ.vars uMap bMap fracsEnv' loanFracsEnv' id' w') ∗
       OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut Ω.abs
-        (edgesExtraOuts edges) (edgesExtraIns edges) ∗
+        (edgesExtraOuts edges) (edgesExtraIns edges)
+        (edgesExtraShrOuts edges) (edgesExtraShrIns edges) ∗
       shrTokBag γt L S (fun ℓ' => if ℓ' == ℓ then none else f_pool ℓ') ls_pool ∗
       symRawShrBagOf γt S_sym (stateValSymBs Ω) ⊢
         ⌜NestedReorgBaseWF Ω' ρ⌝ ∗
@@ -1555,8 +1556,7 @@ private theorem activateReserved_nested_finish
   · ipureintro
     refine ⟨⟨by simpa [habs_eq] using hnd, hsb_nd', hsb_dom', hproj_dom', hls, fun ℓ' hs => ?_,
       ?_, ?_, ?_, ?_, ?_, ?_, hfacts.agree' hagree, ?_, ?_,
-      by simpa [habs_eq] using hchildTys,
-      by simpa [State.removeAbs, habs_eq] using hremAbs⟩,
+      by simpa [habs_eq] using hdag⟩,
       by simpa [HandoffEdgesWF, habs_eq] using hedges⟩
     · by_cases h : ℓ' = ℓ
       · subst h; simp [f_pool'] at hs
@@ -1704,7 +1704,7 @@ private theorem activateReserved_same_id_nested_sound
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool,
       %edges, %hExt,
       ⟨⟨%hnd, %hsb_nd, %hsb_dom, %hproj_dom, %hls, %hcov, %hpool_res, %hshr_e, %hshr_a, %hqt,
-        %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   have habs_no_br : ∀ A ∈ Ω.abs, A.containsBorrowShrRes ℓ = Bool.false := fun A hA =>
     RegionAbs.containsBorrowShrRes_false_of_containsLoan_false (hfacts.absNoLoan A hA)
@@ -1928,7 +1928,8 @@ private theorem activateReserved_same_id_nested_sound
       have hmz := mem_valAllSymBs_of_val_findSharedLoan? hzf (mem_valAllSymBs_iff.mpr hc)
       exact nodup_stateValSymBs_disjoint_env_abs hsb_nd hget hB hzm σ hmv hmz
   ihave Habs' : OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut Ω.abs
-      (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
+      (edgesExtraOuts edges) (edgesExtraIns edges)
+      (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [Habs]
   · iapply (OwnAbsListNested.of_unshareSymRel hrel_sym) $$ Habs
   ihave Hsb' : symRawShrBagOf γt S_sym' (stateValSymBs Ω) $$ [Hsb]
   · iapply (symRawShrBagOf_of_unshareSymRel hrel_sym (stateValSymBs Ω) hsb_dom) $$ Hsb
@@ -1943,7 +1944,7 @@ private theorem activateReserved_same_id_nested_sound
           (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))))
     hwf' hfacts hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
     hnd hsb_nd hsb_dom hproj_dom hrel_sym hls hcov hpool_res hshr_e hshr_a hqt hS
-    (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hchildTys hremAbs hedges
+    (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hdag hedges
     (by rw [hΩ'_eq]; rfl) hfold_ne hfold_l_ne)
   isplitl [Hid' Hrest]
   · rw [hΩ'_eq]; dsimp only [State.set]
@@ -2019,7 +2020,7 @@ private theorem activateReserved_diff_id_nested_sound
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool,
       %edges, %hExt,
       ⟨⟨%hnd, %hsb_nd, %hsb_dom, %hproj_dom, %hls, %hcov, %hpool_res, %hshr_e, %hshr_a, %hqt,
-        %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   icases (OwnAbsListNested.bigSepL_frac_eq_none fun A hA =>
       RegionAbs.containsBorrowShrRes_false_of_containsLoan_false (hfacts.absNoLoan A hA)) $$ Habs with
@@ -2286,7 +2287,8 @@ private theorem activateReserved_diff_id_nested_sound
       have hmz := mem_valAllSymBs_of_val_findSharedLoan? hzf (mem_valAllSymBs_iff.mpr hc)
       exact nodup_stateValSymBs_disjoint_env_abs hsb_nd hget_l hB hzm σ hmv hmz
   ihave Habs' : OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut Ω.abs
-      (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
+      (edgesExtraOuts edges) (edgesExtraIns edges)
+      (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [Habs]
   · iapply (OwnAbsListNested.of_unshareSymRel hrel_sym) $$ Habs
   ihave Hsb' : symRawShrBagOf γt S_sym' (stateValSymBs Ω) $$ [Hsb]
   · iapply (symRawShrBagOf_of_unshareSymRel hrel_sym (stateValSymBs Ω) hsb_dom) $$ Hsb
@@ -2301,7 +2303,7 @@ private theorem activateReserved_diff_id_nested_sound
           (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))))
     hwf' hfacts hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
     hnd hsb_nd hsb_dom hproj_dom hrel_sym hls hcov hpool_res hshr_e hshr_a hqt hS
-    (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hchildTys hremAbs hedges rfl hfold_ne hfold_l_ne)
+    (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hdag hedges rfl hfold_ne hfold_l_ne)
   isplitl [Hid_l' Hid_b' Hrest₂]
   · dsimp only [State.set]
     iapply (bigSepM_insert2_delete2 (OwnIdEntry γt L S S_sym' ρ.vars uMap bMap fracsEnv' loanFracsEnv') hne_id)

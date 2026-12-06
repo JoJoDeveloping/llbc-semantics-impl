@@ -32,7 +32,8 @@ def FunDecl.initAbs (fd : FunDecl) : List RegionAbs :=
     { absId := id
       regions := [ρ]
       vals := (fd.extAbs ρ).1 ++ (fd.outParamAbs ρ).1
-      projs := (fd.extAbs ρ).2 ++ (fd.outParamAbs ρ).2 })
+      projs := (fd.extAbs ρ).2 ++ (fd.outParamAbs ρ).2
+      noPureShr := !fd.isPureShrCallee })
 
 /-- Construct the canonical initial symbolic parameter values and state `(paramVals, Ω₀)` for any `fd`. -/
 def FunDecl.initStateAuto? (fd : FunDecl) : Option (List Val × State) :=
@@ -130,6 +131,7 @@ def FunDecl.initAbsNested (fd : FunDecl) : List RegionAbs :=
     (fun ρ => fd.extPipeNested ρ ++ fd.outParamPipeNested ρ)
     (fun ρ => (fd.extAbsNested ρ).1 ++ (fd.outParamAbsNested ρ).1)
     (fun ρ => (fd.extAbsNested ρ).2 ++ (fd.outParamAbsNested ρ).2)
+    (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
 
 /-- Construct the canonical initial symbolic parameter values and state `(paramVals, Ω₀)`
     for a Stage 1b nested signature (`fd.nestedInnerRegions ≠ []`). -/
@@ -259,6 +261,7 @@ def FunDecl.finalNestedStateAuto? (fd : FunDecl) (Ω₀ Ω' : State) : Option (V
             (fun ρ => A_ret_pipe ρ ++ fd.extPipeNested ρ ++ (links ρ).flatMap (InternalLink.pipeProjs ρ))
             (fun ρ => (A_ret_main ρ).1 ++ (fd.extAbsNested ρ).1 ++ (links ρ).flatMap InternalLink.mainVals)
             (fun ρ => (A_ret_main ρ).2 ++ (fd.extAbsNested ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
+            (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
           some (v_out, fd.finalSymState v_out A_sig)
         else none
       else none

@@ -844,7 +844,7 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
   icases OwnStateNestedBaseFrameAt.destr $$ Hframe with
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %edges,
       %hExt, ⟨⟨%habs_nodup, %hsb_nd, %hsb_dom, %hproj_dom, %hls_nodup, %hpool_mem, %hpool_res, %hshr_env,
-        %hshr_abs, %hq, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hshr_abs, %hq, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   have hsb_perm : (stateValSymBs ((Ω.set id₀ v_rb₁).set id₀ v_r')).Perm (stateValSymBs Ω) := by
     have h1 : (stateValSymBs (Ω.set id₀ v_rb₁) ++ valAllSymBs (.borrowMut ℓ v)).Perm
@@ -934,7 +934,7 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
         OwnIdEntry.congr_env (fun _ => hid_ρ id' (fun h => by subst h; simp [Iris.Std.get?, Iris.Std.delete] at hdel))
           (fun σ _ => hsym_ρ σ)) $$ Hrest
     ihave Habs' : OwnAbsListNested γt M L S S_sym ρ' ctx fracsReq fracsOut Ω.abs
-        (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
+        (edgesExtraOuts edges) (edgesExtraIns edges) (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [Habs]
     · iapply (OwnAbsListNested.congr_env hback_ρ) $$ Habs
     rw [hwp_eq]
     imod Hpt' with Hpt'
@@ -979,7 +979,7 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
       isplitl []
       · ipureintro
         refine ⟨⟨habs_nodup, hsb_nd', hsb_dom', hproj_dom, hls_nodup, hpool_mem,
-          fun ℓ' hc => hpool_res ℓ' (hcls_back ℓ' hc), ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext, hchildTys, hremAbs⟩, hedges⟩
+          fun ℓ' hc => hpool_res ℓ' (hcls_back ℓ' hc), ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext, hdag⟩, hedges⟩
         · intro ℓ' ⟨id', u', hg', hcs⟩; dsimp only [State.set] at hfold_eq hfold_l_eq ⊢; rw [hfold_eq, hfold_l_eq]
           by_cases hid' : id' = id₀
           · subst hid'; rw [State.set_self] at hg'; cases hg'; rw [hcs_r_eq] at hcs; exact hshr_env ℓ' ⟨id', v_rb, hget, hcs⟩
@@ -1054,7 +1054,7 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
   icases OwnStateNestedBaseFrameAt.destr $$ Hframe with
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %edges,
       %hExt, ⟨⟨%habs_nodup, %hsb_nd, %hsb_dom, %hproj_dom, %hls_nodup, %hpool_mem, %hpool_res, %hshr_env,
-        %hshr_abs, %hq, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hshr_abs, %hq, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   have hsb_perm : (stateValSymBs ((Ω.set id_b v_rb₁).set id_l v_rl')).Perm (stateValSymBs Ω) := by
     have h1 : (stateValSymBs (Ω.set id_b v_rb₁) ++ valAllSymBs (.borrowMut ℓ v)).Perm
@@ -1153,7 +1153,7 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
           refine OwnIdEntry.congr_env (fun _ => hid_ρ id' hnl) (fun σ _ => hsym_ρ σ) |>.trans ?_
           exact OwnIdEntry.congr_frac (by simp [fracsEnv', hnl, hnb]) rfl) $$ Hrest₂
       ihave Habs' : OwnAbsListNested γt M L S S_sym ρ' ctx fracsReq fracsOut Ω.abs
-          (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
+          (edgesExtraOuts edges) (edgesExtraIns edges) (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [Habs]
       · iapply (OwnAbsListNested.congr_env hback_ρ) $$ Habs
       rw [hwp_eq]
       imod Hpts' with ⟨Hpt_l', Hpt_b'⟩
@@ -1205,7 +1205,7 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
         isplitl []
         · ipureintro
           refine ⟨⟨habs_nodup, hsb_nd', hsb_dom', hproj_dom, hls_nodup, hpool_mem,
-            fun ℓ' hc => hpool_res ℓ' (hcls_back ℓ' hc), ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext, hchildTys, hremAbs⟩, hedges⟩
+            fun ℓ' hc => hpool_res ℓ' (hcls_back ℓ' hc), ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext, hdag⟩, hedges⟩
           · intro ℓ' ⟨id', u', hg', hcs⟩; dsimp only [State.set] at hfold_eq hfold_l_eq ⊢; rw [hfold_eq, hfold_l_eq]
             by_cases hidl : id' = id_l
             · subst hidl; rw [State.set_self] at hg'; cases hg'; rw [hcs_l_eq] at hcs; exact hshr_env ℓ' ⟨id', v_rl, hget_l, hcs⟩
@@ -1422,7 +1422,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
     (hnonNestedSlot : isNestedMutSlot τ = Bool.false)
     (hroot : h_loan.root = .abs absId idx) (hfindA : Ω.findAbs? absId = some A)
-    (hloanChild : ∀ ℓ₁ k, ctx.loanChildSlot? ℓ₁ = some k → ∃ cid i, k = .childOut cid i) :
+    (hloanChild : ∀ ℓ₁ k, ctx.loanChildSlot? ℓ₁ = some k → ∃ pid cid i, k = .childOut pid cid i) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
@@ -1461,7 +1461,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
   icases OwnStateNestedBaseFrameAt.destr $$ Hframe with
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %edges,
       %hExt, ⟨⟨%habs_nodup, %hsb_nd, %hsb_dom, %hproj_dom, %hls_nodup, %hpool_mem, %hpool_res, %hshr_env,
-        %hshr_abs, %hq, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hshr_abs, %hq, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   have hv_sb_nil : valAllSymBs v = [] := valAllSymBs_eq_nil_of_hasPlainTy hplain
   have hsb_perm : (stateValSymBs ((Ω.set id_b v_rb₁).updateAbsVals absId (A.vals.set idx v_rl'))).Perm (stateValSymBs Ω) := by
@@ -1600,10 +1600,12 @@ theorem reorg_endMutBorrow_abs_nested_sound
     ihave Henv' : ([∗map] k ↦ w ∈ (Ω.set id_b v_rb₁).env, OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv loanFracsEnv k w) $$ [Hid_b' Hrest']
     · dsimp only [State.set]; iapply (BI.BigSepM.bigSepM_insert_delete (M := StateF)).2; iframe Hid_b' Hrest'
     ihave HabsRest' : OwnAbsListNested γt M L S S_sym ρ' ctx fracsReq fracsOut
-        (Ω.abs.filter (fun B => B.absId != A.absId)) (edgesExtraOuts edges) (edgesExtraIns edges) $$ [HabsRest]
+        (Ω.abs.filter (fun B => B.absId != A.absId)) (edgesExtraOuts edges) (edgesExtraIns edges)
+        (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [HabsRest]
     · iapply (OwnAbsListNested.congr_env hback_ne) $$ HabsRest
     ihave HabsA' : OwnAbsEntryNested γt M L S S_sym ρ' ctx (fracsReq A.absId) (fracsOut A.absId)
-        A' (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId) $$ [Hraw Hpsh_own Hpmh_own Hres_own Hmut Hinterp_both]
+        A' (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId)
+        (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) $$ [Hraw Hpsh_own Hpmh_own Hres_own Hmut Hinterp_both]
     · dsimp only [OwnAbsEntryNested]
       isplitl []
       · iapply (TriplesAddrAgree.mono (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl_l hvu_l
@@ -1621,7 +1623,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
       · iapply BI.and_elim_l $$ Hinterp_both
       icases BI.and_elim_r $$ Hinterp_both with Hinterp_fn
       iintro %remHVs %nestedIns %Φp %Ψ %ls_in ⟨%hrem, %hls_in⟩ Hwp_new Hinputs Hpmut Hpending_in Hchild_in
-        Hpm Hres_in HexIn_eval Hbag Hraw_in Hpsh Hpsi
+        Hch_s Hpm Hres_in HexIn_eval HexShr_in Hbag Hraw_in Hpsh Hpsi
       have hA'_in_len : A'.inSlotData.length = A'.numInSlots :=
         (RegionAbs.inSlotData_length A').trans (RegionAbs.numInSlots_eq A').symm
       have hA_in_len : A.inSlotData.length = A.numInSlots :=
@@ -1800,11 +1802,11 @@ theorem reorg_endMutBorrow_abs_nested_sound
           simp only [projRem, List.length_drop, hinRem_len, hnumIn_split, RegionAbs.projLoansData]
           omega
         rw [List.length_append, hfull_len, hp_len]; exact (RegionAbs.numInSlots_eq A).symm
-      have hfull_in_len : allInsA.length = (A.allInSlotData ctx.childTys).length := by
-        have htail_len : tail.length = (A.pendingProjLoansData ++ A.childOutSlotData ctx.childTys).length := by
+      have hfull_in_len : allInsA.length = (A.allInSlotData ctx.edgeChildTys).length := by
+        have htail_len : tail.length = (A.pendingProjLoansData ++ A.childOutSlotData ctx.edgeChildTys).length := by
           simp only [tail, List.length_drop, hrem, RegionAbs.allInSlotData, List.length_append, hA'_in_len]
           have hp_eq : A'.pendingProjLoansData = A.pendingProjLoansData := rfl
-          have hc_eq : A'.childOutSlotData ctx.childTys = A.childOutSlotData ctx.childTys := rfl
+          have hc_eq : A'.childOutSlotData ctx.edgeChildTys = A.childOutSlotData ctx.edgeChildTys := rfl
           rw [hp_eq, hc_eq]; omega
         dsimp only [allInsA]
         simp only [RegionAbs.allInSlotData, List.length_append, hA_in_len]
@@ -1828,13 +1830,13 @@ theorem reorg_endMutBorrow_abs_nested_sound
         rw [hrem_split_in, List.drop_append_of_le_length (by rw [hinRem_len, hnumIn_split]; omega)]
         exact List.take_left' (by
           simp only [List.length_drop, hinRem_len, hnumIn_split, RegionAbs.projLoansData, A']; omega)
-      have hchildOut_eq : ∀ cid j_slot t,
-          lookupSlotDataVal (appliedTable ++ (A.allInSlotData ctx.childTys).zip allInsA)
-            (SlotKey.childOut cid j_slot, t) =
-          lookupSlotDataVal (appliedTable ++ (A'.allInSlotData ctx.childTys).zip remHVs)
-            (SlotKey.childOut cid j_slot, t) := fun cid j_slot t => by
+      have hchildOut_eq : ∀ pid cid j_slot t,
+          lookupSlotDataVal (appliedTable ++ (A.allInSlotData ctx.edgeChildTys).zip allInsA)
+            (SlotKey.childOut pid cid j_slot, t) =
+          lookupSlotDataVal (appliedTable ++ (A'.allInSlotData ctx.edgeChildTys).zip remHVs)
+            (SlotKey.childOut pid cid j_slot, t) := fun pid cid j_slot t => by
         have hno_in : ∀ (X : RegionAbs) (vs : List DataVal),
-            ∀ e ∈ X.inSlotData.zip vs, e.1.1 ≠ SlotKey.childOut cid j_slot := by
+            ∀ e ∈ X.inSlotData.zip vs, e.1.1 ≠ SlotKey.childOut pid cid j_slot := by
           intro X vs e he
           have he1 := (List.of_mem_zip he).1
           simp only [RegionAbs.inSlotData, List.mem_append, List.mem_map] at he1
@@ -1843,32 +1845,32 @@ theorem reorg_endMutBorrow_abs_nested_sound
           · simp only [RegionAbs.projLoansData, List.mem_filterMap] at hp_mem
             obtain ⟨p, _, hp_p⟩ := hp_mem; cases p <;> simp [AbsProj.projLoansSlotData?] at hp_p
             obtain ⟨_, _, hp_eq⟩ := hp_p; rw [← hp_eq]; intro h; cases h
-        have hzipA : (A.allInSlotData ctx.childTys).zip allInsA =
+        have hzipA : (A.allInSlotData ctx.edgeChildTys).zip allInsA =
             A.inSlotData.zip (fullHVs ++ projRem) ++
-              (A.pendingProjLoansData ++ A.childOutSlotData ctx.childTys).zip tail := by
+              (A.pendingProjLoansData ++ A.childOutSlotData ctx.edgeChildTys).zip tail := by
           dsimp only [allInsA]
           rw [RegionAbs.allInSlotData, List.append_assoc]
-          exact @List.zip_append _ _ A.inSlotData (A.pendingProjLoansData ++ A.childOutSlotData ctx.childTys)
+          exact @List.zip_append _ _ A.inSlotData (A.pendingProjLoansData ++ A.childOutSlotData ctx.edgeChildTys)
             (fullHVs ++ projRem) tail (hA_in_len.trans hfull_proj_len.symm)
-        have hzipA' : (A'.allInSlotData ctx.childTys).zip remHVs =
+        have hzipA' : (A'.allInSlotData ctx.edgeChildTys).zip remHVs =
             A'.inSlotData.zip inRem ++
-              (A.pendingProjLoansData ++ A.childOutSlotData ctx.childTys).zip tail := by
+              (A.pendingProjLoansData ++ A.childOutSlotData ctx.edgeChildTys).zip tail := by
           rw [hrem_split_in, RegionAbs.allInSlotData, List.append_assoc]
-          exact @List.zip_append _ _ A'.inSlotData (A'.pendingProjLoansData ++ A'.childOutSlotData ctx.childTys)
+          exact @List.zip_append _ _ A'.inSlotData (A'.pendingProjLoansData ++ A'.childOutSlotData ctx.edgeChildTys)
             inRem tail (hA'_in_len.trans hinRem_len.symm)
         have hdrop_pfx : ∀ (pfx suf : List ((SlotKey × DataTy) × DataVal)),
-            (∀ e ∈ pfx, e.1.1 ≠ SlotKey.childOut cid j_slot) →
-            lookupSlotDataVal (appliedTable ++ (pfx ++ suf)) (SlotKey.childOut cid j_slot, t) =
-            lookupSlotDataVal (appliedTable ++ suf) (SlotKey.childOut cid j_slot, t) := by
+            (∀ e ∈ pfx, e.1.1 ≠ SlotKey.childOut pid cid j_slot) →
+            lookupSlotDataVal (appliedTable ++ (pfx ++ suf)) (SlotKey.childOut pid cid j_slot, t) =
+            lookupSlotDataVal (appliedTable ++ suf) (SlotKey.childOut pid cid j_slot, t) := by
           intro pfx suf hno
           dsimp only [lookupSlotDataVal]
           have hpfx_none : pfx.findSome? (fun x =>
-              if (x.1 == (SlotKey.childOut cid j_slot, t)) = true then some x.2 else none) = none := by
+              if (x.1 == (SlotKey.childOut pid cid j_slot, t)) = true then some x.2 else none) = none := by
             induction pfx with
             | nil => rfl
             | cons e es ih =>
               simp only [List.findSome?_cons]
-              have hne : (e.1 == (SlotKey.childOut cid j_slot, t)) = Bool.false :=
+              have hne : (e.1 == (SlotKey.childOut pid cid j_slot, t)) = Bool.false :=
                 beq_false_of_ne (fun he => hno e List.mem_cons_self (congrArg Prod.fst he))
               simp only [hne]; exact ih (fun e' he' => hno e' (List.mem_cons_of_mem _ he'))
           rw [List.findSome?_append, List.findSome?_append, List.findSome?_append, hpfx_none, Option.none_or]
@@ -1882,20 +1884,20 @@ theorem reorg_endMutBorrow_abs_nested_sound
       ihave Hpending_in' : absPendingProjInputs γt ctx A.projs
           ((allInsA.drop A.numInSlots).take A.pendingProjLoansData.length) $$ [Hpending_in]
       · rw [hpend_drop_A]; iexact Hpending_in
-      ihave Hchild_in' : absChildOutInputs ctx A.waitsOn
+      ihave Hchild_in' : absChildOutInputs ctx A.absId A.waitsOn
           (allInsA.drop (A.numInSlots + A.pendingProjLoansData.length)) $$ [Hchild_in]
       · rw [hchild_drop_A]; iexact Hchild_in
-      ihave HexIn_eval' : extraInsEval ctx (edgesExtraIns edges A.absId)
-          (appliedTable ++ (A.allInSlotData ctx.childTys).zip allInsA) $$ [HexIn_eval]
-      · rw [extraInsEval_congr_table ctx (t₀ := appliedTable ++ (A'.allInSlotData ctx.childTys).zip remHVs)
-          (t₁ := appliedTable ++ (A.allInSlotData ctx.childTys).zip allInsA) fun p _ => by
+      ihave HexIn_eval' : extraInsEval ctx A.absId (edgesExtraIns edges A.absId)
+          (appliedTable ++ (A.allInSlotData ctx.edgeChildTys).zip allInsA) $$ [HexIn_eval]
+      · rw [extraInsEval_congr_table ctx A.absId (t₀ := appliedTable ++ (A'.allInSlotData ctx.edgeChildTys).zip remHVs)
+          (t₁ := appliedTable ++ (A.allInSlotData ctx.edgeChildTys).zip allInsA) fun p _ => by
             dsimp only [extractChildVals]
             apply List.map_congr_left
             intro ⟨sk, t_c⟩ hsk
             obtain ⟨idx_c, _, heq⟩ := List.mem_mapIdx.mp hsk
             injection heq with hsk_eq _
             rw [← hsk_eq]
-            exact (hchildOut_eq p.1 idx_c _).symm]
+            exact (hchildOut_eq p.1 A.absId idx_c _).symm]
         iexact HexIn_eval
       ihave Hres_vs : (|={M}=> ∃ allOuts ls_out,
           ⌜allOuts.length = A.allOutSlotData.length + (ctx.childTys A.absId).length ∧
@@ -1905,34 +1907,36 @@ theorem reorg_endMutBorrow_abs_nested_sound
             ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ∗
           absProjMutOutputs γt S_sym A.projs
             (((allOuts.take A.allOutSlotData.length).take A.numOutSlots).drop A.numBorrowsMut) ∗
-          absPendingProjOutputs γt M ctx (appliedTable ++ (A.allInSlotData ctx.childTys).zip allInsA)
+          absPendingProjOutputs γt M ctx (appliedTable ++ (A.allInSlotData ctx.edgeChildTys).zip allInsA)
             A.projs ((allOuts.take A.allOutSlotData.length).drop A.numOutSlots) ∗
           absNestedLoanResiduals ctx (regionAbsLoanMutTys A)
             (allInsA.take A.numLoansMut) (n₁ ++ n₂) ∗
-          ctx.remAbs A.absId (allOuts.drop A.allOutSlotData.length) ∗
+          absChildOutOutputs ctx A.absId (ctx.consumers A.absId) (allOuts.drop A.allOutSlotData.length) ∗
+          absChildOutShrOutputs ctx A.absId (ctx.consumers A.absId) ∗
           shrTokBag γt L S (fracsOut A.absId) ls_out ∗
           absProjShrOutputs γt S_sym A.projs ∗
-          extraOutsEval (edgesExtraOuts edges A.absId) (allOuts.drop A.allOutSlotData.length)) $$
-          [Hinterp_fn Hwp_old Hinputs_full' Hpmut' Hpending_in' Hchild_in' Hpm Hres_in HexIn_eval' Hbag Hraw_in Hpsh Hpsi]
+          extraOutsEval ctx A.absId (edgesExtraOuts edges A.absId) (allOuts.drop A.allOutSlotData.length) ∗
+          extraShrEval (edgesExtraShrOuts edges A.absId)) $$
+          [Hinterp_fn Hwp_old Hinputs_full' Hpmut' Hpending_in' Hchild_in' Hch_s Hpm Hres_in HexIn_eval' HexShr_in Hbag Hraw_in Hpsh Hpsi]
       · iapply Hinterp_fn $$ %allInsA %(n₁ ++ n₂) %Φp %Ψ %ls_in %⟨hfull_in_len, hls_in⟩
-          Hwp_old Hinputs_full' Hpmut' Hpending_in' Hchild_in' Hpm Hres_in HexIn_eval' Hbag Hraw_in Hpsh Hpsi
+          Hwp_old Hinputs_full' Hpmut' Hpending_in' Hchild_in' Hch_s Hpm Hres_in HexIn_eval' HexShr_in Hbag Hraw_in Hpsh Hpsi
       imod Hres_vs with ⟨%allOuts, %ls_out, ⟨%hout_len, %hls_out⟩,
-        HΨ, Hkp, Hpout, Hpend_out, Hres_out, Hrem_abs, Hbag_out, Hpso, HexOut_eval⟩
+        HΨ, Hkp, Hpout, Hpend_out, Hres_out, Hrem_abs, Hch_so, Hbag_out, Hpso, HexOut_eval, HexShr_out⟩
       have hpend_out_congr : absPendingProjOutputs (GF := GF) γt M ctx
-          (appliedTable ++ (A.allInSlotData ctx.childTys).zip allInsA) A.projs
+          (appliedTable ++ (A.allInSlotData ctx.edgeChildTys).zip allInsA) A.projs
           ((allOuts.take A.allOutSlotData.length).drop A.numOutSlots) =
           absPendingProjOutputs γt M ctx
-          (appliedTable ++ (A'.allInSlotData ctx.childTys).zip remHVs) A.projs
+          (appliedTable ++ (A'.allInSlotData ctx.edgeChildTys).zip remHVs) A.projs
           ((allOuts.take A.allOutSlotData.length).drop A.numOutSlots) := by
         refine absPendingProjOutputs_congr_inTable fun _ τ_p _ k_slot _ hk => ?_
-        obtain ⟨cid, j_slot, rfl⟩ := hloanChild _ _ hk
-        exact (hchildOut_eq cid j_slot (eraseTyData τ_p)).symm
+        obtain ⟨pid, cid, j_slot, rfl⟩ := hloanChild _ _ hk
+        exact (hchildOut_eq pid cid j_slot (eraseTyData τ_p)).symm
       have hA'_nout : A'.numOutSlots = A.numOutSlots := by simp [RegionAbs.numOutSlots_eq, hA'_nb, A']
       have hchild_A' : (ctx.childTys A'.absId).length = (ctx.childTys A.absId).length := rfl
       imodintro; iexists allOuts, ls_out
       isplitl []; · ipureintro; exact ⟨hout_len.trans (by rw [hallOut_A', hchild_A']), hls_out⟩
       rw [hallOut_A', hA'_bm, hA'_nb, hA'_nout]
-      iframe HΨ Hkp Hpout Hrem_abs Hbag_out Hpso HexOut_eval
+      iframe HΨ Hkp Hpout Hrem_abs Hch_so Hbag_out Hpso HexOut_eval HexShr_out
       isplitl [Hpend_out]
       · rw [← hpend_out_congr]; iexact Hpend_out
       · irevert Hres_out
@@ -1943,7 +1947,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
         iexact Hres_out
     ihave Habs' : OwnAbsListNested γt M L S S_sym ρ' ctx fracsReq fracsOut
         ((Ω.set id_b v_rb₁).updateAbsVals absId (A.vals.set idx v_rl')).abs
-        (edgesExtraOuts edges) (edgesExtraIns edges) $$ [HabsA' HabsRest']
+        (edgesExtraOuts edges) (edgesExtraIns edges) (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [HabsA' HabsRest']
     · dsimp only [State.updateAbsVals, State.set]; rw [← hAid]
       iapply (OwnAbsListNested.updateAbsVals habs_nodup hA).2; iframe HabsA' HabsRest'
     rw [hwp_eq]; iapply LLBC.Iris.LUpd_intro; iexists ρ'; isplitl []; · ipureintro; exact hwf'
@@ -2015,7 +2019,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
       isplitl []
       · ipureintro
         refine ⟨⟨habs_nodup', hsb_nd', hsb_dom', hproj_dom', hls_nodup, hpool_mem,
-          fun ℓ' hc => hpool_res ℓ' (hcls_back ℓ' hc), ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext, ?_, ?_⟩, hedges'⟩
+          fun ℓ' hc => hpool_res ℓ' (hcls_back ℓ' hc), ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS_ext, ?_⟩, hedges'⟩
         · intro ℓ' ⟨id', u', hg', hcs⟩; rw [hfold_env, hfold_l_env, hfold_abs]
           change (Ω.set id_b v_rb₁).get? id' = some u' at hg'
           by_cases hidb : id' = id_b
@@ -2052,38 +2056,33 @@ theorem reorg_endMutBorrow_abs_nested_sound
             fun hc' => hnshr (hcls_back ℓ' hc'),
             fun hcm' => hnmut (endMutBorrow_containsLoanMut_back hwf.wf.allUniqueAbs hbor hnotInAbs hvalid hlook₁ hupd₁ hupd₂ hcm'),
             hLeq⟩
-        · intro B hB
-          dsimp only [State.updateAbsVals, State.set] at hB
-          obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
-          split <;> exact hchildTys B₀ hB₀
-        · intro B hB
-          dsimp only [State.updateAbsVals, State.set] at hB
-          obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
-          have hid_eq : (if (B₀.absId == absId) = Bool.true then { B₀ with vals := A.vals.set idx v_rl' } else B₀).absId = B₀.absId := by
+        · intro P hP
+          dsimp only [State.updateAbsVals, State.set] at hP
+          obtain ⟨P₀, hP₀, rfl⟩ := List.mem_map.mp hP
+          have hP_id : (if (P₀.absId == absId) = Bool.true then { P₀ with vals := A.vals.set idx v_rl' } else P₀).absId = P₀.absId := by
             split <;> rfl
-          rcases hremAbs B₀ hB₀ with hdup | hcnt
-          · exact .inl (by rw [hid_eq]; exact hdup)
-          · right; rw [hid_eq]
-            dsimp only [State.removeAbs, State.updateAbsVals, State.set] at hcnt ⊢
-            have hcnt_eq : ∀ xs : List RegionAbs,
-                ((xs.map fun C => if (C.absId == absId) = Bool.true then { C with vals := A.vals.set idx v_rl' } else C).filter
-                  fun C => C.absId != B₀.absId).countP (fun C => C.waitsOn.contains B₀.absId) =
-                (xs.filter fun C => C.absId != B₀.absId).countP (fun C => C.waitsOn.contains B₀.absId) := by
-              intro xs; induction xs with
-              | nil => rfl
-              | cons C xs ih =>
-                by_cases hC : C.absId = absId
-                · have hc1 : (if (C.absId == absId) = Bool.true then { C with vals := A.vals.set idx v_rl' } else C).absId = C.absId := by
-                    simp [hC]
-                  have hc2 : (if (C.absId == absId) = Bool.true then { C with vals := A.vals.set idx v_rl' } else C).waitsOn = C.waitsOn := by
-                    simp [hC]
-                  simp only [List.map_cons, List.filter_cons, hc1]
-                  by_cases hne : (C.absId != B₀.absId) = Bool.true <;>
-                    simp only [hne, ↓reduceIte, Bool.false_eq_true, List.countP_cons, hc2, ih]
-                · simp only [List.map_cons, beq_false_of_ne hC, Bool.false_eq_true, ↓reduceIte, List.filter_cons]
-                  by_cases hne : (C.absId != B₀.absId) = Bool.true <;>
-                    simp only [hne, ↓reduceIte, Bool.false_eq_true, List.countP_cons, ih]
-            rw [hcnt_eq]; exact hcnt
+          have hP_eo : (if (P₀.absId == absId) = Bool.true then { P₀ with vals := A.vals.set idx v_rl' } else P₀).edgeOutTys = P₀.edgeOutTys := by
+            split <;> rfl
+          have hP_eof : ∀ cid, (if (P₀.absId == absId) = Bool.true then { P₀ with vals := A.vals.set idx v_rl' } else P₀).edgeOutTysFor cid =
+              P₀.edgeOutTysFor cid := fun cid => by
+            dsimp only [RegionAbs.edgeOutTysFor]; rw [hP_eo]
+          have hP_cons : (if (P₀.absId == absId) = Bool.true then { P₀ with vals := A.vals.set idx v_rl' } else P₀).consumers = P₀.consumers := by
+            dsimp only [RegionAbs.consumers]; rw [hP_eo]
+          obtain ⟨hnd_p, hiff_p, hct_p, hc_p⟩ := hdag P₀ hP₀
+          refine ⟨by rwa [hP_id], fun cid => ?_, fun cid => by rw [hP_id, hP_eof]; exact hct_p cid,
+            by rw [hP_id, hP_cons]; exact hc_p⟩
+          rw [hP_id, hiff_p cid]
+          constructor
+          · rintro ⟨C₀, hC₀, rfl, hw₀⟩
+            refine ⟨if (C₀.absId == absId) = Bool.true then { C₀ with vals := A.vals.set idx v_rl' } else C₀,
+              List.mem_map_of_mem hC₀, ?_, ?_⟩
+            · split <;> rfl
+            · split <;> exact hw₀
+          · rintro ⟨C, hC, rfl, hw⟩
+            obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC
+            refine ⟨C₀, hC₀, ?_, ?_⟩
+            · split <;> rfl
+            · split at hw <;> exact hw
       dsimp only [State.set, State.updateAbsVals]; iframe Henv' Habs' Hpool Hsb'
     · iexact Hwp
 

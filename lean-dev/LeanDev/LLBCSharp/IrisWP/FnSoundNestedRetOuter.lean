@@ -27,7 +27,8 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
     {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
     {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
-    {remOuterP : IProp GF}
+    {outerChildEdgeShr : RegionVar → RegionVar → IProp GF}
+    {remOuterP remOuterShrP : IProp GF}
     {r : RegionVar} {waitingInners : List RegionVar}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
     {borrowsOut : List (LLBC.Loan × Ty)}
@@ -38,13 +39,14 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     (hchild_len : ∀ ins, ins.length = loansIn.length + projMutIn.length →
       (childOf ins).length = childTysLen)
     (hchild_pack : ∀ cvs : List DataVal, cvs.length = childTysLen →
-      remOuterP ⊢ [∗list] ρ_in ∈ waitingInners, outerChildEdge r ρ_in cvs) :
+      remOuterP ⊢ [∗list] ρ_in ∈ waitingInners, outerChildEdge r ρ_in cvs)
+    (hchild_shr_pack : remOuterShrP ⊢ [∗list] ρ_in ∈ waitingInners, outerChildEdgeShr r ρ_in) :
     ConcreteAbsInterpOuterNestedG (GF := GF) γt E resBor resLoan
-        (fun _ _ _ => remOuterP) r [r]
+        (fun _ _ _ => remOuterP) (fun _ _ => remOuterShrP) r [r]
         loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
         shrIn shrOut 0 v_back pureShr ⊢
       ConcreteAbsInterpOuterNestedG (GF := GF) γt E resBor resLoan
-        outerChildEdge r waitingInners
+        outerChildEdge outerChildEdgeShr r waitingInners
         loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
         shrIn shrOut childTysLen
         (fun ins => LeanDev.ITree.ITree.bind (v_back ins) fun outs => .ret (outs ++ childOf ins))
@@ -54,7 +56,12 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
   isplit
   · iintro %hpure Hraw_in Hpshr_in
     ihave H1 := BI.and_elim_l $$ H
-    iapply H1 $$ %hpure Hraw_in Hpshr_in
+    imod H1 $$ %hpure Hraw_in Hpshr_in with ⟨Hraw_out, Hpshr_out, Hdummy_shr⟩
+    icases Hdummy_shr with ⟨Hrem_shr, _⟩
+    imodintro
+    iframe Hraw_out Hpshr_out
+    iapply hchild_shr_pack
+    iexact Hrem_shr
   · iintro %loanHVs %nestedIns %Φ_panic %Ψ %hlen_in Hwp_bind Hloans_in Hpmut_in Hraw_in Hpshr_in
     irevert Hwp_bind
     dsimp only [LeanDev.ITree.Iris.wpMWith]
@@ -64,7 +71,7 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     imod H2 $$ %loanHVs %nestedIns %Φ_panic
       %(fun outs => LeanDev.ITree.Iris.wpMWith E Φ_panic (.ret (outs ++ childOf loanHVs)) Ψ)
       %hlen_in Hwp Hloans_in Hpmut_in Hraw_in Hpshr_in with
-      ⟨%outs, %hlen_outs, Hwp_ret, Hbm, Hpout, Hres_c, Hdummy, Hraw_out, Hpshr_out⟩
+      ⟨%outs, %hlen_outs, Hwp_ret, Hbm, Hpout, Hres_c, Hdummy, Hdummy_shr, Hraw_out, Hpshr_out⟩
     have houts_eq : outs.length = borrowsOut.length + projMutOut.length := by omega
     have htake0 : outs.take (borrowsOut.length + projMutOut.length) = outs :=
       List.take_of_length_le (Nat.le_of_eq houts_eq)
@@ -80,9 +87,13 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     iintro HΨ_fupd
     imod HΨ_fupd with HΨ
     icases Hdummy with ⟨Hrem, _⟩
+    icases Hdummy_shr with ⟨Hrem_shr, _⟩
     ihave Hedges : ([∗list] ρ_in ∈ waitingInners, outerChildEdge r ρ_in (childOf loanHVs)) $$ [Hrem]
     · iapply (hchild_pack (childOf loanHVs) hc_len)
       iexact Hrem
+    ihave Hedges_shr : ([∗list] ρ_in ∈ waitingInners, outerChildEdgeShr r ρ_in) $$ [Hrem_shr]
+    · iapply hchild_shr_pack
+      iexact Hrem_shr
     irevert Hbm Hpout
     rw [htake0]
     iintro Hbm Hpout
@@ -91,7 +102,7 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     isplitl []
     · ipureintro; rw [List.length_append, houts_eq, hc_len]
     rw [htake, hdrop]
-    iframe HΨ Hbm Hpout Hres_c Hedges Hraw_out Hpshr_out
+    iframe HΨ Hbm Hpout Hres_c Hedges Hedges_shr Hraw_out Hpshr_out
 
 /-- Generalized `outer_entry_to_ConcreteAbsInterpOuterNestedG` producing backward closure
     `fun ins => ITree.bind (v_back ins) fun outs => .ret (outs ++ childOf ins)` and
@@ -104,9 +115,11 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
     {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
     {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    {outerChildEdgeShr : RegionVar → RegionVar → IProp GF}
     {r : RegionVar} {id_m : AbsId} {waitingInners : List RegionVar}
     {A_out_ret_vals : List Val} {A_out_ret_projs : List AbsProj}
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
+    {outerEdgeOutTys : List (AbsId × List DataTy)}
     {edges : List (HandoffEdge GF)}
     {muts_ret : List RetMutLeaf} {shrs_ret : List RetShrLeaf} {symBs_ret nestedSymBs_ret : List RetSymBLeaf}
     {muts : List InitMutLeaf} {paramShrs_flat : List InitShrLeaf} {symBs : List InitSymBLeaf}
@@ -120,8 +133,13 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     (houter_child_nil : ctx₁.childTys id_m = [])
     (hex_in_outer : edgesExtraIns edges id_m = [])
     (hchild_pack : ∀ cvs : List DataVal, cvs.length = childTysLen →
-      ctx₁.remAbs id_m [] ∗ extraOutsEval (edgesExtraOuts edges id_m) [] ⊢
+      absChildOutOutputs ctx₁ id_m (ctx₁.consumers id_m) [] ∗
+        extraOutsEval ctx₁ id_m (edgesExtraOuts edges id_m) [] ⊢
         [∗list] ρ_in ∈ waitingInners, outerChildEdge r ρ_in cvs)
+    (hchild_shr_pack :
+      absChildOutShrOutputs ctx₁ id_m (ctx₁.consumers id_m) ∗
+        extraShrEval (edgesExtraShrOuts edges id_m) ⊢
+        [∗list] ρ_in ∈ waitingInners, outerChildEdgeShr r ρ_in)
     (hresBor_out : ∀ m ∈ muts, m.ρ = r → isNestedMutSlot m.τ = Bool.true →
       ∀ v shr, ctx₁.resBor m.ℓ_ext v shr ⊢ resBor m.ℓ_pl v shr)
     (hresLoan_out : ∀ m ∈ muts_ret, m.ρ = r → isNestedMutSlot m.τ = Bool.true →
@@ -172,13 +190,14 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
       { absId := id_m, regions := [r],
         vals := A_out_ret_vals ++ A_ext_vals,
         projs := A_out_ret_projs ++ A_ext_projs,
-        waitsOn := [] }
+        waitsOn := [], edgeOutTys := outerEdgeOutTys, noPureShr := Bool.false }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ q_req f_out outer_r
-        (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m) ∗
+        (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m)
+        (edgesExtraShrOuts edges id_m) (edgesExtraShrIns edges id_m) ∗
       shrTokBag γt L S (regionPoolInFrac shrs_ret paramShrs_flat fracsAbsReq f_pool r id_m)
         (regionPoolInLs shrs_ret paramShrs_flat r) ⊢
       ∃ v_back : BackClosure Eff, ⌜ρ₁.getBack id_m = some v_back⌝ ∗
-        ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
+        ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge outerChildEdgeShr r waitingInners
           loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
           (shrTokAt r shrRets) (shrTokAt r shrArgs) childTysLen
           (fun ins => LeanDev.ITree.ITree.bind (v_back ins) fun outs => .ret (outs ++ childOf ins))
@@ -188,9 +207,19 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
   ihave Hbase := (outer_entry_to_ConcreteAbsInterpOuterNestedG
     (γt := γt) (E := E) (L := L) (S := S) (S_sym := S_sym) (ρ₁ := ρ₁) (ctx₁ := ctx₁)
     (resBor := resBor) (resLoan := resLoan)
-    (outerChildEdge := fun _ _ _ => iprop(ctx₁.remAbs id_m [] ∗ extraOutsEval (edgesExtraOuts edges id_m) []))
-    (r := r) (id_m := id_m) (waitingInners := [r])
+    (outerChildEdge := fun _ _ _ => iprop(absChildOutOutputs ctx₁ id_m (ctx₁.consumers id_m) [] ∗
+      extraOutsEval ctx₁ id_m (edgesExtraOuts edges id_m) []))
+    (outerChildEdgeShr := fun _ _ => iprop(absChildOutShrOutputs ctx₁ id_m (ctx₁.consumers id_m) ∗
+      extraShrEval (edgesExtraShrOuts edges id_m)))
+    (r := r) (id_m := id_m) (waitingInners := [r]) (outerEdgeOutTys := outerEdgeOutTys)
     houter_child_nil hex_in_outer
+    (by
+      iintro Hrem
+      iapply BI.BigSepL.bigSepL_cons.mpr
+      isplitl [Hrem]
+      · iexact Hrem
+      · iapply BI.BigSepL.bigSepL_nil.mpr
+        ipureintro; trivial)
     (by
       iintro Hrem
       iapply BI.BigSepL.bigSepL_cons.mpr
@@ -208,7 +237,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
   iexists v_back
   isplitl []
   · ipureintro; exact hv_back
-  iapply (concreteAbsInterpOuterNestedG_append_childOf hchild_len hchild_pack)
+  iapply (concreteAbsInterpOuterNestedG_append_childOf hchild_len hchild_pack hchild_shr_pack)
   iexact Hconc
 
 end Stage1bNestedRetOuter

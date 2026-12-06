@@ -127,9 +127,6 @@ def mkConcreteResCtx {GF : BundledGFunctors}
     (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF) : NestedResCtx GF where
   resBor := resBor
   resLoan := resLoan
-  remAbs := fun _ _ => iprop(emp)
-  childTys := fun _ => []
-  loanChildSlot? := fun _ => none
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
   {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -229,6 +226,7 @@ def ConcreteAbsInterpOuterNestedG (γt : LLBC.ThreadId) (E : CoPset)
     (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
     (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
     (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+    (outerChildEdgeShr : RegionVar → RegionVar → IProp GF)
     (r : RegionVar) (waitingInners : List RegionVar)
     (loansIn : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutIn projShrIn : List (LLBCSharp.Ty × LLBC.Val))
@@ -242,7 +240,8 @@ def ConcreteAbsInterpOuterNestedG (γt : LLBC.ThreadId) (E : CoPset)
       rawShrTokBag γt shrIn -∗
       concreteProjShr γt r projShrIn ={E}=∗
         rawShrTokBag γt shrOut ∗
-        concreteProjShr γt r projShrOut) ∧
+        concreteProjShr γt r projShrOut ∗
+        ([∗list] ρ_in ∈ waitingInners, outerChildEdgeShr r ρ_in)) ∧
      (∀ (loanHVs : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
         (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
       ⌜loanHVs.length = loansIn.length + projMutIn.length⌝ -∗
@@ -262,6 +261,7 @@ def ConcreteAbsInterpOuterNestedG (γt : LLBC.ThreadId) (E : CoPset)
             loansIn (loanHVs.take loansIn.length) nestedIns ∗
           ([∗list] ρ_in ∈ waitingInners,
             outerChildEdge r ρ_in (retAllHVs.drop (borrowsOut.length + projMutOut.length))) ∗
+          ([∗list] ρ_in ∈ waitingInners, outerChildEdgeShr r ρ_in) ∗
           rawShrTokBag γt shrOut ∗
           concreteProjShr γt r projShrOut)))
 
@@ -273,6 +273,8 @@ def ConcreteAbsInterpPipeG (γt : LLBC.ThreadId) (E : CoPset)
     (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
     (remAbs : RegionVar → List DataVal → IProp GF)
     (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+    (remAbsShr : RegionVar → IProp GF)
+    (outerChildEdgeShr : RegionVar → RegionVar → IProp GF)
     (r : RegionVar)
     (pendingLoansIn : List (LLBC.Loan × LLBCSharp.Ty))
     (outerParents : List (RegionVar × Nat))
@@ -284,25 +286,30 @@ def ConcreteAbsInterpPipeG (γt : LLBC.ThreadId) (E : CoPset)
   let nPendOut := (pendingBorrowsOut.filterMap fun p => giveBackDataTy? [r] p.2).length
   iprop(
     ((⌜pureShr = Bool.true⌝ -∗
-      concretePendingProjShrInputs γt resBor r pendingLoansIn ={E}=∗
-        concretePendingProjShrOutputs γt E resLoan r pendingBorrowsOut) ∧
+      concretePendingProjShrInputs γt resBor r pendingLoansIn -∗
+      ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ={E}=∗
+        concretePendingProjShrOutputs γt E resLoan r pendingBorrowsOut ∗
+        remAbsShr r) ∧
      (∀ (pipeIns : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
       ⌜pipeIns.length = nPendIn + nChild⌝ -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back pipeIns) Ψ -∗
       concretePendingProjInputs γt resBor r pendingLoansIn (pipeIns.take nPendIn) -∗
-      concreteChildEdgesIn outerChildEdge r outerParents (pipeIns.drop nPendIn) ={E}=∗
+      concreteChildEdgesIn outerChildEdge r outerParents (pipeIns.drop nPendIn) -∗
+      ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ={E}=∗
         ∃ pipeOuts : List DataVal,
           ⌜pipeOuts.length = nPendOut + remTysLen⌝ ∗
           Ψ pipeOuts ∗
           concretePendingProjOutputs γt E resLoan r
             (pipeIns.drop nPendIn) pendingBorrowsOut (pipeOuts.take nPendOut) ∗
-          remAbs r (pipeOuts.drop nPendOut))))
+          remAbs r (pipeOuts.drop nPendOut) ∗
+          remAbsShr r)))
 
 /-- Stage 1b concrete call-boundary interpretation for an **inner main** region `main_r`:
     receives direct loans + direct/nested `projLoans` + `remAbs r` from `pipe_r`, and produces
     direct + nested borrow outputs + direct/nested `projBorrows` outputs. -/
 def ConcreteAbsInterpMainNestedG (γt : LLBC.ThreadId) (E : CoPset)
     (remAbs : RegionVar → List DataVal → IProp GF)
+    (remAbsShr : RegionVar → IProp GF)
     (r : RegionVar)
     (loansIn : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutIn projShrIn : List (LLBCSharp.Ty × LLBC.Val))
@@ -315,7 +322,8 @@ def ConcreteAbsInterpMainNestedG (γt : LLBC.ThreadId) (E : CoPset)
   iprop(
     ((⌜pureShr = Bool.true⌝ -∗
       rawShrTokBag γt shrIn -∗
-      concreteProjShr γt r projShrIn ={E}=∗
+      concreteProjShr γt r projShrIn -∗
+      remAbsShr r ={E}=∗
         rawShrTokBag γt shrOut ∗
         concreteProjShr γt r projShrOut) ∧
      (∀ (mainIns : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
@@ -324,6 +332,7 @@ def ConcreteAbsInterpMainNestedG (γt : LLBC.ThreadId) (E : CoPset)
       absMutLoanInputs γt id loansIn (mainIns.take loansIn.length) -∗
       concreteProjMut γt r projMutIn ((mainIns.take nInSlots).drop loansIn.length) -∗
       remAbs r (mainIns.drop nInSlots) -∗
+      remAbsShr r -∗
       rawShrTokBag γt shrIn -∗
       concreteProjShr γt r projShrIn ={E}=∗
         ∃ mainOuts : List DataVal,
@@ -424,7 +433,9 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
           (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
           (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
           (remAbs : RegionVar → List DataVal → IProp GF)
-          (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF),
+          (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+          (remAbsShr : RegionVar → IProp GF)
+          (outerChildEdgeShr : RegionVar → RegionVar → IProp GF),
         ⌜vs_ret.length = i.fd.retTy.sizeof ∧ v_ret_llbc.isLLBC = Bool.true ∧
           v_ret_llbc.hasOuterLoan = Bool.false ∧
           v_ret_llbc.sizeof = i.fd.retTy.sizeof ∧ TyMatchesLLBC i.fd.retTy v_ret_llbc hv_ret ∧
@@ -446,13 +457,14 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
             | [b_pipe, b_main] =>
                 let outerParents := ((outerOf r).filter (fun ρ' => i.fd.regions.contains ρ')).map
                   (fun ρ' => (ρ', (i.fd.outerChildDataTysAt ρ').length))
-                iprop(ConcreteAbsInterpPipeG γt E resBor resLoan remAbs outerChildEdge r
+                iprop(ConcreteAbsInterpPipeG γt E resBor resLoan remAbs outerChildEdge
+                  remAbsShr outerChildEdgeShr r
                   (llbcNestedPendingLoansListAt r i.fd.params i.arg_llbcs)
                   outerParents
                   (llbcNestedPendingBorrowsAt r i.fd.retTy v_ret_llbc)
                   (i.fd.remSlotTysFor r).length
                   b_pipe (!i.fd.emitBack) ∗
-                ConcreteAbsInterpMainNestedG γt E remAbs r
+                ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r
                   (llbcLoansAt r i.fd.retTy v_ret_llbc)
                   (llbcMutProjSlotsAt r i.fd.retTy v_ret_llbc ++
                     llbcNestedRetMutProjSlotsAt r i.fd.retTy v_ret_llbc)
@@ -472,7 +484,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
             match entry.2.2 with
             | [b_main] =>
                 let waitingInners := nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains r)
-                ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
+                ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge outerChildEdgeShr r waitingInners
                   (llbcLoansAt r i.fd.retTy v_ret_llbc)
                   (llbcMutProjSlotsAt r i.fd.retTy v_ret_llbc)
                   (adtShrSlotsAt r i.fd.retTy v_ret_llbc)

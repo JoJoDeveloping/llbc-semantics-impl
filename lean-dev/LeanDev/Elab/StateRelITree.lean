@@ -1065,11 +1065,13 @@ private def runStateRelStepPart2ITree? {E : Effect} {R : Type} (Ω : State) :
 
 private def updateAbsValsList (absId : AbsId) (vals' : List Val) : List RegionAbs → List RegionAbs
   | [] => []
-  | ⟨id, regs, vs, ps, ws, cts⟩ :: rest =>
+  | ⟨id, regs, vs, ps, ws, edges, nps⟩ :: rest =>
     if id == absId then
-      { absId := id, regions := regs, vals := vals', projs := ps, waitsOn := ws, childOutTys := cts } :: updateAbsValsList absId vals' rest
+      { absId := id, regions := regs, vals := vals', projs := ps, waitsOn := ws,
+        edgeOutTys := edges, noPureShr := nps } :: updateAbsValsList absId vals' rest
     else
-      { absId := id, regions := regs, vals := vs, projs := ps, waitsOn := ws, childOutTys := cts } :: updateAbsValsList absId vals' rest
+      { absId := id, regions := regs, vals := vs, projs := ps, waitsOn := ws,
+        edgeOutTys := edges, noPureShr := nps } :: updateAbsValsList absId vals' rest
 
 private theorem updateAbsValsList_eq (absId : AbsId) (vals' : List Val) (xs : List RegionAbs) :
     updateAbsValsList absId vals' xs =
@@ -1077,7 +1079,7 @@ private theorem updateAbsValsList_eq (absId : AbsId) (vals' : List Val) (xs : Li
   induction xs with
   | nil => rfl
   | cons A rest ih =>
-    cases A with | mk id regs vs ps ws cts =>
+    cases A with | mk id regs vs ps ws edges nps =>
     simp only [updateAbsValsList, List.map_cons, ih]
     split <;> rfl
 
@@ -1090,11 +1092,13 @@ private theorem updateAbsValsStrict_eq (Ω : State) (absId : AbsId) (vals' : Lis
 
 private def updateAbsProjsList (absId : AbsId) (projs' : List AbsProj) : List RegionAbs → List RegionAbs
   | [] => []
-  | ⟨id, regs, vs, ps, ws, cts⟩ :: rest =>
+  | ⟨id, regs, vs, ps, ws, edges, nps⟩ :: rest =>
     if id == absId then
-      { absId := id, regions := regs, vals := vs, projs := projs', waitsOn := ws, childOutTys := cts } :: updateAbsProjsList absId projs' rest
+      { absId := id, regions := regs, vals := vs, projs := projs', waitsOn := ws,
+        edgeOutTys := edges, noPureShr := nps } :: updateAbsProjsList absId projs' rest
     else
-      { absId := id, regions := regs, vals := vs, projs := ps, waitsOn := ws, childOutTys := cts } :: updateAbsProjsList absId projs' rest
+      { absId := id, regions := regs, vals := vs, projs := ps, waitsOn := ws,
+        edgeOutTys := edges, noPureShr := nps } :: updateAbsProjsList absId projs' rest
 
 private theorem updateAbsProjsList_eq (absId : AbsId) (projs' : List AbsProj) (xs : List RegionAbs) :
     updateAbsProjsList absId projs' xs =
@@ -1102,7 +1106,7 @@ private theorem updateAbsProjsList_eq (absId : AbsId) (projs' : List AbsProj) (x
   induction xs with
   | nil => rfl
   | cons A rest ih =>
-    cases A with | mk id regs vs ps ws cts =>
+    cases A with | mk id regs vs ps ws edges nps =>
     simp only [updateAbsProjsList, List.map_cons, ih]
     split <;> rfl
 
@@ -1199,8 +1203,8 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
   match s with
   | .eraseAnon _ | .eraseAllAnons | .freshSharedLoan _ _ | .absEndSharedLoan _
   | .absEndSharedLoanDrop _ _ | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _
-  | .absClearSymB _ _ | .absDeconstructPair _ _ | .absDeconstructSum _ _ | .clearAbs _
-  | .substLoan _ _ =>
+  | .absClearSymB _ _ | .absDeconstructPair _ _ | .absDeconstructSum _ _
+  | .absTaintNoPureShr _ | .clearAbs _ | .substLoan _ _ =>
     (runAbsUpdateStepStrict? Ω s).map (fun Ω' => (Ω', fun k => k))
   | .mergeUnion absId₀ absId₁ newAbsId =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
@@ -1212,7 +1216,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1241,7 +1247,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1273,7 +1281,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
             vals := A₀.vals ++ (pre₁ ++ suf₁)
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-              (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+              (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
         if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
            !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
            Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1304,7 +1314,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           vals := A₀.vals ++ A₁.vals
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1336,7 +1348,8 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
@@ -1349,8 +1362,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeWaitersBool Ω A₀ A₁ then
+         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
           fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
       else none
@@ -1368,7 +1380,8 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
@@ -1384,8 +1397,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
          !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
-         mergeWaitersBool Ω A₀ A₁ then
+         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
           fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
       else none
@@ -1403,7 +1415,8 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
               (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-            childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
         if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
            !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
            A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
@@ -1417,8 +1430,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
            (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
            (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
            (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-           mergeWaitersBool Ω A₀ A₁ then
+           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
           some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
             fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
         else none
@@ -1437,7 +1449,8 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          A₀.projs == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
@@ -1454,8 +1467,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeWaitersBool Ω A₀ A₁ then
+         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
           fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
       else none
@@ -1472,8 +1484,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((waits₀ ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
-      let A_res : RegionAbs := { A' with childOutTys := A₀.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
+      let A_res : RegionAbs := { A' with edgeOutTys := A₀.edgeOutTys }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          A₀.waitsOn.contains absId₁ && decide A₀.waitsOn.Nodup &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
@@ -1487,7 +1500,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          (Ω.abs.all fun C => C.absId == absId₀ || C.absId == absId₁ || !C.waitsOn.contains absId₁) &&
          (A₀.waitsOn.all fun w => w == absId₁ || !A₁.waitsOn.contains w) &&
          !Ω.waitsReachable absId₁ absId₀ then
-        some ((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).pushAbs A_res,
+        some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_res,
           fun k => synthesizeMergeParentChildITree Ω A₀ A₁ A_res k)
       else none
     | _, _ => none
@@ -1511,20 +1524,23 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
               regions := regions_outer
               vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in]
               projs := []
-              waitsOn := [] }
+              waitsOn := []
+              edgeOutTys := [(id_pipe, [])] }
           let A_pipe : RegionAbs :=
             { absId := id_pipe
               regions := τ_in.distinctRegions
               vals := []
               projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                        τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
-              waitsOn := [id_outer] }
+              waitsOn := [id_outer]
+              edgeOutTys := [(id_main, [])] }
           let A_main : RegionAbs :=
             { absId := id_main
               regions := τ_in.distinctRegions
               vals := As.flatMap RegionAbs.vals
               projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
-              waitsOn := [id_pipe] }
+              waitsOn := [id_pipe]
+              edgeOutTys := [] }
           (holeOrValITree? Ω h v₀).map fun f_v =>
             (((Ω_mid.pushAbs A_outer).pushAbs A_pipe).pushAbs A_main,
               fun k => synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main
@@ -1818,8 +1834,8 @@ private theorem stateRelITree_of_noopStep {E : Effect} {R : Type}
     (hnoop : (match step with
       | .eraseAnon _ | .eraseAllAnons | .freshSharedLoan _ _ | .absEndSharedLoan _
       | .absEndSharedLoanDrop _ _ | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _
-      | .absClearSymB _ _ | .absDeconstructPair _ _ | .absDeconstructSum _ _ | .clearAbs _
-      | .substLoan _ _ => True
+      | .absClearSymB _ _ | .absDeconstructPair _ _ | .absDeconstructSum _ _
+      | .absTaintNoPureShr _ | .clearAbs _ | .substLoan _ _ => True
       | _ => False)) :
     StateRelITree Ω Ω' k k := by
   cases step with
@@ -1904,6 +1920,20 @@ private theorem stateRelITree_of_noopStep {E : Effect} {R : Type}
     rcases hcond with ⟨⟨rfl, hv⟩, hu⟩
     injection h with hEq; subst hEq
     exact .absClearSymB hA hv hu
+  | absTaintNoPureShr absId =>
+    simp only [runStateRelStep?] at h
+    split at h <;> try contradiction
+    rename_i A hA
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq,
+      decide_eq_true_eq, List.all_eq_true, List.contains_eq_mem] at hcond
+    rcases hcond with ⟨⟨⟨rfl, hfalse⟩, hu⟩, hnoPure⟩
+    injection h with hEq; subst hEq
+    refine .absTaintNoPureShr hA hfalse hu (fun C hC hmem => ?_)
+    rcases hnoPure C hC with hnot | hpure
+    · exact absurd (decide_eq_true hmem) (by simp [hnot])
+    · exact hpure
   | absDeconstructPair absId idx =>
     simp only [runStateRelStep?] at h
     split at h <;> try contradiction
@@ -2050,7 +2080,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
     have hmerge := MergeAbs.union A₀ A₁ newAbsId hwPair
-    simp only [hce₀, hce₁, List.append_nil] at hmerge
     refine .mergeAbs hA₀ hA₁ hne (.mk hmerge) hu₀ hu₁
       (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
@@ -2079,7 +2108,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
     have hmerge := MergeAbs.mutCancel hv₀ hv₁ (.union _ _ newAbsId hwPair)
-    simp only [hce₀, hce₁, List.append_nil] at hmerge
     refine .mergeAbs hA₀ hA₁ hne (.mk hmerge) hu₀ hu₁
       (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
@@ -2119,7 +2147,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
     have hmerge := MergeAbs.sharedCancel (mem_loanShr_of_findLoanShrVal? hfL) hv₁ (.union _ _ newAbsId hwPair)
-    simp only [hce₀, hce₁, List.append_nil] at hmerge
     refine .mergeAbs hA₀ hA₁ hne (.mk hmerge)
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
@@ -2153,7 +2180,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
     have hmerge := MergeAbs.projCancel hp₀ hp₁ hmask hnr (.union _ _ newAbsId hwPair)
-    simp only [hce₀, hce₁, List.append_nil] at hmerge
     refine .mergeAbs hA₀ hA₁ hne (.mk hmerge)
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
@@ -2176,7 +2202,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hmw⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
@@ -2196,7 +2222,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
       (noCancelBorrow_of_vals_append rfl) (noCancelLoan_of_vals_append rfl)
-      (mergeWaiters_of_bool hmw)
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
       exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_right _ hw)])
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
@@ -2208,7 +2233,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlR⟩, hnlA⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hncb⟩, hncl⟩, hmw⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlR⟩, hnlA⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hncb⟩, hncl⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
@@ -2228,7 +2253,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
       (mergeNoCancelBorrow_of_bool hncb) (mergeNoCancelLoan_of_bool hncl)
-      (mergeWaiters_of_bool hmw)
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
       simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
       rcases hw with hp | rfl | hs
@@ -2251,7 +2275,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlS⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hmw⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlS⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
@@ -2272,7 +2296,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
       (noCancelBorrow_sharedCancel hv₁ rfl) (noCancelLoan_sharedCancel hv₁ rfl)
-      (mergeWaiters_of_bool hmw)
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
       simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
       rcases hw with hp | rfl | hs
@@ -2289,7 +2312,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hp₀⟩, hp₁⟩, hmask⟩, hnr⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hmw⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hp₀⟩, hp₁⟩, hmask⟩, hnr⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
@@ -2310,7 +2333,6 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
       (noCancelBorrow_of_vals_append rfl) (noCancelLoan_of_vals_append rfl)
-      (mergeWaiters_of_bool hmw)
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
       exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_right _ hw)])
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁

@@ -18,6 +18,40 @@ section NestedRefExpandSound
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
   {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem dag_preserved_of_map {ctx : NestedResCtx GF}
+    {abs₀ : List RegionAbs} (f : RegionAbs → RegionAbs)
+    (hf_id : ∀ B : RegionAbs, (f B).absId = B.absId)
+    (hf_waits : ∀ B : RegionAbs, (f B).waitsOn = B.waitsOn)
+    (hf_edge : ∀ B : RegionAbs, (f B).edgeOutTys = B.edgeOutTys)
+    (hdag : ∀ P ∈ abs₀,
+      (ctx.consumers P.absId).Nodup ∧
+      (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ abs₀, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+      (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+      ctx.consumers P.absId = P.consumers) :
+    ∀ P ∈ abs₀.map f,
+      (ctx.consumers P.absId).Nodup ∧
+      (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ abs₀.map f, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+      (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+      ctx.consumers P.absId = P.consumers := by
+  intro P hP
+  obtain ⟨P₀, hP₀, rfl⟩ := List.mem_map.mp hP
+  obtain ⟨hnd_c, hiff_c, hct_c, hcon_c⟩ := hdag P₀ hP₀
+  refine ⟨by rw [hf_id]; exact hnd_c, fun cid => ?_,
+    fun cid => by
+      rw [hf_id, hct_c cid]
+      simp [RegionAbs.edgeOutTysFor, hf_edge],
+    by
+      rw [hf_id, hcon_c]
+      simp [RegionAbs.consumers, hf_edge]⟩
+  rw [hf_id, hiff_c cid]
+  constructor
+  · rintro ⟨C₀, hC₀, rfl, hwait⟩
+    exact ⟨f C₀, List.mem_map_of_mem hC₀, hf_id C₀, by rw [hf_waits]; exact hwait⟩
+  · rintro ⟨C, hC, rfl, hwait⟩
+    obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC
+    exact ⟨C₀, hC₀, (hf_id C₀).symm, by rw [← hf_waits C₀]; exact hwait⟩
+
 private theorem ExtSymCtxPin.of_expandSymRefMut' {S_sym_ext S_sym : SymCtx}
     {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId} {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar}
     {τ₀ : Ty} {R_reg : List RegionVar} {A_owner : RegionAbs} {pre suf : List AbsProj}
@@ -181,7 +215,7 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   icases OwnStateNestedBaseFrameAt.destr $$ Hframe with
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %edges, %hExt,
       ⟨⟨%habs_nodup, %hsb_nd, %hsb_dom, %hproj_dom, %hls_nodup, %hpool_mem, %hpool_res, %hshr_env, %hshr_abs,
-        %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   icases OwnAbsListNested.extract_hasBack $$ Habs with ⟨%hbacks, Habs⟩
   ihave Hprep : iprop(∃ (ℓ_pl : LLBC.Loan) (v_in : LLBC.Val) (hv : DataVal) (r_sym : SymReal),
@@ -450,7 +484,8 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hf_abs_id : ∀ B : RegionAbs, (f_abs B).absId = B.absId := fun B => by
     dsimp only [f_abs]; split <;> rfl
   ihave Habs' : OwnAbsListNested (GF := GF) γt M L' S S_sym ρ₂ ctx fracsReq fracsOut Ω'.abs
-      (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
+      (edgesExtraOuts edges) (edgesExtraIns edges)
+      (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [Habs]
   · dsimp only [Ω', State.updateAbs]; rw [hΩ₁]; dsimp only [State.set]
     dsimp only [OwnAbsListNested]
     have h_map_eq : (Ω.abs.map fun A => if A.absId == ownerId then
@@ -459,7 +494,8 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     rw [h_map_eq, BI.BigSepL.bigSepL_map]
     iapply (BI.BigSepL.bigSepL_mono
       (Φ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId)
-        B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId))
+        B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+        (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId))
       (fun {idx B} hgetB => by
         have hB := List.mem_of_getElem? hgetB
         rw [hf_abs_id B]
@@ -771,33 +807,15 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       have hedges' : HandoffEdgesWF Ω' edges := hedges.of_map fun B hB => by
         dsimp only [Ω', State.updateAbs]
         refine ⟨_, List.mem_map_of_mem (by rw [hΩ₁]; exact hB), ?_, ?_⟩ <;> (split <;> rfl)
-      have hchildTys' : ∀ B ∈ Ω'.abs, ctx.childTys B.absId = B.childOutTys := by
-        intro B hB
-        dsimp only [Ω', State.updateAbs] at hB
-        rw [hΩ₁, List.mem_map] at hB
-        obtain ⟨B₀, hB₀, rfl⟩ := hB
-        by_cases hoid : B₀.absId = ownerId
-        · simp only [hoid, beq_self_eq_true, ↓reduceIte]; simpa [hoid] using hchildTys B₀ hB₀
-        · simp only [beq_false_of_ne hoid, Bool.false_eq_true, ↓reduceIte]; exact hchildTys B₀ hB₀
-      have hremAbs' : ∀ B ∈ Ω'.abs,
-          (∀ vs, ctx.remAbs B.absId vs ⊢ ctx.remAbs B.absId vs ∗ ctx.remAbs B.absId vs) ∨
-          ((Ω'.removeAbs B.absId).abs.countP fun C => C.waitsOn.contains B.absId) ≤ 1 := by
-        intro B hB
-        dsimp only [Ω', State.updateAbs] at hB
-        rw [hΩ₁, List.mem_map] at hB
-        obtain ⟨B₀, hB₀, rfl⟩ := hB
-        have hBid : (if B₀.absId == ownerId then
-            { B₀ with vals := A_owner.vals ++ [Val.loanMut ℓ τ₀], projs := pre ++ suf } else B₀).absId = B₀.absId := by
-          split <;> rfl
-        have hcnt_eq : ∀ (aid : AbsId) (xs : List RegionAbs),
-            (((xs.map (fun C => if C.absId == ownerId then
-                { C with vals := A_owner.vals ++ [Val.loanMut ℓ τ₀], projs := pre ++ suf } else C)).filter
-              (fun C => C.absId != aid)).countP fun C => C.waitsOn.contains aid) =
-              ((xs.filter (fun C => C.absId != aid)).countP fun C => C.waitsOn.contains aid) :=
-          fun aid xs => countP_waitsOn_removeAbs_map _ (fun C => by split <;> rfl) (fun C => by split <;> rfl) aid xs
-        dsimp only [Ω', State.removeAbs, State.updateAbs]
-        rw [hΩ₁, hBid, hcnt_eq]
-        exact hremAbs B₀ hB₀
+      have hdag' : ∀ P ∈ Ω'.abs,
+          (ctx.consumers P.absId).Nodup ∧
+          (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ Ω'.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+          (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+          ctx.consumers P.absId = P.consumers := by
+        dsimp only [Ω', State.updateAbs]
+        rw [hΩ₁]
+        exact dag_preserved_of_map _ (fun B => by split <;> rfl) (fun B => by split <;> rfl)
+          (fun B => by split <;> rfl) hdag
       exact ⟨⟨habs_nodup', hsb_nd', hsb_dom', hproj_dom', hls_nodup, hpool_mem,
         fun ℓ' hc' => hpool_res ℓ' ((hls_eq_states.1 ℓ').mp hc'),
         fun ℓ' h_ex => by
@@ -831,7 +849,7 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
             fun hc => (hls_eq_states.2.2.1 ℓ').mp hc |>.elim
               (fun he => hne_ℓ he) (hL_ext ℓ' ℓ_pl' hLe).2.2.1,
             by dsimp only [L']; rw [beq_false_of_ne hne_ℓ]; exact (hL_ext ℓ' ℓ_pl' hLe).2.2.2⟩,
-        hS_ext, hchildTys', hremAbs'⟩, hedges'⟩
+        hS_ext, hdag'⟩, hedges'⟩
     · irevert Habs' Hsb'
       dsimp only [Ω', State.updateAbs]
       rw [hΩ₁]
@@ -1138,6 +1156,7 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
     {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {S_sym S_sym' : SymCtx} {ρ ρ' : SemEnv Eff}
     {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs} {vals' : List Val}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)}
     (hL : ∀ ℓ, A.containsLoan ℓ = Bool.true → L' ℓ = L ℓ)
     (hS : ∀ ℓ, A.containsLoan ℓ = Bool.true → S' ℓ = S ℓ)
     (hS_sym : ∀ p ∈ A.projs, p.isPending = Bool.false → S_sym' p.symId = S_sym p.symId)
@@ -1148,8 +1167,10 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
     (hbshr : ∀ ℓ', ({ A with vals := vals' } : RegionAbs).containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ')
     (hlshr : ∀ ℓ', ({ A with vals := vals' } : RegionAbs).containsLoanShr ℓ' = A.containsLoanShr ℓ')
     (htrip : ∀ ℓ_s p ℓ', NestedShrTriple vals' ℓ_s p ℓ' → NestedShrTriple A.vals ℓ_s p ℓ') :
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
-      OwnAbsEntryNested γt M L' S' S_sym' ρ' ctx q_req f_out { A with vals := vals' } extraOuts extraIn := by
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn
+        extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L' S' S_sym' ρ' ctx q_req f_out { A with vals := vals' } extraOuts extraIn
+        extraShrOuts extraShrIn := by
   let A' : RegionAbs := { A with vals := vals' }
   have hS_sym' : ∀ σ, A.containsProjsSym σ = Bool.true → S_sym' σ = S_sym σ := fun σ hc => by
     simp only [RegionAbs.containsProjsSym, List.any_eq_true] at hc
@@ -1183,7 +1204,7 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
       | cons hd _ ih => simp [List.map_cons, hd.1, hd.2.eraseTyData_eq, ih]
     simp [RegionAbs.allOutSlotData, RegionAbs.outSlotData, RegionAbs.projBorrowsData,
       RegionAbs.pendingProjBorrowsData, hbm_d, A']
-  have hallIn : A'.allInSlotData ctx.childTys = A.allInSlotData ctx.childTys := by
+  have hallIn : A'.allInSlotData ctx.edgeChildTys = A.allInSlotData ctx.edgeChildTys := by
     have hlm_d : A'.loansMutData = A.loansMutData := by
       dsimp only [RegionAbs.loansMutData, A']
       have h1 : (A'.vals.flatMap Val.activeLoansMutData) = (regionAbsLoanMutTys A').map (fun p => (p.1, eraseTyData p.2)) := by
@@ -1222,8 +1243,8 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
     iexact Hrel
   · icases BI.and_elim_r $$ Hboth with Hfun
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
-      Hwp Hmut Hpmut Hpend Hch Hpm Hres0 HexIn Hshr Hraw0 Hpsh0 Hpsi
-    have hlen_eq : (A'.allInSlotData ctx.childTys).length = (A.allInSlotData ctx.childTys).length := by rw [hallIn]
+      Hwp Hmut Hpmut Hpend Hch HchShrIn Hpm Hres0 HexIn HexShrIn Hshr Hraw0 Hpsh0 Hpsi
+    have hlen_eq : (A'.allInSlotData ctx.edgeChildTys).length = (A.allInSlotData ctx.edgeChildTys).length := by rw [hallIn]
     have hprojL_eq : A'.projLoansData.length = A.projLoansData.length := rfl
     have hpendL_eq : A'.pendingProjLoansData.length = A.pendingProjLoansData.length := rfl
     have hnin_eq : A'.numInSlots = A.numInSlots := by
@@ -1233,14 +1254,14 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
     rw [hnlm, hmut, hprojL_eq, hpendL_eq, hnin_eq, hallIn]
     iintro Hmut Hpmut Hpend Hch HexIn
     imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
-      Hwp Hmut Hpmut Hpend Hch Hpm Hres0 HexIn Hshr Hraw0 Hpsh0 Hpsi with
-      ⟨%allOuts, %ls_out, ⟨%hret, %hnd_out, %hcov_out⟩, HΨ, Hout, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
+      Hwp Hmut Hpmut Hpend Hch HchShrIn Hpm Hres0 HexIn HexShrIn Hshr Hraw0 Hpsh0 Hpsi with
+      ⟨%allOuts, %ls_out, ⟨%hret, %hnd_out, %hcov_out⟩, HΨ, Hout, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HextShrOut⟩
     imodintro; iexists allOuts, ls_out
     isplitl []; · ipureintro; exact ⟨by rw [hallOut]; exact hret, hnd_out, hcov_out⟩
-    irevert Hout Hpout Hpend_out Hrem
+    irevert Hout Hpout Hpend_out Hrem Hextra
     rw [hallOut, hnout, hnbm]
-    iintro Hout Hpout Hpend_out Hrem
-    iframe HΨ Hpout Hpend_out HresLoan Hrem Hshr_out Hpso Hextra
+    iintro Hout Hpout Hpend_out Hrem Hextra
+    iframe HΨ Hpout Hpend_out HresLoan Hrem HremShr Hshr_out Hpso Hextra HextShrOut
     have hbor_rev : List.Forall₂ (fun p q => p.1 = q.1 ∧ RefRegionEquiv p.2 q.2)
         (regionAbsBorrowMutTys A) (regionAbsBorrowMutTys { A with vals := vals' }) := by
       generalize regionAbsBorrowMutTys { A with vals := vals' } = l₁ at hbor
@@ -2191,7 +2212,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   icases OwnStateNestedBaseFrameAt.destr $$ Hframe with
     ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %edges, %hExt,
       ⟨⟨%habs_nodup, %hsb_nd, %hsb_dom, %hproj_dom, %hls_nodup, %hpool_mem, %hpool_res, %hshr_env, %hshr_abs,
-        %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩,
+        %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   icases OwnAbsListNested.extract_hasBack $$ Habs with ⟨%hbacks, Habs⟩
   icases OwnAbsListNested.extract_qReq_dom $$ Habs with ⟨%hq_dom, Habs⟩
@@ -2807,18 +2828,22 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         let B' := B_mid.expandSymRef σ σ₀ r τ₀
         if B_mid.absId == ownerId then { B' with vals := B'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else B'
       OwnAbsEntryNested (GF := GF) γt M L_in S_in S_sym ρ ctx (fracsReq B₀.absId) f_outB B_mid
-          (edgesExtraOuts edges B₀.absId) (edgesExtraIns edges B₀.absId) ⊢
+          (edgesExtraOuts edges B₀.absId) (edgesExtraIns edges B₀.absId)
+          (edgesExtraShrOuts edges B₀.absId) (edgesExtraShrIns edges B₀.absId) ⊢
         OwnAbsEntryNested γt M L' S' S_sym' ρ₂ ctx (fracsReq' B₀.absId) f_outB f_absB
-          (edgesExtraOuts edges B₀.absId) (edgesExtraIns edges B₀.absId) := by
+          (edgesExtraOuts edges B₀.absId) (edgesExtraIns edges B₀.absId)
+          (edgesExtraShrOuts edges B₀.absId) (edgesExtraShrIns edges B₀.absId) := by
     intro B₀ B_mid f_outB L_in S_in hB₀ hB₁ hid_eq hpr_eq hwaits_eq hlmd_eq hLS_old f_absB
     have hno_pb : ∀ τ' R_p, AbsProj.projBorrows σ τ' R_p ∈ B_mid.projs → False := fun τ' R_p hp =>
       hwf.projWF.noProjBorrowsInValSymBs B₀ hB₀ σ τ' R_p (hpr_eq ▸ hp) hσ_mem
     have hS_other : ∀ p ∈ B_mid.projs, p.isPending = Bool.false → p.symId ≠ σ → S_sym' p.symId = S_sym p.symId :=
       fun p hp hnp hne => hS_other_abs B₀ hB₀ p (hpr_eq ▸ hp) hnp hne
     have hcongr_in : OwnAbsEntryNested (GF := GF) γt M L_in S_in S_sym ρ ctx (fracsReq B₀.absId) f_outB B_mid
-          (edgesExtraOuts edges B₀.absId) (edgesExtraIns edges B₀.absId) ⊢
+          (edgesExtraOuts edges B₀.absId) (edgesExtraIns edges B₀.absId)
+          (edgesExtraShrOuts edges B₀.absId) (edgesExtraShrIns edges B₀.absId) ⊢
         OwnAbsEntryNested γt M L' S' S_sym ρ ctx (fracsReq B_mid.absId) f_outB B_mid
-          (edgesExtraOuts edges B_mid.absId) (edgesExtraIns edges B_mid.absId) := by
+          (edgesExtraOuts edges B_mid.absId) (edgesExtraIns edges B_mid.absId)
+          (edgesExtraShrOuts edges B_mid.absId) (edgesExtraShrIns edges B_mid.absId) := by
       rw [hid_eq]
       exact (OwnAbsEntryNested.congr_loanMap fun ℓ' hc => (hLS_old ℓ' hc).1).trans
         (OwnAbsEntryNested.congr_shrCtx fun ℓ' hc => (hLS_old ℓ' hc).2)
@@ -2897,7 +2922,8 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       ⌜(∀ ℓ', ℓ' ≠ ℓ → foldAbsFrac Ω'.abs fracsOut' ℓ' = foldAbsFrac Ω.abs fracsOut ℓ') ∧
        foldAbsFrac Ω'.abs fracsOut' ℓ = none⌝ ∗
       OwnAbsListNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx fracsReq' fracsOut' Ω'.abs
-        (edgesExtraOuts edges) (edgesExtraIns edges)) $$ [Habs]
+        (edgesExtraOuts edges) (edgesExtraIns edges)
+        (edgesExtraShrOuts edges) (edgesExtraShrIns edges)) $$ [Habs]
   · cases hia : h.insideAbs with
     | false =>
       have hfold_ne : ∀ ℓ', ℓ' ≠ ℓ → foldAbsFrac Ω'.abs fracsOut ℓ' = foldAbsFrac Ω.abs fracsOut ℓ' := fun ℓ' _ =>
@@ -2920,10 +2946,12 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         have hmono := BI.BigSepL.bigSepL_mono
           (l := Ω.abs)
           (Φ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId)
-            B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId))
+            B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+            (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId))
           (Ψ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx
             (fracsReq' (f_abs B).absId) (fracsOut (f_abs B).absId) (f_abs B)
-            (edgesExtraOuts edges (f_abs B).absId) (edgesExtraIns edges (f_abs B).absId))
+            (edgesExtraOuts edges (f_abs B).absId) (edgesExtraIns edges (f_abs B).absId)
+            (edgesExtraShrOuts edges (f_abs B).absId) (edgesExtraShrIns edges (f_abs B).absId))
           (fun {idx B} hgetB => by
             have hB := List.mem_of_getElem? hgetB
             have hB₁ : B ∈ Ω₁.abs := by rw [hΩ₁]; exact hB
@@ -3011,11 +3039,13 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           hnd_sp.2.1.1 (by rw [hAid_h, ← he]; exact List.mem_map_of_mem hB)
         have hB_mono_step : ∀ {B : RegionAbs}, B ∈ Ω.abs → B.absId ≠ absId →
             OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId) B
-                (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId) ⊢
+                (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+                (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId) ⊢
               OwnAbsEntryNested γt M L' S' S_sym' ρ₂ ctx (fracsReq' B.absId) (fracsOut B.absId)
                 (let B' := B.expandSymRef σ σ₀ r τ₀
                  if B.absId == ownerId then { B' with vals := B'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else B')
-                (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId) := by
+                (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+                (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId) := by
           intro B hB hne_id
           have hB₁ : B ∈ Ω₁.abs := by
             rw [hΩ₁]; dsimp only [State.updateAbsVals]; exact List.mem_map.mpr ⟨B, hB, by simp [beq_false_of_ne hne_id]⟩
@@ -3024,9 +3054,11 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
               have hne_ℓ : ℓ' ≠ ℓ := fun he => by rw [he, hno_ℓ_abs B hB] at hc; cases hc
               exact ⟨by dsimp only [L']; rw [beq_false_of_ne hne_ℓ]; rfl, ShrCtx.put_ne _ _ hne_ℓ⟩)
         have hA_h_one : OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq A_h.absId) (fracsOut A_h.absId) A_h
-              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId) ⊢
+              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId)
+              (edgesExtraShrOuts edges A_h.absId) (edgesExtraShrIns edges A_h.absId) ⊢
             OwnAbsEntryNested γt M L' S' S_sym' ρ₂ ctx (fracsReq' (f_abs A_h).absId) (fracsOut (f_abs A_h).absId) (f_abs A_h)
-              (edgesExtraOuts edges (f_abs A_h).absId) (edgesExtraIns edges (f_abs A_h).absId) := by
+              (edgesExtraOuts edges (f_abs A_h).absId) (edgesExtraIns edges (f_abs A_h).absId)
+              (edgesExtraShrOuts edges (f_abs A_h).absId) (edgesExtraShrIns edges (f_abs A_h).absId) := by
           let A_mid : RegionAbs := { A_h with vals := A_h.vals.set idx v_r' }
           have hA_mid_mem₁ : A_mid ∈ Ω₁.abs := by
             rw [hΩ₁]; dsimp only [State.updateAbsVals]; exact List.mem_map.mpr ⟨A_h, hA_h, by simp [hAid_h, A_mid]⟩
@@ -3041,7 +3073,8 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
             exact ShrCtx.put_ne _ _ hne_ℓ
           iintro HA
           ihave Hmid : OwnAbsEntryNested (GF := GF) γt M L' S' S_sym ρ ctx (fracsReq A_h.absId) (fracsOut A_mid.absId) A_mid
-              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId) $$ [HA]
+              (edgesExtraOuts edges A_h.absId) (edgesExtraIns edges A_h.absId)
+              (edgesExtraShrOuts edges A_h.absId) (edgesExtraShrIns edges A_h.absId) $$ [HA]
           · rw [show A_mid.absId = A_h.absId from rfl]
             iapply (OwnAbsEntryNested.update_insideSharedValue_eq_refChange hL_old_h hS_old_h
               (fun _ _ _ => rfl) rfl hmut_A.2 hbor_A hbr_A hls_A htrip_A)
@@ -3059,10 +3092,12 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         · iexact HA_h
         ihave Hpre' : ([∗list] x ∈ pre_a, OwnAbsEntryNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx
             (fracsReq' (f_abs x).absId) (fracsOut (f_abs x).absId) (f_abs x)
-            (edgesExtraOuts edges (f_abs x).absId) (edgesExtraIns edges (f_abs x).absId)) $$ [Hpre]
+            (edgesExtraOuts edges (f_abs x).absId) (edgesExtraIns edges (f_abs x).absId)
+            (edgesExtraShrOuts edges (f_abs x).absId) (edgesExtraShrIns edges (f_abs x).absId)) $$ [Hpre]
         · iapply (BI.BigSepL.bigSepL_mono
             (Φ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId)
-              B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId))
+              B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+              (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId))
             fun {k B} hgetB => by
               have hB := List.mem_of_getElem? hgetB
               have hne_id := hpre_ne B hB
@@ -3077,10 +3112,12 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           iexact Hpre
         ihave Hsuf' : ([∗list] x ∈ suf_a, OwnAbsEntryNested (GF := GF) γt M L' S' S_sym' ρ₂ ctx
             (fracsReq' (f_abs x).absId) (fracsOut (f_abs x).absId) (f_abs x)
-            (edgesExtraOuts edges (f_abs x).absId) (edgesExtraIns edges (f_abs x).absId)) $$ [Hsuf]
+            (edgesExtraOuts edges (f_abs x).absId) (edgesExtraIns edges (f_abs x).absId)
+            (edgesExtraShrOuts edges (f_abs x).absId) (edgesExtraShrIns edges (f_abs x).absId)) $$ [Hsuf]
         · iapply (BI.BigSepL.bigSepL_mono
             (Φ := fun _ B => OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq B.absId) (fracsOut B.absId)
-              B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId))
+              B (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+              (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId))
             fun {k B} hgetB => by
               have hB := List.mem_of_getElem? hgetB
               have hne_id := hsuf_ne B hB
@@ -3160,68 +3197,32 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           rw [hΩ₁]; dsimp only [State.updateAbsVals]
           refine ⟨_, List.mem_map_of_mem (List.mem_map_of_mem hB), ?_, ?_⟩ <;>
             (dsimp only [RegionAbs.expandSymRef]; split <;> split <;> rfl)
-      have hchildTys' : ∀ B ∈ Ω'.abs, ctx.childTys B.absId = B.childOutTys := by
-        intro B hB
-        dsimp only [Ω', State.expandSymRefProjs] at hB
-        obtain ⟨B₁, hB₁, rfl⟩ := List.mem_map.mp hB
-        have hAid_eq : (let A' := B₁.expandSymRef σ σ₀ r τ₀
-            if B₁.absId == ownerId then { A' with vals := A'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else A').absId = B₁.absId := by
-          dsimp only [RegionAbs.expandSymRef]; split <;> rfl
-        have hct_eq : (let A' := B₁.expandSymRef σ σ₀ r τ₀
-            if B₁.absId == ownerId then { A' with vals := A'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else A').childOutTys = B₁.childOutTys := by
-          dsimp only [RegionAbs.expandSymRef]; split <;> rfl
-        rw [hAid_eq, hct_eq]
+      have hdag' : ∀ P ∈ Ω'.abs,
+          (ctx.consumers P.absId).Nodup ∧
+          (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ Ω'.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+          (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+          ctx.consumers P.absId = P.consumers := by
         cases hia : h.insideAbs with
         | false =>
           obtain ⟨_, _, _, _, _, _, _, hΩ₁⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
-          rw [hΩ₁] at hB₁; exact hchildTys B₁ hB₁
+          dsimp only [Ω', State.expandSymRefProjs]
+          rw [hΩ₁]
+          exact dag_preserved_of_map _
+            (fun B => by dsimp only [RegionAbs.expandSymRef]; split <;> rfl)
+            (fun B => by dsimp only [RegionAbs.expandSymRef]; split <;> rfl)
+            (fun B => by dsimp only [RegionAbs.expandSymRef]; split <;> rfl) hdag
         | true =>
           obtain ⟨absId, idx, A_h, _, v_r', _, _, _, _, _, _, hΩ₁⟩ := abs_lookup_update_of_insideAbs_true hia hlook hupd
-          rw [hΩ₁] at hB₁; obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB₁
-          by_cases he : B₀.absId = absId
-          · simp only [he, beq_self_eq_true, ↓reduceIte]; simpa [he] using hchildTys B₀ hB₀
-          · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte]; exact hchildTys B₀ hB₀
-      have hremAbs' : ∀ B ∈ Ω'.abs,
-          (∀ vs, ctx.remAbs B.absId vs ⊢ ctx.remAbs B.absId vs ∗ ctx.remAbs B.absId vs) ∨
-          ((Ω'.removeAbs B.absId).abs.countP fun C => C.waitsOn.contains B.absId) ≤ 1 := by
-        intro B hB
-        dsimp only [Ω', State.expandSymRefProjs] at hB
-        obtain ⟨B₁, hB₁, rfl⟩ := List.mem_map.mp hB
-        have hAid_eq : (let A' := B₁.expandSymRef σ σ₀ r τ₀
-            if B₁.absId == ownerId then { A' with vals := A'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else A').absId = B₁.absId := by
-          dsimp only [RegionAbs.expandSymRef]; split <;> rfl
-        have hcnt_exp : ∀ (aid : AbsId) (xs : List RegionAbs),
-            (((xs.map (fun B => let A' := B.expandSymRef σ σ₀ r τ₀
-                if B.absId == ownerId then { A' with vals := A'.vals ++ [.loanShr ℓ (.mkSym σ₀ τ₀)] } else A')).filter
-              (fun C => C.absId != aid)).countP fun C => C.waitsOn.contains aid) =
-              ((xs.filter (fun C => C.absId != aid)).countP fun C => C.waitsOn.contains aid) :=
-          fun aid xs => countP_waitsOn_removeAbs_map _
-            (fun C => by dsimp only [RegionAbs.expandSymRef]; split <;> rfl)
-            (fun C => by dsimp only [RegionAbs.expandSymRef]; split <;> rfl) aid xs
-        cases hia : h.insideAbs with
-        | false =>
-          obtain ⟨_, _, _, _, _, _, _, hΩ₁⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
-          rw [hΩ₁] at hB₁
-          dsimp only [Ω', State.removeAbs, State.expandSymRefProjs]
-          rw [hAid_eq, hΩ₁, hcnt_exp]
-          exact hremAbs B₁ hB₁
-        | true =>
-          obtain ⟨absId, idx, A_h, _, v_r', _, _, _, _, _, _, hΩ₁⟩ := abs_lookup_update_of_insideAbs_true hia hlook hupd
-          rw [hΩ₁] at hB₁; obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB₁
-          have hBid : (if B₀.absId == absId then { B₀ with vals := A_h.vals.set idx v_r' } else B₀).absId = B₀.absId := by
-            split <;> rfl
-          have hcnt_upd : ∀ (aid : AbsId) (xs : List RegionAbs),
-              (((xs.map (fun C => if C.absId == absId then { C with vals := A_h.vals.set idx v_r' } else C)).filter
-                (fun C => C.absId != aid)).countP fun C => C.waitsOn.contains aid) =
-                ((xs.filter (fun C => C.absId != aid)).countP fun C => C.waitsOn.contains aid) :=
-            fun aid xs => countP_waitsOn_removeAbs_map _ (fun C => by split <;> rfl) (fun C => by split <;> rfl) aid xs
-          dsimp only [Ω', State.removeAbs, State.expandSymRefProjs]
-          rw [hAid_eq, hBid, hΩ₁, hcnt_exp, State.updateAbsVals, hcnt_upd]
-          exact hremAbs B₀ hB₀
+          dsimp only [Ω', State.expandSymRefProjs]
+          rw [hΩ₁, State.updateAbsVals, List.map_map]
+          exact dag_preserved_of_map _
+            (fun B => by dsimp only [Function.comp_def, RegionAbs.expandSymRef]; split <;> split <;> rfl)
+            (fun B => by dsimp only [Function.comp_def, RegionAbs.expandSymRef]; split <;> split <;> rfl)
+            (fun B => by dsimp only [Function.comp_def, RegionAbs.expandSymRef]; split <;> split <;> rfl) hdag
       refine ⟨⟨habs_nodup', hsb_nd', hsb_dom', hproj_dom', hls_nodup', hpool_mem',
         fun ℓ' hc' => ?_, fun ℓ' h_ex => ?_, fun ℓ' B' hB' hcl' => ?_, fun ℓ' q' hqf => ?_,
         fun ℓ' hs => ?_, hval', hagree', fun ℓ' ℓ_pl' hLe => ?_, fun ℓ' us hSe => ?_,
-        hchildTys', hremAbs'⟩, hedges'⟩
+        hdag'⟩, hedges'⟩
       · by_cases he : ℓ' = ℓ
         · subst he; simp only [f_pool', beq_self_eq_true, ↓reduceIte]
           cases h.insideAbs <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> exact optFracIsPos_some_toShrFrac _

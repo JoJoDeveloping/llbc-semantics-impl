@@ -98,6 +98,7 @@ theorem concreteAbsInterpMainNestedG_normalizeBackIn_ret
     {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {E : CoPset}
     {remAbs : RegionVar → List DataVal → IProp GF}
+    {remAbsShr : RegionVar → IProp GF}
     {r : RegionVar} {τ_ret : Ty} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
     (htm_ret : TyMatchesLLBC τ_ret v_ret_llbc hv_ret)
     {loansIn : List (LLBC.Loan × Ty)}
@@ -114,21 +115,22 @@ theorem concreteAbsInterpMainNestedG_normalizeBackIn_ret
     {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {v_back : BackClosure Eff} {pureShr : Bool} :
-    ConcreteAbsInterpMainNestedG (GF := GF) γt E remAbs r loansIn projMutIn projShrIn remTys.length
+    ConcreteAbsInterpMainNestedG (GF := GF) γt E remAbs remAbsShr r loansIn projMutIn projShrIn remTys.length
         borrowsOut projMutOut projShrOut shrIn shrOut v_back pureShr ⊢
-      ConcreteAbsInterpMainNestedG γt E remAbs r loansIn projMutIn projShrIn remTys.length
+      ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r loansIn projMutIn projShrIn remTys.length
         borrowsOut projMutOut projShrOut shrIn shrOut (normalizeBackIn inTys v_back) pureShr := by
   subst hloans_eq hproj_eq
   dsimp only [ConcreteAbsInterpMainNestedG]
   iintro H
   isplit
-  · iintro %hp Hshr Hps
+  · iintro %hp Hshr Hps Hrem_shr
     ihave Hl := BI.and_elim_l $$ H
     ihave Hl1 := Hl $$ []
     · ipureintro; exact hp
     ihave Hl2 := Hl1 $$ Hshr
-    iapply Hl2; iexact Hps
-  · iintro %mainIns %Φ_panic %Ψ %hlen Hwp Hmut Hpmut Hrem Hraw Hps
+    ihave Hl3 := Hl2 $$ Hps
+    iapply Hl3; iexact Hrem_shr
+  · iintro %mainIns %Φ_panic %Ψ %hlen Hwp Hmut Hpmut Hrem Hrem_shr Hraw Hps
     icases absMutLoanInputs_extract_dataValHasTy_rh $$ Hmut with ⟨Hmut', %hfa_loans⟩
     rw [llbcLoansAt_map_eraseTyData htm_ret] at hfa_loans
     icases concreteProjMut_extract_dataValHasTy γt r
@@ -172,7 +174,8 @@ theorem concreteAbsInterpMainNestedG_normalizeBackIn_ret
     ihave Hr3 := Hr2 $$ Hmut'
     ihave Hr4 := Hr3 $$ Hpmut'
     ihave Hr5 := Hr4 $$ Hrem'
-    ihave Hr6 := Hr5 $$ Hraw
+    ihave Hr5s := Hr5 $$ Hrem_shr
+    ihave Hr6 := Hr5s $$ Hraw
     iapply Hr6; iexact Hps
 
 end MainNormRet
@@ -387,6 +390,7 @@ theorem concreteAbsInterpOuterNestedG_add_shrSpineOK
     {ctx₁ : NestedResCtx GF} {L : Loan → LLBC.Loan} {muts_ret : List RetMutLeaf}
     {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
     {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    {outerChildEdgeShr : RegionVar → RegionVar → IProp GF}
     {r : RegionVar} {waitingInners : List RegionVar}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
     {borrowsOut : List (LLBC.Loan × Ty)}
@@ -397,10 +401,10 @@ theorem concreteAbsInterpOuterNestedG_add_shrSpineOK
     (hnoShr : ∀ p ∈ loansIn, isNestedMutSlot p.2 = Bool.true → p.2.hasShrBorrows = Bool.false)
     (hloans_mem : ∀ p ∈ loansIn, ∃ m ∈ muts_ret, L m.ℓ_ret = p.1 ∧ m.τ = p.2) :
     ConcreteAbsInterpOuterNestedG (GF := GF) γt E resBor (retResLoanPullback ctx₁ L muts_ret)
-        outerChildEdge r waitingInners loansIn projMutIn projShrIn borrowsOut
+        outerChildEdge outerChildEdgeShr r waitingInners loansIn projMutIn projShrIn borrowsOut
         projMutOut projShrOut shrIn shrOut childTysLen v_back pureShr ⊢
       ConcreteAbsInterpOuterNestedG γt E resBor (retResLoanPullbackSpine ctx₁ L muts_ret)
-        outerChildEdge r waitingInners loansIn projMutIn projShrIn borrowsOut
+        outerChildEdge outerChildEdgeShr r waitingInners loansIn projMutIn projShrIn borrowsOut
         projMutOut projShrOut shrIn shrOut childTysLen v_back pureShr := by
   dsimp only [ConcreteAbsInterpOuterNestedG]
   iintro H
@@ -412,11 +416,11 @@ theorem concreteAbsInterpOuterNestedG_add_shrSpineOK
     icases absMutLoanInputsNested_extract_spineOK $$ Hmut with ⟨Hmut', %hok⟩
     ihave Hr := BI.and_elim_r $$ H
     imod Hr $$ %loanHVs %nestedIns %Φ_panic %Ψ %hlen Hwp Hmut' Hpmut Hraw Hps with
-      ⟨%retAllHVs, %hlen_out, HΨ, Hbm, Hpout, Hres, Hedges, Hshr_out, Hps_out⟩
+      ⟨%retAllHVs, %hlen_out, HΨ, Hbm, Hpout, Hres, Hedges, Hedges_shr, Hshr_out, Hps_out⟩
     imodintro
     iexists retAllHVs
     isplitl []; · ipureintro; exact hlen_out
-    iframe HΨ Hbm Hpout Hedges Hshr_out Hps_out
+    iframe HΨ Hbm Hpout Hedges Hedges_shr Hshr_out Hps_out
     iapply (absNestedLoanResiduals_upgrade_spine hnd_ret hok hnoShr hloans_mem)
     iexact Hres
 
@@ -528,40 +532,39 @@ theorem concreteAbsInterpPipeG_lift_pureShr_noShr
     {resLoan resLoan' : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
     {remAbs : RegionVar → List DataVal → IProp GF}
     {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    {remAbsShr : RegionVar → IProp GF}
+    {outerChildEdgeShr : RegionVar → RegionVar → IProp GF}
     {r : RegionVar} {pendingLoansIn : List (LLBC.Loan × Ty)}
     {outerParents : List (RegionVar × Nat)}
     {pendingBorrowsOut : List (LLBC.Loan × Ty)}
     {remTysLen : Nat} {b_pipe : BackClosure Eff} {targetPure : Bool}
     (hmono : ∀ ℓ v shr hv, resLoan' ℓ v shr hv ⊢ resLoan ℓ v shr hv)
-    (hpure_or_noshr : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∨
-      ((∀ p ∈ pendingBorrowsOut, p.2.hasShrBorrows = Bool.false) ∧
-        (∀ p ∈ pendingBorrowsOut, ∀ v shr hv, resLoan' p.1 v shr hv ⊢ ⌜ShrSpineOK p.2 v = Bool.true⌝))) :
-    ConcreteAbsInterpPipeG (GF := GF) γt E resBor resLoan remAbs outerChildEdge r
-        pendingLoansIn outerParents pendingBorrowsOut remTysLen b_pipe
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
+    ConcreteAbsInterpPipeG (GF := GF) γt E resBor resLoan remAbs outerChildEdge
+        remAbsShr outerChildEdgeShr r pendingLoansIn outerParents pendingBorrowsOut remTysLen b_pipe
         (LeanDev.ITree.Iris.pureShrM GF Eff) ⊢
-      ConcreteAbsInterpPipeG γt E resBor resLoan' remAbs outerChildEdge r
-        pendingLoansIn outerParents pendingBorrowsOut remTysLen b_pipe targetPure := by
+      ConcreteAbsInterpPipeG γt E resBor resLoan' remAbs outerChildEdge
+        remAbsShr outerChildEdgeShr r pendingLoansIn outerParents pendingBorrowsOut remTysLen b_pipe
+        targetPure := by
   dsimp only [ConcreteAbsInterpPipeG]
   iintro H
   isplit
-  · rcases hpure_or_noshr with hpure | ⟨hns, hsp⟩
-    · iintro _ Hpin_shr
-      ihave Hl := BI.and_elim_l $$ H
-      imod Hl $$ %hpure Hpin_shr with Hpout_shr
-      imodintro
-      iapply (concretePendingProjShrOutputs_congr_resLoan_rh hmono)
+  · iintro _ Hpin_shr Hchild_shr
+    ihave Hl := BI.and_elim_l $$ H
+    imod Hl $$ %hpure Hpin_shr Hchild_shr with ⟨Hpout_shr, Hrem_shr⟩
+    imodintro
+    isplitl [Hpout_shr]
+    · iapply (concretePendingProjShrOutputs_congr_resLoan_rh hmono)
       iexact Hpout_shr
-    · iintro _ _
-      imodintro
-      iapply (concretePendingProjShrOutputs_of_noShr_spine hns hsp)
-      ipureintro; trivial
-  · iintro %pipeIns %Φ_panic %Ψ %hlen Hwp Hpend Hchild
+    · iexact Hrem_shr
+  · iintro %pipeIns %Φ_panic %Ψ %hlen Hwp Hpend Hchild Hchild_shr
     ihave Hr := BI.and_elim_r $$ H
-    imod Hr $$ %pipeIns %Φ_panic %Ψ %hlen Hwp Hpend Hchild with ⟨%pipeOuts, %hlen_po, HΨ, Hpout, Hrem⟩
+    imod Hr $$ %pipeIns %Φ_panic %Ψ %hlen Hwp Hpend Hchild Hchild_shr with
+      ⟨%pipeOuts, %hlen_po, HΨ, Hpout, Hrem, Hrem_shr⟩
     imodintro
     iexists pipeOuts
     isplitl []; · ipureintro; exact hlen_po
-    iframe HΨ Hrem
+    iframe HΨ Hrem Hrem_shr
     iapply (concretePendingProjOutputs_congr_resLoan_rh hmono)
     iexact Hpout
 

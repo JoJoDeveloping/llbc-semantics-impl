@@ -201,7 +201,8 @@ structure MarkedRegionAbs where
   vals : List MarkedVal
   projs : List MarkedAbsProj := []
   waitsOn : List AbsId := []
-  childOutTys : List DataTy := []
+  edgeOutTys : List (AbsId × List DataTy) := []
+  noPureShr : Bool := Bool.false
   deriving DecidableEq, Repr, Inhabited
 
 namespace MarkedRegionAbs
@@ -213,7 +214,8 @@ def unmarked (A : RegionAbs) : MarkedRegionAbs :=
     vals := A.vals.map MarkedVal.unmarked
     projs := A.projs.map MarkedAbsProj.unmarked
     waitsOn := A.waitsOn
-    childOutTys := A.childOutTys }
+    edgeOutTys := A.edgeOutTys
+    noPureShr := A.noPureShr }
 
 /-- Mark all values and projectors in `A` with `.left` (`\boxed{A}^l`). -/
 def markLeft (A : RegionAbs) : MarkedRegionAbs :=
@@ -222,7 +224,8 @@ def markLeft (A : RegionAbs) : MarkedRegionAbs :=
     vals := A.vals.map MarkedVal.left
     projs := A.projs.map MarkedAbsProj.left
     waitsOn := A.waitsOn
-    childOutTys := A.childOutTys }
+    edgeOutTys := A.edgeOutTys
+    noPureShr := A.noPureShr }
 
 /-- Mark all values and projectors in `A` with `.right` (`\dashbox{A}^r`). -/
 def markRight (A : RegionAbs) : MarkedRegionAbs :=
@@ -231,7 +234,8 @@ def markRight (A : RegionAbs) : MarkedRegionAbs :=
     vals := A.vals.map MarkedVal.right
     projs := A.projs.map MarkedAbsProj.right
     waitsOn := A.waitsOn
-    childOutTys := A.childOutTys }
+    edgeOutTys := A.edgeOutTys
+    noPureShr := A.noPureShr }
 
 /-- Whether `A` contains no marked values or projectors. -/
 def hasNoMarks (A : MarkedRegionAbs) : Bool :=
@@ -244,7 +248,8 @@ def projMarked (m : JoinSide) (A : MarkedRegionAbs) : RegionAbs :=
     vals := A.vals.filterMap (MarkedVal.projMarked m)
     projs := A.projs.filterMap (MarkedAbsProj.projMarked m)
     waitsOn := A.waitsOn
-    childOutTys := A.childOutTys }
+    edgeOutTys := A.edgeOutTys
+    noPureShr := A.noPureShr }
 
 /-- Convert an unmarked `MarkedRegionAbs` into a standard `RegionAbs`. -/
 def toRegionAbs (A : MarkedRegionAbs) : RegionAbs :=
@@ -253,7 +258,8 @@ def toRegionAbs (A : MarkedRegionAbs) : RegionAbs :=
     vals := A.vals.map MarkedVal.val
     projs := A.projs.map MarkedAbsProj.proj
     waitsOn := A.waitsOn
-    childOutTys := A.childOutTys }
+    edgeOutTys := A.edgeOutTys
+    noPureShr := A.noPureShr }
 
 @[simp]
 theorem projMarked_absId (m : JoinSide) (A : MarkedRegionAbs) :
@@ -276,6 +282,14 @@ theorem projMarked_waitsOn (m : JoinSide) (A : MarkedRegionAbs) :
     (A.projMarked m).waitsOn = A.waitsOn := rfl
 
 @[simp]
+theorem projMarked_edgeOutTys (m : JoinSide) (A : MarkedRegionAbs) :
+    (A.projMarked m).edgeOutTys = A.edgeOutTys := rfl
+
+@[simp]
+theorem projMarked_noPureShr (m : JoinSide) (A : MarkedRegionAbs) :
+    (A.projMarked m).noPureShr = A.noPureShr := rfl
+
+@[simp]
 theorem toRegionAbs_absId (A : MarkedRegionAbs) :
     A.toRegionAbs.absId = A.absId := rfl
 
@@ -296,6 +310,14 @@ theorem toRegionAbs_waitsOn (A : MarkedRegionAbs) :
     A.toRegionAbs.waitsOn = A.waitsOn := rfl
 
 @[simp]
+theorem toRegionAbs_edgeOutTys (A : MarkedRegionAbs) :
+    A.toRegionAbs.edgeOutTys = A.edgeOutTys := rfl
+
+@[simp]
+theorem toRegionAbs_noPureShr (A : MarkedRegionAbs) :
+    A.toRegionAbs.noPureShr = A.noPureShr := rfl
+
+@[simp]
 theorem projMarked_unmarked (m : JoinSide) (A : RegionAbs) :
     (unmarked A).projMarked m = A := by
   cases A
@@ -311,7 +333,7 @@ theorem projMarked_markLeft_left (A : RegionAbs) :
 theorem projMarked_markLeft_right (A : RegionAbs) :
     (markLeft A).projMarked .right =
       { absId := A.absId, regions := A.regions, vals := [], projs := [],
-        waitsOn := A.waitsOn, childOutTys := A.childOutTys } := by
+        waitsOn := A.waitsOn, edgeOutTys := A.edgeOutTys, noPureShr := A.noPureShr } := by
   cases A
   simp [markLeft, projMarked, List.filterMap_map, Function.comp_def]
 
@@ -319,7 +341,7 @@ theorem projMarked_markLeft_right (A : RegionAbs) :
 theorem projMarked_markRight_left (A : RegionAbs) :
     (markRight A).projMarked .left =
       { absId := A.absId, regions := A.regions, vals := [], projs := [],
-        waitsOn := A.waitsOn, childOutTys := A.childOutTys } := by
+        waitsOn := A.waitsOn, edgeOutTys := A.edgeOutTys, noPureShr := A.noPureShr } := by
   cases A
   simp [markRight, projMarked, List.filterMap_map, Function.comp_def]
 
@@ -346,7 +368,7 @@ theorem projMarked_eq_toRegionAbs_of_hasNoMarks {m : JoinSide} {A : MarkedRegion
   simp only [hasNoMarks, Bool.and_eq_true, List.all_eq_true] at h
   rcases h with ⟨hvals, hprojs⟩
   cases A with
-  | mk absId regions vals projs waitsOn childOutTys =>
+  | mk absId regions vals projs waitsOn edgeOutTys noPureShr =>
     simp only [projMarked, toRegionAbs, RegionAbs.mk.injEq, true_and, and_true]
     constructor
     · clear hprojs

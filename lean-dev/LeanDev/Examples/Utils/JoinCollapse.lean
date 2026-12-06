@@ -351,7 +351,7 @@ private def pushEmptyAbsList? : List RegionAbs → State → Option State
   | [], Ω => some Ω
   | A :: rest, Ω =>
     if !Ω.hasAbsId A.absId then
-      pushEmptyAbsList? rest (Ω.pushAbs { absId := A.absId, regions := A.regions, vals := [], projs := [] })
+      pushEmptyAbsList? rest (Ω.pushAbs { absId := A.absId, regions := A.regions, vals := [], projs := [], waitsOn := A.waitsOn, edgeOutTys := A.edgeOutTys, noPureShr := A.noPureShr })
     else none
 
 private def joinEnvList? : List Ident → List MarkedRegionAbs → State → State → Option MarkedState
@@ -430,17 +430,22 @@ private def mergeMarkedAbs (Ω : MarkedState) (A₀ A₁ : MarkedRegionAbs)
       let waits₀ := if isParentChild then A₀.waitsOn.erase A₁.absId else A₀.waitsOn
       let waitsOn' := dedupAbsIdsAux [] ((waits₀ ++ A₁.waitsOn).filter
         (fun id => id != A₀.absId && id != A₁.absId))
-      let childOutTys' := if isParentChild then A₀.childOutTys else A₀.childOutTys ++ A₁.childOutTys
+      let edgeOutTys' := if isParentChild then A₀.edgeOutTys else A₀.edgeOutTys ++ A₁.edgeOutTys
+      let noPureShr' := A₀.noPureShr || A₁.noPureShr
       let A_new : MarkedRegionAbs :=
         { absId := A₀.absId
           regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := vals
           projs := projs
           waitsOn := waitsOn'
-          childOutTys := childOutTys' }
+          edgeOutTys := edgeOutTys'
+          noPureShr := noPureShr' }
       let Ω_rew : MarkedState :=
         { Ω_rem with abs := Ω_rem.abs.map fun C =>
-            { C with waitsOn := dedupAbsIdsAux [] (C.waitsOn.map fun w => if w == A₁.absId then A₀.absId else w) } }
+            { C with
+              waitsOn := dedupAbsIdsAux [] (C.waitsOn.map fun w => if w == A₁.absId then A₀.absId else w)
+              edgeOutTys := C.edgeOutTys.map fun (cid, tys) =>
+                ((if cid == A₁.absId then A₀.absId else cid), tys) } }
       some (Ω_rew.pushAbs A_new)
 
 private def collapseMergeCancel? (Ω : MarkedState) : Option MarkedState :=

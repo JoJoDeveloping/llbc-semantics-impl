@@ -462,8 +462,10 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
     fun _ _ childVals => iprop(∃ n : Int, ⌜childVals = [.lit (.int n)]⌝ ∗
       Iris.ghost_map_elem (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
         γ_sync DFrac.discard (.block 0) (.lit (.int n)))
+  let remAbsShr : RegionVar → IProp GF := fun _ => iprop(emp)
+  let outerChildEdgeShr : RegionVar → RegionVar → IProp GF := fun _ _ => iprop(emp)
   iexists v_ret_llbc, hv_ret, [b_b_main, b_a_pipe, b_a_main], [],
-    resBor, resLoan, remAbs, outerChildEdge
+    resBor, resLoan, remAbs, outerChildEdge, remAbsShr, outerChildEdgeShr
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, ?_, rfl, .nil, (fun _ _ _ _ _ => .rfl), (fun _ _ _ => BI.false_elim)⟩
@@ -492,7 +494,12 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
         imodintro
         isplitl [Hshr_in]
         · dsimp only [rawShrTokBag, shrTokAt]; iexact Hshr_in
-        · iexact Hproj_in
+        · isplitl [Hproj_in]
+          · iexact Hproj_in
+          · dsimp only [outerChildEdgeShr]
+            iapply bigSepL_cons.2
+            isplitl []; · ipureintro; trivial
+            · iapply bigSepL_nil.2; ipureintro; trivial
       · iintro %loanHVs %nestedIns %Φ_p %Ψ %hlen_lhv Hwp_b Hmut_in _Hproj_in _Hshr _Hproj_shr
         dsimp only [List.length] at hlen_lhv
         rcases loanHVs with _ | ⟨hv_gb, _ | _⟩ <;> try (simp at hlen_lhv; done)
@@ -550,9 +557,14 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
                 · iexact Hsync_elem
               · iapply bigSepL_nil.2; ipureintro; trivial
             · isplitl []
-              · simp only [shrTokAt, List.filter, List.map]; dsimp only [rawShrTokBag]
-                ipureintro; trivial
-              · dsimp only [concreteProjShr]; ipureintro; trivial
+              · dsimp only [outerChildEdgeShr]
+                iapply bigSepL_cons.2
+                isplitl []; · ipureintro; trivial
+                · iapply bigSepL_nil.2; ipureintro; trivial
+              · isplitl []
+                · simp only [shrTokAt, List.filter, List.map]; dsimp only [rawShrTokBag]
+                  ipureintro; trivial
+                · dsimp only [concreteProjShr]; ipureintro; trivial
         · iexfalso
           irevert Hmut_in
           dsimp only [absMutLoanInputsNested]
@@ -566,15 +578,17 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             boxLeakMut_remLen_rA, boxLeakMut_emitBack]
           dsimp only [ConcreteAbsInterpPipeG]
           isplit
-          · iintro _ _Hpin_shr
+          · iintro _ _Hpin_shr _Hchild_shr
             imodintro
-            dsimp only [concretePendingProjShrOutputs, pendingProjBorrowShrAtom, mkConcreteResCtx, resLoan]
             isplitl []
-            · iintro %v_gb %shr_gb %hv_gb _; imodintro
-              dsimp only [ProjResShr]; rw [ProjResShrCore_refMut]; simp [LLBCSharp.Ty.hasRef]
-              ipureintro; trivial
-            · ipureintro; trivial
-          · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p _Hpin Hchild
+            · dsimp only [concretePendingProjShrOutputs, pendingProjBorrowShrAtom, mkConcreteResCtx, resLoan]
+              isplitl []
+              · iintro %v_gb %shr_gb %hv_gb _; imodintro
+                dsimp only [ProjResShr]; rw [ProjResShrCore_refMut]; simp [LLBCSharp.Ty.hasRef]
+                ipureintro; trivial
+              · ipureintro; trivial
+            · dsimp only [remAbsShr]; ipureintro; trivial
+          · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p _Hpin Hchild _Hchild_shr
             dsimp only [List.filterMap, List.map, List.sum, List.length] at hlen_p
             rcases pipeIns with _ | ⟨hv_p, _ | _⟩ <;> try (simp at hlen_p; done)
             irevert Hchild
@@ -631,7 +645,9 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
                   iframe Hno_b
                   ipureintro; exact ⟨rfl, hplain_gb⟩
               · dsimp only [concretePendingProjOutputs]; ipureintro; trivial
-            · dsimp only [remAbs]; ipureintro; trivial
+            · isplitl []
+              · dsimp only [remAbs]; ipureintro; trivial
+              · dsimp only [remAbsShr]; ipureintro; trivial
         · dsimp only [v_ret_llbc]
           rw [boxLeakMut_loans_rA, boxLeakMut_mutProj_ret, boxLeakMut_nestedRetMutProj_rA,
             boxLeakMut_adtShr_ret, boxLeakMut_nestedAdtShr_ret, boxLeakMut_remLen_rA,
@@ -639,12 +655,12 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             boxLeakMut_adtShr_nested_param, boxLeakMut_emitBack]
           dsimp only [List.nil_append, ConcreteAbsInterpMainNestedG]
           isplit
-          · iintro _ Hshr_in Hproj_in
+          · iintro _ Hshr_in Hproj_in _Hrem_shr
             imodintro
             isplitl [Hshr_in]
             · dsimp only [rawShrTokBag, shrTokAt]; iexact Hshr_in
             · iexact Hproj_in
-          · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans Hproj _Hrem _Hshr _Hproj_shr
+          · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans Hproj _Hrem _Hrem_shr _Hshr _Hproj_shr
             dsimp only [List.length] at hlen_m
             rcases mainIns with _ | ⟨hv_m, _ | _⟩ <;> try (simp at hlen_m; done)
             irevert Hproj

@@ -650,12 +650,12 @@ inductive AbsProj where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Backward-closure input/output slot key (concrete loan `ℓ`, symbolic projector `(σ, R)`,
-    pending nested projector `(ℓ, R)`, or child-abstraction residual `(childAbs, idx)`). -/
+    pending nested projector `(ℓ, R)`, or per-edge child-abstraction residual `(prodId, consId, idx)`). -/
 inductive SlotKey where
   | loan     (ℓ : Loan)
   | symProj  (σ : SymId) (R : List RegionVar)
   | pending  (ℓ : Loan) (R : List RegionVar)
-  | childOut (childAbs : AbsId) (idx : Nat)
+  | childOut (prodId consId : AbsId) (idx : Nat)
   deriving DecidableEq, Repr, Inhabited
 
 namespace AbsProj
@@ -762,10 +762,23 @@ structure RegionAbs where
   vals : List Val
   projs : List AbsProj := []
   waitsOn : List AbsId := []
-  childOutTys : List LeanDev.LLBC.DataTy := []
+  edgeOutTys : List (AbsId × List LeanDev.LLBC.DataTy) := []
+  noPureShr : Bool := Bool.false
   deriving DecidableEq, Repr, Inhabited
 
 namespace RegionAbs
+
+/-- Consumer abstraction identifiers in `A.edgeOutTys`, in canonical order. -/
+def consumers (A : RegionAbs) : List AbsId :=
+  A.edgeOutTys.map Prod.fst
+
+/-- Residual child-output data types emitted along edge `A.absId → consId`. -/
+def edgeOutTysFor (A : RegionAbs) (consId : AbsId) : List LeanDev.LLBC.DataTy :=
+  (A.edgeOutTys.find? (fun p => p.1 == consId)).elim [] Prod.snd
+
+/-- Flattened list of all residual child-output data types across all consumer edges of `A`. -/
+def childOutTys (A : RegionAbs) : List LeanDev.LLBC.DataTy :=
+  A.edgeOutTys.flatMap Prod.snd
 
 /-- Whether loan identifier `ℓ` appears in any value of `A.vals`. -/
 def containsValsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
@@ -822,7 +835,7 @@ def countBorrowMut (ℓ : Loan) (A : RegionAbs) : Nat :=
 
 theorem containsBorrowMut_iff_countBorrowMut_pos {ℓ : Loan} {A : RegionAbs} :
     A.containsBorrowMut ℓ = Bool.true ↔ 1 ≤ A.countBorrowMut ℓ := by
-  rcases A with ⟨absId, regions, vals, projs, waitsOn, childOutTys⟩
+  rcases A with ⟨absId, regions, vals, projs, waitsOn, edgeOutTys, noPureShr⟩
   simp only [containsBorrowMut, countBorrowMut]
   induction vals with
   | nil => simp
@@ -858,9 +871,11 @@ def canEnd (A : RegionAbs) : Bool :=
 def removeWaitsOn (aid : AbsId) (A : RegionAbs) : RegionAbs :=
   { A with waitsOn := A.waitsOn.filter (fun id => id != aid) }
 
-/-- Rewrite abstraction identifier `a_old` to `a_new` in `A.waitsOn`. -/
+/-- Rewrite abstraction identifier `a_old` to `a_new` in `A.waitsOn` and `A.edgeOutTys` consumers. -/
 def rewriteWaitsOn (a_new a_old : AbsId) (A : RegionAbs) : RegionAbs :=
-  { A with waitsOn := A.waitsOn.map (fun id => if id == a_old then a_new else id) }
+  { A with
+    waitsOn := A.waitsOn.map (fun id => if id == a_old then a_new else id)
+    edgeOutTys := A.edgeOutTys.map (fun (cid, tys) => (if cid == a_old then a_new else cid, tys)) }
 
 @[simp] theorem removeWaitsOn_absId (aid : AbsId) (A : RegionAbs) :
     (A.removeWaitsOn aid).absId = A.absId := rfl
@@ -876,8 +891,16 @@ def rewriteWaitsOn (a_new a_old : AbsId) (A : RegionAbs) : RegionAbs :=
     (A.removeWaitsOn aid).containsSym σ = A.containsSym σ := rfl
 @[simp] theorem removeWaitsOn_hasNoLoans (aid : AbsId) (A : RegionAbs) :
     (A.removeWaitsOn aid).hasNoLoans = A.hasNoLoans := rfl
+@[simp] theorem removeWaitsOn_edgeOutTys (aid : AbsId) (A : RegionAbs) :
+    (A.removeWaitsOn aid).edgeOutTys = A.edgeOutTys := rfl
+@[simp] theorem removeWaitsOn_consumers (aid : AbsId) (A : RegionAbs) :
+    (A.removeWaitsOn aid).consumers = A.consumers := rfl
+@[simp] theorem removeWaitsOn_edgeOutTysFor (aid consId : AbsId) (A : RegionAbs) :
+    (A.removeWaitsOn aid).edgeOutTysFor consId = A.edgeOutTysFor consId := rfl
 @[simp] theorem removeWaitsOn_childOutTys (aid : AbsId) (A : RegionAbs) :
     (A.removeWaitsOn aid).childOutTys = A.childOutTys := rfl
+@[simp] theorem removeWaitsOn_noPureShr (aid : AbsId) (A : RegionAbs) :
+    (A.removeWaitsOn aid).noPureShr = A.noPureShr := rfl
 
 @[simp] theorem rewriteWaitsOn_absId (a_new a_old : AbsId) (A : RegionAbs) :
     (A.rewriteWaitsOn a_new a_old).absId = A.absId := rfl
@@ -893,8 +916,24 @@ def rewriteWaitsOn (a_new a_old : AbsId) (A : RegionAbs) : RegionAbs :=
     (A.rewriteWaitsOn a_new a_old).containsSym σ = A.containsSym σ := rfl
 @[simp] theorem rewriteWaitsOn_hasNoLoans (a_new a_old : AbsId) (A : RegionAbs) :
     (A.rewriteWaitsOn a_new a_old).hasNoLoans = A.hasNoLoans := rfl
+@[simp] theorem rewriteWaitsOn_edgeOutTys (a_new a_old : AbsId) (A : RegionAbs) :
+    (A.rewriteWaitsOn a_new a_old).edgeOutTys =
+      A.edgeOutTys.map (fun (cid, tys) => (if cid == a_old then a_new else cid, tys)) := rfl
+@[simp] theorem rewriteWaitsOn_consumers (a_new a_old : AbsId) (A : RegionAbs) :
+    (A.rewriteWaitsOn a_new a_old).consumers =
+      A.consumers.map (fun cid => if cid == a_old then a_new else cid) := by
+  simp only [consumers, rewriteWaitsOn, List.map_map]
+  rfl
 @[simp] theorem rewriteWaitsOn_childOutTys (a_new a_old : AbsId) (A : RegionAbs) :
-    (A.rewriteWaitsOn a_new a_old).childOutTys = A.childOutTys := rfl
+    (A.rewriteWaitsOn a_new a_old).childOutTys = A.childOutTys := by
+  simp only [childOutTys, rewriteWaitsOn]
+  induction A.edgeOutTys with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨cid, tys⟩
+    simp only [List.map_cons, List.flatMap_cons, ih]
+@[simp] theorem rewriteWaitsOn_noPureShr (a_new a_old : AbsId) (A : RegionAbs) :
+    (A.rewriteWaitsOn a_new a_old).noPureShr = A.noPureShr := rfl
 
 /-- Substitute loan identifier `ℓ_new` for `ℓ_old` in `A` (both `vals` and `projs`). -/
 def substLoan (ℓ_new ℓ_old : Loan) (A : RegionAbs) : RegionAbs :=
@@ -912,12 +951,124 @@ def substSymB (σ_new σ_old : SymId) (A : RegionAbs) : RegionAbs :=
     vals := A.vals.map (Val.substSymB σ_new σ_old)
     projs := A.projs.map (AbsProj.substSymB σ_new σ_old) }
 
+@[simp] theorem substLoan_edgeOutTys (ℓ_new ℓ_old : Loan) (A : RegionAbs) :
+    (A.substLoan ℓ_new ℓ_old).edgeOutTys = A.edgeOutTys := rfl
+@[simp] theorem substLoan_consumers (ℓ_new ℓ_old : Loan) (A : RegionAbs) :
+    (A.substLoan ℓ_new ℓ_old).consumers = A.consumers := rfl
+@[simp] theorem substLoan_edgeOutTysFor (ℓ_new ℓ_old : Loan) (consId : AbsId) (A : RegionAbs) :
+    (A.substLoan ℓ_new ℓ_old).edgeOutTysFor consId = A.edgeOutTysFor consId := rfl
 @[simp] theorem substLoan_childOutTys (ℓ_new ℓ_old : Loan) (A : RegionAbs) :
     (A.substLoan ℓ_new ℓ_old).childOutTys = A.childOutTys := rfl
+@[simp] theorem substLoan_noPureShr (ℓ_new ℓ_old : Loan) (A : RegionAbs) :
+    (A.substLoan ℓ_new ℓ_old).noPureShr = A.noPureShr := rfl
+
+@[simp] theorem substSym_edgeOutTys (σ : SymId) (w : Val) (A : RegionAbs) :
+    (A.substSym σ w).edgeOutTys = A.edgeOutTys := rfl
+@[simp] theorem substSym_consumers (σ : SymId) (w : Val) (A : RegionAbs) :
+    (A.substSym σ w).consumers = A.consumers := rfl
+@[simp] theorem substSym_edgeOutTysFor (σ : SymId) (w : Val) (consId : AbsId) (A : RegionAbs) :
+    (A.substSym σ w).edgeOutTysFor consId = A.edgeOutTysFor consId := rfl
 @[simp] theorem substSym_childOutTys (σ : SymId) (w : Val) (A : RegionAbs) :
     (A.substSym σ w).childOutTys = A.childOutTys := rfl
+@[simp] theorem substSym_noPureShr (σ : SymId) (w : Val) (A : RegionAbs) :
+    (A.substSym σ w).noPureShr = A.noPureShr := rfl
+
+@[simp] theorem substSymB_edgeOutTys (σ_new σ_old : SymId) (A : RegionAbs) :
+    (A.substSymB σ_new σ_old).edgeOutTys = A.edgeOutTys := rfl
+@[simp] theorem substSymB_consumers (σ_new σ_old : SymId) (A : RegionAbs) :
+    (A.substSymB σ_new σ_old).consumers = A.consumers := rfl
+@[simp] theorem substSymB_edgeOutTysFor (σ_new σ_old : SymId) (consId : AbsId) (A : RegionAbs) :
+    (A.substSymB σ_new σ_old).edgeOutTysFor consId = A.edgeOutTysFor consId := rfl
 @[simp] theorem substSymB_childOutTys (σ_new σ_old : SymId) (A : RegionAbs) :
     (A.substSymB σ_new σ_old).childOutTys = A.childOutTys := rfl
+@[simp] theorem substSymB_noPureShr (σ_new σ_old : SymId) (A : RegionAbs) :
+    (A.substSymB σ_new σ_old).noPureShr = A.noPureShr := rfl
+
+theorem edgeOutTysFor_of_nodup (edges : List (AbsId × List LeanDev.LLBC.DataTy))
+    (hnodup : (edges.map Prod.fst).Nodup) {cid : AbsId}
+    {tys : List LeanDev.LLBC.DataTy} (hmem : (cid, tys) ∈ edges) :
+    ((edges.find? (fun p => p.1 == cid)).elim [] Prod.snd) = tys := by
+  induction edges with
+  | nil => cases hmem
+  | cons hd tl ih =>
+    rcases hd with ⟨c, ts⟩
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, Prod.exists] at hnodup
+    rcases List.mem_cons.mp hmem with hEq | htl
+    · injection hEq with hc hts; subst hc hts
+      simp [List.find?]
+    · have hne : c ≠ cid := by
+        intro heq; subst heq
+        exact hnodup.1 ⟨c, tys, htl, rfl⟩
+      have hbeq : (c == cid) = Bool.false := beq_false_of_ne hne
+      simp only [List.find?, hbeq]
+      exact ih hnodup.2 htl
+
+theorem edgeOutTysFor_eq_of_mem_of_nodup {A : RegionAbs} (hnodup : A.consumers.Nodup)
+    {cid : AbsId} {tys : List LeanDev.LLBC.DataTy} (hmem : (cid, tys) ∈ A.edgeOutTys) :
+    A.edgeOutTysFor cid = tys :=
+  edgeOutTysFor_of_nodup A.edgeOutTys hnodup hmem
+
+theorem edgeOutTysFor_eq_nil_of_not_mem {A : RegionAbs} {cid : AbsId}
+    (hnot : cid ∉ A.consumers) : A.edgeOutTysFor cid = [] := by
+  simp only [edgeOutTysFor, consumers, List.mem_map, Prod.exists, not_exists, not_and] at hnot ⊢
+  have aux : ∀ (edges : List (AbsId × List LeanDev.LLBC.DataTy)),
+      (∀ a b, (a, b) ∈ edges → a ≠ cid) →
+      (edges.find? (fun p => p.1 == cid)).elim [] Prod.snd = [] := by
+    intro edges hne_all
+    induction edges with
+    | nil => rfl
+    | cons hd tl ih =>
+      rcases hd with ⟨c, ts⟩
+      have hne : c ≠ cid := hne_all c ts List.mem_cons_self
+      have hbeq : (c == cid) = Bool.false := beq_false_of_ne hne
+      simp only [List.find?, hbeq]
+      exact ih (fun a b hm => hne_all a b (List.mem_cons_of_mem _ hm))
+  exact aux A.edgeOutTys hnot
+
+theorem edgeOutTys_find?_append_of_not_mem (l₁ l₂ : List (AbsId × List LeanDev.LLBC.DataTy))
+    {cid : AbsId} (hnot : cid ∉ l₁.map Prod.fst) :
+    ((l₁ ++ l₂).find? (fun p => p.1 == cid)).elim [] Prod.snd =
+      (l₂.find? (fun p => p.1 == cid)).elim [] Prod.snd := by
+  induction l₁ with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨c, ts⟩
+    have hne : c ≠ cid := fun h => hnot (by simp [h])
+    simp only [List.cons_append, List.find?, beq_false_of_ne hne]
+    exact ih (fun h => hnot (by simp [h]))
+
+theorem childOutTys_eq_flatMap_edgeOutTysFor {A : RegionAbs} (hnodup : A.consumers.Nodup) :
+    A.childOutTys = A.consumers.flatMap A.edgeOutTysFor := by
+  simp only [childOutTys, consumers]
+  have aux : ∀ (edges : List (AbsId × List LeanDev.LLBC.DataTy)),
+      (edges.map Prod.fst).Nodup →
+      edges.flatMap Prod.snd =
+        (edges.map Prod.fst).flatMap (fun c => (edges.find? (fun p => p.1 == c)).elim [] Prod.snd) := by
+    intro edges hn
+    induction edges with
+    | nil => rfl
+    | cons hd tl ih =>
+      rcases hd with ⟨c, ts⟩
+      simp only [List.map_cons, List.nodup_cons, List.mem_map, Prod.exists] at hn
+      simp only [List.flatMap_cons, List.map_cons, List.find?, beq_self_eq_true, Option.elim_some]
+      congr 1
+      rw [ih hn.2]
+      have hcongr : ∀ (l : List AbsId),
+          (∀ c' ∈ l, c' ∈ tl.map Prod.fst) →
+          l.flatMap (fun x => (tl.find? (fun p => p.1 == x)).elim [] Prod.snd) =
+          l.flatMap (fun x => (match c == x with | true => some (c, ts) | false => tl.find? (fun p => p.1 == x)).elim [] Prod.snd) := by
+        intro l hl
+        induction l with
+        | nil => rfl
+        | cons x xs ihl =>
+          rcases List.mem_map.mp (hl x List.mem_cons_self) with ⟨⟨c'', ts''⟩, hm'', rfl⟩
+          have hne : c ≠ c'' := fun h => hn.1 ⟨c'', ts'', hm'', h.symm⟩
+          have hbeq : (c == c'') = Bool.false := beq_false_of_ne hne
+          simp only [List.flatMap_cons, hbeq]
+          congr 1
+          exact ihl (fun y hy => hl y (List.mem_cons_of_mem _ hy))
+      exact hcongr (tl.map Prod.fst) (fun _ h => h)
+  exact aux A.edgeOutTys hnodup
 
 end RegionAbs
 

@@ -4260,7 +4260,7 @@ theorem InitSym.partialWF_and_loanShr {fd : FunDecl} {absIds : List AbsId}
       unfold absSumCnt
       rw [List.map_map]
       have hfn : ((fun A : RegionAbs => listSumCnt cnt A.vals) ∘
-          fun (id, ρ) => RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] []) =
+          fun (id, ρ) => RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] [] (!fd.isPureShrCallee)) =
           (fun p : AbsId × RegionVar => listSumCnt cnt (A_ext p.2).1 + listSumCnt cnt (A_out_params p.2).1) :=
         funext fun (_, r) => listSumCnt_append cnt (A_ext r).1 (A_out_params r).1
       rw [hfn, zip_map_snd_eq hlenAbs (fun r => listSumCnt cnt (A_ext r).1 + listSumCnt cnt (A_out_params r).1),
@@ -4283,7 +4283,7 @@ theorem InitSym.partialWF_and_loanShr {fd : FunDecl} {absIds : List AbsId}
       rw [FunDecl.initSymState_abs, hA_in, List.map_map]
       have hfst : ∀ {xs : List AbsId} {ys : List RegionVar}, xs.length = ys.length →
           (xs.zip ys).map (RegionAbs.absId ∘ fun (id, ρ) =>
-            RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] []) = xs := by
+            RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] [] (!fd.isPureShrCallee)) = xs := by
         intro xs ys hl; induction xs generalizing ys with
         | nil => simp
         | cons x xs ih =>
@@ -4670,7 +4670,7 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
     (hdisjExtParamsSym : ∀ σ, AbsMap.containsSym A_ext σ →
       (paramVals.any (fun v => v.containsSym σ)) = Bool.false ∧ ¬ AbsMap.containsSym A_out_params σ)
     (hA_in : A_in = (absIds.zip fd.regions).map (fun (id, ρ) =>
-      RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] []))
+      RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] [] (!fd.isPureShrCallee)))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hnested : fd.nestedInnerRegions = [])
@@ -4709,11 +4709,11 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
     refine ⟨?_, ?_, ?_⟩
     · have hlm_le : ∀ ℓ, listSumCnt (Val.countLoanMut ℓ) (A_out_params r).1 ≤ 1 := fun ℓ => by
         have hmemA : RegionAbs.mk id [r] ((A_ext r).1 ++ (A_out_params r).1)
-            ((A_ext r).2 ++ (A_out_params r).2) [] [] ∈ (fd.initSymState paramVals A_in).abs := by
+            ((A_ext r).2 ++ (A_out_params r).2) [] [] (!fd.isPureShrCallee) ∈ (fd.initSymState paramVals A_in).abs := by
           rw [FunDecl.initSymState_abs, hA_in]; exact List.mem_map_of_mem hz
         have hamo := (atMostOneLoanMut_iff.mp (hpwf.uniqueLoanMut ℓ)).2.2.1
         have hleA : RegionAbs.countLoanMut ℓ (RegionAbs.mk id [r] ((A_ext r).1 ++ (A_out_params r).1)
-            ((A_ext r).2 ++ (A_out_params r).2) [] []) ≤ absSumCnt (Val.countLoanMut ℓ) (fd.initSymState paramVals A_in).abs := by
+            ((A_ext r).2 ++ (A_out_params r).2) [] [] (!fd.isPureShrCallee)) ≤ absSumCnt (Val.countLoanMut ℓ) (fd.initSymState paramVals A_in).abs := by
           clear hlm_e hpl_e hno_sym_ext hsbf
           generalize (fd.initSymState paramVals A_in).abs = As at hmemA
           induction As with
@@ -4827,11 +4827,11 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
     refine ⟨?_, ?_, ?_⟩
     · have hbm_le : ∀ ℓ, listSumCnt (Val.countBorrowMut ℓ) (A_ext r).1 ≤ 1 := fun ℓ => by
         have hmemA : RegionAbs.mk id [r] ((A_ext r).1 ++ (A_out_params r).1)
-            ((A_ext r).2 ++ (A_out_params r).2) [] [] ∈ (fd.initSymState paramVals A_in).abs := by
+            ((A_ext r).2 ++ (A_out_params r).2) [] [] (!fd.isPureShrCallee) ∈ (fd.initSymState paramVals A_in).abs := by
           rw [FunDecl.initSymState_abs, hA_in]; exact List.mem_map_of_mem hz
         have hamo := (atMostOneBorrowMut_iff.mp (hpwf.uniqueBorrowMut ℓ)).2.2.1
         have hleA : RegionAbs.countBorrowMut ℓ (RegionAbs.mk id [r] ((A_ext r).1 ++ (A_out_params r).1)
-            ((A_ext r).2 ++ (A_out_params r).2) [] []) ≤ absSumCnt (Val.countBorrowMut ℓ) (fd.initSymState paramVals A_in).abs := by
+            ((A_ext r).2 ++ (A_out_params r).2) [] [] (!fd.isPureShrCallee)) ≤ absSumCnt (Val.countBorrowMut ℓ) (fd.initSymState paramVals A_in).abs := by
           clear hbm_o hpb_o hno_sym_ext hsbf
           generalize (fd.initSymState paramVals A_in).abs = As at hmemA
           induction As with
@@ -5073,11 +5073,11 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
     rw [FunDecl.initSymState_abs, hA_in, List.flatMap_map]
     have h_sub : (absIds.zip fd.regions).flatMap (fun p =>
         ((RegionAbs.mk p.1 [p.2] ((A_ext p.2).1 ++ (A_out_params p.2).1)
-            ((A_ext p.2).2 ++ (A_out_params p.2).2) [] []).projs.filter
+            ((A_ext p.2).2 ++ (A_out_params p.2).2) [] [] (!fd.isPureShrCallee)).projs.filter
           fun q => q.isProjLoans && (q.symId == σ)).flatMap AbsProj.regions) |>.Sublist fd.regions := by
       have hstep : ∀ p : AbsId × RegionVar,
           (((RegionAbs.mk p.1 [p.2] ((A_ext p.2).1 ++ (A_out_params p.2).1)
-            ((A_ext p.2).2 ++ (A_out_params p.2).2) [] []).projs.filter
+            ((A_ext p.2).2 ++ (A_out_params p.2).2) [] [] (!fd.isPureShrCallee)).projs.filter
             fun q => q.isProjLoans && (q.symId == σ)).flatMap AbsProj.regions).Sublist [p.2] := by
         intro ⟨_, r⟩
         dsimp only
@@ -5150,7 +5150,7 @@ theorem InitSym.extSymCtxPin_of_mk {fd : FunDecl} {absIds : List AbsId}
     (hdisjExtParamsSym : ∀ σ, AbsMap.containsSym A_ext σ →
       (paramVals.any (fun v => v.containsSym σ)) = Bool.false ∧ ¬ AbsMap.containsSym A_out_params σ)
     (hA_in : A_in = (absIds.zip fd.regions).map (fun (id, ρ) =>
-      RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] []))
+      RegionAbs.mk id [ρ] ((A_ext ρ).1 ++ (A_out_params ρ).1) ((A_ext ρ).2 ++ (A_out_params ρ).2) [] [] (!fd.isPureShrCallee)))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hnested : fd.nestedInnerRegions = [])
@@ -5191,7 +5191,7 @@ theorem InitSym.extSymCtxPin_of_mk {fd : FunDecl} {absIds : List AbsId}
   rw [hr₀_idx] at hmem_zip
   refine ⟨?_, ?_, ?_, ?_⟩
   · refine ⟨RegionAbs.mk (absIds[idx]'(hlenAbs ▸ hidx)) [r₀]
-        ((A_ext r₀).1 ++ (A_out_params r₀).1) ((A_ext r₀).2 ++ (A_out_params r₀).2) [] [],
+        ((A_ext r₀).1 ++ (A_out_params r₀).1) ((A_ext r₀).2 ++ (A_out_params r₀).2) [] [] (!fd.isPureShrCallee),
       ?_, b.τ, [r₀], List.mem_append_left _ hpb₀⟩
     rw [FunDecl.initSymState_abs, hA_in]; exact List.mem_map_of_mem hmem_zip
   · intro A hA p hp_m hp_l heq_sym

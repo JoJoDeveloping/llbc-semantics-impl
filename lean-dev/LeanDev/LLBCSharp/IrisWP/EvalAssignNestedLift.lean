@@ -810,14 +810,16 @@ def OwnIntermNested (γt : LLBC.ThreadId) (M : CoPset)
         ¬ Ω.containsLoanShr ℓ ∧ ¬ Ω.containsLoanMut ℓ ∧ L ℓ = ℓ_pl) ∧
       (∀ ℓ us, S_ext ℓ = some us →
         (qTargets ℓ).isSome = Bool.true ∧ S ℓ = some us) ∧
-      (∀ B ∈ Ω.abs, ctx.childTys B.absId = B.childOutTys) ∧
-      (∀ A ∈ Ω.abs,
-        (∀ vs, ctx.remAbs A.absId vs ⊢ ctx.remAbs A.absId vs ∗ ctx.remAbs A.absId vs) ∨
-        ((Ω.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) ≤ 1)) ∧
+      (∀ P ∈ Ω.abs,
+        (ctx.consumers P.absId).Nodup ∧
+        (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ Ω.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+        (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+        ctx.consumers P.absId = P.consumers)) ∧
       HandoffEdgesWF Ω edges⌝ ∗
     ([∗map] id ↦ v ∈ Ω.env, OwnIdEntry γt L S S_sym ρ.vars uMap bMap fracsEnv loanFracsEnv id v) ∗
     OwnAbsListNested γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut Ω.abs
-      (edgesExtraOuts edges) (edgesExtraIns edges) ∗
+      (edgesExtraOuts edges) (edgesExtraIns edges)
+      (edgesExtraShrOuts edges) (edgesExtraShrIns edges) ∗
     shrTokBag γt L S f_pool ls_pool ∗
     symRawShrBagOf γt S_sym (stateValSymBs Ω))
 
@@ -841,10 +843,10 @@ theorem OwnStateNested.to_interm {γt : LLBC.ThreadId} {M : CoPset}
   iexists edges
   isplitl []
   · ipureintro
-    rcases hp with ⟨h1, hsb1, hsb2, hsb3, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
+    rcases hp with ⟨h1, hsb1, hsb2, hsb3, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
     exact ⟨⟨h1, hsb1, hsb2, hsb3, h2, h3, h4, h5, h6,
       fun ℓ q hq => ⟨Or.inl (h7 ℓ q hq).1, (h7 ℓ q hq).2⟩,
-      h8, h9, h10, fun ℓ ℓ_pl hL => (h11 ℓ ℓ_pl hL).2, h12, h13, h14⟩, hedge⟩
+      h8, h9, h10, fun ℓ ℓ_pl hL => (h11 ℓ ℓ_pl hL).2, h12, h13⟩, hedge⟩
   · iexact Hrest
 
 theorem OwnIntermNested.to_state {γt : LLBC.ThreadId} {M : CoPset}
@@ -868,10 +870,10 @@ theorem OwnIntermNested.to_state {γt : LLBC.ThreadId} {M : CoPset}
   iexists edges
   isplitl []
   · ipureintro
-    rcases hp with ⟨h1, hsb1, hsb2, hsb3, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
+    rcases hp with ⟨h1, hsb1, hsb2, hsb3, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
     refine ⟨⟨h1, hsb1, hsb2, hsb3, h2, h3, h4, h5, h6,
       fun ℓ q hq => ⟨(h7 ℓ q hq).1.resolve_right (by simp), (h7 ℓ q hq).2⟩,
-      h8, h9, h10, fun ℓ ℓ_pl hL => ⟨hL_ext_dom ℓ ℓ_pl hL, h11 ℓ ℓ_pl hL⟩, h12, h13, h14⟩, hedge⟩
+      h8, h9, h10, fun ℓ ℓ_pl hL => ⟨hL_ext_dom ℓ ℓ_pl hL, h11 ℓ ℓ_pl hL⟩, h12, h13⟩, hedge⟩
   · iexact Hrest
 
 theorem OwnIntermNested.congr_env {γt : LLBC.ThreadId} {M : CoPset}
@@ -895,14 +897,14 @@ theorem OwnIntermNested.congr_env {γt : LLBC.ThreadId} {M : CoPset}
         f_pool f_held qTargets ls_pool symBs_held L_ext S_ext Ω ρ' := by
   unfold OwnIntermNested
   iintro ⟨%edges, ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hcov, %hres, %hshr_env, %hshr_abs,
-      %hqt, %hS, %hval, %hagree, %hLext, %hSext, %hchildTys, %hremAbs⟩, %hedge⟩,
+      %hqt, %hS, %hval, %hagree, %hLext, %hSext, %hdag⟩, %hedge⟩,
     Henv, Habs, Hpool, Hsb⟩
   iexists edges
   isplitl []
   · ipureintro
     refine ⟨⟨hnd, hsb_nd, hsb_some, hproj_some, hls, hcov, hres, hshr_env, hshr_abs, hqt, hS, ?_,
       hagree.congr_env (fun σ hnf => by simpa [SemEnv.getVar] using (hsym σ hnf).symm),
-      hLext, hSext, hchildTys, hremAbs⟩, hedge⟩
+      hLext, hSext, hdag⟩, hedge⟩
     intro ℓ v_shr hfind
     obtain ⟨u_pl, hv_s, hSℓ, hns, hm⟩ := hval ℓ v_shr hfind
     exact ⟨u_pl, hv_s, hSℓ, hns,

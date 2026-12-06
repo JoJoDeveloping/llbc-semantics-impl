@@ -1,21 +1,19 @@
 import LeanDev.LLBCSharp.IrisWP.FnSoundNestedGuards
 
 /-!
-# Stage 1b Multi-Waiter Outer Duplication Helpers (`FnSoundNestedMultiWait`)
+# Stage 1b Multi-Waiter Pure Counting Helpers (`FnSoundNestedMultiWait`)
 
-Provides the pure waiter-count and Iris duplication lemmas needed to drop the `innerPerOuterLe1`
-exit guard when multiple inner regions wait on a single duplicable outer region `ρ_out`:
+Provides the pure waiter-count lemmas for `buildNestedAbsList`:
 1. `buildNestedAbsList_waiters_countP` (and `State.removeAbs` corollary): exact count of waiters of
    `id_out` in `buildNestedAbsList` equals `(nestedInner.filter fun ρ_in => (outerOf ρ_in).contains ρ_out).length`.
-2. `OwnStateNested.multiWait_dup_pure` and `OwnStateNestedBaseFrameAt.multiWait_dup_pure`: extract
-   duplicability of `ctx.remAbs A.absId` when waiter `countP > 1`.
-3. `bigSepL_copies_of_dup_gen` and `bigSepL_copies_of_dup`: duplicate `P vs` across an arbitrary list.
+
+(Under Stage 2 Layer 0b-ii `#9a` per-edge child outputs `ctx.remAbs pid cid`, each consumer
+receives its own linear residual edge and `OwnStateNested` no longer carries an outer
+duplicability conjunct, so the pre-`#9a` `multiWait_dup_pure` extraction lemmas are obsolete.)
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
 
-open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI
-open _root_.Iris.ProofMode
 open LeanDev.LLBCSharp
 
 /-! ## Section 1: Pure `buildNestedAbsList` Waiter Counting -/
@@ -92,7 +90,9 @@ theorem buildNestedAbsList_waiters_countP
     {outerOf : RegionVar → List RegionVar}
     {pv : RegionVar → List Val} {pp : RegionVar → List AbsProj}
     {mv : RegionVar → List Val} {mp : RegionVar → List AbsProj}
-    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
     (hlen : absIds.length = regions.length)
     (hlenP : pipeIds.length = nestedInner.length)
     (hnd : (absIds ++ pipeIds).Nodup)
@@ -102,7 +102,7 @@ theorem buildNestedAbsList_waiters_countP
     (_houterSub : ∀ ρ ∈ nestedInner, ∀ r ∈ outerOf ρ, r ∈ regions)
     {ρ_out : RegionVar} (hρ_out : ρ_out ∈ regions) (_hρ_out_ni : ρ_out ∉ nestedInner) :
     let A_sig := buildNestedAbsList regions nestedInner absIds pipeIds outerOf pv pp mv mp
-      pipeChildTys mainChildTys
+      pipeChildTys outerEdgeTys noPureShr
     let id_out := (lookupRegionAbsId? (absIds.zip regions) ρ_out).getD 0
     (A_sig.filter (·.absId != id_out)).countP (fun C => C.waitsOn.contains id_out) =
       (nestedInner.filter fun ρ_in => (outerOf ρ_in).contains ρ_out).length := by
@@ -160,10 +160,12 @@ theorem buildNestedAbsList_removeAbs_waiters_countP
     {outerOf : RegionVar → List RegionVar}
     {pv : RegionVar → List Val} {pp : RegionVar → List AbsProj}
     {mv : RegionVar → List Val} {mp : RegionVar → List AbsProj}
-    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
     {Ω : State}
     (habs : Ω.abs = buildNestedAbsList regions nestedInner absIds pipeIds outerOf pv pp mv mp
-      pipeChildTys mainChildTys)
+      pipeChildTys outerEdgeTys noPureShr)
     (hlen : absIds.length = regions.length)
     (hlenP : pipeIds.length = nestedInner.length)
     (hnd : (absIds ++ pipeIds).Nodup)
@@ -178,60 +180,5 @@ theorem buildNestedAbsList_removeAbs_waiters_countP
   dsimp only [State.removeAbs]
   rw [habs]
   exact buildNestedAbsList_waiters_countP hlen hlenP hnd hndR hnd_ni hsub_ni _houterSub hρ_out hρ_out_ni
-
-/-! ## Section 2: `OwnStateNested` Multi-Waiter Duplicability Extraction -/
-
-section MultiWaitIris
-
-variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-  {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
-
-theorem OwnStateNested.multiWait_dup_pure
-    {γt : LLBC.ThreadId} {M : CoPset} {L : LLBCSharp.Loan → LLBC.Loan}
-    {S : ShrCtx} {S_sym : SymCtx} {uMap : LLBCSharp.Unnamed → Option LLBC.Unnamed}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {ctx : NestedResCtx GF}
-    {fracsEnv loanFracsEnv : LLBCSharp.Ident → FracMap}
-    {fracsAbsReq fracsAbsOut : AbsId → FracMap}
-    {f_pool qTargets : FracMap} {ls_pool : List LLBCSharp.Loan}
-    {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
-    {Ω : State} {ρ : SemEnv Eff}
-    {A : RegionAbs} (hA : A ∈ Ω.abs)
-    (hgt : 1 < (Ω.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) :
-    OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
-      fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
-      ⌜∀ vs, ctx.remAbs A.absId vs ⊢ ctx.remAbs A.absId vs ∗ ctx.remAbs A.absId vs⌝ ∗
-      OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
-        fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext Ω ρ := by
-  dsimp only [OwnStateNested]
-  iintro ⟨%edges, ⟨%hpure, %hwf⟩, Henv, Habs, Hshr, Hsym⟩
-  have hdup : ∀ vs, ctx.remAbs A.absId vs ⊢ ctx.remAbs A.absId vs ∗ ctx.remAbs A.absId vs := by
-    rcases hpure.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 A hA with h | hle
-    · exact h
-    · exact False.elim (Nat.not_lt.mpr hle hgt)
-  isplitl []; · ipureintro; exact hdup
-  iexists edges
-  isplitl []; · ipureintro; exact ⟨hpure, hwf⟩
-  iframe Henv Habs Hshr Hsym
-
-theorem OwnStateNestedBaseFrameAt.multiWait_dup_pure
-    {γt : LLBC.ThreadId} {M : CoPset}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {qTargets : FracMap}
-    {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
-    {ctx : NestedResCtx GF} {Ω : State} {ρ : SemEnv Eff} {S_sym_ext : SymCtx}
-    {A : RegionAbs} (hA : A ∈ Ω.abs)
-    (hgt : 1 < (Ω.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) :
-    OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
-      ⌜∀ vs, ctx.remAbs A.absId vs ⊢ ctx.remAbs A.absId vs ∗ ctx.remAbs A.absId vs⌝ ∗
-      OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext := by
-  dsimp only [OwnStateNestedBaseFrameAt]
-  iintro ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsAbsReq, %fracsAbsOut,
-    %f_pool, %ls_pool, %hpin, Hown⟩
-  icases (OwnStateNested.multiWait_dup_pure hA hgt) $$ Hown with ⟨%hdup, Hown'⟩
-  isplitl []; · ipureintro; exact hdup
-  iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv, fracsAbsReq, fracsAbsOut, f_pool, ls_pool
-  isplitl []; · ipureintro; exact hpin
-  iexact Hown'
-
-end MultiWaitIris
 
 end LeanDev.LLBCSharp.IrisWP

@@ -3997,6 +3997,8 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         (.prod (.nat x.1) (.nat x.2)) (.lit .unit)
     let outerChildEdge : LLBC.RegionVar → LLBC.RegionVar → List DataVal → IProp GF :=
       fun _ _ _ => iprop(emp)
+    let remAbsShr : LLBC.RegionVar → IProp GF := fun _ => iprop(emp)
+    let outerChildEdgeShr : LLBC.RegionVar → LLBC.RegionVar → IProp GF := fun _ _ => iprop(emp)
     have hinner_eq :
         LLBCSharp.nestedInnerRegionsOf (refmutDerefMutSigOf τ name).toSymbolicStub.regions
           ((refmutDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
@@ -4030,7 +4032,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     rw [hne_inner, hmut_sig]
     simp only [Bool.false_eq_true, ↓reduceIte]
     iexists (.borrowMut ℓ_ret v_v), hv_cur, [v_back1, v_back0_pipe, v_back0_main], [],
-      resBor, resLoan, remAbs, outerChildEdge
+      resBor, resLoan, remAbs, outerChildEdge, remAbsShr, outerChildEdgeShr
     isplitl []
     · ipureintro
       refine ⟨by simp [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
@@ -4230,6 +4232,9 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             isplitl []
             · iapply BI.BigSepL.bigSepL_singleton.mpr
               dsimp only [outerChildEdge]; ipureintro; trivial
+            isplitl []
+            · iapply BI.BigSepL.bigSepL_singleton.mpr
+              dsimp only [outerChildEdgeShr]; ipureintro; trivial
             isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
             · unfold LLBCSharp.IrisWP.concreteProjShr; exact BI.true_intro
           · irevert Hmut_in
@@ -4286,7 +4291,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           unfold LLBCSharp.IrisWP.ConcreteAbsInterpPipeG
           isplit
           · iintro %hfalse; cases hfalse
-          · iintro %pipeIns %Φ_panic %Ψ %hlen_p Hwp_p Hpin Hchild
+          · iintro %pipeIns %Φ_panic %Ψ %hlen_p Hwp_p Hpin Hchild _Hchild_shr
             have hlen_p0 : pipeIns.length = 0 := by
               simpa [LLBCSharp.giveBackDataTy?, LLBCSharp.combineAdtBackTys,
                 LLBCSharp.giveBackDataTyList?, LLBCSharp.combinePairBackTy,
@@ -4342,7 +4347,9 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             · simp only [LLBCSharp.IrisWP.concretePendingProjOutputs, List.drop_nil,
                 List.take_nil]
               ipureintro; trivial
-            · dsimp only [remAbs]; iexact Hproj_atom
+            · isplitl [Hproj_atom]
+              · dsimp only [remAbs]; iexact Hproj_atom
+              · dsimp only [remAbsShr]; ipureintro; trivial
         · -- `main_0` (`v_back0_main`)
           have hmut_0 : LLBCSharp.IrisWP.llbcMutProjSlotsAt 0
               (LLBCSharp.Ty.refMut 1 (LLBCSharp.Ty.adt (refMutSpec 0 τ)))
@@ -4387,7 +4394,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           unfold LLBCSharp.IrisWP.ConcreteAbsInterpMainNestedG
           isplit
           · iintro %hfalse; cases hfalse
-          · iintro %mainIns %Φ_panic %Ψ %hlen_m Hwp_m _ _ Hrem _ _
+          · iintro %mainIns %Φ_panic %Ψ %hlen_m Hwp_m _ _ Hrem _Hrem_shr _ _
             have hnil_m : mainIns = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_m)
             subst hnil_m
             have hb_main : v_back0_main [] = ITree.ret [] := by

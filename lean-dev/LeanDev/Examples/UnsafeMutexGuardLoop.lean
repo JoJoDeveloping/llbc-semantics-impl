@@ -214,12 +214,12 @@ private theorem exists_ret_bind {E : Effect} {A B : Type}
   exact hk a
 
 private theorem exists_ret_partialApplyChildOut {E : Effect}
-    {childId : LLBCSharp.AbsId} {childOuts : List LLBCSharp.DataVal}
+    {prodId consId : LLBCSharp.AbsId} {childOuts : List LLBCSharp.DataVal}
     {origSlots remSlots : List (LLBCSharp.SlotKey × LLBCSharp.DataTy)}
     {remInputs : List LLBCSharp.DataVal}
     {parentBack : LLBCSharp.BackClosure E}
     (h : ∀ ys, ∃ vs, parentBack ys = ITree.ret vs) :
-    ∃ vs, LLBCSharp.BackClosure.partialApplyChildOut childId childOuts origSlots remSlots parentBack remInputs =
+    ∃ vs, LLBCSharp.BackClosure.partialApplyChildOut prodId consId childOuts origSlots remSlots parentBack remInputs =
       ITree.ret vs :=
   h _
 
@@ -237,7 +237,7 @@ private theorem exists_ret_wrapBackClosure {E : Effect}
 
 private theorem exists_ret_wrapBackResolvePendingLoan {E : Effect}
     {ℓ : LLBC.Loan} {σ_new : LLBCSharp.SymId} {A_old : LLBCSharp.RegionAbs}
-    {childTys : LLBCSharp.AbsId → List LLBCSharp.DataTy}
+    {childTys : LLBCSharp.AbsId → LLBCSharp.AbsId → List LLBCSharp.DataTy}
     {backB : LLBCSharp.BackClosure E} {remVals : List LLBCSharp.DataVal}
     (h : ∀ zs, ∃ vs, backB zs = ITree.ret vs) :
     ∃ vs, LLBCSharp.wrapBackResolvePendingLoan ℓ σ_new A_old childTys backB remVals =
@@ -372,8 +372,11 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
         dsimp only [toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
           LLBCSharp.eraseTyData, dataToEraseTy] at hx_cur ⊢
         injection hx_cur with h1; injection h1
-      rw [hx_val]
       rw [wpWith_bind_eq]
+      conv =>
+        rhs
+        arg 4
+        rw [hx_val]
       have h_mx := wp_guard_mut_exit_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
         a.fst.fst.fst a.fst.fst.snd (LLBC.toDataValD (LLBCSharp.eraseTyData (toSymbolicTy .int)) ((k : Int) + 1))
       dsimp only [SpecE.call] at h_mx
@@ -429,6 +432,7 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
     · ipureintro
       refine ⟨by omega, rfl, rfl, rfl, ?_⟩
       intro xs
+      simp only [ITree.bind_ret]
       exact ⟨_, rfl⟩
     · iframe Hmg1 Htok1 Hlf1
 

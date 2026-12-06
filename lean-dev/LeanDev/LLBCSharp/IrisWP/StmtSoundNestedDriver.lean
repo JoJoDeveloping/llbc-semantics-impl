@@ -646,7 +646,7 @@ theorem OwnStateNested.focus_var_and_pool {Eff : LeanDev.ITree.Effect} [LeanDev.
   dsimp only [OwnStateNested]
   iintro ⟨%edges, ⟨%hp, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
   rcases hp with ⟨hnd, hsb_nd, hsb_dom, hproj_dom, hls, hcov, hres, hshr_e, hshr_a,
-    hqt, hS, hval, hagree, hLext, hSext, hchildTys, hremAbs⟩
+    hqt, hS, hval, hagree, hLext, hSext, hdag⟩
   icases (BI.BigSepM.bigSepM_delete (M := LLBCSharp.StateF) hroot).1 $$ Henv with ⟨Hx, Hrest⟩
   isplitl []
   · ipureintro; exact ⟨hls, hcov, hres, fun ℓ v_shr hf =>
@@ -658,7 +658,7 @@ theorem OwnStateNested.focus_var_and_pool {Eff : LeanDev.ITree.Effect} [LeanDev.
   isplitl []
   · ipureintro
     exact ⟨⟨hnd, hsb_nd, hsb_dom, hproj_dom, hls, hcov, hres, hshr_e, hshr_a,
-      hqt, hS, hval, hagree, hLext, hSext, hchildTys, hremAbs⟩, hedges⟩
+      hqt, hS, hval, hagree, hLext, hSext, hdag⟩, hedges⟩
   isplitr [Habs Hpool' Hsb]
   · have hins := (BI.BigSepM.bigSepM_insert_delete (M := LLBCSharp.StateF)
       (Φ := OwnIdEntry (GF := GF) γt L S S_sym ρ.vars uMap bMap fracsEnv loanFracsEnv)
@@ -1724,7 +1724,7 @@ private theorem evalOp_ite_nested_sound {Eff : LeanDev.ITree.Effect} [LeanDev.IT
       refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
       dsimp only [OwnStateNested]
       iintro ⟨%edges, ⟨%hp, _⟩, _⟩; ipureintro
-      rcases hp with ⟨_, _, _, _, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, _, _, _⟩
+      rcases hp with ⟨_, _, _, _, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, _, _⟩
       exact ⟨h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
     icases hkeep $$ Hown with ⟨Hown, ⟨%hls, %hcov, %hres, %hshr_e, %hshr_a, %hqt, %hS, %hval, %hagree, %hL_ext⟩⟩
     icases OwnStateNested.focus_id_update_acc hid $$ Hown with ⟨Hx, Hclose_upd⟩
@@ -2523,7 +2523,7 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
         f_pool qTargets ls_pool L_ext S_ext (Ω.substSym σ w) ρ := by
   unfold OwnStateNested
   iintro ⟨%edges, ⟨⟨%hnd, %hsb_nd, %hsb_dom, %hproj_dom, %hls, %hpool, %hres, %henv_l, %habs_l,
-    %hqt, %hS, %hval, %hagree, %hLext, %hSext, %hchildTys, %hremAbs⟩, %hedge⟩, Henv, Habs, Hpool, Hsb⟩
+    %hqt, %hS, %hval, %hagree, %hLext, %hSext, %hdag⟩, %hedge⟩, Henv, Habs, Hpool, Hsb⟩
   have habs_map : (Ω.substSym σ w).abs = Ω.abs.map (RegionAbs.substSym σ w) := rfl
   have hsb_eq : stateValSymBs (Ω.substSym σ w) = stateValSymBs Ω :=
     stateValSymBs_substSym_drv Ω hw_sb hnsymB
@@ -2531,7 +2531,7 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
   have hsc := fun ℓ => state_contains_substSym_drv Ω (σ := σ) hw_bot hw_nob hw_bshr hw_lshr hw_lmut hw_loan hw_sh ℓ
   iexists edges
   isplitl []
-  · ipureintro; refine ⟨⟨?_, hsb_eq ▸ hsb_nd, hsb_eq ▸ hsb_dom, ?_, hls, hpool, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hSext, ?_, ?_⟩,
+  · ipureintro; refine ⟨⟨?_, hsb_eq ▸ hsb_nd, hsb_eq ▸ hsb_dom, ?_, hls, hpool, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hSext, ?_⟩,
       handoffEdgesWF_of_substSym_drv hedge⟩
     · rw [habs_map, List.map_map]; simpa [Function.comp_def, RegionAbs.substSym] using hnd
     · intro A' hA' p hp; rw [habs_map, List.mem_map] at hA'; rcases hA' with ⟨A, hA, rfl⟩; exact hproj_dom A hA p hp
@@ -2569,27 +2569,15 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
     · intro ℓ ℓ_pl hLe
       obtain ⟨hcl, hns, hnm, hLeq⟩ := hLext ℓ ℓ_pl hLe
       exact ⟨(hsc ℓ).2.2.1.mpr hcl, fun hc => hns ((hsc ℓ).1.mp hc), fun hc => hnm ((hsc ℓ).2.1.mp hc), hLeq⟩
-    · rintro B hB
-      rw [habs_map, List.mem_map] at hB
-      obtain ⟨B₀, hB₀, rfl⟩ := hB
-      exact hchildTys B₀ hB₀
-    · rintro A' hA'
-      rw [habs_map, List.mem_map] at hA'
-      obtain ⟨A, hA, rfl⟩ := hA'
-      refine (hremAbs A hA).imp id fun hcnt => ?_
-      dsimp only [State.removeAbs, RegionAbs.substSym] at hcnt ⊢
-      rw [habs_map]
-      have hcnt_eq : ∀ xs : List RegionAbs,
-          ((xs.map (RegionAbs.substSym σ w)).filter fun C => C.absId != A.absId).countP
-            (fun C => C.waitsOn.contains A.absId) =
-          (xs.filter fun C => C.absId != A.absId).countP (fun C => C.waitsOn.contains A.absId) := by
-        intro xs; induction xs with
-        | nil => rfl
-        | cons C xs ih =>
-          simp only [List.map_cons, List.filter_cons, RegionAbs.substSym]
-          by_cases hne : (C.absId != A.absId) = Bool.true <;>
-            simp only [hne, ↓reduceIte, Bool.false_eq_true, List.countP_cons, ih]
-      rw [hcnt_eq]; exact hcnt
+    · rintro P' hP'
+      rw [habs_map, List.mem_map] at hP'
+      obtain ⟨P, hP, rfl⟩ := hP'
+      obtain ⟨hp1, hp2, hp3, hp4⟩ := hdag P hP
+      refine ⟨hp1, fun cid => (hp2 cid).trans ⟨fun ⟨C, hC, hcid, hw⟩ => ?_, fun ⟨C', hC', hcid, hw⟩ => ?_⟩, hp3, hp4⟩
+      · exact ⟨C.substSym σ w, habs_map ▸ List.mem_map_of_mem hC, hcid, hw⟩
+      · rw [habs_map, List.mem_map] at hC'
+        obtain ⟨C, hC, rfl⟩ := hC'
+        exact ⟨C, hC, hcid, hw⟩
   isplitl [Henv]
   · rw [show (Ω.substSym σ w).env = Std.PartialMap.map (Val.substSym σ w) Ω.env from rfl, BI.BigSepM.bigSepM_map]
     iapply (BI.BigSepM.bigSepM_mono (M := StateF) fun {id v} hget => ?_) $$ Henv
@@ -2630,6 +2618,7 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
       (ctx := ctx) (q_req := fracsAbsReq A.absId) (f_out := fracsAbsOut A.absId)
       (A := A) (A' := A.substSym σ w)
       (extraOuts := edgesExtraOuts edges A.absId) (extraIn := edgesExtraIns edges A.absId)
+      (extraShrOuts := edgesExtraShrOuts edges A.absId) (extraShrIn := edgesExtraShrIns edges A.absId)
       rfl ?_ ?_ ?_ ?_ rfl rfl ?_
     · rw [show (A.substSym σ w).absId = A.absId from rfl]
       unfold OwnAbsEntryNested at hcon
@@ -2779,7 +2768,7 @@ theorem OwnStateNestedBaseFrameAt.extract_envSymWT {Eff : LeanDev.ITree.Effect} 
   unfold OwnStateNestedBaseFrameAt OwnStateNested
   iintro ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %hpin,
     %edges, ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hpool_sub, %hpool_res, %hshr_e, %hshr_a,
-      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedge⟩, Henv, Habs, Hpool, Hsym⟩
+      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedge⟩, Henv, Habs, Hpool, Hsym⟩
   have hmono : ([∗map] id ↦ v ∈ Ω.env, OwnIdEntry (GF := GF) γt L S S_sym ρ.vars uMap bMap fracsEnv loanFracsEnv id v) ⊢
       ([∗map] id ↦ v ∈ Ω.env, OwnIdEntry (GF := GF) γt L S S_sym ρ.vars uMap bMap fracsEnv loanFracsEnv id v) ∗
       ⌜∀ id v, Ω id = some v →
@@ -2822,7 +2811,7 @@ theorem OwnStateNestedBaseFrameAt.extract_envSymWT {Eff : LeanDev.ITree.Effect} 
     isplitl []; · ipureintro; exact hpin
     · iexists edges; isplitl []
       · ipureintro; exact ⟨⟨hnd, hsb_nd, hsb_some, hproj_some, hls, hpool_sub, hpool_res, hshr_e, hshr_a,
-          hqt, hS, hval, hagree, hL_ext, hS_ext, hchildTys, hremAbs⟩, hedge⟩
+          hqt, hS, hval, hagree, hL_ext, hS_ext, hdag⟩, hedge⟩
       · iframe Henv' Habs Hpool Hsym
 
 theorem NestedReorgBaseWF.of_frame_and_abs {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -2863,16 +2852,20 @@ theorem OwnStateNestedBaseFrameAt.extract_semWF {Eff : LeanDev.ITree.Effect} [Le
   iintro ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %hpin,
     %edges, %hp, Henv, Habs, Hpool, Hsym⟩
   have hmono : OwnAbsListNested (GF := GF) γt E L S S_sym ρ ctx fracsReq fracsOut Ω.abs
-        (edgesExtraOuts edges) (edgesExtraIns edges) ⊢
+        (edgesExtraOuts edges) (edgesExtraIns edges)
+        (edgesExtraShrOuts edges) (edgesExtraShrIns edges) ⊢
       ⌜∀ B ∈ Ω.abs, ∃ f, ρ.getBack B.absId = some f⌝ ∗
       OwnAbsListNested γt E L S S_sym ρ ctx fracsReq fracsOut Ω.abs
-        (edgesExtraOuts edges) (edgesExtraIns edges) := by
+        (edgesExtraOuts edges) (edgesExtraIns edges)
+        (edgesExtraShrOuts edges) (edgesExtraShrIns edges) := by
     have hent : ∀ {A : RegionAbs},
         OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId) A
-          (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId) ⊢
+          (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId)
+          (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) ⊢
           ⌜∃ f, ρ.getBack A.absId = some f⌝ ∗
           OwnAbsEntryNested γt E L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId) A
-            (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId) := by
+            (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId)
+            (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) := by
       intro A; dsimp only [OwnAbsEntryNested]
       iintro ⟨Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
         ⟨%hback, %hq, %hdisj, %hext⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
@@ -3382,7 +3375,7 @@ def CallNestedSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     ((v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty) →
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTys →
-    (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → !fd.emitBack = Bool.true) →
+    (∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee) →
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
@@ -4266,53 +4259,40 @@ private theorem case_output_nested {R : Type} {CtxWF : NestedResCtx GF → Prop}
     · iexact Hwp
 
 local macro "solve_nested_rec_cases" hsub:term "," hregions:term "," henv:term "," hooks:term : tactic => `(tactic| (
-  · exact fun hreorg _ ih hs => case_reorg_nested $hsub ($hooks).reorg hreorg (ih hs)
-  · exact fun Ω {R} k _ => case_skip_nested Ω k
-  · exact fun _ _ ih₀ ihc hs => case_seq_nested
-      (ih₀ fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1)
-      (ihc fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2)
-  · exact fun hcond _ _ ih hs => case_ite_concrete_nested $henv rfl hcond
-      (ih fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1)
-  · exact fun hcond _ _ ih hs => case_ite_concrete_nested $henv rfl hcond
-      (ih fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2)
-  · exact fun hcond hsym he0 _ _ ih0 ih1 hs => case_ifSymbolic_nested $henv hcond hsym he0 (fun _ => rfl)
-      (ih0 fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1)
-      (ih1 fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2)
-  · exact fun hread hbranch _ ih hs => case_matchSum_nested $henv hread hbranch
-      (ih fun hp => by
-        rcases hbranch with ⟨_, _, _, hs_eq⟩ | ⟨_, _, _, hs_eq⟩
-        · rw [hs_eq]; exact (Bool.and_eq_true _ _).mp (hs hp) |>.1
-        · rw [hs_eq]; exact (Bool.and_eq_true _ _).mp (hs hp) |>.2)
-  · exact fun hread hsym hfr0 hfr1 he0 _ ih0 ih1 hs => case_matchSymbolic_nested $henv hread hsym hfr0 hfr1 he0 (fun _ => rfl)
-      (ih0 fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1)
-      (ih1 fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2)
-  · exact fun hread hcopy _ => case_output_nested $henv hread hcopy
-  · exact fun hrv hres hlook hov hupd hfr hszp hszv htys htyv htyp htyb _ =>
+  · exact fun hreorg _ ih => case_reorg_nested $hsub ($hooks).reorg hreorg ih
+  · exact fun Ω {R} k => case_skip_nested Ω k
+  · exact fun _ _ ih₀ ihc => case_seq_nested ih₀ ihc
+  · exact fun hcond _ _ ih => case_ite_concrete_nested $henv rfl hcond ih
+  · exact fun hcond _ _ ih => case_ite_concrete_nested $henv rfl hcond ih
+  · exact fun hcond hsym he0 _ _ ih0 ih1 => case_ifSymbolic_nested $henv hcond hsym he0 (fun _ => rfl) ih0 ih1
+  · exact fun hread hbranch _ ih => case_matchSum_nested $henv hread hbranch ih
+  · exact fun hread hsym hfr0 hfr1 he0 _ ih0 ih1 => case_matchSymbolic_nested $henv hread hsym hfr0 hfr1 he0 (fun _ => rfl) ih0 ih1
+  · exact fun hread hcopy => case_output_nested $henv hread hcopy
+  · exact fun hrv hres hlook hov hupd hfr hszp hszv htys htyv htyp htyb =>
       ($hooks).assign $hsub $henv hrv hres hlook hov hupd hfr hszp hszv htys htyv htyp htyb
-  · exact fun Ω {R} k _ => case_ret_nested Ω k
-  · exact fun Ω {R} k _ => case_panic_nested Ω k
-  · exact fun Ω i {R} k _ => case_brk_nested Ω i k
-  · exact fun Ω i {R} k _ => case_cont_nested Ω i k
-  · exact fun _ hcont ihb ihc hs => case_loop_nested hcont (ihb hs) (ihc hs)
-  · exact fun hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hs =>
-      ($hooks).call $hsub $hregions $henv hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild
-        (fun hp => by have h := hs hp; simpa [Stmt.noEmitBackCalls, hfd] using h)
-  · exact fun hlook hfr0 hfr1 hupd0 hupd1 huniq he0 he1 habsShr ih0 ih1 hs =>
-      ($hooks).expandSum $hsub $henv hlook hfr0 hfr1 hupd0 hupd1 huniq habsShr he0 he1 (ih0 hs) (ih1 hs)
-  · exact fun _ hlen0 hlen hjoin _ ih hs => case_join_nested $hsub ($hooks).stateRel hlen0 hlen hjoin (ih hs)
-  · exact fun hinit _ hlen_b hinv _ hcont ihb ihc hs => case_loopFixpoint_nested ($hooks).stateRel $hsub hinit hlen_b hinv hcont (ihb hs) (ihc hs)
-  · exact fun _ hlen0 hlen hreorg _ ih hs => case_postReorg_nested $hsub ($hooks).reorg hlen0 hlen hreorg (ih hs)
-  · exact fun _ heq ih hs => case_congr_nested heq (ih hs)
-  · exact fun s₁ {R} _ => case_cont_nil_nested s₁
-  · exact fun he1 _ ih1 ihr hs => case_cont_consUnit_nested he1 (ih1 hs) (ihr hs)
-  · exact fun hne _ ihr hs => case_cont_consNonUnit_nested hne (ihr hs)
-  · exact fun s {R} _ => case_loopCont_nil_nested s
-  · exact fun _ ihr hs => case_loopCont_cons_single_nested (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
-  · exact fun _ ihr hs => case_loopCont_cons_single_nested (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
-  · exact fun hloop _ ihl ihr hs => case_loopCont_consContinueInner_nested hloop (ihl hs) (ihr hs)
-  · exact fun _ ihr hs => case_loopCont_cons_single_nested (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
-  · exact fun _ ihr hs => case_loopCont_cons_single_nested (ihr hs) (fun _ hnp => False.elim (hnp rfl))
-  · exact fun _ ihr hs => case_loopCont_cons_single_nested (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+  · exact fun Ω {R} k => case_ret_nested Ω k
+  · exact fun Ω {R} k => case_panic_nested Ω k
+  · exact fun Ω i {R} k => case_brk_nested Ω i k
+  · exact fun Ω i {R} k => case_cont_nested Ω i k
+  · exact fun _ hcont ihb ihc => case_loop_nested hcont ihb ihc
+  · exact fun hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hnoPureShr =>
+      ($hooks).call $hsub $hregions $henv hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hnoPureShr
+  · exact fun hlook hfr0 hfr1 hupd0 hupd1 huniq he0 he1 habsShr ih0 ih1 =>
+      ($hooks).expandSum $hsub $henv hlook hfr0 hfr1 hupd0 hupd1 huniq habsShr he0 he1 ih0 ih1
+  · exact fun _ hlen0 hlen hjoin _ ih => case_join_nested $hsub ($hooks).stateRel hlen0 hlen hjoin ih
+  · exact fun hinit _ hlen_b hinv _ hcont ihb ihc => case_loopFixpoint_nested ($hooks).stateRel $hsub hinit hlen_b hinv hcont ihb ihc
+  · exact fun _ hlen0 hlen hreorg _ ih => case_postReorg_nested $hsub ($hooks).reorg hlen0 hlen hreorg ih
+  · exact fun _ heq ih => case_congr_nested heq ih
+  · exact fun s₁ {R} => case_cont_nil_nested s₁
+  · exact fun he1 _ ih1 ihr => case_cont_consUnit_nested he1 ih1 ihr
+  · exact fun hne _ ihr => case_cont_consNonUnit_nested hne ihr
+  · exact fun s {R} => case_loopCont_nil_nested s
+  · exact fun _ ihr => case_loopCont_cons_single_nested ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+  · exact fun _ ihr => case_loopCont_cons_single_nested ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+  · exact fun hloop _ ihl ihr => case_loopCont_consContinueInner_nested hloop ihl ihr
+  · exact fun _ ihr => case_loopCont_cons_single_nested ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+  · exact fun _ ihr => case_loopCont_cons_single_nested ihr (fun _ hnp => False.elim (hnp rfl))
+  · exact fun _ ihr => case_loopCont_cons_single_nested ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
 ))
 
 private theorem stmt_sound_nested_stmt {CtxWF : NestedResCtx GF → Prop}
@@ -4322,17 +4302,13 @@ private theorem stmt_sound_nested_stmt {CtxWF : NestedResCtx GF → Prop}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     (hooks : StmtNestedHooks GF Eff CtxWF prog)
     {R : Type} {Ω s S K} {e : ContITree Eff R} (h : SymEvalStmtITree prog fnEnv Ω s S K e) :
-    (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
     ⊢ StmtGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext Ω s S K e := by
   refine @SymEvalStmtITree.rec Eff prog fnEnv
     (fun {R} Ω s S K e _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ StmtGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) Ω s S K e)
     (fun {R} S₀ s₁ S K K₀ _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S₀ s₁ S K K₀)
     (fun {R} S_body s S K K_exit _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S_body s S K K_exit)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ _ h
@@ -4345,17 +4321,13 @@ private theorem stmt_sound_nested_cont {CtxWF : NestedResCtx GF → Prop}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     (hooks : StmtNestedHooks GF Eff CtxWF prog)
     {R : Type} {S₀ s₁ S} {K K₀ : List (ContITree Eff R)} (h : SymEvalContITree prog fnEnv S₀ s₁ S K K₀) :
-    (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
     ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext S₀ s₁ S K K₀ := by
   refine @SymEvalContITree.rec Eff prog fnEnv
     (fun {R} Ω s S K e _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ StmtGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) Ω s S K e)
     (fun {R} S₀ s₁ S K K₀ _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S₀ s₁ S K K₀)
     (fun {R} S_body s S K K_exit _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S_body s S K K_exit)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ _ h
@@ -4368,17 +4340,13 @@ private theorem stmt_sound_nested_loop {CtxWF : NestedResCtx GF → Prop}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     (hooks : StmtNestedHooks GF Eff CtxWF prog)
     {R : Type} {S_body s S} {K K_exit : List (ContITree Eff R)} (h : SymEvalLoopContITree prog fnEnv S_body s S K K_exit) :
-    (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
     ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext S_body s S K K_exit := by
   refine @SymEvalLoopContITree.rec Eff prog fnEnv
     (fun {R} Ω s S K e _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ StmtGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) Ω s S K e)
     (fun {R} S₀ s₁ S K K₀ _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S₀ s₁ S K K₀)
     (fun {R} S_body s S K K_exit _ =>
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S_body s S K K_exit)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ _ h
@@ -4391,13 +4359,10 @@ theorem stmt_sound_nested_mutual {CtxWF : NestedResCtx GF → Prop}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     (hooks : StmtNestedHooks GF Eff CtxWF prog) :
     (∀ {R : Type} {Ω s S K} {e : ContITree Eff R} (_ : SymEvalStmtITree prog fnEnv Ω s S K e),
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ StmtGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext Ω s S K e) ∧
     (∀ {R : Type} {S₀ s₁ S} {K K₀ : List (ContITree Eff R)} (_ : SymEvalContITree prog fnEnv S₀ s₁ S K K₀),
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext S₀ s₁ S K K₀) ∧
     (∀ {R : Type} {S_body s S} {K K_exit : List (ContITree Eff R)} (_ : SymEvalLoopContITree prog fnEnv S_body s S K K_exit),
-      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext S_body s S K K_exit) :=
   ⟨fun h => stmt_sound_nested_stmt hsub hregions henv hooks h,
    fun h => stmt_sound_nested_cont hsub hregions henv hooks h,
@@ -4410,10 +4375,9 @@ theorem stmt_sound_nested {CtxWF : NestedResCtx GF → Prop}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     (hooks : StmtNestedHooks GF Eff CtxWF prog)
     {Ω : State} {s : Stmt} {S : List (Outcome × State)} {K : List (ContITree Eff R)} {e : ContITree Eff R}
-    (heval : SymEvalStmtITree prog fnEnv Ω s S K e)
-    (hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → s.noEmitBackCalls prog = Bool.true) :
+    (heval : SymEvalStmtITree prog fnEnv Ω s S K e) :
     ⊢ StmtGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext Ω s S K e :=
-  (stmt_sound_nested_mutual hsub hregions henv hooks).1 heval hnoEmit
+  (stmt_sound_nested_mutual hsub hregions henv hooks).1 heval
 
 end NestedDriver
 

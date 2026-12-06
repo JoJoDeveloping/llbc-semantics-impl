@@ -3196,11 +3196,12 @@ private theorem vecMutRef_pipe0_sound {hlc : HasLC} {GF : BundledGFunctors}
       ConcreteAbsInterpPipeG γt E
         (vecMutRefResBor γ_slots len_after) vecMutRefResLoan
         (vecMutRefRemAbs γt γ_slots len_after) vecMutRefOuterEdge
+        (fun _ => iprop(emp)) (fun _ _ => iprop(emp))
         0 [(ℓ_v, .adt (vecMutRefSpec 0))] [(1, 0)] [] 1 vecMutRefPipe0Back Bool.false := by
   dsimp only [ConcreteAbsInterpPipeG]
   isplit
-  · iintro %hbad _; exfalso; exact Bool.false_ne_true hbad
-  · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p Hpin _Hchild
+  · iintro %hbad _ _; exfalso; exact Bool.false_ne_true hbad
+  · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p Hpin _Hchild _Hchild_shr
     have hn1 : ([(ℓ_v, LLBCSharp.Ty.adt (vecMutRefSpec 0))].filterMap fun p => giveBackDataTy? [0] p.2).length = 1 := rfl
     rw [hn1] at hlen_p ⊢
     dsimp only [List.map, List.sum] at hlen_p ⊢
@@ -3263,8 +3264,10 @@ private theorem vecMutRef_pipe0_sound {hlc : HasLC} {GF : BundledGFunctors}
     isplitl []
     · simp only [List.filterMap_nil, List.length_nil, List.drop, List.take_zero]
       dsimp only [concretePendingProjOutputs]; ipureintro; trivial
+    isplitl [Hproj]
     · simp only [List.filterMap_nil, List.length_nil, List.drop_zero, vecMutRefRemAbs]
       iexact Hproj
+    · ipureintro; trivial
 
 /-- Stage 1b nested soundness for `vec_mut_ref_get_mut`. -/
 theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : BundledGFunctors}
@@ -3418,7 +3421,8 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         let v_ret_llbc : LLBC.Val := .borrowMut ℓ_ret (.lit (.int x_cur))
         let hv_ret : DataVal := .lit (.int x_cur)
         iexists v_ret_llbc, hv_ret, [b_1_main, vecMutRefPipe0Back, b_0_main], [],
-          vecMutRefResBor γ_slots xs.length, vecMutRefResLoan, vecMutRefRemAbs γt γ_slots xs.length, vecMutRefOuterEdge
+          vecMutRefResBor γ_slots xs.length, vecMutRefResLoan, vecMutRefRemAbs γt γ_slots xs.length, vecMutRefOuterEdge,
+          (fun _ => iprop(emp)), (fun _ _ => iprop(emp))
         isplitl []
         · ipureintro
           refine ⟨rfl, rfl, rfl, rfl, .mut rfl (.int x_cur), rfl, ?_, ?_, ?_⟩
@@ -3442,7 +3446,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
           · simp only [Bool.false_eq_true, ↓reduceIte]
             dsimp only [ConcreteAbsInterpOuterNestedG]
             isplit
-            · iintro %hbad _; exfalso; exact Bool.false_ne_true hbad
+            · iintro %hbad _ _; exfalso; exact Bool.false_ne_true hbad
             · iintro %loanHVs %nestedIns %Φ_p %Ψ %hlen_in Hwp_b Hmut_in _Hproj _Hshr _Hproj_shr
               have hloans1 : llbcLoansAt 1 vecMutRefGetMutStub.retTy v_ret_llbc = [(ℓ_ret, .int)] := rfl
               have hpmut1 : llbcMutProjSlotsAt 1 vecMutRefGetMutStub.retTy v_ret_llbc = [] := rfl
@@ -3525,6 +3529,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
                 isplitl []; · dsimp only [List.length_cons, List.length_nil, List.take, List.drop, concreteProjMut]; ipureintro; trivial
                 isplitl []; · simp only [absNestedLoanResiduals, isNestedMutSlot, LLBCSharp.Ty.hasBorrows, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
                 isplitl []; · iapply bigSepL_singleton.mpr; dsimp only [vecMutRefOuterEdge]; ipureintro; trivial
+                isplitl []; · iapply bigSepL_singleton.mpr; ipureintro; trivial
                 isplitl []; · dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
                 · dsimp only [concreteProjShr]; ipureintro; trivial
           · iapply bigSepL_singleton.mpr
@@ -3546,8 +3551,8 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
               iapply (vecMutRef_pipe0_sound hadt γt E γ_slots xs.length ℓ_v)
             · dsimp only [ConcreteAbsInterpMainNestedG]
               isplit
-              · iintro %hbad _; exfalso; exact Bool.false_ne_true hbad
-              · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans _Hproj Hrem _Hshr _Hproj_shr
+              · iintro %hbad _ _; exfalso; exact Bool.false_ne_true hbad
+              · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans _Hproj Hrem _Hrem_shr _Hshr _Hproj_shr
                 have hpmut_m0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
                     [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
                       (mkVecMutRefOwnAux γ_slots [bi, cap])
@@ -3684,7 +3689,8 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
   have hhas_mut : vecMutRefPushStub.hasMutSignature = Bool.true := rfl
   dsimp only; rw [hnested_ne, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
   iexists .lit .unit, .lit .unit, [b_1_main, vecMutRefPipe0Back, b_0_main], [],
-    vecMutRefResBor γ_slots (xs.length + 1), vecMutRefResLoan, vecMutRefRemAbs γt γ_slots (xs.length + 1), vecMutRefOuterEdge
+    vecMutRefResBor γ_slots (xs.length + 1), vecMutRefResLoan, vecMutRefRemAbs γt γ_slots (xs.length + 1), vecMutRefOuterEdge,
+    (fun _ => iprop(emp)), (fun _ _ => iprop(emp))
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, .plain rfl .unit, rfl, ?_, ?_, ?_⟩
@@ -3705,7 +3711,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
     · simp only [Bool.false_eq_true, ↓reduceIte]
       dsimp only [ConcreteAbsInterpOuterNestedG]
       isplit
-      · iintro %hbad _; exfalso; exact Bool.false_ne_true hbad
+      · iintro %hbad _ _; exfalso; exact Bool.false_ne_true hbad
       · iintro %loanHVs %nestedIns %Φ_p %Ψ %hlen_in Hwp_b Hmut_in _Hproj _Hshr _Hproj_shr
         have hloans1 : llbcLoansAt 1 vecMutRefPushStub.retTy (.lit .unit) = [] := rfl
         have hpmut1 : llbcMutProjSlotsAt 1 vecMutRefPushStub.retTy (.lit .unit) = [] := rfl
@@ -3762,6 +3768,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
         isplitl []; · dsimp only [List.length_cons, List.length_nil, List.take, List.drop, concreteProjMut]; ipureintro; trivial
         isplitl []; · dsimp only [List.length_nil, List.take_zero, absNestedLoanResiduals]; ipureintro; trivial
         isplitl []; · iapply bigSepL_singleton.mpr; dsimp only [vecMutRefOuterEdge]; ipureintro; trivial
+        isplitl []; · iapply bigSepL_singleton.mpr; ipureintro; trivial
         isplitl []; · dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
         · dsimp only [concreteProjShr]; ipureintro; trivial
     · iapply bigSepL_singleton.mpr
@@ -3781,8 +3788,8 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
         iapply (vecMutRef_pipe0_sound hadt γt E γ_slots (xs.length + 1) ℓ_v)
       · dsimp only [ConcreteAbsInterpMainNestedG]
         isplit
-        · iintro %hbad _; exfalso; exact Bool.false_ne_true hbad
-        · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans _Hproj Hrem _Hshr _Hproj_shr
+        · iintro %hbad _ _; exfalso; exact Bool.false_ne_true hbad
+        · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans _Hproj Hrem _Hrem_shr _Hshr _Hproj_shr
           have hpmut_m0 : (vecMutRefPushSig.toSymbolicStub.params.zip [.borrowMut ℓ_v v_vec_in, .borrowMut ℓ_r (.lit (.int x_init))]).flatMap
               (fun q => llbcMutProjSlotsAt 0 q.1.2 q.2) ++
               (vecMutRefPushSig.toSymbolicStub.params.zip [.borrowMut ℓ_v v_vec_in, .borrowMut ℓ_r (.lit (.int x_init))]).flatMap

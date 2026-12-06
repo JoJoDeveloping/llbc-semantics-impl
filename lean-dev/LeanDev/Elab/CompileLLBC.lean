@@ -1593,7 +1593,7 @@ private def mkCongrArgSafe (f a b ps : Expr) : MetaM Expr := do
 private def normRegionAbs (extra : NameHashSet) (a : Expr) : MetaM Expr := do
   let aW ← stage1Whnf extra a
   match_expr aW with
-  | LeanDev.LLBCSharp.RegionAbs.mk id regs vals projs waits childOutTys =>
+  | LeanDev.LLBCSharp.RegionAbs.mk id regs vals projs waits edgeOutTys noPureShr =>
     let id' ← stage1Whnf extra id
     let regs' ← match ← whnfList? extra regs with
       | some rs => mkListExpr (mkConst ``Nat) (← rs.mapM (stage1Whnf extra))
@@ -1605,9 +1605,10 @@ private def normRegionAbs (extra : NameHashSet) (a : Expr) : MetaM Expr := do
       | some ps => mkListExpr (mkConst ``LeanDev.LLBCSharp.AbsProj) (← ps.mapM (stage1Whnf extra))
       | none => pure projs
     let waits' ← stage1Whnf extra waits
-    let childOutTys' ← stage1Whnf extra childOutTys
+    let edgeOutTys' ← stage1Whnf extra edgeOutTys
+    let noPureShr' ← stage1Whnf extra noPureShr
     return mkAppN (mkConst ``LeanDev.LLBCSharp.RegionAbs.mk)
-      #[id', regs', vals', projs', waits', childOutTys']
+      #[id', regs', vals', projs', waits', edgeOutTys', noPureShr']
   | _ => return aW
 
 mutual
@@ -4457,9 +4458,9 @@ theorem SymEvalStmtITree.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv�
     .loop
       (hbody.congr_fnEnv (fun fn hc => hcongr fn (by simpa [Stmt.callsFun?] using hc)))
       (hcont.congr_fnEnv (fun fn hc => hcongr fn (by simpa [Stmt.callsFun?] using hc)))
-  | .callSymbolic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild =>
+  | .callSymbolic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hnoPureShr =>
     .congr
-      (.callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild)
+      (.callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hnoPureShr)
       (fun ρ => by simp only [applyCallSymbolicITree, hcongr fnName (by simp [Stmt.callsFun?])])
   | .join heval' hlen₀ hlen hjoin hback => .join (heval'.congr_fnEnv hcongr) hlen₀ hlen hjoin hback
   | .loopFixpoint hinit hbody hlen hinv hexit hcont =>
@@ -4605,10 +4606,9 @@ private theorem normalizeFinalBacksNested_eq_of_noNested {E : Effect} (fd : FunD
 theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {fd : FunDecl} {fnSem : FnSem E}
     (hno : fd.nestedInnerRegions = [])
-    (hret : (!fd.retTy.hasShrBorrows || Stmt.noEmitBackCalls prog fd.body) = Bool.true)
     (h : BorrowChecksSem prog fnEnv fd fnSem) :
     BorrowChecksSemNested prog fnEnv fd fnSem := by
-  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hshr, _hflat⟩
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, _hflat⟩
   have habs : Ω₀.abs.map RegionAbs.absId = absIds := by
     cases hinit with
     | mk hlenAbs _ _ _ _ _ hA_in =>
@@ -4640,7 +4640,7 @@ theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnE
     split <;> try rfl
     split <;> try rfl
     simp [adaptFinalBacksNested, hno, normalizeFinalBacksNested_eq_of_noNested fd hno]
-  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, ?_, ?_, ?_⟩
+  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, ?_, ?_⟩
   · intro args; rw [habs]; exact hfn args
   · intro i hi
     rcases hbr i hi with hpan | ⟨Ω', Ω₁, hret_ev, hfin, hrel⟩
@@ -4648,12 +4648,6 @@ theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnE
     · refine Or.inr ⟨Ω', Ω₁, hret_ev, hfin, ?_⟩
       rw [hcont Ω₁]
       exact hrel
-  · intro hs
-    cases hpar : fd.params.any (fun (_, τ) => τ.hasShrBorrows) with
-    | true => exact hshr hpar
-    | false =>
-      have hrt : fd.retTy.hasShrBorrows = Bool.true := by simpa [hpar] using hs
-      simpa [hrt] using hret
 
 def buildFnEnv {E : Effect} (entries : List (FunName × FnSem E)) (base : FnEnv E) : FnEnv E :=
   fun nm =>
@@ -5242,9 +5236,8 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
             #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some fConsts[i]!, some bcLifted]
           if hasAnyNested then
             let hno ← mkEqRefl (← mkAppM ``LeanDev.LLBCSharp.FunDecl.nestedInnerRegions #[fdExprs[i]!])
-            let hret ← mkEqRefl (mkConst ``Bool.true)
             mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSem.to_borrowChecksSemNested
-              #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!, some hno, some hret, some semBc0]
+              #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!, some hno, some semBc0]
           else
             pure semBc0
       let pair ← mkAppM ``And.intro #[mkConst lookupName, semBc]

@@ -146,9 +146,12 @@ private theorem ownAbsEntryNested_extract_qreq_dom_ret {hlc : HasLC} {GF : Bundl
     {γt : LLBC.ThreadId} {M : CoPset}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
-    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))} :
-    OwnAbsEntryNested (GF := GF) (Eff := Eff) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
-      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ∗
+    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)} :
+    OwnAbsEntryNested (GF := GF) (Eff := Eff) γt M L S S_sym ρ ctx q_req f_out A
+        extraOuts extraIn extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
+        extraOuts extraIn extraShrOuts extraShrIn ∗
       ⌜∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true⌝ := by
   dsimp only [OwnAbsEntryNested]
   iintro ⟨Hta, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
@@ -253,13 +256,13 @@ private theorem remLinksRes_to_absProjInputs_ret {hlc : HasLC} {GF : BundledGFun
         · iexact Hps_tl
 
 private theorem absChildOutInputs_eq_bigSepL_of_childTys_nil_ret {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {ctx : NestedResCtx GF} :
-    ∀ {cids : List AbsId},
-      (∀ cid ∈ cids, ctx.childTys cid = []) →
-      ([∗list] cid ∈ cids, ctx.remAbs cid []) ⊢ absChildOutInputs ctx cids []
+    [LLBC.Iris.LLBCGS hlc GF] {ctx : NestedResCtx GF} {consId : AbsId} :
+    ∀ {pids : List AbsId},
+      (∀ pid ∈ pids, ctx.edgeChildTys pid consId = []) →
+      ([∗list] pid ∈ pids, ctx.remAbs pid consId []) ⊢ absChildOutInputs ctx consId pids []
   | [], _ => by dsimp only [absChildOutInputs]; iintro _; ipureintro; trivial
-  | cid :: cids, hnil => by
-    have h0 := hnil cid (.head _)
+  | pid :: pids, hnil => by
+    have h0 := hnil pid (.head _)
     dsimp only [absChildOutInputs]
     rw [h0, List.length_nil, List.take_zero, List.drop_zero]
     simp only [Nat.zero_le, ↓reduceIte]
@@ -690,10 +693,12 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ₁ : SemEnv Eff}
     {ctx₁ : NestedResCtx GF}
     {remAbs : RegionVar → List DataVal → IProp GF}
+    {remAbsShr : RegionVar → IProp GF}
     {r : RegionVar} {id_m id_p : AbsId}
     {links_r ls_mut ls_sym : List InternalLink}
     {A_out_ret_vals : List Val} {A_out_ret_projs : List AbsProj}
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
+    {mainEdgeOutTys : List (AbsId × List DataTy)}
     {edges : List (HandoffEdge GF)}
     {muts_ret : List RetMutLeaf} {shrs_ret : List RetShrLeaf} {symBs_ret nestedSymBs_ret : List RetSymBLeaf}
     {muts : List InitMutLeaf} {paramShrs_flat : List InitShrLeaf} {symBs : List InitSymBLeaf}
@@ -708,14 +713,19 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     (hlinksValid : ∀ l ∈ links_r, (l.dataTy r).isSome = Bool.true)
     (hlinkTys : (links_r.filterMap (InternalLink.dataTy r)).length = remTysLen)
     (hmain_child_nil : ctx₁.childTys id_m = [])
-    (hpipe_child_nil : ctx₁.childTys id_p = [])
+    (hpipe_edge_nil : ctx₁.edgeChildTys id_p id_m = [])
     (hrem_def : ∀ hvs, remAbs r hvs =
-      iprop(remLinksRes (GF := GF) γt L S_sym r links_r hvs ∗ ctx₁.remAbs id_p [] ∗
-        extraOutsEval (edgesExtraOuts edges id_p) []))
+      iprop(remLinksRes (GF := GF) γt L S_sym r links_r hvs ∗ ctx₁.remAbs id_p id_m [] ∗
+        extraOutsEval ctx₁ id_p (edgesExtraOuts edges id_p) []))
+    (hremShr_def : remAbsShr r =
+      iprop(ctx₁.remAbsShr id_p id_m ∗ extraShrEval (edgesExtraShrOuts edges id_p)))
     (hex_in_main : ∀ p ∈ edgesExtraIns edges id_m, p.1 = id_p)
     (hex_out_pipe_to_main :
-      extraOutsEval (edgesExtraOuts edges id_p) [] ⊢
-        extraOutsEval (edgesExtraIns edges id_m) [])
+      extraOutsEval ctx₁ id_p (edgesExtraOuts edges id_p) [] ⊢
+        extraOutsEval ctx₁ id_m (edgesExtraIns edges id_m) [])
+    (hex_shr_pipe_to_main :
+      extraShrEval (edgesExtraShrOuts edges id_p) ⊢
+        extraShrEval (edgesExtraShrIns edges id_m))
     (_hex_out_main : edgesExtraOuts edges id_m = [])
     (hA_out_noBor : ∀ w ∈ A_out_ret_vals, activeBorrowMutTys w = [])
     (hA_ext_noLoan : ∀ w ∈ A_ext_vals, activeLoanMutTys w = [])
@@ -767,13 +777,14 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
       { absId := id_m, regions := [r],
         vals := A_out_ret_vals ++ A_ext_vals ++ links_r.flatMap InternalLink.mainVals,
         projs := A_out_ret_projs ++ A_ext_projs ++ links_r.flatMap (InternalLink.mainProjs r),
-        waitsOn := [id_p] }
+        waitsOn := [id_p], edgeOutTys := mainEdgeOutTys, noPureShr := Bool.false }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ q_req f_out main_r
-        (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m) ∗
+        (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m)
+        (edgesExtraShrOuts edges id_m) (edgesExtraShrIns edges id_m) ∗
       shrTokBag γt L S (regionPoolInFrac shrs_ret paramShrs_flat fracsAbsReq f_pool r id_m)
         (regionPoolInLs shrs_ret paramShrs_flat r) ⊢
       ∃ v_back : BackClosure Eff, ⌜ρ₁.getBack id_m = some v_back⌝ ∗
-        ConcreteAbsInterpMainNestedG γt E remAbs r loansIn projMutIn projShrIn remTysLen
+        ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r loansIn projMutIn projShrIn remTysLen
           borrowsOut projMutOut projShrOut
           (shrTokAt r shrRets) (shrTokAt r shrArgs)
           (fun ins => v_back (permMainIns loansIn.length projMutIn.length ls_mut.length ins))
@@ -937,10 +948,10 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
         obtain ⟨l, hl, hlm⟩ := List.mem_filterMap.mp hp
         obtain ⟨_, _, rfl⟩ := hsym_l l hl; cases hlm; rfl
     rw [h1, h2, h3]; rfl
-  have hchildOut_nil : main_r.childOutSlotData ctx₁.childTys = [] := by
+  have hchildOut_nil : main_r.childOutSlotData ctx₁.edgeChildTys = [] := by
     dsimp only [RegionAbs.childOutSlotData, main_r]
-    simp [hpipe_child_nil]
-  have hallIn_len : (main_r.allInSlotData ctx₁.childTys).length = loansIn.length + projMutIn.length + remTysLen := by
+    simp [hpipe_edge_nil]
+  have hallIn_len : (main_r.allInSlotData ctx₁.edgeChildTys).length = loansIn.length + projMutIn.length + remTysLen := by
     dsimp only [RegionAbs.allInSlotData, RegionAbs.inSlotData, RegionAbs.loansMutData]
     rw [List.length_append, List.length_append, List.length_append, List.length_map,
       flatMap_activeLoansMutData_length_ret, hpendLoans_nil, hchildOut_nil]
@@ -982,10 +993,10 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
   dsimp only [ConcreteAbsInterpMainNestedG]
   isplit
   · icases BI.and_elim_l $$ Hinterp with Hshr_pure
-    iintro %hpure Hraw_in Hpshr_in
+    iintro %hpure Hraw_in Hpshr_in Hrem_shr
     icases (rawShrTokBag_perm (γt := γt) hshr_perm_in).mp $$ Hraw_in with Hraw_in'
     icases (rawShrTokBag_append _ _).mp $$ Hraw_in' with ⟨Hraw_ret, Hraw_sym⟩
-    ihave ⟨Hreq, Hrem_shr⟩ : shrTokBag γt L S q_req (regionPoolInLs shrs_ret paramShrs_flat r) ∗
+    ihave ⟨Hreq, Hrem_shr_pool⟩ : shrTokBag γt L S q_req (regionPoolInLs shrs_ret paramShrs_flat r) ∗
         shrTokBag γt L S (((regionPoolInFrac shrs_ret paramShrs_flat fracsAbsReq f_pool r id_m).add
           (retShrFold (shrs_ret.filter (·.ρ == r)))).sub q_req) (regionPoolInLs shrs_ret paramShrs_flat r) $$ [Hpool Hraw_ret]
     · iapply (shr_pool_in_split_ret hLS_ret hnd_ret hnd_ext hdisj_ri hreq_le)
@@ -1020,38 +1031,52 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
         · rw [hlinks_projs] at h3
           obtain ⟨l, hl, hlm⟩ := List.mem_filterMap.mp h3
           obtain ⟨σ, τ, rfl⟩ := hsym_l l hl; cases hlm; exact ⟨σ, τ, Or.inl rfl⟩)
-    have hpshr_ch : absChildOutShrInputs (GF := GF) ctx₁ main_r.waitsOn = iprop(emp) := by
-      simp [absChildOutShrInputs]
-    imod Hshr_pure $$ %hpure %(regionPoolInLs shrs_ret paramShrs_flat r)
+    irevert Hrem_shr; rw [hremShr_def]; iintro ⟨Hrem_shr_pipe, Hextra_shr_pipe⟩
+    ihave Hch_shr_abs : absChildOutShrInputs ctx₁ main_r.absId main_r.waitsOn $$ [Hrem_shr_pipe]
+    · dsimp only [main_r, absChildOutShrInputs]
+      isplitl [Hrem_shr_pipe]
+      · iexact Hrem_shr_pipe
+      · ipureintro; trivial
+    ihave Hex_shr_in : extraShrEval (edgesExtraShrIns edges id_m) $$ [Hextra_shr_pipe]
+    · iapply hex_shr_pipe_to_main; iexact Hextra_shr_pipe
+    imod Hshr_pure $$ %⟨hpure, rfl⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
       %⟨regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r, fun ℓ hq => by
         have hcon := hdom_req ℓ hq
         dsimp only [RegionAbs.containsLoanShr, main_r] at hcon
         obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hcon
         exact hcls_cov w hw ℓ hcw⟩
-      Hreq Hraw Hpsh Hpshr_abs [] [] with ⟨%ls_out, %⟨hls_out, hcov_out⟩, Hshr_out, Hpso, _Hpend_out⟩
+      Hreq Hraw Hpsh Hpshr_abs [] Hch_shr_abs Hex_shr_in with
+      ⟨%ls_out, %⟨hls_out, hcov_out⟩, Hshr_out, Hpso, _Hpend_out, _Hrem_shr_out, _Hextra_shr_out⟩
     · rw [hpshr_pend]; ipureintro; trivial
-    · rw [hpshr_ch]; ipureintro; trivial
-    ihave Hraw_param : rawShrTokBag γt ((paramShrs_flat.filter (·.ρ == r)).map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) $$ [Hrem_shr Hshr_out]
-    · iapply (shr_pool_out_collect_ret hLS_ext hnd_ret hnd_ext hdisj_ri hls_out hcov_out hreq_disj_ext hout_sum)
-      isplitl [Hrem_shr]
-      · iexact Hrem_shr
-      · iexact Hshr_out
-    ihave Hpso_ext : absProjShrOutputs γt S_sym A_ext_projs $$ [Hpso]
-    · irevert Hpso; dsimp only [main_r]; rw [List.append_assoc]; iintro Hpso
-      icases (absProjShrOutputs_append_ns (γt := γt) (S_sym := S_sym) A_out_ret_projs _).mp $$ Hpso with ⟨_, Hext_l⟩
-      icases (absProjShrOutputs_append_ns (γt := γt) (S_sym := S_sym) A_ext_projs _).mp $$ Hext_l with ⟨Hext, _⟩
-      iexact Hext
-    icases hpshr_out $$ Hpso_ext with ⟨Hraw_sym_out, Hpshr_out'⟩
-    imodintro
-    isplitl [Hraw_param Hraw_sym_out]
-    · iapply (rawShrTokBag_perm (γt := γt) hshr_perm_out.symm)
-      iapply (rawShrTokBag_append _ _).mpr
-      isplitl [Hraw_param]
-      · iexact Hraw_param
-      · iexact Hraw_sym_out
-    · iexact Hpshr_out'
+    · ihave Hraw_param : rawShrTokBag γt ((paramShrs_flat.filter (·.ρ == r)).map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) $$ [Hrem_shr_pool Hshr_out]
+      · iapply (shr_pool_out_collect_ret hLS_ext hnd_ret hnd_ext hdisj_ri hls_out hcov_out hreq_disj_ext hout_sum)
+        isplitl [Hrem_shr_pool]
+        · iexact Hrem_shr_pool
+        · iexact Hshr_out
+      ihave Hpso_ext : absProjShrOutputs γt S_sym A_ext_projs $$ [Hpso]
+      · irevert Hpso; dsimp only [main_r]; rw [List.append_assoc]; iintro Hpso
+        icases (absProjShrOutputs_append_ns (γt := γt) (S_sym := S_sym) A_out_ret_projs _).mp $$ Hpso with ⟨_, Hext_l⟩
+        icases (absProjShrOutputs_append_ns (γt := γt) (S_sym := S_sym) A_ext_projs _).mp $$ Hext_l with ⟨Hext, _⟩
+        iexact Hext
+      icases hpshr_out $$ Hpso_ext with ⟨Hraw_sym_out, Hpshr_out'⟩
+      imodintro
+      isplitl [Hraw_param Hraw_sym_out]
+      · iapply (rawShrTokBag_perm (γt := γt) hshr_perm_out.symm)
+        iapply (rawShrTokBag_append _ _).mpr
+        isplitl [Hraw_param]
+        · iexact Hraw_param
+        · iexact Hraw_sym_out
+      · iexact Hpshr_out'
   · icases BI.and_elim_r $$ Hinterp with Hfull
-    iintro %mainIns %Φ_panic %Ψ %hlen_in Hwp Hloans_in Hpmut_in Hrem Hraw_in Hpshr_in
+    iintro %mainIns %Φ_panic %Ψ %hlen_in Hwp Hloans_in Hpmut_in Hrem Hrem_shr Hraw_in Hpshr_in
+    irevert Hrem_shr; rw [hremShr_def]; iintro ⟨Hrem_shr_pipe, Hextra_shr_pipe⟩
+    ihave Hch_shr_abs : absChildOutShrInputs ctx₁ main_r.absId main_r.waitsOn $$ [Hrem_shr_pipe]
+    · dsimp only [main_r, absChildOutShrInputs]
+      isplitl [Hrem_shr_pipe]
+      · iexact Hrem_shr_pipe
+      · ipureintro; trivial
+    ihave Hex_shr_in : extraShrEval (edgesExtraShrIns edges id_m) $$ [Hextra_shr_pipe]
+    · iapply hex_shr_pipe_to_main; iexact Hextra_shr_pipe
     let mainIns' := permMainIns loansIn.length projMutIn.length ls_mut.length mainIns
     let loans_hv := mainIns.take loansIn.length
     let pmut_hv := (mainIns.take (loansIn.length + projMutIn.length)).drop loansIn.length
@@ -1177,20 +1202,20 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
           obtain ⟨l, hl, hlm⟩ := List.mem_filterMap.mp h3
           obtain ⟨σ, τ, rfl⟩ := hsym_l l hl; cases hlm; exact ⟨σ, τ, Or.inl rfl⟩)]
       dsimp only [List.isEmpty]; simp only [↓reduceIte]; ipureintro; trivial
-    ihave Hch_abs : absChildOutInputs ctx₁ main_r.waitsOn
+    ihave Hch_abs : absChildOutInputs ctx₁ main_r.absId main_r.waitsOn
         (mainIns'.drop (main_r.numInSlots + main_r.pendingProjLoansData.length)) $$ [Hrem_pipe]
     · rw [hpendLoans_nil, List.length_nil, Nat.add_zero,
         List.drop_of_length_le (by rw [hlen_perm, hlen_in, hnumIn]; exact Nat.le_refl _)]
       iapply (absChildOutInputs_eq_bigSepL_of_childTys_nil_ret fun cid hcid => by
-        dsimp only [main_r] at hcid; cases List.mem_singleton.mp hcid; exact hpipe_child_nil)
+        dsimp only [main_r] at hcid; cases List.mem_singleton.mp hcid; exact hpipe_edge_nil)
       iapply BI.BigSepL.bigSepL_cons.mpr
       isplitl [Hrem_pipe]
       · iexact Hrem_pipe
       · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-    ihave Hex_in : extraInsEval ctx₁ (edgesExtraIns edges id_m)
-        (appliedTable ++ (main_r.allInSlotData ctx₁.childTys).zip mainIns') $$ [Hextra_pipe]
+    ihave Hex_in : extraInsEval ctx₁ id_m (edgesExtraIns edges id_m)
+        (appliedTable ++ (main_r.allInSlotData ctx₁.edgeChildTys).zip mainIns') $$ [Hextra_pipe]
     · iapply (extraInsEval_eq_extraOutsEval_of_childTys_nil _ fun p hp => by
-        rw [hex_in_main p hp]; exact hpipe_child_nil).mpr
+        rw [hex_in_main p hp]; exact hpipe_edge_nil).mpr
       iapply hex_out_pipe_to_main
       iexact Hextra_pipe
     icases (rawShrTokBag_perm (γt := γt) hshr_perm_in).mp $$ Hraw_in with Hraw_in'
@@ -1226,9 +1251,9 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
           dsimp only [RegionAbs.containsLoanShr, main_r] at hcon
           obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hcon
           exact hcls_cov w hw ℓ hcw⟩
-      Hwp Hloans_all Hpmut_all Hpend_all Hch_abs Hpm Hres Hex_in Hreq Hraw Hpsh Hpshr_all with
+      Hwp Hloans_all Hpmut_all Hpend_all Hch_abs Hch_shr_abs Hpm Hres Hex_in Hex_shr_in Hreq Hraw Hpsh Hpshr_all with
       ⟨%mainOuts, %ls_out, %⟨hallOut_eq, hls_out, hcov_out⟩, HΨ_out, Hbm, Hpout, _Hpend_out, _Hres_out,
-        _Hrem_out, Hshr_out, Hpso, _Hextra_out⟩
+        _Hrem_out, _Hrem_shr_out, Hshr_out, Hpso, _Hextra_out, _Hextra_shr_out⟩
     have hlen_out : mainOuts.length = borrowsOut.length + projMutOut.length := by
       rw [hallOut_eq, hmain_child_nil, List.length_nil, Nat.add_zero, hallOut_len]
     have htake_all : mainOuts.take main_r.allOutSlotData.length = mainOuts :=

@@ -248,27 +248,87 @@ theorem absPendingProjShrOutputs_congr_ctx {γt : LLBC.ThreadId} {M : CoPset}
     by dsimp only [absPendingProjShrOutputs]; exact absPendingProjShrOutputs_congr_ctx (fun l t r hm => h l t r (List.mem_cons_of_mem _ hm))
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absChildOutInputs_congr_ctx {c₀ c₁ : NestedResCtx GF} :
-    ∀ {cids : List AbsId} {hvs : List DataVal},
-      (∀ cid ∈ cids, c₁.childTys cid = c₀.childTys cid ∧
-        (∀ outs, c₁.remAbs cid outs ⊢ c₀.remAbs cid outs)) →
-      absChildOutInputs c₁ cids hvs ⊢ absChildOutInputs c₀ cids hvs
+theorem absChildOutInputs_congr_ctx {c₀ c₁ : NestedResCtx GF} {consId : AbsId} :
+    ∀ {pids : List AbsId} {hvs : List DataVal},
+      (∀ pid ∈ pids, c₁.edgeChildTys pid consId = c₀.edgeChildTys pid consId ∧
+        (∀ outs, c₁.remAbs pid consId outs ⊢ c₀.remAbs pid consId outs)) →
+      absChildOutInputs c₁ consId pids hvs ⊢ absChildOutInputs c₀ consId pids hvs
   | [], [], _ | [], _ :: _, _ => .rfl
-  | cid :: cids, hvs, h => by
-    obtain ⟨hct, hrem⟩ := h cid List.mem_cons_self
+  | pid :: pids, hvs, h => by
+    obtain ⟨hct, hrem⟩ := h pid List.mem_cons_self
     dsimp only [absChildOutInputs]
     rw [hct]
     split
     · exact BI.sep_mono (hrem _) (absChildOutInputs_congr_ctx
+        (fun p hp => h p (List.mem_cons_of_mem _ hp)))
+    · exact .rfl
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem absChildOutShrInputs_congr_ctx {c₀ c₁ : NestedResCtx GF} {consId : AbsId} :
+    ∀ {pids : List AbsId},
+      (∀ pid ∈ pids, c₁.remAbsShr pid consId ⊢ c₀.remAbsShr pid consId) →
+      absChildOutShrInputs c₁ consId pids ⊢ absChildOutShrInputs c₀ consId pids
+  | [], _ => .rfl
+  | pid :: pids, h => by
+    dsimp only [absChildOutShrInputs]
+    exact BI.sep_mono (h pid List.mem_cons_self)
+      (absChildOutShrInputs_congr_ctx (fun p hp => h p (List.mem_cons_of_mem _ hp)))
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem absChildOutOutputs_congr_ctx {c₀ c₁ : NestedResCtx GF} {prodId : AbsId} :
+    ∀ {cids : List AbsId} {cvs : List DataVal},
+      (∀ cid ∈ cids, c₀.edgeChildTys prodId cid = c₁.edgeChildTys prodId cid ∧
+        (∀ outs, c₀.remAbs prodId cid outs ⊢ c₁.remAbs prodId cid outs)) →
+      absChildOutOutputs c₀ prodId cids cvs ⊢ absChildOutOutputs c₁ prodId cids cvs
+  | [], [], _ | [], _ :: _, _ => .rfl
+  | cid :: cids, cvs, h => by
+    obtain ⟨hct, hrem⟩ := h cid List.mem_cons_self
+    dsimp only [absChildOutOutputs]
+    rw [hct]
+    split
+    · exact BI.sep_mono (hrem _) (absChildOutOutputs_congr_ctx
         (fun c hc => h c (List.mem_cons_of_mem _ hc)))
     · exact .rfl
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absChildOutShrInputs_congr_ctx {c₀ c₁ : NestedResCtx GF} :
+theorem absChildOutShrOutputs_congr_ctx {c₀ c₁ : NestedResCtx GF} {prodId : AbsId} :
     ∀ {cids : List AbsId},
-      (∀ cid ∈ cids, c₁.remAbs cid [] ⊢ c₀.remAbs cid []) →
-      absChildOutShrInputs c₁ cids ⊢ absChildOutShrInputs c₀ cids
-  | _, _ => .rfl
+      (∀ cid ∈ cids, c₀.remAbsShr prodId cid ⊢ c₁.remAbsShr prodId cid) →
+      absChildOutShrOutputs c₀ prodId cids ⊢ absChildOutShrOutputs c₁ prodId cids
+  | [], _ => .rfl
+  | cid :: cids, h => by
+    dsimp only [absChildOutShrOutputs]
+    exact BI.sep_mono (h cid List.mem_cons_self)
+      (absChildOutShrOutputs_congr_ctx (fun c hc => h c (List.mem_cons_of_mem _ hc)))
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem edgeSliceAux_congr {et₀ et₁ : AbsId → AbsId → List DataTy}
+    {prodId consId : AbsId} :
+    ∀ {cs : List AbsId} {vs : List DataVal},
+      (∀ c ∈ cs, et₀ prodId c = et₁ prodId c) →
+      edgeSliceAux et₀ prodId consId cs vs = edgeSliceAux et₁ prodId consId cs vs
+  | [], _, _ => rfl
+  | c :: cs, vs, h => by
+    dsimp only [edgeSliceAux]
+    rw [h c List.mem_cons_self]
+    split
+    · rfl
+    · exact edgeSliceAux_congr (fun d hd => h d (List.mem_cons_of_mem _ hd))
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem extraOutsEval_congr_ctx {c₀ c₁ : NestedResCtx GF} {prodId : AbsId}
+    (hcons : c₀.consumers prodId = c₁.consumers prodId)
+    (hct : ∀ cid ∈ c₀.consumers prodId, c₀.edgeChildTys prodId cid = c₁.edgeChildTys prodId cid) :
+    ∀ {extraOuts : List (AbsId × (List DataVal → IProp GF))} {childVals : List DataVal},
+      extraOutsEval (GF := GF) c₀ prodId extraOuts childVals =
+        extraOutsEval c₁ prodId extraOuts childVals
+  | [], _ => rfl
+  | p :: ps, childVals => by
+    dsimp only [extraOutsEval, List.foldr_cons]
+    have hslice : edgeSliceOf c₀ prodId p.1 childVals = edgeSliceOf c₁ prodId p.1 childVals := by
+      dsimp only [edgeSliceOf]; rw [← hcons]; exact edgeSliceAux_congr hct
+    rw [hslice]
+    exact congrArg (fun x => iprop(_ ∗ x)) (extraOutsEval_congr_ctx hcons hct)
 
 theorem InterpAbsNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
@@ -276,10 +336,13 @@ theorem InterpAbsNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
     {q_req : FracMap} {rawHeld : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {appliedTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {projShrHeld projMutHeld resHeld : IProp GF} {f_out : FracMap}
-    (hct_self : c₁.childTys A.absId = c₀.childTys A.absId)
-    (hrem_self : ∀ outs, c₀.remAbs A.absId outs ⊢ c₁.remAbs A.absId outs)
-    (hct_waits : ∀ cid ∈ A.waitsOn, c₁.childTys cid = c₀.childTys cid ∧
-      (∀ outs, c₁.remAbs cid outs ⊢ c₀.remAbs cid outs))
+    (hcons_self : c₁.consumers A.absId = c₀.consumers A.absId)
+    (hct_self : ∀ cid ∈ c₀.consumers A.absId, c₀.edgeChildTys A.absId cid = c₁.edgeChildTys A.absId cid)
+    (hrem_self : ∀ cid ∈ c₀.consumers A.absId, ∀ outs, c₀.remAbs A.absId cid outs ⊢ c₁.remAbs A.absId cid outs)
+    (hremShr_self : ∀ cid ∈ c₀.consumers A.absId, c₀.remAbsShr A.absId cid ⊢ c₁.remAbsShr A.absId cid)
+    (hct_waits : ∀ pid ∈ A.waitsOn, c₁.edgeChildTys pid A.absId = c₀.edgeChildTys pid A.absId ∧
+      (∀ outs, c₁.remAbs pid A.absId outs ⊢ c₀.remAbs pid A.absId outs) ∧
+      (c₁.remAbsShr pid A.absId ⊢ c₀.remAbsShr pid A.absId))
     (hbor_out : ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr,
       c₀.resBor p.1 v shr ⊢ c₁.resBor p.1 v shr)
     (hloan_out : ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr hv,
@@ -290,54 +353,71 @@ theorem InterpAbsNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
       c₁.loanChildSlot? ℓ = c₀.loanChildSlot? ℓ ∧
       (∀ v shr hv, c₁.resLoan ℓ v shr hv ⊢ c₀.resLoan ℓ v shr hv))
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)}
     (hin_waits : ∀ p ∈ extraIn, p.1 ∈ A.waitsOn := by intro p hp; cases hp) :
     InterpAbsNested (GF := GF) γt M L S S_sym c₀ A v_back q_req rawHeld appliedTable
-        projShrHeld projMutHeld resHeld f_out extraOuts extraIn ⊢
+        projShrHeld projMutHeld resHeld f_out extraOuts extraIn extraShrOuts extraShrIn ⊢
       InterpAbsNested γt M L S S_sym c₁ A v_back q_req rawHeld appliedTable
-        projShrHeld projMutHeld resHeld f_out extraOuts extraIn := by
-  have hall_in : A.allInSlotData c₁.childTys = A.allInSlotData c₀.childTys := by
+        projShrHeld projMutHeld resHeld f_out extraOuts extraIn extraShrOuts extraShrIn := by
+  have hall_in : A.allInSlotData c₁.edgeChildTys = A.allInSlotData c₀.edgeChildTys := by
     simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData, List.flatMap]
-    congr 2; exact List.map_congr_left fun cid hcid => by
-      rw [(hct_waits cid hcid).1]
+    congr 2; exact List.map_congr_left fun pid hpid => by
+      rw [(hct_waits pid hpid).1]
+  have hct_len : c₁.childTys A.absId = c₀.childTys A.absId := by
+    simp only [NestedResCtx.childTys, hcons_self, List.flatMap]
+    congr 1; exact List.map_congr_left fun cid hcid => (hct_self cid hcid).symm
   dsimp only [InterpAbsNested]
   iintro ⟨%hfout, Hboth⟩
   isplitl []; · ipureintro; exact hfout
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel
-    iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s
+    iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s HexShrIn
     ihave Hpend0 := (absPendingProjShrInputs_congr_ctx hpend_l) $$ Hpend_s
-    ihave Hch0 := (absChildOutShrInputs_congr_ctx fun cid hcid => (hct_waits cid hcid).2 []) $$ Hch_s
-    imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend0 Hch0 with
-      ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so⟩
+    ihave Hch0 := (absChildOutShrInputs_congr_ctx fun pid hpid => (hct_waits pid hpid).2.2) $$ Hch_s
+    imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend0 Hch0 HexShrIn with
+      ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so, Hch_so, HexShrOut⟩
     imodintro
     iexists ls_out
     isplitl []; · ipureintro; exact hls_out
-    iframe Hshr_out Hpso
-    iapply (absPendingProjShrOutputs_congr_ctx fun ℓ τ R hm => (hpend_b ℓ τ R hm).2) $$ Hpend_so
+    iframe Hshr_out Hpso HexShrOut
+    isplitl [Hpend_so]
+    · iapply (absPendingProjShrOutputs_congr_ctx fun ℓ τ R hm => (hpend_b ℓ τ R hm).2) $$ Hpend_so
+    · rw [hcons_self]
+      iapply (absChildOutShrOutputs_congr_ctx hremShr_self) $$ Hch_so
   · icases BI.and_elim_r $$ Hboth with Hfun
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnd, %hcov⟩
-      Hwp Hmut Hpmut Hpend Hch Hpm Hres HexIn Hshr Hraw Hpsh Hpsi
+      Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
     rw [hall_in] at hlen
     ihave Hpend0 := (absPendingProjInputs_congr_ctx hpend_l) $$ Hpend
-    ihave Hch0 := (absChildOutInputs_congr_ctx hct_waits) $$ Hch
+    ihave Hch0 := (absChildOutInputs_congr_ctx fun pid hpid =>
+      ⟨(hct_waits pid hpid).1, (hct_waits pid hpid).2.1⟩) $$ Hch
+    ihave Hch_s0 := (absChildOutShrInputs_congr_ctx fun pid hpid => (hct_waits pid hpid).2.2) $$ Hch_s
     irevert HexIn
-    rw [extraInsEval_congr_ctx (c₀ := c₁) (c₁ := c₀) (fun p hp => (hct_waits p.1 (hin_waits p hp)).1.symm), hall_in]
+    rw [extraInsEval_congr_ctx A.absId (c₀ := c₁) (c₁ := c₀) (fun p hp => (hct_waits p.1 (hin_waits p hp)).1.symm), hall_in]
     iintro HexIn
     imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen, hnd, hcov⟩
-      Hwp Hmut Hpmut Hpend0 Hch0 Hpm Hres HexIn Hshr Hraw Hpsh Hpsi with
+      Hwp Hmut Hpmut Hpend0 Hch0 Hch_s0 Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi with
       ⟨%allOuts, %ls_out, ⟨%hlen_out, %hnd_o, %hcov_o⟩,
-        HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
+        HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HexShrOut⟩
     imodintro
     iexists allOuts, ls_out
     isplitl []
-    · ipureintro; rw [hct_self]; exact ⟨hlen_out, hnd_o, hcov_o⟩
-    iframe HΨ Hpout Hshr_out Hpso Hextra
+    · ipureintro; rw [hct_len]; exact ⟨hlen_out, hnd_o, hcov_o⟩
+    iframe HΨ Hpout Hshr_out Hpso HexShrOut
     isplitl [Hbm]; · iapply (absMutBorrowOutputsNested_congr_ctx hbor_out) $$ Hbm
     isplitl [Hpend_out]
     · iapply (absPendingProjOutputs_congr_ctx hpend_b) $$ Hpend_out
     isplitl [HresLoan]
     · iapply (absNestedLoanResiduals_congr_ctx hloan_out) $$ HresLoan
-    · iapply (hrem_self _); iexact Hrem
+    isplitl [Hrem]
+    · rw [hcons_self]
+      iapply (absChildOutOutputs_congr_ctx fun cid hcid =>
+        ⟨hct_self cid hcid, hrem_self cid hcid⟩) $$ Hrem
+    isplitl [HremShr]
+    · rw [hcons_self]
+      iapply (absChildOutShrOutputs_congr_ctx hremShr_self) $$ HremShr
+    · rw [← extraOutsEval_congr_ctx hcons_self.symm hct_self]
+      iexact Hextra
 
 theorem InterpAbsNested.congr_ctx_on_indep {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
@@ -345,10 +425,13 @@ theorem InterpAbsNested.congr_ctx_on_indep {γt : LLBC.ThreadId} {M : CoPset}
     {q_req : FracMap} {rawHeld : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {appliedTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {projShrHeld projMutHeld resHeld : IProp GF} {f_out : FracMap}
-    (hct_self : c₁.childTys A.absId = c₀.childTys A.absId)
-    (hrem_self : ∀ outs, c₀.remAbs A.absId outs ⊢ c₁.remAbs A.absId outs)
-    (hct_waits : ∀ cid ∈ A.waitsOn, c₁.childTys cid = c₀.childTys cid ∧
-      (∀ outs, c₁.remAbs cid outs ⊢ c₀.remAbs cid outs))
+    (hcons_self : c₁.consumers A.absId = c₀.consumers A.absId)
+    (hct_self : ∀ cid ∈ c₀.consumers A.absId, c₀.edgeChildTys A.absId cid = c₁.edgeChildTys A.absId cid)
+    (hrem_self : ∀ cid ∈ c₀.consumers A.absId, ∀ outs, c₀.remAbs A.absId cid outs ⊢ c₁.remAbs A.absId cid outs)
+    (hremShr_self : ∀ cid ∈ c₀.consumers A.absId, c₀.remAbsShr A.absId cid ⊢ c₁.remAbsShr A.absId cid)
+    (hct_waits : ∀ pid ∈ A.waitsOn, c₁.edgeChildTys pid A.absId = c₀.edgeChildTys pid A.absId ∧
+      (∀ outs, c₁.remAbs pid A.absId outs ⊢ c₀.remAbs pid A.absId outs) ∧
+      (c₁.remAbsShr pid A.absId ⊢ c₀.remAbsShr pid A.absId))
     (hbor_out : ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr,
       c₀.resBor p.1 v shr ⊢ c₁.resBor p.1 v shr)
     (hloan_out : ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr hv,
@@ -358,62 +441,82 @@ theorem InterpAbsNested.congr_ctx_on_indep {γt : LLBC.ThreadId} {M : CoPset}
     (hpend_b : ∀ ℓ τ R, LLBCSharp.AbsProj.pendingProjBorrows ℓ τ R ∈ A.projs →
       ∀ v shr hv₁ hv₂, c₁.resLoan ℓ v shr hv₁ ⊢ c₀.resLoan ℓ v shr hv₂)
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)}
     (hin_waits : ∀ p ∈ extraIn, p.1 ∈ A.waitsOn := by intro p hp; cases hp) :
     InterpAbsNested (GF := GF) γt M L S S_sym c₀ A v_back q_req rawHeld appliedTable
-        projShrHeld projMutHeld resHeld f_out extraOuts extraIn ⊢
+        projShrHeld projMutHeld resHeld f_out extraOuts extraIn extraShrOuts extraShrIn ⊢
       InterpAbsNested γt M L S S_sym c₁ A v_back q_req rawHeld appliedTable
-        projShrHeld projMutHeld resHeld f_out extraOuts extraIn := by
-  have hall_in : A.allInSlotData c₁.childTys = A.allInSlotData c₀.childTys := by
+        projShrHeld projMutHeld resHeld f_out extraOuts extraIn extraShrOuts extraShrIn := by
+  have hall_in : A.allInSlotData c₁.edgeChildTys = A.allInSlotData c₀.edgeChildTys := by
     simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData, List.flatMap]
-    congr 2; exact List.map_congr_left fun cid hcid => by
-      rw [(hct_waits cid hcid).1]
+    congr 2; exact List.map_congr_left fun pid hpid => by
+      rw [(hct_waits pid hpid).1]
+  have hct_len : c₁.childTys A.absId = c₀.childTys A.absId := by
+    simp only [NestedResCtx.childTys, hcons_self, List.flatMap]
+    congr 1; exact List.map_congr_left fun cid hcid => (hct_self cid hcid).symm
   dsimp only [InterpAbsNested]
   iintro ⟨%hfout, Hboth⟩
   isplitl []; · ipureintro; exact hfout
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel
-    iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s
+    iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s HexShrIn
     ihave Hpend0 := (absPendingProjShrInputs_congr_ctx hpend_l) $$ Hpend_s
-    ihave Hch0 := (absChildOutShrInputs_congr_ctx fun cid hcid => (hct_waits cid hcid).2 []) $$ Hch_s
-    imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend0 Hch0 with
-      ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so⟩
+    ihave Hch0 := (absChildOutShrInputs_congr_ctx fun pid hpid => (hct_waits pid hpid).2.2) $$ Hch_s
+    imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend0 Hch0 HexShrIn with
+      ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so, Hch_so, HexShrOut⟩
     imodintro
     iexists ls_out
     isplitl []; · ipureintro; exact hls_out
-    iframe Hshr_out Hpso
-    iapply (absPendingProjShrOutputs_congr_ctx fun ℓ τ R hm v shr hv => hpend_b ℓ τ R hm v shr hv hv) $$ Hpend_so
+    iframe Hshr_out Hpso HexShrOut
+    isplitl [Hpend_so]
+    · iapply (absPendingProjShrOutputs_congr_ctx fun ℓ τ R hm v shr hv => hpend_b ℓ τ R hm v shr hv hv) $$ Hpend_so
+    · rw [hcons_self]
+      iapply (absChildOutShrOutputs_congr_ctx hremShr_self) $$ Hch_so
   · icases BI.and_elim_r $$ Hboth with Hfun
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnd, %hcov⟩
-      Hwp Hmut Hpmut Hpend Hch Hpm Hres HexIn Hshr Hraw Hpsh Hpsi
+      Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
     rw [hall_in] at hlen
     ihave Hpend0 := (absPendingProjInputs_congr_ctx hpend_l) $$ Hpend
-    ihave Hch0 := (absChildOutInputs_congr_ctx hct_waits) $$ Hch
+    ihave Hch0 := (absChildOutInputs_congr_ctx fun pid hpid =>
+      ⟨(hct_waits pid hpid).1, (hct_waits pid hpid).2.1⟩) $$ Hch
+    ihave Hch_s0 := (absChildOutShrInputs_congr_ctx fun pid hpid => (hct_waits pid hpid).2.2) $$ Hch_s
     irevert HexIn
-    rw [extraInsEval_congr_ctx (c₀ := c₁) (c₁ := c₀) (fun p hp => (hct_waits p.1 (hin_waits p hp)).1.symm), hall_in]
+    rw [extraInsEval_congr_ctx A.absId (c₀ := c₁) (c₁ := c₀) (fun p hp => (hct_waits p.1 (hin_waits p hp)).1.symm), hall_in]
     iintro HexIn
     imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen, hnd, hcov⟩
-      Hwp Hmut Hpmut Hpend0 Hch0 Hpm Hres HexIn Hshr Hraw Hpsh Hpsi with
+      Hwp Hmut Hpmut Hpend0 Hch0 Hch_s0 Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi with
       ⟨%allOuts, %ls_out, ⟨%hlen_out, %hnd_o, %hcov_o⟩,
-        HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
+        HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HexShrOut⟩
     imodintro
     iexists allOuts, ls_out
     isplitl []
-    · ipureintro; rw [hct_self]; exact ⟨hlen_out, hnd_o, hcov_o⟩
-    iframe HΨ Hpout Hshr_out Hpso Hextra
+    · ipureintro; rw [hct_len]; exact ⟨hlen_out, hnd_o, hcov_o⟩
+    iframe HΨ Hpout Hshr_out Hpso HexShrOut
     isplitl [Hbm]; · iapply (absMutBorrowOutputsNested_congr_ctx hbor_out) $$ Hbm
     isplitl [Hpend_out]
     · iapply (absPendingProjOutputs_congr_ctx_indep_on hpend_b) $$ Hpend_out
     isplitl [HresLoan]
     · iapply (absNestedLoanResiduals_congr_ctx hloan_out) $$ HresLoan
-    · iapply (hrem_self _); iexact Hrem
+    isplitl [Hrem]
+    · rw [hcons_self]
+      iapply (absChildOutOutputs_congr_ctx fun cid hcid =>
+        ⟨hct_self cid hcid, hrem_self cid hcid⟩) $$ Hrem
+    isplitl [HremShr]
+    · rw [hcons_self]
+      iapply (absChildOutShrOutputs_congr_ctx hremShr_self) $$ HremShr
+    · rw [← extraOutsEval_congr_ctx hcons_self.symm hct_self]
+      iexact Hextra
 
 theorem OwnAbsEntryNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {c₀ c₁ : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
-    (hct_self : c₁.childTys A.absId = c₀.childTys A.absId)
-    (hrem_self : ∀ outs, c₀.remAbs A.absId outs ⊢ c₁.remAbs A.absId outs)
-    (hct_waits : ∀ cid ∈ A.waitsOn, c₁.childTys cid = c₀.childTys cid ∧
-      (∀ outs, c₁.remAbs cid outs ⊢ c₀.remAbs cid outs))
+    (hcons_self : c₁.consumers A.absId = c₀.consumers A.absId)
+    (hct_self : ∀ cid ∈ c₀.consumers A.absId, c₀.edgeChildTys A.absId cid = c₁.edgeChildTys A.absId cid)
+    (hrem_self : ∀ cid ∈ c₀.consumers A.absId, ∀ outs, c₀.remAbs A.absId cid outs ⊢ c₁.remAbs A.absId cid outs)
+    (hremShr_self : ∀ cid ∈ c₀.consumers A.absId, c₀.remAbsShr A.absId cid ⊢ c₁.remAbsShr A.absId cid)
+    (hct_waits : ∀ pid ∈ A.waitsOn, c₁.edgeChildTys pid A.absId = c₀.edgeChildTys pid A.absId ∧
+      (∀ outs, c₁.remAbs pid A.absId outs ⊢ c₀.remAbs pid A.absId outs) ∧
+      (c₁.remAbsShr pid A.absId ⊢ c₀.remAbsShr pid A.absId))
     (hbor_out : ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr,
       c₀.resBor p.1 v shr ⊢ c₁.resBor p.1 v shr)
     (hloan_out : ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr hv,
@@ -423,9 +526,10 @@ theorem OwnAbsEntryNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
     (hpend_b : ∀ ℓ τ R, LLBCSharp.AbsProj.pendingProjBorrows ℓ τ R ∈ A.projs →
       c₁.loanChildSlot? ℓ = c₀.loanChildSlot? ℓ ∧
       (∀ v shr hv, c₁.resLoan ℓ v shr hv ⊢ c₀.resLoan ℓ v shr hv))
-    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))} :
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ c₀ q_req f_out A extraOuts extraIn ⊢
-      OwnAbsEntryNested γt M L S S_sym ρ c₁ q_req f_out A extraOuts extraIn := by
+    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)} :
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ c₀ q_req f_out A extraOuts extraIn extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ c₁ q_req f_out A extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hb, %hq, %hdisj_t, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
@@ -433,19 +537,24 @@ theorem OwnAbsEntryNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
   iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
   isplitl []; · ipureintro; exact ⟨hb, hq, hdisj_t, hin_w⟩
   iframe Hraw Hpsh Hpmut Hres
-  iapply (InterpAbsNested.congr_ctx_on hct_self hrem_self hct_waits hbor_out hloan_out hpend_l hpend_b
-    (extraOuts := extraOuts) hin_w)
+  iapply (InterpAbsNested.congr_ctx_on hcons_self hct_self hrem_self hremShr_self
+    hct_waits hbor_out hloan_out hpend_l hpend_b (extraOuts := extraOuts) (extraIn := extraIn)
+    (extraShrOuts := extraShrOuts) (extraShrIn := extraShrIn) hin_w)
   iexact Hinter
 
 theorem OwnAbsListNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {c₀ c₁ : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap} {abs : List RegionAbs}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOutsOf extraShrInOf : AbsId → List (AbsId × IProp GF)}
     (h : ∀ A ∈ abs,
-      c₁.childTys A.absId = c₀.childTys A.absId ∧
-      (∀ outs, c₀.remAbs A.absId outs ⊢ c₁.remAbs A.absId outs) ∧
-      (∀ cid ∈ A.waitsOn, c₁.childTys cid = c₀.childTys cid ∧
-        (∀ outs, c₁.remAbs cid outs ⊢ c₀.remAbs cid outs)) ∧
+      c₁.consumers A.absId = c₀.consumers A.absId ∧
+      (∀ cid ∈ c₀.consumers A.absId, c₀.edgeChildTys A.absId cid = c₁.edgeChildTys A.absId cid) ∧
+      (∀ cid ∈ c₀.consumers A.absId, ∀ outs, c₀.remAbs A.absId cid outs ⊢ c₁.remAbs A.absId cid outs) ∧
+      (∀ cid ∈ c₀.consumers A.absId, c₀.remAbsShr A.absId cid ⊢ c₁.remAbsShr A.absId cid) ∧
+      (∀ pid ∈ A.waitsOn, c₁.edgeChildTys pid A.absId = c₀.edgeChildTys pid A.absId ∧
+        (∀ outs, c₁.remAbs pid A.absId outs ⊢ c₀.remAbs pid A.absId outs) ∧
+        (c₁.remAbsShr pid A.absId ⊢ c₀.remAbsShr pid A.absId)) ∧
       (∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr,
         c₀.resBor p.1 v shr ⊢ c₁.resBor p.1 v shr) ∧
       (∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.true → ∀ v shr hv,
@@ -455,19 +564,24 @@ theorem OwnAbsListNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset}
       (∀ ℓ τ R, LLBCSharp.AbsProj.pendingProjBorrows ℓ τ R ∈ A.projs →
         c₁.loanChildSlot? ℓ = c₀.loanChildSlot? ℓ ∧
         (∀ v shr hv, c₁.resLoan ℓ v shr hv ⊢ c₀.resLoan ℓ v shr hv))) :
-    OwnAbsListNested (GF := GF) γt M L S S_sym ρ c₀ fracsReq fracsOut abs extraOutsOf extraInOf ⊢
-      OwnAbsListNested γt M L S S_sym ρ c₁ fracsReq fracsOut abs extraOutsOf extraInOf := by
+    OwnAbsListNested (GF := GF) γt M L S S_sym ρ c₀ fracsReq fracsOut abs
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf ⊢
+      OwnAbsListNested γt M L S S_sym ρ c₁ fracsReq fracsOut abs
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf := by
   dsimp only [OwnAbsListNested]
   exact BI.BigSepL.bigSepL_mono fun {_ A} hk => by
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h A (List.mem_of_getElem? hk)
-    exact OwnAbsEntryNested.congr_ctx_on h1 h2 h3 h4 h5 h6 h7
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h A (List.mem_of_getElem? hk)
+    exact OwnAbsEntryNested.congr_ctx_on h1 h2 h3 h4 h5 h6 h7 h8 h9
 
 theorem OwnAbsEntryNested.extract_dom_join {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
-    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))} :
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
-      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ∗
+    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)} :
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A
+        extraOuts extraIn extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
+        extraOuts extraIn extraShrOuts extraShrIn ∗
       ⌜(∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true) ∧
        (∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ)⌝ := by
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
@@ -486,19 +600,25 @@ theorem OwnAbsEntryNested.congr_fracs {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {ctx : NestedResCtx GF} {q₀ q₁ f₀ f₁ : FracMap} {A : RegionAbs}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)}
     (hq : q₁ = q₀) (hf : f₁ = f₀) :
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ A extraOuts extraIn ⊢
-      OwnAbsEntryNested γt M L S S_sym ρ ctx q₁ f₁ A extraOuts extraIn := by
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ A
+        extraOuts extraIn extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q₁ f₁ A
+        extraOuts extraIn extraShrOuts extraShrIn := by
   subst hq hf; exact .rfl
 
 theorem OwnAbsListNested.congr_fracs_join {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {ctx : NestedResCtx GF} {q₀ q₁ f₀ f₁ : AbsId → FracMap} {abs : List RegionAbs}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOutsOf extraShrInOf : AbsId → List (AbsId × IProp GF)}
     (hq : ∀ A ∈ abs, q₁ A.absId = q₀ A.absId)
     (hf : ∀ A ∈ abs, f₁ A.absId = f₀ A.absId) :
-    OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ abs extraOutsOf extraInOf ⊢
-      OwnAbsListNested γt M L S S_sym ρ ctx q₁ f₁ abs extraOutsOf extraInOf := by
+    OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ abs
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf ⊢
+      OwnAbsListNested γt M L S S_sym ρ ctx q₁ f₁ abs
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf := by
   dsimp only [OwnAbsListNested]
   exact BI.BigSepL.bigSepL_mono fun {_ A} hk =>
     OwnAbsEntryNested.congr_fracs (hq A (List.mem_of_getElem? hk)) (hf A (List.mem_of_getElem? hk))
@@ -507,12 +627,14 @@ theorem OwnAbsListNested.pushAbs_join {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOutsOf extraShrInOf : AbsId → List (AbsId × IProp GF)}
     (abs : List RegionAbs) (A : RegionAbs) :
     OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut (abs ++ [A])
-        extraOutsOf extraInOf ⊣⊢
-      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut abs extraOutsOf extraInOf ∗
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf ⊣⊢
+      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut abs
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf ∗
       OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId) A
-        (extraOutsOf A.absId) (extraInOf A.absId) := by
+        (extraOutsOf A.absId) (extraInOf A.absId) (extraShrOutsOf A.absId) (extraShrInOf A.absId) := by
   dsimp only [OwnAbsListNested]
   exact (BI.BigSepL.bigSepL_append).trans
     (BI.sep_congr_right (BI.BigSepL.bigSepL_cons.trans BI.sep_emp))
@@ -522,12 +644,15 @@ theorem OwnAbsListNested.focus_abs_join {γt : LLBC.ThreadId} {M : CoPset}
     {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap}
     {abs : List RegionAbs} {A : RegionAbs}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOutsOf extraShrInOf : AbsId → List (AbsId × IProp GF)}
     (hnodup : (abs.map RegionAbs.absId).Nodup) (hmem : A ∈ abs) :
-    OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut abs extraOutsOf extraInOf ⊣⊢
+    OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut abs
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf ⊣⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId) A
-        (extraOutsOf A.absId) (extraInOf A.absId) ∗
+        (extraOutsOf A.absId) (extraInOf A.absId) (extraShrOutsOf A.absId) (extraShrInOf A.absId) ∗
       OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut
-        (abs.filter (fun B => B.absId != A.absId)) extraOutsOf extraInOf := by
+        (abs.filter (fun B => B.absId != A.absId))
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf := by
   induction abs with
   | nil => cases hmem
   | cons B rest ih =>
@@ -586,10 +711,11 @@ theorem OwnStateNested.extract_pure {γt : LLBC.ThreadId} {M : CoPset}
          Ω.containsLoan ℓ ∧ ¬ Ω.containsLoanShr ℓ ∧ ¬ Ω.containsLoanMut ℓ ∧ L ℓ = ℓ_pl) ∧
        (∀ ℓ us, S_ext ℓ = some us →
          (qTargets ℓ).isSome = Bool.true ∧ S ℓ = some us) ∧
-       (∀ B ∈ Ω.abs, ctx.childTys B.absId = B.childOutTys) ∧
-       (∀ A ∈ Ω.abs,
-         (∀ vs, ctx.remAbs A.absId vs ⊢ ctx.remAbs A.absId vs ∗ ctx.remAbs A.absId vs) ∨
-         ((Ω.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) ≤ 1)⌝ ∗
+       (∀ P ∈ Ω.abs,
+         (ctx.consumers P.absId).Nodup ∧
+         (∀ cid, cid ∈ ctx.consumers P.absId ↔ ∃ C ∈ Ω.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+         (∀ cid, ctx.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+         ctx.consumers P.absId = P.consumers)⌝ ∗
       OwnStateNested γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool qTargets ls_pool L_ext S_ext Ω ρ := by
   intro _
@@ -620,13 +746,13 @@ private theorem OwnStateNested.congr_env {γt : LLBC.ThreadId} {M : CoPset}
         f_pool qTargets ls_pool L_ext S_ext Ω ρ' := by
   unfold OwnStateNested
   iintro ⟨%edges, ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hcov, %hpool_res, %hshr_env, %hshr_abs,
-      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
+      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
   iexists edges
   isplitl []
   · ipureintro
     refine ⟨⟨hnd, hsb_nd, hsb_some, hproj_some, hls, hcov, hpool_res, hshr_env, hshr_abs, hqt, hS, ?_,
       hagree.congr_env (fun σ hnf => by simpa [SemEnv.getVar] using (hsym σ hnf).symm),
-      hL_ext, hS_ext, hchildTys, hremAbs⟩, hedges⟩
+      hL_ext, hS_ext, hdag⟩, hedges⟩
     intro ℓ v_shr hf
     obtain ⟨u_pl, hv_s, hSℓ, hns, hm⟩ := hval ℓ v_shr hf
     exact ⟨u_pl, hv_s, hSℓ, hns,
@@ -662,7 +788,7 @@ theorem OwnStateNested.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
         f_pool qTargets ls_pool L_ext S_ext Ω ρ := by
   unfold OwnStateNested
   iintro ⟨%edges, ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hcov, %hpool_res, %hshr_env, %hshr_abs,
-      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
+      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
   iexists edges
   isplitl []
   · ipureintro
@@ -673,7 +799,7 @@ theorem OwnStateNested.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
       fun A hA p hp hnp => by
         rw [hproj_sym A hA p hp hnp]; exact hproj_some A hA p hp hnp,
       hls, hcov, hpool_res, hshr_env, hshr_abs, hqt, hS, ?_, hagree,
-      hL_ext, hS_ext, hchildTys, hremAbs⟩, hedges⟩
+      hL_ext, hS_ext, hdag⟩, hedges⟩
     intro ℓ v_shr hf
     obtain ⟨u_pl, hv_s, hSℓ, hns, hm⟩ := hval ℓ v_shr hf
     exact ⟨u_pl, hv_s, hSℓ, hns,
@@ -690,7 +816,7 @@ theorem OwnStateNested.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
   · iapply (symRawShrBagOf_congr_symCtx fun σ hmem =>
       hsym σ (fun hf => hf (mem_stateValSymBs_imp_containsSym hmem))) $$ Hsb
 
-/-! ## Section 2: `stateRel_clearAbs_nested_sound` -/
+/-! ## Section 2: `stateRel_clearAbs_nested_sound` & `stateRel_absTaintNoPureShr_nested_sound` -/
 
 /-- Stage 1b `clearAbs` soundness over `OwnStateNested` (with `hwaits : A.waitsOn = []` and
     `hnoWaiter`), plus preservation of `State.WaitsOnWF` and `State.PendingProjWF`. -/
@@ -722,7 +848,7 @@ theorem stateRel_clearAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     simp [LLBCSharp.RegionAbs.containsLoanShr, hempty.1]
   unfold OwnStateNested
   iintro ⟨%edges, ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hcov, %hpool_res, %hshr_e, %hshr_a,
-      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
+      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
   have hall : Ω_l.AllUniqueAbs := hnd
   have hedges' : HandoffEdgesWF (Ω_l.removeAbs A.absId) edges := fun e he => by
     obtain ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, hPw⟩⟩ := hedges e he
@@ -811,142 +937,429 @@ theorem stateRel_clearAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       fun ℓ v_shr hf => hval ℓ v_shr ((hfind_rem ℓ).symm.trans hf),
       hagree.congr_state (fun ℓ _ _ => hfind_rem ℓ) (fun ℓ _ => hfind_rem ℓ),
       hL_ext', hS_ext,
-      fun B hB => hchildTys B (List.mem_filter.mp hB).1,
-      fun B hB => (hremAbs B (List.mem_filter.mp hB).1).imp id fun hcnt => by
-        have hsub : ∀ {α : Type _} (xs : List α) (f g p : α → Bool),
-            ((xs.filter f).filter g).countP p ≤ (xs.filter g).countP p := by
-          intro α xs f g p
-          induction xs with
-          | nil => simp
-          | cons x xs ih =>
-            cases hf : f x <;> cases hg : g x <;> cases hp : p x <;>
-              simp only [List.filter_cons, hf, hg, hp, Bool.false_eq_true, ↓reduceIte,
-                List.countP_cons] <;> omega
-        exact Nat.le_trans (hsub Ω_l.abs (·.absId != A.absId) (·.absId != B.absId) _) hcnt⟩, hedges'⟩
+      fun P hP => by
+        obtain ⟨hnd_c, hiff, hect, hcons⟩ := hdag P (List.mem_filter.mp hP).1
+        refine ⟨hnd_c, fun cid => ?_, hect, hcons⟩
+        constructor
+        · intro hmem
+          obtain ⟨C, hC, hCid, hPw⟩ := (hiff cid).mp hmem
+          have hCne : C.absId ≠ A.absId := fun heq => by
+            have hCA := eq_of_find?_of_countP_le_one hA huniq hC (beq_iff_eq.mpr heq)
+            subst hCA; rw [_hwaits] at hPw; cases hPw
+          exact ⟨C, List.mem_filter.mpr ⟨hC, bne_iff_ne.mpr hCne⟩, hCid, hPw⟩
+        · rintro ⟨C, hC, hCid, hPw⟩
+          exact (hiff cid).mpr ⟨C, (List.mem_filter.mp hC).1, hCid, hPw⟩⟩, hedges'⟩
   dsimp only [LLBCSharp.State.removeAbs] at hsb_perm ⊢
   iframe Henv Habs_rem Hpool
   · iapply (symRawShrBagOf_perm hsb_perm).mpr; iexact Hsb
 
+private theorem OwnAbsEntryNested.taintNoPureShr {γt : LLBC.ThreadId} {M : CoPset}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
+    {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
+    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)} :
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A
+        extraOuts extraIn extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out
+        { A with noPureShr := Bool.true } extraOuts extraIn extraShrOuts extraShrIn := by
+  let A' : RegionAbs := { A with noPureShr := Bool.true }
+  change OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A
+      extraOuts extraIn extraShrOuts extraShrIn ⊢
+    OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A'
+      extraOuts extraIn extraShrOuts extraShrIn
+  have hv : A'.vals = A.vals := rfl
+  have hp : A'.projs = A.projs := rfl
+  have hw : A'.waitsOn = A.waitsOn := rfl
+  have hid : A'.absId = A.absId := rfl
+  have hcls : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ := fun _ => rfl
+  have hctbr : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := fun _ => rfl
+  have hall_in : A'.allInSlotData ctx.edgeChildTys = A.allInSlotData ctx.edgeChildTys := rfl
+  have hall_out : A'.allOutSlotData = A.allOutSlotData := rfl
+  have hlm : regionAbsLoanMutTys A' = regionAbsLoanMutTys A := rfl
+  have hbm : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A := rfl
+  have hn_lm : A'.numLoansMut = A.numLoansMut := rfl
+  have hpld : A'.projLoansData = A.projLoansData := rfl
+  have hn_in : A'.numInSlots = A.numInSlots := rfl
+  have hppld : A'.pendingProjLoansData = A.pendingProjLoansData := rfl
+  have hn_bm : A'.numBorrowsMut = A.numBorrowsMut := rfl
+  have hn_out : A'.numOutSlots = A.numOutSlots := rfl
+  dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  simp only [hv, hp, hw, hid, hcls, hctbr, hall_in, hall_out, hlm, hbm,
+    hn_lm, hpld, hn_in, hppld, hn_bm, hn_out]
+  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+    ⟨%hback, %hq, %hdisj_t, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, ⟨%hfout, Hboth⟩⟩
+  isplitl []; · iexact Hag
+  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+  isplitl []; · ipureintro; exact ⟨hback, hq, hdisj_t, hin_w⟩
+  iframe Hraw Hpsh Hpmut Hres
+  isplitl []; · ipureintro; exact hfout
+  isplit
+  · iintro ⟨%hp1, %hnp⟩; cases hnp
+  · icases BI.and_elim_r $$ Hboth with Hfun
+    iexact Hfun
+
+/-- Stage 1b `absTaintNoPureShr` soundness over `OwnStateNested`, plus preservation of
+    `State.WaitsOnWF` and `State.PendingProjWF`. -/
+theorem stateRel_absTaintNoPureShr_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {uMap : LLBCSharp.Unnamed → Option LLBC.Unnamed}
+    {bMap : LLBCSharp.Var → Option PL.BlockId}
+    {ctx : NestedResCtx GF}
+    {fracsEnv loanFracsEnv : LLBCSharp.Ident → FracMap}
+    {fracsAbsReq fracsAbsOut : AbsId → FracMap}
+    {f_pool qTargets : FracMap} {ls_pool : List LLBCSharp.Loan}
+    {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
+    {Ω_l : State} {ρ : SemEnv Eff} {A : RegionAbs}
+    (hwf_wo : Ω_l.WaitsOnWF) (hwf_pp : Ω_l.PendingProjWF) :
+    OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
+        fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext Ω_l ρ ⊢
+      ⌜(Ω_l.updateAbsNoPureShr A.absId Bool.true).WaitsOnWF ∧
+        (Ω_l.updateAbsNoPureShr A.absId Bool.true).PendingProjWF⌝ ∗
+      OwnStateNested γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
+        fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext
+        (Ω_l.updateAbsNoPureShr A.absId Bool.true) ρ := by
+  let upd : RegionAbs → RegionAbs := fun B =>
+    if B.absId == A.absId then { B with noPureShr := Bool.true } else B
+  have hwf_wo' : (Ω_l.updateAbsNoPureShr A.absId Bool.true).WaitsOnWF := by
+    dsimp only [LLBCSharp.State.updateAbsNoPureShr]
+    exact hwf_wo.of_map_abs (fun B => by split <;> rfl) (fun B => by split <;> rfl)
+  have hwf_pp' : (Ω_l.updateAbsNoPureShr A.absId Bool.true).PendingProjWF := {
+    loan_ty := fun C hC ℓ' τ' R' hp => by
+      obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+      split at hEq <;> subst hEq <;> exact hwf_pp.loan_ty C₀ hC₀ ℓ' τ' R' hp
+    loan_borrow := fun C hC ℓ' τ' R' hp => by
+      obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+      have hres : ∃ B ∈ Ω_l.abs, Val.borrowMut ℓ' (.ignored τ') ∈ B.vals ∧ B.absId ∈ C.waitsOn := by
+        split at hEq <;> subst hEq <;> exact hwf_pp.loan_borrow C₀ hC₀ ℓ' τ' R' hp
+      obtain ⟨B, hB, hbm, hBw⟩ := hres
+      exact ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hbm, by split <;> exact hBw⟩
+    borrow_ty := fun C hC ℓ' τ' R' hp => by
+      obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+      split at hEq <;> subst hEq <;> exact hwf_pp.borrow_ty C₀ hC₀ ℓ' τ' R' hp
+    borrow_loan := fun C hC ℓ' τ' R' hp => by
+      obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+      have hres : (∃ id v, Ω_l id = some v ∧ v.containsLoanMut ℓ' = Bool.true) ∨
+          (∃ B ∈ Ω_l.abs, B.containsLoanMut ℓ' = Bool.true) := by
+        split at hEq <;> subst hEq <;> exact hwf_pp.borrow_loan C₀ hC₀ ℓ' τ' R' hp
+      rcases hres with ⟨id, v, hid, hv⟩ | ⟨B, hB, hb⟩
+      · exact .inl ⟨id, v, hid, hv⟩
+      · exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hb⟩
+  }
+  have hupd_absId : ∀ B, (upd B).absId = B.absId := fun B => by dsimp only [upd]; split <;> rfl
+  have hupd_vals : ∀ B, (upd B).vals = B.vals := fun B => by dsimp only [upd]; split <;> rfl
+  have hupd_projs : ∀ B, (upd B).projs = B.projs := fun B => by dsimp only [upd]; split <;> rfl
+  have hupd_waits : ∀ B, (upd B).waitsOn = B.waitsOn := fun B => by dsimp only [upd]; split <;> rfl
+  have hupd_cons : ∀ B, (upd B).consumers = B.consumers := fun B => by
+    dsimp only [upd]; split <;> rfl
+  have hupd_eotf : ∀ B cid, (upd B).edgeOutTysFor cid = B.edgeOutTysFor cid := fun B cid => by
+    dsimp only [upd]; split <;> rfl
+  have hupd_cls : ∀ B ℓ, (upd B).containsLoanShr ℓ = B.containsLoanShr ℓ := fun B ℓ => by
+    dsimp only [upd]; split <;> rfl
+  have hupd_cbr : ∀ B ℓ, (upd B).containsBorrowShrRes ℓ = B.containsBorrowShrRes ℓ := fun B ℓ => by
+    dsimp only [upd]; split <;> rfl
+  have hupd_clm : ∀ B ℓ, (upd B).containsLoanMut ℓ = B.containsLoanMut ℓ := fun B ℓ => by
+    dsimp only [upd]; split <;> rfl
+  have hfind_upd : ∀ ℓ, (Ω_l.updateAbsNoPureShr A.absId Bool.true).findSharedLoanVal? ℓ =
+      Ω_l.findSharedLoanVal? ℓ := by
+    intro ℓ
+    simp only [LLBCSharp.State.findSharedLoanVal?, LLBCSharp.State.updateAbsNoPureShr]
+    congr 1; funext _
+    generalize Ω_l.abs = xs
+    induction xs with
+    | nil => rfl
+    | cons B rest ih =>
+      simp only [List.map_cons, List.findSome?_cons]
+      rw [show (if (B.absId == A.absId) = true then { B with noPureShr := Bool.true } else B).vals =
+          B.vals from by cases (B.absId == A.absId) <;> rfl, ih]
+  have hfold_out : foldAbsFrac (Ω_l.updateAbsNoPureShr A.absId Bool.true).abs fracsAbsOut =
+      foldAbsFrac Ω_l.abs fracsAbsOut := by
+    dsimp only [LLBCSharp.State.updateAbsNoPureShr, foldAbsFrac]
+    generalize Ω_l.abs = xs
+    induction xs with
+    | nil => rfl
+    | cons B rest ih =>
+      rw [List.map_cons, List.foldr_cons, List.foldr_cons,
+        show (if (B.absId == A.absId) = true then { B with noPureShr := Bool.true } else B).absId =
+          B.absId from by cases (B.absId == A.absId) <;> rfl, ih]
+  have hsb_eq : stateValSymBs (Ω_l.updateAbsNoPureShr A.absId Bool.true) = stateValSymBs Ω_l := by
+    simp only [stateValSymBs, LLBCSharp.State.updateAbsNoPureShr]
+    congr 1
+    generalize Ω_l.abs = xs
+    induction xs with
+    | nil => rfl
+    | cons B rest ih =>
+      rw [List.map_cons, List.flatMap_cons, List.flatMap_cons,
+        show (if (B.absId == A.absId) = true then { B with noPureShr := Bool.true } else B).vals =
+          B.vals from by cases (B.absId == A.absId) <;> rfl, ih]
+  have hnd_eq : (Ω_l.updateAbsNoPureShr A.absId Bool.true).abs.map RegionAbs.absId =
+      Ω_l.abs.map RegionAbs.absId := State.abs_map_absId_updateAbsNoPureShr Ω_l A.absId Bool.true
+  have hclshr_eq : ∀ ℓ, (Ω_l.updateAbsNoPureShr A.absId Bool.true).containsLoanShr ℓ ↔
+      Ω_l.containsLoanShr ℓ := fun ℓ => by
+    simp only [LLBCSharp.State.containsLoanShr, LLBCSharp.State.updateAbsNoPureShr, List.mem_map]
+    constructor
+    · rintro (h | ⟨B', ⟨B, hB, rfl⟩, hc⟩)
+      · exact .inl h
+      · exact .inr ⟨B, hB, hupd_cls B ℓ ▸ hc⟩
+    · rintro (h | ⟨B, hB, hc⟩)
+      · exact .inl h
+      · exact .inr ⟨upd B, ⟨B, hB, rfl⟩, (hupd_cls B ℓ).symm ▸ hc⟩
+  have hcbor_eq : ∀ ℓ, (Ω_l.updateAbsNoPureShr A.absId Bool.true).containsBorrowShrRes ℓ ↔
+      Ω_l.containsBorrowShrRes ℓ := fun ℓ => by
+    simp only [LLBCSharp.State.containsBorrowShrRes, LLBCSharp.State.updateAbsNoPureShr, List.mem_map]
+    constructor
+    · rintro (h | ⟨B', ⟨B, hB, rfl⟩, hc⟩)
+      · exact .inl h
+      · exact .inr ⟨B, hB, hupd_cbr B ℓ ▸ hc⟩
+    · rintro (h | ⟨B, hB, hc⟩)
+      · exact .inl h
+      · exact .inr ⟨upd B, ⟨B, hB, rfl⟩, (hupd_cbr B ℓ).symm ▸ hc⟩
+  have hcl_eq : ∀ ℓ, (Ω_l.updateAbsNoPureShr A.absId Bool.true).containsLoan ℓ ↔
+      Ω_l.containsLoan ℓ := State.containsLoan_updateAbsNoPureShr Ω_l A.absId Bool.true
+  have hclm_eq : ∀ ℓ, (Ω_l.updateAbsNoPureShr A.absId Bool.true).containsLoanMut ℓ ↔
+      Ω_l.containsLoanMut ℓ := fun ℓ => by
+    simp only [LLBCSharp.State.containsLoanMut, LLBCSharp.State.updateAbsNoPureShr, List.mem_map]
+    constructor
+    · rintro (h | ⟨B', ⟨B, hB, rfl⟩, hc⟩)
+      · exact .inl h
+      · exact .inr ⟨B, hB, hupd_clm B ℓ ▸ hc⟩
+    · rintro (h | ⟨B, hB, hc⟩)
+      · exact .inl h
+      · exact .inr ⟨upd B, ⟨B, hB, rfl⟩, (hupd_clm B ℓ).symm ▸ hc⟩
+  unfold OwnStateNested
+  iintro ⟨%edges, ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hcov, %hpool_res, %hshr_e, %hshr_a,
+      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
+  have hedges' : HandoffEdgesWF (Ω_l.updateAbsNoPureShr A.absId Bool.true) edges := fun e he => by
+    obtain ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, hPw⟩⟩ := hedges e he
+    exact ⟨⟨upd P, List.mem_map.mpr ⟨P, hP, rfl⟩, (hupd_absId P).trans hPid⟩,
+      ⟨upd C, List.mem_map.mpr ⟨C, hC, rfl⟩, (hupd_absId C).trans hCid, (hupd_waits C).symm ▸ hPw⟩⟩
+  isplitl []; · ipureintro; exact ⟨hwf_wo', hwf_pp'⟩
+  iexists edges
+  isplitl []
+  · ipureintro
+    refine ⟨⟨hnd_eq ▸ hnd, hsb_eq ▸ hsb_nd,
+      fun σ hm => hsb_some σ (hsb_eq ▸ hm),
+      fun B hB p hp hnp => by
+        obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
+        exact hproj_some B₀ hB₀ p (hupd_projs B₀ ▸ hp) hnp,
+      hls, hcov,
+      fun ℓ hc => hpool_res ℓ ((hclshr_eq ℓ).mp hc),
+      fun ℓ hmem => by
+        rw [hfold_out]; exact hshr_e ℓ hmem,
+      fun ℓ B hB hc => by
+        obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
+        rw [hfold_out]
+        change optQpLe (fracsAbsReq (upd B₀).absId ℓ) _
+        rw [hupd_absId B₀]
+        exact hshr_a ℓ B₀ hB₀ (hupd_cls B₀ ℓ ▸ hc),
+      fun ℓ q hq => by
+        obtain ⟨hb, hn, hf⟩ := hqt ℓ q hq
+        rw [hfold_out]
+        exact ⟨(hcbor_eq ℓ).mpr hb, fun hc => hn ((hclshr_eq ℓ).mp hc), hf⟩,
+      fun ℓ hs => by
+        rw [hfold_out] at hs; exact hS ℓ hs,
+      fun ℓ v_shr hf => hval ℓ v_shr ((hfind_upd ℓ).symm.trans hf),
+      hagree.congr_state (fun ℓ _ _ => hfind_upd ℓ) (fun ℓ _ => hfind_upd ℓ),
+      fun ℓ ℓ_pl hLe => by
+        obtain ⟨hcl, hnshr, hnmut, heqL⟩ := hL_ext ℓ ℓ_pl hLe
+        exact ⟨(hcl_eq ℓ).mpr hcl, fun hc => hnshr ((hclshr_eq ℓ).mp hc),
+          fun hc => hnmut ((hclm_eq ℓ).mp hc), heqL⟩,
+      hS_ext,
+      fun P hP => by
+        obtain ⟨P₀, hP₀, rfl⟩ := List.mem_map.mp hP
+        obtain ⟨hnd_c, hiff, hect, hcons⟩ := hdag P₀ hP₀
+        refine ⟨by rw [hupd_absId]; exact hnd_c, fun cid => ?_,
+          fun cid => by rw [hupd_absId, hupd_eotf]; exact hect cid,
+          by rw [hupd_absId, hupd_cons]; exact hcons⟩
+        rw [hupd_absId]
+        constructor
+        · intro hmem
+          obtain ⟨C, hC, hCid, hPw⟩ := (hiff cid).mp hmem
+          exact ⟨upd C, List.mem_map.mpr ⟨C, hC, rfl⟩, (hupd_absId C).trans hCid,
+            (hupd_waits C).symm ▸ hPw⟩
+        · rintro ⟨C', hC', hCid, hPw⟩
+          obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hC'
+          exact (hiff cid).mpr ⟨C, hC, (hupd_absId C).symm.trans hCid,
+            (hupd_waits C) ▸ hPw⟩⟩, hedges'⟩
+  isplitl [Henv]; · dsimp only [LLBCSharp.State.updateAbsNoPureShr]; iexact Henv
+  isplitl [Habs]
+  · dsimp only [LLBCSharp.State.updateAbsNoPureShr, OwnAbsListNested]
+    rw [BI.BigSepL.bigSepL_map]
+    iapply (BI.BigSepL.bigSepL_mono fun {_ B} _ => ?_)
+    · cases hB : B.absId == A.absId
+      · simp only [Bool.false_eq_true, ↓reduceIte]; exact .rfl
+      · simp only [↓reduceIte]
+        exact OwnAbsEntryNested.taintNoPureShr
+    · iexact Habs
+  · rw [hsb_eq]; iframe Hpool Hsb
+
 /-! ## Section 3: `mergeAbsWaits` Core Helpers (`remapWaitingBacks` & Stage 1b `MergeAbs`) -/
 
 /-- Stage 1b `remapMergedChildOutBack` using both `origSlots` and post-merge `newSlots`. -/
-def remapMergedChildOutBackCore {E : LeanDev.ITree.Effect} (a_new a₀ a₁ : AbsId) (off₁ : Nat)
+def remapMergedChildOutBackCore {E : LeanDev.ITree.Effect} (a_new a₀ a₁ : AbsId)
     (origSlots newSlots : List (LLBCSharp.SlotKey × DataTy))
     (backC : BackClosure E) : BackClosure E :=
   fun newVals =>
     let remapKey : LLBCSharp.SlotKey → LLBCSharp.SlotKey
-      | .childOut cid idx =>
-        if cid == a₀ then .childOut a_new idx
-        else if cid == a₁ then .childOut a_new (off₁ + idx)
-        else .childOut cid idx
+      | .childOut pid cid idx =>
+        if pid == a₀ || pid == a₁ then .childOut a_new cid idx
+        else .childOut pid cid idx
       | k => k
     let newTable := newSlots.zip newVals
     backC (origSlots.map (fun (k, τ) => lookupSlotDataVal newTable (remapKey k, τ)))
 
 /-- Stage 1b `remapWaitingBacks` passing `C.allInSlotData` and `C_after.allInSlotData`. -/
-def remapWaitingBacksCore {E : LeanDev.ITree.Effect} (a_new a₀ a₁ : AbsId) (off₁ : Nat)
-    (childTys : AbsId → List DataTy) : List RegionAbs → SemEnv E → SemEnv E
+def remapWaitingBacksCore {E : LeanDev.ITree.Effect} (a_new a₀ a₁ : AbsId)
+    (edgeTys : AbsId → AbsId → List DataTy) : List RegionAbs → SemEnv E → SemEnv E
   | [], ρ => ρ
   | C :: rest, ρ =>
-    let childTys' : AbsId → List DataTy := fun id =>
-      if id == a_new then childTys a₀ ++ childTys a₁ else childTys id
+    let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+      if pid == a_new then edgeTys a₀ cid ++ edgeTys a₁ cid
+      else if cid == a_new then edgeTys pid a₀ ++ edgeTys pid a₁
+      else edgeTys pid cid
     let C_after := (C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁
     let ρ' :=
       if C.absId != a₀ && C.absId != a₁ && (C.waitsOn.contains a₀ || C.waitsOn.contains a₁) then
         match ρ.getBack C.absId with
         | some backC =>
-          ρ.setBack C.absId (remapMergedChildOutBackCore a_new a₀ a₁ off₁
-            (C.allInSlotData childTys) (C_after.allInSlotData childTys') backC)
+          ρ.setBack C.absId (remapMergedChildOutBackCore a_new a₀ a₁
+            (C.allInSlotData edgeTys) (C_after.allInSlotData edgeTys') backC)
         | none => ρ
       else ρ
-    remapWaitingBacksCore a_new a₀ a₁ off₁ childTys rest ρ'
+    remapWaitingBacksCore a_new a₀ a₁ edgeTys rest ρ'
 
 /-- Stage 1b `synthesizeMergeAbsWaitsITree` operating on `allInSlotData`, `allOutSlotData`,
-    and `childVals₀ ++ childVals₁`. -/
+    and `childVals₀ ++ childVals₁` with per-edge `childOut` slot remapping. -/
 def synthesizeMergeAbsWaitsCoreITree {E : LeanDev.ITree.Effect} {R : Type}
     (Ω_l : State) (A₀ A₁ A : RegionAbs)
-    (childTys : AbsId → List DataTy) (k : ContITree E R) : ContITree E R :=
-  let childTys' : AbsId → List DataTy := fun id =>
-    if id == A.absId then childTys A₀.absId ++ childTys A₁.absId else childTys id
+    (edgeTys : AbsId → AbsId → List DataTy) (k : ContITree E R) : ContITree E R :=
+  let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+    if pid == A.absId then edgeTys A₀.absId cid ++ edgeTys A₁.absId cid
+    else if cid == A.absId then edgeTys pid A₀.absId ++ edgeTys pid A₁.absId
+    else edgeTys pid cid
+  let remapCons (c_old : AbsId) : LLBCSharp.SlotKey → LLBCSharp.SlotKey
+    | .childOut p c idx => if c == c_old then .childOut p A.absId idx else .childOut p c idx
+    | k => k
   fun ρ =>
     match ρ.getBack A₁.absId, ρ.getBack A₀.absId with
     | some back₁, some back₀ =>
       let back : BackClosure E := fun allIns =>
-        let inTable := (A.allInSlotData childTys').zip allIns
-        let argsFor₁ := (A₁.allInSlotData childTys).map (lookupSlotDataVal inTable)
+        let inTable := (A.allInSlotData edgeTys').zip allIns
+        let argsFor₁ := (A₁.allInSlotData edgeTys).map
+          (fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ))
         LeanDev.ITree.ITree.bind (back₁ argsFor₁) fun allOuts₁ =>
           let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
           let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
           let outTable₁ := A₁.allOutSlotData.zip outVals₁
           let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
-          let argsFor₀ := (A₀.allInSlotData childTys).map
-            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable))
+          let argsFor₀ := (A₀.allInSlotData edgeTys).map
+            (fun (k, τ) =>
+              lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)
+                (remapCons A₀.absId k, τ))
           LeanDev.ITree.ITree.bind (back₀ argsFor₀) fun allOuts₀ =>
             let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
             let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
             let outTable₀ := A₀.allOutSlotData.zip outVals₀
-            let outTable₁' := A₁.outSlotData.zip outVals₁
-            let _ := (outTable₀, outTable₁')
-            let outTable₀_all := A₀.allOutSlotData.zip outVals₀
-            let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀_all ++ outTable₁))
+            let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
             .ret (mergedOutVals ++ childVals₀ ++ childVals₁)
-      k (remapWaitingBacksCore A.absId A₀.absId A₁.absId (childTys A₀.absId).length
-        childTys Ω_l.abs (ρ.setBack A.absId back))
+      k (remapWaitingBacksCore A.absId A₀.absId A₁.absId
+        edgeTys Ω_l.abs (ρ.setBack A.absId back))
     | _, _ => LeanDev.ITree.ITree.panic
 
-def remapMergeSlotKey (a_new a₀ a₁ : AbsId) (off₁ : Nat) :
+def remapMergeSlotKey (a_new a₀ a₁ : AbsId) :
     LLBCSharp.SlotKey → LLBCSharp.SlotKey
-  | .childOut cid idx =>
-    if cid == a₀ then .childOut a_new idx
-    else if cid == a₁ then .childOut a_new (off₁ + idx)
-    else .childOut cid idx
+  | .childOut pid cid idx =>
+    let pid' := if pid == a₀ || pid == a₁ then a_new else pid
+    let cid' := if cid == a₀ || cid == a₁ then a_new else cid
+    .childOut pid' cid' idx
   | k => k
 
-private theorem remapMergeSlotKey_not_childOut (a_new a₀ a₁ : AbsId) (off₁ : Nat)
-    {k : LLBCSharp.SlotKey} (hn : ∀ cid idx, k ≠ .childOut cid idx) :
-    remapMergeSlotKey a_new a₀ a₁ off₁ k = k := by
+private theorem remapMergeSlotKey_not_childOut (a_new a₀ a₁ : AbsId)
+    {k : LLBCSharp.SlotKey} (hn : ∀ pid cid idx, k ≠ .childOut pid cid idx) :
+    remapMergeSlotKey a_new a₀ a₁ k = k := by
   cases k with
-  | childOut cid idx => exact absurd rfl (hn cid idx)
+  | childOut pid cid idx => exact absurd rfl (hn pid cid idx)
   | loan _ | symProj _ _ | pending _ _ => rfl
+
+private def rwMergeId (a_new a₀ a₁ id : AbsId) : AbsId :=
+  if (if id == a₀ then a_new else id) == a₁ then a_new
+  else if id == a₀ then a_new else id
+
+private theorem rwMergeId_left (a_new a₀ a₁ : AbsId) :
+    rwMergeId a_new a₀ a₁ a₀ = a_new := by
+  dsimp only [rwMergeId]; simp only [beq_self_eq_true, ↓reduceIte]; split <;> rfl
+
+private theorem rwMergeId_right {a_new a₀ a₁ : AbsId} (hne : a₀ ≠ a₁) :
+    rwMergeId a_new a₀ a₁ a₁ = a_new := by
+  dsimp only [rwMergeId]; simp [beq_false_of_ne hne.symm]
+
+private theorem rwMergeId_other {a_new a₀ a₁ x : AbsId} (h0 : x ≠ a₀) (h1 : x ≠ a₁) :
+    rwMergeId a_new a₀ a₁ x = x := by
+  dsimp only [rwMergeId]; simp [beq_false_of_ne h0, beq_false_of_ne h1]
+
+private theorem flatMap_congr_mem {α β : Type _} {l : List α} {f g : α → List β}
+    (h : ∀ x ∈ l, f x = g x) : l.flatMap f = l.flatMap g := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.flatMap_cons, List.flatMap_cons, h x List.mem_cons_self,
+      ih (fun y hy => h y (List.mem_cons_of_mem _ hy))]
 
 /-- Context extension for `mergeAbsWaits` replacing `A₀, A₁` residuals with `A`. -/
 def mergeWaitsCtx (ctx : NestedResCtx GF) (A₀ A₁ A : RegionAbs) : NestedResCtx GF :=
   { ctx with
-    childTys := fun id =>
-      if id == A.absId then ctx.childTys A₀.absId ++ ctx.childTys A₁.absId else ctx.childTys id
-    remAbs := fun id outs =>
-      if id == A.absId then
-        let n₀ := (ctx.childTys A₀.absId).length
-        iprop(ctx.remAbs A₀.absId (outs.take n₀) ∗ ctx.remAbs A₁.absId (outs.drop n₀))
-      else ctx.remAbs id outs
+    consumers := fun id =>
+      if id == A.absId then ctx.consumers A₀.absId ++ ctx.consumers A₁.absId
+      else (ctx.consumers id).map (rwMergeId A.absId A₀.absId A₁.absId)
+    edgeChildTys := fun pid cid =>
+      if pid == A.absId then ctx.edgeChildTys A₀.absId cid ++ ctx.edgeChildTys A₁.absId cid
+      else if cid == A.absId then ctx.edgeChildTys pid A₀.absId ++ ctx.edgeChildTys pid A₁.absId
+      else if cid == A₀.absId || cid == A₁.absId then []
+      else ctx.edgeChildTys pid cid
+    remAbs := fun pid cid outs =>
+      if pid == A.absId then
+        if cid ∈ ctx.consumers A₀.absId then ctx.remAbs A₀.absId cid outs
+        else ctx.remAbs A₁.absId cid outs
+      else if cid == A.absId then
+        if A₀.absId ∈ ctx.consumers pid then ctx.remAbs pid A₀.absId outs
+        else ctx.remAbs pid A₁.absId outs
+      else ctx.remAbs pid cid outs
+    remAbsShr := fun pid cid =>
+      if pid == A.absId then
+        if cid ∈ ctx.consumers A₀.absId then ctx.remAbsShr A₀.absId cid
+        else ctx.remAbsShr A₁.absId cid
+      else if cid == A.absId then
+        if A₀.absId ∈ ctx.consumers pid then ctx.remAbsShr pid A₀.absId
+        else ctx.remAbsShr pid A₁.absId
+      else ctx.remAbsShr pid cid
     loanChildSlot? := fun ℓ =>
-      (ctx.loanChildSlot? ℓ).map (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length) }
+      (ctx.loanChildSlot? ℓ).map (remapMergeSlotKey A.absId A₀.absId A₁.absId) }
 
-private theorem allInSlotData_split (childTys : AbsId → List DataTy) (A : RegionAbs) :
-    A.allInSlotData childTys =
-      (A.inSlotData ++ A.pendingProjLoansData) ++ A.childOutSlotData childTys := by
+private theorem allInSlotData_split (edgeChildTys : AbsId → AbsId → List DataTy) (A : RegionAbs) :
+    A.allInSlotData edgeChildTys =
+      (A.inSlotData ++ A.pendingProjLoansData) ++ A.childOutSlotData edgeChildTys := by
   simp [LLBCSharp.RegionAbs.allInSlotData, List.append_assoc]
 
-private theorem childOutSlotData_cons (childTys : AbsId → List DataTy) (w : AbsId) (ws : List AbsId) :
-    ((w :: ws).flatMap fun cid => (childTys cid).mapIdx fun idx dty =>
-        (LLBCSharp.SlotKey.childOut cid idx, dty)) =
-      ((childTys w).mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut w idx, dty)) ++
-      (ws.flatMap fun cid => (childTys cid).mapIdx fun idx dty =>
-        (LLBCSharp.SlotKey.childOut cid idx, dty)) := by
+private theorem childOutSlotData_cons (edgeChildTys : AbsId → AbsId → List DataTy)
+    (consId : AbsId) (w : AbsId) (ws : List AbsId) :
+    ((w :: ws).flatMap fun pid => (edgeChildTys pid consId).mapIdx fun idx dty =>
+        (LLBCSharp.SlotKey.childOut pid consId idx, dty)) =
+      ((edgeChildTys w consId).mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut w consId idx, dty)) ++
+      (ws.flatMap fun pid => (edgeChildTys pid consId).mapIdx fun idx dty =>
+        (LLBCSharp.SlotKey.childOut pid consId idx, dty)) := by
   simp [List.flatMap_cons]
 
 private theorem map_lookupSlotDataVal_childOut_block
     (table : List ((LLBCSharp.SlotKey × DataTy) × DataVal))
     (hnd : (table.map Prod.fst).Nodup)
-    (a_new a₀ a₁ : AbsId) (off₁ : Nat)
-    (w_orig w_new : AbsId) (off_w : Nat) (ts : List DataTy) (vs : List DataVal)
-    (hremap : ∀ idx, remapMergeSlotKey a_new a₀ a₁ off₁ (.childOut w_orig idx) =
-      .childOut w_new (off_w + idx))
+    (a_new a₀ a₁ : AbsId)
+    (p_orig p_new c_orig c_new : AbsId) (ts : List DataTy) (vs : List DataVal)
+    (hremap : ∀ idx, remapMergeSlotKey a_new a₀ a₁ (.childOut p_orig c_orig idx) =
+      .childOut p_new c_new idx)
     (hlen : vs.length = ts.length)
     (hmem : ∀ idx (hi : idx < ts.length),
-      ((LLBCSharp.SlotKey.childOut w_new (off_w + idx), ts[idx]), vs[idx]'(hlen ▸ hi)) ∈ table) :
-    ((ts.mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut w_orig idx, dty)).map
-      (fun p => lookupSlotDataVal table (remapMergeSlotKey a_new a₀ a₁ off₁ p.1, p.2))) = vs := by
+      ((LLBCSharp.SlotKey.childOut p_new c_new idx, ts[idx]), vs[idx]'(hlen ▸ hi)) ∈ table) :
+    ((ts.mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut p_orig c_orig idx, dty)).map
+      (fun p => lookupSlotDataVal table (remapMergeSlotKey a_new a₀ a₁ p.1, p.2))) = vs := by
   apply List.ext_getElem
   · simp [hlen]
   · intro idx hi₁ hi₂
@@ -956,277 +1369,224 @@ private theorem map_lookupSlotDataVal_childOut_block
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem absChildOutShrInputs_rewriteWaits {ctx : NestedResCtx GF}
-    {A₀ A₁ A : RegionAbs} (_hne : A₀.absId ≠ A₁.absId) :
+    {A₀ A₁ A C : RegionAbs} (hne : A₀.absId ≠ A₁.absId) (hCA : C.absId ≠ A.absId)
+    (hcons0 : A₀.absId ∈ C.waitsOn → C.absId ∈ ctx.consumers A₀.absId)
+    (hcons1 : A₁.absId ∈ C.waitsOn → C.absId ∉ ctx.consumers A₀.absId) :
     ∀ {ws : List AbsId},
+      (∀ w ∈ ws, w ∈ C.waitsOn) →
       (∀ w ∈ ws, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId) →
-      absChildOutShrInputs (mergeWaitsCtx ctx A₀ A₁ A)
+      absChildOutShrInputs (mergeWaitsCtx ctx A₀ A₁ A) C.absId
         ((ws.map fun id => if id == A₀.absId then A.absId else id).map
           fun id => if id == A₁.absId then A.absId else id) ⊢
-      absChildOutShrInputs ctx ws := fun _ => .rfl
+      absChildOutShrInputs ctx C.absId ws
+  | [], _, _ => .rfl
+  | w :: ws, hwC, hno => by
+    dsimp only [List.map_cons, absChildOutShrInputs]
+    refine BI.sep_mono ?_ (absChildOutShrInputs_rewriteWaits hne hCA hcons0 hcons1
+      (fun x hx => hwC x (List.mem_cons_of_mem _ hx))
+      (fun x hx => hno x (List.mem_cons_of_mem _ hx)))
+    change (mergeWaitsCtx ctx A₀ A₁ A).remAbsShr (rwMergeId A.absId A₀.absId A₁.absId w) C.absId ⊢
+      ctx.remAbsShr w C.absId
+    have hw := hwC w List.mem_cons_self
+    by_cases hw0 : w = A₀.absId
+    · subst hw0
+      have hmem := hcons0 hw
+      rw [rwMergeId_left]
+      dsimp only [mergeWaitsCtx]
+      simp only [beq_self_eq_true, ↓reduceIte, hmem]
+      exact .rfl
+    · by_cases hw1 : w = A₁.absId
+      · subst hw1
+        have hnmem := hcons1 hw
+        rw [rwMergeId_right hne]
+        dsimp only [mergeWaitsCtx]
+        simp only [beq_self_eq_true, ↓reduceIte, hnmem]
+        exact .rfl
+      · have hwA : w ≠ A.absId := hno w List.mem_cons_self hw0 hw1
+        rw [rwMergeId_other hw0 hw1]
+        dsimp only [mergeWaitsCtx]
+        simp only [beq_false_of_ne hwA, beq_false_of_ne hCA, Bool.false_eq_true, ↓reduceIte]
+        exact .rfl
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem absChildOutInputs_rewriteWaits {ctx : NestedResCtx GF}
-    {A₀ A₁ A : RegionAbs} (_hne : A₀.absId ≠ A₁.absId)
+    {A₀ A₁ A C : RegionAbs} (hne : A₀.absId ≠ A₁.absId)
+    (hCA : C.absId ≠ A.absId) (hC0 : C.absId ≠ A₀.absId) (hC1 : C.absId ≠ A₁.absId)
     {table : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
-    (hnd : (table.map Prod.fst).Nodup) :
+    (hnd : (table.map Prod.fst).Nodup)
+    (hcons0 : A₀.absId ∈ C.waitsOn → C.absId ∈ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₁.absId C.absId = [])
+    (hcons1 : A₁.absId ∈ C.waitsOn → C.absId ∉ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₀.absId C.absId = []) :
     ∀ {ws : List AbsId} {remCh : List DataVal},
+      (∀ w ∈ ws, w ∈ C.waitsOn) →
       (∀ w ∈ ws, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId) →
-      (∀ cid dty idx dv,
-        ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈
+      (∀ pid dty idx dv,
+        ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈
           (((ws.map fun id => if id == A₀.absId then A.absId else id).map
             fun id => if id == A₁.absId then A.absId else id).flatMap
-              (fun id => ((mergeWaitsCtx ctx A₀ A₁ A).childTys id).mapIdx
-                fun j t => (LLBCSharp.SlotKey.childOut id j, t))).zip remCh →
-        ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈ table) →
-      absChildOutInputs (mergeWaitsCtx ctx A₀ A₁ A)
+              (fun id => ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys id C.absId).mapIdx
+                fun j t => (LLBCSharp.SlotKey.childOut id C.absId j, t))).zip remCh →
+        ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈ table) →
+      absChildOutInputs (mergeWaitsCtx ctx A₀ A₁ A) C.absId
         ((ws.map fun id => if id == A₀.absId then A.absId else id).map
           fun id => if id == A₁.absId then A.absId else id) remCh ⊢
-      absChildOutInputs ctx ws
-        ((ws.flatMap fun cid => (ctx.childTys cid).mapIdx fun idx dty =>
-            (LLBCSharp.SlotKey.childOut cid idx, dty)).map
+      absChildOutInputs ctx C.absId ws
+        ((ws.flatMap fun pid => (ctx.edgeChildTys pid C.absId).mapIdx fun idx dty =>
+            (LLBCSharp.SlotKey.childOut pid C.absId idx, dty)).map
           (fun p => lookupSlotDataVal table
-            (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2))) := by
+            (remapMergeSlotKey A.absId A₀.absId A₁.absId p.1, p.2))) := by
   intro ws
   induction ws with
   | nil =>
-    intro remCh _ _
+    intro remCh _ _ _
     cases remCh with
     | nil => exact .rfl
     | cons _ _ => exact BI.false_elim
   | cons w ws ih =>
-    intro remCh hno hsub
-    have hno' : ∀ x ∈ ws, x ≠ A₀.absId → x ≠ A₁.absId → x ≠ A.absId := fun x hx => hno x (List.mem_cons_of_mem _ hx)
+    intro remCh hwC hno hsub
+    have hwC' : ∀ x ∈ ws, x ∈ C.waitsOn := fun x hx => hwC x (List.mem_cons_of_mem _ hx)
+    have hno' : ∀ x ∈ ws, x ≠ A₀.absId → x ≠ A₁.absId → x ≠ A.absId := fun x hx =>
+      hno x (List.mem_cons_of_mem _ hx)
     simp only [List.map_cons]
-    let w' := if (if w == A₀.absId then A.absId else w) == A₁.absId then A.absId
-      else if w == A₀.absId then A.absId else w
-    by_cases hle : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length ≤ remCh.length
-    · have hlen_hd : (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).length =
-          ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length :=
+    let w' := rwMergeId A.absId A₀.absId A₁.absId w
+    change absChildOutInputs (mergeWaitsCtx ctx A₀ A₁ A) C.absId (w' :: _) remCh ⊢ _
+    by_cases hle : ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length ≤ remCh.length
+    · have hlen_hd : (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length).length =
+          ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length :=
         List.length_take_of_le hle
       have hzip_split :
           (((w' :: ((ws.map fun id => if id == A₀.absId then A.absId else id).map
             fun id => if id == A₁.absId then A.absId else id)).flatMap
-            fun id => ((mergeWaitsCtx ctx A₀ A₁ A).childTys id).mapIdx
-              fun j t => (LLBCSharp.SlotKey.childOut id j, t)).zip remCh) =
-          (((mergeWaitsCtx ctx A₀ A₁ A).childTys w').mapIdx
-            fun j t => (LLBCSharp.SlotKey.childOut w' j, t)).zip
-              (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length) ++
+            fun id => ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys id C.absId).mapIdx
+              fun j t => (LLBCSharp.SlotKey.childOut id C.absId j, t)).zip remCh) =
+          (((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).mapIdx
+            fun j t => (LLBCSharp.SlotKey.childOut w' C.absId j, t)).zip
+              (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length) ++
           (((ws.map fun id => if id == A₀.absId then A.absId else id).map
             fun id => if id == A₁.absId then A.absId else id).flatMap
-            fun id => ((mergeWaitsCtx ctx A₀ A₁ A).childTys id).mapIdx
-              fun j t => (LLBCSharp.SlotKey.childOut id j, t)).zip
-              (remCh.drop ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length) := by
+            fun id => ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys id C.absId).mapIdx
+              fun j t => (LLBCSharp.SlotKey.childOut id C.absId j, t)).zip
+              (remCh.drop ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length) := by
         rw [childOutSlotData_cons]
-        conv => lhs; rhs; rw [← List.take_append_drop ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length remCh]
+        conv => lhs; rhs; rw [← List.take_append_drop
+          ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length remCh]
         exact List.zip_append (by simp [hlen_hd])
-      have hsub_tl : ∀ cid dty idx dv,
-          ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈
+      have hsub_tl : ∀ pid dty idx dv,
+          ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈
             (((ws.map fun id => if id == A₀.absId then A.absId else id).map
               fun id => if id == A₁.absId then A.absId else id).flatMap
-                (fun id => ((mergeWaitsCtx ctx A₀ A₁ A).childTys id).mapIdx
-                  fun j t => (LLBCSharp.SlotKey.childOut id j, t))).zip
-                  (remCh.drop ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length) →
-          ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈ table := fun cid dty idx dv hm =>
-        hsub cid dty idx dv (hzip_split ▸ List.mem_append_right _ hm)
-      have hsub_hd : ∀ cid dty idx dv,
-          ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈
-            (((mergeWaitsCtx ctx A₀ A₁ A).childTys w').mapIdx
-              fun j t => (LLBCSharp.SlotKey.childOut w' j, t)).zip
-                (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length) →
-          ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈ table := fun cid dty idx dv hm =>
-        hsub cid dty idx dv (hzip_split ▸ List.mem_append_left _ hm)
-      have hle_raw := hle
-      dsimp only [w'] at hle_raw
-      conv => lhs; dsimp only [absChildOutInputs]; simp only [hle_raw, ↓reduceIte]
+                (fun id => ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys id C.absId).mapIdx
+                  fun j t => (LLBCSharp.SlotKey.childOut id C.absId j, t))).zip
+                  (remCh.drop ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length) →
+          ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈ table := fun pid dty idx dv hm =>
+        hsub pid dty idx dv (hzip_split ▸ List.mem_append_right _ hm)
+      have hsub_hd : ∀ pid dty idx dv,
+          ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈
+            (((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).mapIdx
+              fun j t => (LLBCSharp.SlotKey.childOut w' C.absId j, t)).zip
+                (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length) →
+          ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈ table := fun pid dty idx dv hm =>
+        hsub pid dty idx dv (hzip_split ▸ List.mem_append_left _ hm)
+      have hw := hwC w List.mem_cons_self
+      have hct_eq : (mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId = ctx.edgeChildTys w C.absId := by
+        dsimp only [w']
+        by_cases hw0 : w = A₀.absId
+        · subst hw0
+          have ⟨_, he1⟩ := hcons0 hw
+          rw [rwMergeId_left]
+          dsimp only [mergeWaitsCtx]
+          simp only [beq_self_eq_true, ↓reduceIte, he1, List.append_nil]
+        · by_cases hw1 : w = A₁.absId
+          · subst hw1
+            have ⟨_, he0⟩ := hcons1 hw
+            rw [rwMergeId_right hne]
+            dsimp only [mergeWaitsCtx]
+            simp only [beq_self_eq_true, ↓reduceIte, he0, List.nil_append]
+          · have hwA : w ≠ A.absId := hno w List.mem_cons_self hw0 hw1
+            rw [rwMergeId_other hw0 hw1]
+            dsimp only [mergeWaitsCtx]
+            simp only [beq_false_of_ne hwA, beq_false_of_ne hCA, beq_false_of_ne hC0,
+              beq_false_of_ne hC1, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+      have hrem_mono : (mergeWaitsCtx ctx A₀ A₁ A).remAbs w' C.absId
+            (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length) ⊢
+          ctx.remAbs w C.absId
+            (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length) := by
+        dsimp only [w']
+        by_cases hw0 : w = A₀.absId
+        · subst hw0
+          have ⟨hmem0, _⟩ := hcons0 hw
+          rw [rwMergeId_left]
+          dsimp only [mergeWaitsCtx]
+          simp only [beq_self_eq_true, ↓reduceIte, hmem0]; exact .rfl
+        · by_cases hw1 : w = A₁.absId
+          · subst hw1
+            have ⟨hnmem0, _⟩ := hcons1 hw
+            rw [rwMergeId_right hne]
+            dsimp only [mergeWaitsCtx]
+            simp only [beq_self_eq_true, ↓reduceIte, hnmem0]; exact .rfl
+          · have hwA : w ≠ A.absId := hno w List.mem_cons_self hw0 hw1
+            rw [rwMergeId_other hw0 hw1]
+            dsimp only [mergeWaitsCtx]
+            simp only [beq_false_of_ne hwA, beq_false_of_ne hCA, Bool.false_eq_true, ↓reduceIte]; exact .rfl
+      have hhd_eq :
+          ((ctx.edgeChildTys w C.absId).mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut w C.absId idx, dty)).map
+            (fun p => lookupSlotDataVal table (remapMergeSlotKey A.absId A₀.absId A₁.absId p.1, p.2)) =
+          remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length := by
+        refine map_lookupSlotDataVal_childOut_block table hnd A.absId A₀.absId A₁.absId
+          w w' C.absId C.absId (ctx.edgeChildTys w C.absId)
+          (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length)
+          (fun idx => by
+            dsimp only [remapMergeSlotKey, w']
+            have hcf : (C.absId == A₀.absId || C.absId == A₁.absId) = Bool.false := by
+              simp [beq_false_of_ne hC0, beq_false_of_ne hC1]
+            rw [hcf]; simp only [Bool.false_eq_true, ↓reduceIte]
+            by_cases hw0 : w = A₀.absId
+            · subst hw0; rw [rwMergeId_left]; simp
+            · by_cases hw1 : w = A₁.absId
+              · subst hw1; rw [rwMergeId_right hne]; simp
+              · rw [rwMergeId_other hw0 hw1]; simp [beq_false_of_ne hw0, beq_false_of_ne hw1])
+          (by rw [hlen_hd, hct_eq])
+          (fun idx hi => by
+            have hi_n' : idx < (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length).length := by
+              rw [hlen_hd, hct_eq]; exact hi
+            have hj : idx < ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length := hlen_hd ▸ hi_n'
+            have hmem_z := List.getElem_mem (l := (((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).mapIdx
+              fun j t => (LLBCSharp.SlotKey.childOut w' C.absId j, t)).zip
+                (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length))
+              (n := idx) (by simp only [List.length_zip, List.length_mapIdx, hlen_hd, Nat.min_self]; exact hj)
+            rw [List.getElem_zip, List.getElem_mapIdx] at hmem_z
+            have hmem_t := hsub_hd w' ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId)[idx] idx _ hmem_z
+            simpa [hct_eq] using hmem_t)
+      have hdrop_len : (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length).length =
+          (ctx.edgeChildTys w C.absId).length := by rw [hlen_hd, hct_eq]
+      dsimp only [absChildOutInputs]; simp only [hle, ↓reduceIte]
       iintro ⟨Hhd, Htl⟩
-      ihave Htl' := ih hno' hsub_tl $$ Htl
-      rw [childOutSlotData_cons, List.map_append]
-      by_cases hw₀ : w = A₀.absId
-      · subst hw₀
-        have hw'_eq : w' = A.absId := by simp [w']
-        have hn'_eq : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length =
-            (ctx.childTys A₀.absId).length + (ctx.childTys A₁.absId).length := by
-          simp [hw'_eq, mergeWaitsCtx, List.length_append]
-        have hhd_eq :
-            ((ctx.childTys A₀.absId).mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut A₀.absId idx, dty)).map
+      ihave Htl' := ih hwC' hno' hsub_tl $$ Htl
+      rw [childOutSlotData_cons, List.map_append, hhd_eq]
+      have hlew : (ctx.edgeChildTys w C.absId).length ≤
+          (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys w' C.absId).length ++
+            ((ws.flatMap fun pid => (ctx.edgeChildTys pid C.absId).mapIdx fun idx dty =>
+              (LLBCSharp.SlotKey.childOut pid C.absId idx, dty)).map
               (fun p => lookupSlotDataVal table
-                (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)) =
-            (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).take (ctx.childTys A₀.absId).length := by
-          refine map_lookupSlotDataVal_childOut_block table hnd A.absId A₀.absId A₁.absId
-            (ctx.childTys A₀.absId).length A₀.absId A.absId 0 (ctx.childTys A₀.absId)
-            ((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).take (ctx.childTys A₀.absId).length)
-            (fun idx => by simp [remapMergeSlotKey])
-            (by rw [List.length_take, hlen_hd, hn'_eq]; omega)
-            (fun idx hi => by
-              have hi_n' : idx < (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).length := by
-                rw [hlen_hd, hn'_eq]; omega
-              have hj : idx < ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length := hlen_hd ▸ hi_n'
-              have hmem_z := List.getElem_mem (l := (((mergeWaitsCtx ctx A₀ A₁ A).childTys w').mapIdx
-                fun j t => (LLBCSharp.SlotKey.childOut w' j, t)).zip
-                  (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length))
-                (n := idx) (by simp only [List.length_zip, List.length_mapIdx, hlen_hd, Nat.min_self]; exact hj)
-              rw [List.getElem_zip, List.getElem_mapIdx] at hmem_z
-              have hts : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w')[idx]'hj = (ctx.childTys A₀.absId)[idx]'hi := by
-                simp only [hw'_eq, mergeWaitsCtx, beq_self_eq_true, ↓reduceIte]
-                exact List.getElem_append_left hi
-              have htake : (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length)[idx]'hi_n' =
-                  ((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).take
-                    (ctx.childTys A₀.absId).length)[idx]'(by rw [List.length_take, hlen_hd, hn'_eq]; omega) := by
-                simp only [List.getElem_take]
-              have hmem_t := hsub_hd w' ((mergeWaitsCtx ctx A₀ A₁ A).childTys w')[idx] idx _ hmem_z
-              simp only [hts] at hmem_t
-              simp only [htake] at hmem_t
-              simp only [hw'_eq] at hmem_t ⊢
-              rw [Nat.zero_add]
-              exact hmem_t)
-        have hdrop_len : ((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).take
-            (ctx.childTys A₀.absId).length).length = (ctx.childTys A₀.absId).length := by
-          rw [List.length_take, hlen_hd, hn'_eq]; omega
-        rw [hhd_eq]
-        dsimp only [absChildOutInputs]
-        have hle₀ : (ctx.childTys A₀.absId).length ≤
-            (((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).take (ctx.childTys A₀.absId).length) ++
-              ((ws.flatMap fun cid => (ctx.childTys cid).mapIdx fun idx dty =>
-                (LLBCSharp.SlotKey.childOut cid idx, dty)).map
-                (fun p => lookupSlotDataVal table
-                  (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)))).length := by
-          rw [List.length_append, hdrop_len]; exact Nat.le_add_right _ _
-        simp only [hle₀, ↓reduceIte, List.take_left' hdrop_len, List.drop_left' hdrop_len]
-        have he_rem : (if ((if (A₀.absId == A₀.absId) = true then A.absId else A₀.absId) == A₁.absId) = true then A.absId
-            else if (A₀.absId == A₀.absId) = true then A.absId else A₀.absId) = A.absId := by
-          by_cases h : A.absId = A₁.absId <;> simp [h]
-        isplitl [Hhd]
-        · istop
-          rw [he_rem, hw'_eq]; dsimp only [mergeWaitsCtx]; simp only [beq_self_eq_true, ↓reduceIte]
-          iintro ⟨H0, _⟩; iexact H0
-        · iexact Htl'
-      · by_cases hw₁ : w = A₁.absId
-        · subst hw₁
-          have hw'_eq : w' = A.absId := by simp [w', hw₀]
-          have hn'_eq : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length =
-              (ctx.childTys A₀.absId).length + (ctx.childTys A₁.absId).length := by
-            simp [hw'_eq, mergeWaitsCtx, List.length_append]
-          have hhd_eq :
-              ((ctx.childTys A₁.absId).mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut A₁.absId idx, dty)).map
-                (fun p => lookupSlotDataVal table
-                  (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)) =
-              (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).drop (ctx.childTys A₀.absId).length := by
-            refine map_lookupSlotDataVal_childOut_block table hnd A.absId A₀.absId A₁.absId
-              (ctx.childTys A₀.absId).length A₁.absId A.absId (ctx.childTys A₀.absId).length
-              (ctx.childTys A₁.absId)
-              ((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).drop (ctx.childTys A₀.absId).length)
-              (fun idx => by simp [remapMergeSlotKey, hw₀])
-              (by rw [List.length_drop, hlen_hd, hn'_eq, Nat.add_sub_cancel_left])
-              (fun idx hi => by
-                let k := (ctx.childTys A₀.absId).length + idx
-                have hk_n' : k < (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).length := by
-                  rw [hlen_hd, hn'_eq]; omega
-                have hj : k < ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length := hlen_hd ▸ hk_n'
-                have hmem_z := List.getElem_mem (l := (((mergeWaitsCtx ctx A₀ A₁ A).childTys w').mapIdx
-                  fun j t => (LLBCSharp.SlotKey.childOut w' j, t)).zip
-                    (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length))
-                  (n := k) (by simp only [List.length_zip, List.length_mapIdx, hlen_hd, Nat.min_self]; exact hj)
-                rw [List.getElem_zip, List.getElem_mapIdx] at hmem_z
-                have hts : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w')[k]'hj = (ctx.childTys A₁.absId)[idx]'hi := by
-                  simp only [hw'_eq, mergeWaitsCtx, beq_self_eq_true, ↓reduceIte]
-                  rw [List.getElem_append_right (Nat.le_add_right _ _)]
-                  simp [Nat.add_sub_cancel_left]
-                have hdrop_get : (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length)[k]'hk_n' =
-                    ((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).drop
-                      (ctx.childTys A₀.absId).length)[idx]'(by rw [List.length_drop, hlen_hd, hn'_eq]; omega) := by
-                  rw [List.getElem_drop]
-                have hmem_t := hsub_hd w' ((mergeWaitsCtx ctx A₀ A₁ A).childTys w')[k] k _ hmem_z
-                simp only [hts] at hmem_t
-                simp only [hdrop_get] at hmem_t
-                simp only [hw'_eq] at hmem_t ⊢
-                exact hmem_t)
-          have hdrop_len : ((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).drop
-              (ctx.childTys A₀.absId).length).length = (ctx.childTys A₁.absId).length := by
-            rw [List.length_drop, hlen_hd, hn'_eq, Nat.add_sub_cancel_left]
-          rw [hhd_eq]
-          dsimp only [absChildOutInputs]
-          have hle₁ : (ctx.childTys A₁.absId).length ≤
-              (((remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).drop (ctx.childTys A₀.absId).length) ++
-                ((ws.flatMap fun cid => (ctx.childTys cid).mapIdx fun idx dty =>
-                  (LLBCSharp.SlotKey.childOut cid idx, dty)).map
-                  (fun p => lookupSlotDataVal table
-                    (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)))).length := by
-            rw [List.length_append, hdrop_len]; exact Nat.le_add_right _ _
-          simp only [hle₁, ↓reduceIte, List.take_left' hdrop_len, List.drop_left' hdrop_len]
-          have he_rem : (if ((if (A₁.absId == A₀.absId) = true then A.absId else A₁.absId) == A₁.absId) = true then A.absId
-              else if (A₁.absId == A₀.absId) = true then A.absId else A₁.absId) = A.absId := by simp [hw₀]
-          isplitl [Hhd]
-          · istop
-            rw [he_rem, hw'_eq]; dsimp only [mergeWaitsCtx]; simp only [beq_self_eq_true, ↓reduceIte]
-            iintro ⟨_, H1⟩; iexact H1
-          · iexact Htl'
-        · have hw_new : w ≠ A.absId := hno w List.mem_cons_self hw₀ hw₁
-          have hw'_eq : w' = w := by simp [w', hw₀, hw₁]
-          have hn'_eq : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length = (ctx.childTys w).length := by
-            simp [hw'_eq, mergeWaitsCtx, hw_new]
-          have hhd_eq :
-              ((ctx.childTys w).mapIdx fun idx dty => (LLBCSharp.SlotKey.childOut w idx, dty)).map
-                (fun p => lookupSlotDataVal table
-                  (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)) =
-              remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length := by
-            refine map_lookupSlotDataVal_childOut_block table hnd A.absId A₀.absId A₁.absId
-              (ctx.childTys A₀.absId).length w w 0 (ctx.childTys w)
-              (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length)
-              (fun idx => by simp [remapMergeSlotKey, hw₀, hw₁])
-              (by rw [hlen_hd, hn'_eq])
-              (fun idx hi => by
-                have hi_n' : idx < (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).length := by
-                  rw [hlen_hd, hn'_eq]; exact hi
-                have hj : idx < ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length := hlen_hd ▸ hi_n'
-                have hmem_z := List.getElem_mem (l := (((mergeWaitsCtx ctx A₀ A₁ A).childTys w').mapIdx
-                  fun j t => (LLBCSharp.SlotKey.childOut w' j, t)).zip
-                    (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length))
-                  (n := idx) (by simp only [List.length_zip, List.length_mapIdx, hlen_hd, Nat.min_self]; exact hj)
-                rw [List.getElem_zip, List.getElem_mapIdx] at hmem_z
-                have hts : ((mergeWaitsCtx ctx A₀ A₁ A).childTys w')[idx]'hj = (ctx.childTys w)[idx]'hi := by
-                  simp [hw'_eq, mergeWaitsCtx, hw_new]
-                have hmem_t := hsub_hd w' ((mergeWaitsCtx ctx A₀ A₁ A).childTys w')[idx] idx _ hmem_z
-                simp only [hts] at hmem_t
-                simp only [hw'_eq] at hmem_t ⊢
-                rw [Nat.zero_add]
-                exact hmem_t)
-          have hdrop_len : (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length).length =
-              (ctx.childTys w).length := by
-            rw [hlen_hd, hn'_eq]
-          rw [hhd_eq]
-          dsimp only [absChildOutInputs]
-          have hlew : (ctx.childTys w).length ≤
-              (remCh.take ((mergeWaitsCtx ctx A₀ A₁ A).childTys w').length ++
-                ((ws.flatMap fun cid => (ctx.childTys cid).mapIdx fun idx dty =>
-                  (LLBCSharp.SlotKey.childOut cid idx, dty)).map
-                  (fun p => lookupSlotDataVal table
-                    (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)))).length := by
-            rw [List.length_append, hdrop_len]; exact Nat.le_add_right _ _
-          simp only [hlew, ↓reduceIte, List.take_left' hdrop_len, List.drop_left' hdrop_len]
-          have he_rem : (if ((if (w == A₀.absId) = true then A.absId else w) == A₁.absId) = true then A.absId
-              else if (w == A₀.absId) = true then A.absId else w) = w := by simp [hw₀, hw₁]
-          isplitl [Hhd]
-          · istop
-            rw [he_rem, hw'_eq]; dsimp only [mergeWaitsCtx]
-            simp only [beq_false_of_ne hw_new, Bool.false_eq_true, ↓reduceIte]
-            exact .rfl
-          · iexact Htl'
-    · have hle_raw := hle
-      dsimp only [w'] at hle_raw
-      conv => lhs; dsimp only [absChildOutInputs]; simp only [hle_raw, ↓reduceIte]
+                (remapMergeSlotKey A.absId A₀.absId A₁.absId p.1, p.2)))).length := by
+        rw [List.length_append, hdrop_len]; exact Nat.le_add_right _ _
+      simp only [hlew, ↓reduceIte, List.take_left' hdrop_len, List.drop_left' hdrop_len]
+      isplitl [Hhd]
+      · istop; exact hrem_mono
+      · iexact Htl'
+    · dsimp only [absChildOutInputs]; simp only [hle, ↓reduceIte]
       exact BI.false_elim
 
 theorem remapWaitingBacksCore_getBack_eq {E : LeanDev.ITree.Effect}
-    (a_new a₀ a₁ : AbsId) (off₁ : Nat) (childTys : AbsId → List DataTy) :
+    (a_new a₀ a₁ : AbsId) (edgeTys : AbsId → AbsId → List DataTy) :
     ∀ (absList : List RegionAbs) (ρ : SemEnv E) (id : AbsId),
       id ∉ absList.map RegionAbs.absId →
-      (remapWaitingBacksCore a_new a₀ a₁ off₁ childTys absList ρ).getBack id = ρ.getBack id
+      (remapWaitingBacksCore a_new a₀ a₁ edgeTys absList ρ).getBack id = ρ.getBack id
   | [], ρ, _, _ => rfl
   | C :: rest, ρ, id, hnot => by
     have hne : id ≠ C.absId := fun h => hnot (h ▸ List.mem_cons_self)
     have hnot' : id ∉ rest.map RegionAbs.absId := fun h => hnot (List.mem_cons_of_mem _ h)
     dsimp only [remapWaitingBacksCore]
-    rw [remapWaitingBacksCore_getBack_eq a_new a₀ a₁ off₁ childTys rest _ id hnot']
+    rw [remapWaitingBacksCore_getBack_eq a_new a₀ a₁ edgeTys rest _ id hnot']
     split
     · cases hgb : ρ.getBack C.absId with
       | none => rfl
@@ -1234,23 +1594,25 @@ theorem remapWaitingBacksCore_getBack_eq {E : LeanDev.ITree.Effect}
     · rfl
 
 theorem remapWaitingBacksCore_getBack_mem {E : LeanDev.ITree.Effect}
-    (a_new a₀ a₁ : AbsId) (off₁ : Nat) (childTys : AbsId → List DataTy) :
+    (a_new a₀ a₁ : AbsId) (edgeTys : AbsId → AbsId → List DataTy) :
     ∀ {absList : List RegionAbs} {ρ : SemEnv E} {C : RegionAbs},
       (absList.map RegionAbs.absId).Nodup →
       C ∈ absList → C.absId ≠ a₀ → C.absId ≠ a₁ →
-      (remapWaitingBacksCore a_new a₀ a₁ off₁ childTys absList ρ).getBack C.absId =
+      (remapWaitingBacksCore a_new a₀ a₁ edgeTys absList ρ).getBack C.absId =
         if C.waitsOn.contains a₀ || C.waitsOn.contains a₁ then
-          let childTys' : AbsId → List DataTy := fun id =>
-            if id == a_new then childTys a₀ ++ childTys a₁ else childTys id
+          let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+            if pid == a_new then edgeTys a₀ cid ++ edgeTys a₁ cid
+            else if cid == a_new then edgeTys pid a₀ ++ edgeTys pid a₁
+            else edgeTys pid cid
           let C_after := (C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁
-          (ρ.getBack C.absId).map (remapMergedChildOutBackCore a_new a₀ a₁ off₁
-            (C.allInSlotData childTys) (C_after.allInSlotData childTys'))
+          (ρ.getBack C.absId).map (remapMergedChildOutBackCore a_new a₀ a₁
+            (C.allInSlotData edgeTys) (C_after.allInSlotData edgeTys'))
         else ρ.getBack C.absId
   | B :: rest, ρ, C, hnd, hmem, h0, h1 => by
     obtain ⟨hB_not, hnd_rest⟩ := List.nodup_cons.mp hnd
     dsimp only [remapWaitingBacksCore]
     rcases List.mem_cons.mp hmem with rfl | hmem_rest
-    · rw [remapWaitingBacksCore_getBack_eq a_new a₀ a₁ off₁ childTys rest _ C.absId hB_not]
+    · rw [remapWaitingBacksCore_getBack_eq a_new a₀ a₁ edgeTys rest _ C.absId hB_not]
       have hcond : (C.absId != a₀ && C.absId != a₁ && (C.waitsOn.contains a₀ || C.waitsOn.contains a₁)) =
           (C.waitsOn.contains a₀ || C.waitsOn.contains a₁) := by
         simp [bne_iff_ne, h0, h1]
@@ -1262,15 +1624,18 @@ theorem remapWaitingBacksCore_getBack_mem {E : LeanDev.ITree.Effect}
         | none => dsimp only; rw [hgb]; rfl
         | some backC => dsimp only; simp [SemEnv.getBack_setBack]
     · have hne : C.absId ≠ B.absId := fun h => hB_not (h ▸ List.mem_map.mpr ⟨C, hmem_rest, rfl⟩)
-      rw [remapWaitingBacksCore_getBack_mem a_new a₀ a₁ off₁ childTys hnd_rest hmem_rest h0 h1]
+      rw [remapWaitingBacksCore_getBack_mem a_new a₀ a₁ edgeTys hnd_rest hmem_rest h0 h1]
       have hstep :
           (if (B.absId != a₀ && B.absId != a₁ && (B.waitsOn.contains a₀ || B.waitsOn.contains a₁)) = true then
               match ρ.getBack B.absId with
               | some backC =>
                 ρ.setBack B.absId
-                  (remapMergedChildOutBackCore a_new a₀ a₁ off₁ (B.allInSlotData childTys)
+                  (remapMergedChildOutBackCore a_new a₀ a₁ (B.allInSlotData edgeTys)
                     (((B.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁).allInSlotData
-                      (fun id => if id == a_new then childTys a₀ ++ childTys a₁ else childTys id))
+                      (fun pid cid =>
+                        if pid == a_new then edgeTys a₀ cid ++ edgeTys a₁ cid
+                        else if cid == a_new then edgeTys pid a₀ ++ edgeTys pid a₁
+                        else edgeTys pid cid))
                     backC)
               | none => ρ
             else ρ).getBack C.absId = ρ.getBack C.absId := by
@@ -1283,8 +1648,8 @@ theorem remapWaitingBacksCore_getBack_mem {E : LeanDev.ITree.Effect}
 
 private theorem inSlotData_not_childOut (A : RegionAbs) :
     ∀ {p : LLBCSharp.SlotKey × DataTy}, p ∈ A.inSlotData ++ A.pendingProjLoansData →
-      ∀ cid idx, p.1 ≠ .childOut cid idx := by
-  intro p hp cid idx
+      ∀ pid cid idx, p.1 ≠ .childOut pid cid idx := by
+  intro p hp pid cid idx
   dsimp only [LLBCSharp.RegionAbs.inSlotData, LLBCSharp.RegionAbs.loansMutData,
     LLBCSharp.RegionAbs.projLoansData, LLBCSharp.RegionAbs.pendingProjLoansData] at hp
   simp only [List.mem_append, List.mem_map, List.mem_filterMap] at hp
@@ -1368,13 +1733,13 @@ theorem pendingProjLoansData_not_inSlotData (A : RegionAbs) :
       | _ => simp [LLBCSharp.AbsProj.projLoansSlotData?] at hr
   | _ => simp [LLBCSharp.AbsProj.pendingProjLoansSlotData?] at hq
 
-theorem childOutSlotData_not_pre (childTys : AbsId → List DataTy) (A : RegionAbs) :
-    ∀ {p : LLBCSharp.SlotKey × DataTy}, p ∈ A.childOutSlotData childTys →
+theorem childOutSlotData_not_pre (edgeChildTys : AbsId → AbsId → List DataTy) (A : RegionAbs) :
+    ∀ {p : LLBCSharp.SlotKey × DataTy}, p ∈ A.childOutSlotData edgeChildTys →
       p ∉ A.inSlotData ++ A.pendingProjLoansData := by
   intro p hp hpre
   simp only [LLBCSharp.RegionAbs.childOutSlotData, List.mem_flatMap, List.mem_mapIdx] at hp
   obtain ⟨cid, _, idx, _, rfl⟩ := hp
-  exact inSlotData_not_childOut A hpre cid idx rfl
+  exact inSlotData_not_childOut A hpre cid A.absId idx rfl
 
 private theorem nodup_map_on {α β : Type _} {f : α → β} {xs : List α}
     (hinj : ∀ x ∈ xs, ∀ y ∈ xs, f x = f y → x = y) (hnd : xs.Nodup) :
@@ -1387,25 +1752,26 @@ private theorem nodup_map_on {α β : Type _} {f : α → β} {xs : List α}
     refine ⟨fun ⟨b, hb, hba⟩ => hna (hinj b (List.mem_cons_of_mem _ hb) a List.mem_cons_self hba ▸ hb),
       ih (fun x hx y hy => hinj x (List.mem_cons_of_mem _ hx) y (List.mem_cons_of_mem _ hy)) hnr⟩
 
-private theorem mapIdx_childOut_eq (w : AbsId) (ts : List DataTy) :
-    ts.mapIdx (fun idx dty => (LLBCSharp.SlotKey.childOut w idx, dty)) =
-      (List.finRange ts.length).map (fun i => (LLBCSharp.SlotKey.childOut w i.1, ts[i])) := by
+private theorem mapIdx_childOut_eq (prodId consId : AbsId) (ts : List DataTy) :
+    ts.mapIdx (fun idx dty => (LLBCSharp.SlotKey.childOut prodId consId idx, dty)) =
+      (List.finRange ts.length).map (fun i => (LLBCSharp.SlotKey.childOut prodId consId i.1, ts[i])) := by
   apply List.ext_getElem
   · simp
   · intro i hi₁ hi₂
     simp [List.getElem_mapIdx]
 
-theorem nodup_childOutSlotData (childTys : AbsId → List DataTy) :
+theorem nodup_childOutSlotData (edgeChildTys : AbsId → AbsId → List DataTy) (consId : AbsId) :
     ∀ {ws : List AbsId}, ws.Nodup →
-      (ws.flatMap fun cid => (childTys cid).mapIdx fun idx dty =>
-        (LLBCSharp.SlotKey.childOut cid idx, dty)).Nodup
+      (ws.flatMap fun pid => (edgeChildTys pid consId).mapIdx fun idx dty =>
+        (LLBCSharp.SlotKey.childOut pid consId idx, dty)).Nodup
   | [], _ => List.nodup_nil
   | w :: ws, hnd => by
     obtain ⟨hnot, hnd_tl⟩ := List.nodup_cons.mp hnd
     rw [childOutSlotData_cons]
-    refine List.nodup_append.mpr ⟨?_, nodup_childOutSlotData childTys hnd_tl, ?_⟩
+    refine List.nodup_append.mpr ⟨?_, nodup_childOutSlotData edgeChildTys consId hnd_tl, ?_⟩
     · rw [mapIdx_childOut_eq]
-      exact nodup_map_on (fun i _ j _ h => by injection h with h1 _; exact Fin.ext (LLBCSharp.SlotKey.childOut.inj h1).2)
+      exact nodup_map_on (fun i _ j _ h => by
+          injection h with h1 _; exact Fin.ext (LLBCSharp.SlotKey.childOut.inj h1).2.2)
         (List.nodup_finRange _)
     · intro p hp1 q hq heq
       subst heq
@@ -1463,20 +1829,33 @@ private theorem nodup_rewriteWaitsOn_merge (a_new a₀ a₁ : AbsId)
         · simp [hy0, hy1]
     exact hfx_eq.symm.trans (heq.trans hfy_eq)
 
-/-- Remap `extraIn` producer IDs under `mergeAbsWaits` (`A₀ ↦ take off₁`, `A₁ ↦ drop off₁`). -/
-def remapMergeExtraIn (a_new a₀ a₁ : AbsId) (off₁ : Nat)
+/-- Remap `extraIn` producer IDs under `mergeAbsWaits` (per-edge payloads unchanged). -/
+def remapMergeExtraIn (a_new a₀ a₁ : AbsId)
     (p : AbsId × (List DataVal → IProp GF)) : AbsId × (List DataVal → IProp GF) :=
-  if p.1 == a₀ then (a_new, fun outs => p.2 (outs.take off₁))
-  else if p.1 == a₁ then (a_new, fun outs => p.2 (outs.drop off₁))
-  else p
+  if p.1 == a₀ || p.1 == a₁ then (a_new, p.2) else p
+
+/-- Remap `extraOuts` consumer IDs under `mergeAbsWaits` (per-edge payloads unchanged). -/
+def remapMergeExtraOut (a_new a₀ a₁ : AbsId)
+    (p : AbsId × (List DataVal → IProp GF)) : AbsId × (List DataVal → IProp GF) :=
+  if p.1 == a₀ || p.1 == a₁ then (a_new, p.2) else p
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem extraShrEval_map_fst {xs : List (AbsId × IProp GF)} {f : AbsId → AbsId} :
+    extraShrEval (GF := GF) (xs.map fun p => (f p.1, p.2)) = extraShrEval xs := by
+  induction xs with
+  | nil => rfl
+  | cons p ps ih =>
+    dsimp only [List.map_cons, extraShrEval, List.foldr_cons]
+    change iprop(p.2 ∗ extraShrEval (ps.map fun p => (f p.1, p.2))) = iprop(p.2 ∗ extraShrEval ps)
+    rw [ih]
 
 private theorem lookupSlotDataVal_not_childOut_mem_applied
     {appliedTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {rest : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
-    {cid : AbsId} {i : Nat} {t : DataTy}
-    (hdisj : ∀ e ∈ appliedTable, ∀ j, e.1.1 ≠ LLBCSharp.SlotKey.childOut cid j) :
-    lookupSlotDataVal (appliedTable ++ rest) (LLBCSharp.SlotKey.childOut cid i, t) =
-      lookupSlotDataVal rest (LLBCSharp.SlotKey.childOut cid i, t) :=
+    {pid cid : AbsId} {i : Nat} {t : DataTy}
+    (hdisj : ∀ e ∈ appliedTable, ∀ j, e.1.1 ≠ LLBCSharp.SlotKey.childOut pid cid j) :
+    lookupSlotDataVal (appliedTable ++ rest) (LLBCSharp.SlotKey.childOut pid cid i, t) =
+      lookupSlotDataVal rest (LLBCSharp.SlotKey.childOut pid cid i, t) :=
   lookupSlotDataVal_append_of_forall_ne appliedTable rest _ fun q hq heq => by
     have h1 := congrArg Prod.fst heq
     exact hdisj q hq i h1
@@ -1494,33 +1873,37 @@ private theorem lookupSlotDataVal_zip_map_early {ks : List (LLBCSharp.SlotKey ×
 
 private theorem extraInsEval_remapMergeExtraIn
     {ctx : NestedResCtx GF} {A₀ A₁ A C : RegionAbs}
-    (hne : A₀.absId ≠ A₁.absId) (hnotA : ∀ w ∈ C.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId)
+    (hne : A₀.absId ≠ A₁.absId)
+    (hCA : C.absId ≠ A.absId) (hC0 : C.absId ≠ A₀.absId) (hC1 : C.absId ≠ A₁.absId)
+    (hnotA : ∀ w ∈ C.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId)
+    (hcons0 : A₀.absId ∈ C.waitsOn → C.absId ∈ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₁.absId C.absId = [])
+    (hcons1 : A₁.absId ∈ C.waitsOn → C.absId ∉ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₀.absId C.absId = [])
     {appliedTable remTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {origIns : List DataVal}
     {extraIn : List (AbsId × (List DataVal → IProp GF))}
     (hin_w : ∀ p ∈ extraIn, p.1 ∈ C.waitsOn)
-    (hdisj_tbl : ∀ e ∈ appliedTable, ∀ aid ∈ C.waitsOn, ∀ i, e.1.1 ≠ LLBCSharp.SlotKey.childOut aid i)
-    (horig_eq : origIns = (C.allInSlotData ctx.childTys).map (fun (k, τ) =>
+    (hdisj_tbl : ∀ e ∈ appliedTable, ∀ aid ∈ C.waitsOn, ∀ i, e.1.1 ≠ LLBCSharp.SlotKey.childOut aid C.absId i)
+    (horig_eq : origIns = (C.allInSlotData ctx.edgeChildTys).map (fun (k, τ) =>
       lookupSlotDataVal remTable
-        (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length k, τ)))
-    (hnd_orig : (C.allInSlotData ctx.childTys).Nodup) :
-    extraInsEval (GF := GF) (mergeWaitsCtx ctx A₀ A₁ A)
-        (extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length))
+        (remapMergeSlotKey A.absId A₀.absId A₁.absId k, τ)))
+    (hnd_orig : (C.allInSlotData ctx.edgeChildTys).Nodup) :
+    extraInsEval (GF := GF) (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+        (extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId))
         ([] ++ remTable) =
-      extraInsEval ctx extraIn (appliedTable ++ (C.allInSlotData ctx.childTys).zip origIns) := by
+      extraInsEval ctx C.absId extraIn (appliedTable ++ (C.allInSlotData ctx.edgeChildTys).zip origIns) := by
   let ctx' := mergeWaitsCtx ctx A₀ A₁ A
-  have hlk_orig : ∀ cid i t, cid ∈ C.waitsOn → (i, t) ∈ (ctx.childTys cid).mapIdx Prod.mk →
-      lookupSlotDataVal (appliedTable ++ (C.allInSlotData ctx.childTys).zip origIns)
-        (LLBCSharp.SlotKey.childOut cid i, t) =
+  have hlk_orig : ∀ pid i t, pid ∈ C.waitsOn → (i, t) ∈ (ctx.edgeChildTys pid C.absId).mapIdx Prod.mk →
+      lookupSlotDataVal (appliedTable ++ (C.allInSlotData ctx.edgeChildTys).zip origIns)
+        (LLBCSharp.SlotKey.childOut pid C.absId i, t) =
       lookupSlotDataVal remTable
-        (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
-          (LLBCSharp.SlotKey.childOut cid i), t) := by
-    intro cid i t hcid hit
-    rw [lookupSlotDataVal_not_childOut_mem_applied (fun e he j => hdisj_tbl e he cid hcid j)]
-    have hmem_slot : (LLBCSharp.SlotKey.childOut cid i, t) ∈ C.allInSlotData ctx.childTys := by
+        (remapMergeSlotKey A.absId A₀.absId A₁.absId
+          (LLBCSharp.SlotKey.childOut pid C.absId i), t) := by
+    intro pid i t hpid hit
+    rw [lookupSlotDataVal_not_childOut_mem_applied (fun e he j => hdisj_tbl e he pid hpid j)]
+    have hmem_slot : (LLBCSharp.SlotKey.childOut pid C.absId i, t) ∈ C.allInSlotData ctx.edgeChildTys := by
       simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData,
         List.mem_append, List.mem_flatMap, List.mem_mapIdx]
-      refine .inr ⟨cid, hcid, i, ?_, ?_⟩
+      refine .inr ⟨pid, hpid, i, ?_, ?_⟩
       · obtain ⟨k, hk, hpair⟩ := List.mem_mapIdx.mp hit; cases hpair; exact hk
       · obtain ⟨k, hk, hpair⟩ := List.mem_mapIdx.mp hit; cases hpair; rfl
     subst horig_eq
@@ -1531,77 +1914,58 @@ private theorem extraInsEval_remapMergeExtraIn
     have hp_w := hin_w p List.mem_cons_self
     have ih' := ih (fun q hq => hin_w q (List.mem_cons_of_mem _ hq))
     dsimp only [List.map_cons, extraInsEval, List.foldr_cons]
-    change iprop(_ ∗ extraInsEval ctx' _ _) = iprop(_ ∗ extraInsEval ctx _ _)
+    change iprop(_ ∗ extraInsEval ctx' C.absId _ _) = iprop(_ ∗ extraInsEval ctx C.absId _ _)
     rw [ih']
     congr 1
     dsimp only [remapMergeExtraIn]
+    have hcf : (C.absId == A₀.absId || C.absId == A₁.absId) = Bool.false := by
+      simp [beq_false_of_ne hC0, beq_false_of_ne hC1]
     by_cases hp0 : p.1 = A₀.absId
     · have hp_w0 : A₀.absId ∈ C.waitsOn := hp0 ▸ hp_w
-      simp only [hp0, beq_self_eq_true, ↓reduceIte, extractChildVals, mergeWaitsCtx]
-      refine congrArg p.2 ?_
-      rw [← List.map_take]
-      have htk : ((ctx.childTys A₀.absId ++ ctx.childTys A₁.absId).mapIdx fun i t =>
-            (LLBCSharp.SlotKey.childOut A.absId i, t)).take (ctx.childTys A₀.absId).length =
-          (ctx.childTys A₀.absId).mapIdx fun i t => (LLBCSharp.SlotKey.childOut A.absId i, t) := by
-        apply List.ext_getElem
-        · simp [List.length_take, List.length_mapIdx]
-        · intro i hi1 hi2
-          have hi0 : i < (ctx.childTys A₀.absId).length := by simpa [List.length_mapIdx] using hi2
-          simp only [List.getElem_take, List.getElem_mapIdx, List.getElem_append_left hi0]
-      rw [htk]
-      apply List.ext_getElem
-      · simp
-      · intro i hi1 hi2
-        have hi0 : i < (ctx.childTys A₀.absId).length := by simpa using hi1
-        simp only [List.getElem_map, List.getElem_mapIdx, List.nil_append]
-        have hit : (i, (ctx.childTys A₀.absId)[i]) ∈ (ctx.childTys A₀.absId).mapIdx Prod.mk :=
-          List.mem_mapIdx.mpr ⟨i, hi0, rfl⟩
-        rw [hlk_orig A₀.absId i _ hp_w0 hit]
-        simp [remapMergeSlotKey]
+      have ⟨_, he1⟩ := hcons0 hp_w0
+      have hct : ctx'.edgeChildTys A.absId C.absId = ctx.edgeChildTys A₀.absId C.absId := by
+        simp [ctx', mergeWaitsCtx, he1]
+      simp only [hp0, beq_self_eq_true, Bool.true_or, ↓reduceIte]
+      dsimp only [extractChildVals]
+      rw [hct, List.nil_append]
+      refine congrArg p.2 (List.ext_getElem (by simp) fun i hi1 hi2 => ?_)
+      have hi0 : i < (ctx.edgeChildTys A₀.absId C.absId).length := by simpa using hi1
+      simp only [List.getElem_map, List.getElem_mapIdx]
+      have hit : (i, (ctx.edgeChildTys A₀.absId C.absId)[i]) ∈
+          (ctx.edgeChildTys A₀.absId C.absId).mapIdx Prod.mk :=
+        List.mem_mapIdx.mpr ⟨i, hi0, rfl⟩
+      rw [hlk_orig A₀.absId i _ hp_w0 hit]
+      simp [remapMergeSlotKey, hcf]
     · by_cases hp1 : p.1 = A₁.absId
       · have hp_w1 : A₁.absId ∈ C.waitsOn := hp1 ▸ hp_w
-        simp only [hp1, beq_false_of_ne hne.symm, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
-          extractChildVals, mergeWaitsCtx]
-        refine congrArg p.2 ?_
-        rw [← List.map_drop]
-        have hdr : ((ctx.childTys A₀.absId ++ ctx.childTys A₁.absId).mapIdx fun i t =>
-              (LLBCSharp.SlotKey.childOut A.absId i, t)).drop (ctx.childTys A₀.absId).length =
-            (ctx.childTys A₁.absId).mapIdx fun i t =>
-              (LLBCSharp.SlotKey.childOut A.absId ((ctx.childTys A₀.absId).length + i), t) := by
-          apply List.ext_getElem
-          · simp [List.length_drop, List.length_mapIdx]
-          · intro i hi1 hi2
-            have hi_lt : (ctx.childTys A₀.absId).length + i <
-                (ctx.childTys A₀.absId ++ ctx.childTys A₁.absId).length := by
-              simp only [List.length_mapIdx] at hi2; simp; omega
-            have hget : (ctx.childTys A₀.absId ++ ctx.childTys A₁.absId)[(ctx.childTys A₀.absId).length + i] =
-                (ctx.childTys A₁.absId)[i]'(by simpa [List.length_mapIdx] using hi2) := by
-              rw [List.getElem_append_right (Nat.le_add_right _ _)]
-              simp [Nat.add_sub_cancel_left]
-            simp only [List.getElem_drop, List.getElem_mapIdx, hget]
-        rw [hdr]
-        apply List.ext_getElem
-        · simp
-        · intro i hi1 hi2
-          have hi_lt : i < (ctx.childTys A₁.absId).length := by simpa using hi1
-          simp only [List.getElem_map, List.getElem_mapIdx, List.nil_append]
-          have hit : (i, (ctx.childTys A₁.absId)[i]) ∈ (ctx.childTys A₁.absId).mapIdx Prod.mk :=
-            List.mem_mapIdx.mpr ⟨i, hi_lt, rfl⟩
-          rw [hlk_orig A₁.absId i _ hp_w1 hit]
-          simp [remapMergeSlotKey, hne.symm]
+        have ⟨_, he0⟩ := hcons1 hp_w1
+        have hct : ctx'.edgeChildTys A.absId C.absId = ctx.edgeChildTys A₁.absId C.absId := by
+          simp [ctx', mergeWaitsCtx, he0]
+        simp only [hp1, beq_self_eq_true, Bool.or_true, ↓reduceIte]
+        dsimp only [extractChildVals]
+        rw [hct, List.nil_append]
+        refine congrArg p.2 (List.ext_getElem (by simp) fun i hi1 hi2 => ?_)
+        have hi_lt : i < (ctx.edgeChildTys A₁.absId C.absId).length := by simpa using hi1
+        simp only [List.getElem_map, List.getElem_mapIdx]
+        have hit : (i, (ctx.edgeChildTys A₁.absId C.absId)[i]) ∈
+            (ctx.edgeChildTys A₁.absId C.absId).mapIdx Prod.mk :=
+          List.mem_mapIdx.mpr ⟨i, hi_lt, rfl⟩
+        rw [hlk_orig A₁.absId i _ hp_w1 hit]
+        simp [remapMergeSlotKey, hcf, beq_false_of_ne hne.symm]
       · have hneA : p.1 ≠ A.absId := hnotA p.1 hp_w hp0 hp1
-        simp only [beq_false_of_ne hp0, beq_false_of_ne hp1, Bool.false_eq_true, ↓reduceIte,
-          extractChildVals, mergeWaitsCtx, beq_false_of_ne hneA, List.nil_append]
-        refine congrArg p.2 ?_
-        apply List.ext_getElem
-        · simp
-        · intro i hi1 hi2
-          have hi_lt : i < (ctx.childTys p.1).length := by simpa using hi1
-          simp only [List.getElem_map, List.getElem_mapIdx]
-          have hit : (i, (ctx.childTys p.1)[i]) ∈ (ctx.childTys p.1).mapIdx Prod.mk :=
-            List.mem_mapIdx.mpr ⟨i, hi_lt, rfl⟩
-          rw [hlk_orig p.1 i _ hp_w hit]
-          simp [remapMergeSlotKey, hp0, hp1]
+        have hct : ctx'.edgeChildTys p.1 C.absId = ctx.edgeChildTys p.1 C.absId := by
+          simp [ctx', mergeWaitsCtx, hneA, hCA, hC0, hC1]
+        simp only [beq_false_of_ne hp0, beq_false_of_ne hp1, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+        dsimp only [extractChildVals]
+        rw [hct, List.nil_append]
+        refine congrArg p.2 (List.ext_getElem (by simp) fun i hi1 hi2 => ?_)
+        have hi_lt : i < (ctx.edgeChildTys p.1 C.absId).length := by simpa using hi1
+        simp only [List.getElem_map, List.getElem_mapIdx]
+        have hit : (i, (ctx.edgeChildTys p.1 C.absId)[i]) ∈
+            (ctx.edgeChildTys p.1 C.absId).mapIdx Prod.mk :=
+          List.mem_mapIdx.mpr ⟨i, hi_lt, rfl⟩
+        rw [hlk_orig p.1 i _ hp_w hit]
+        simp [remapMergeSlotKey, hp0, hp1, hcf]
 
 private theorem lookupSlotDataVal_zip_eq_default_of_not_mem
     {ks : List (LLBCSharp.SlotKey × DataTy)} {vs : List DataVal} {k : LLBCSharp.SlotKey × DataTy}
@@ -1616,36 +1980,281 @@ private theorem lookupSlotDataVal_zip_eq_default_of_not_mem
     simp [hne]
   simp [hnone]
 
+private theorem childTys_mergeWaitsCtx_other {ctx : NestedResCtx GF} {A₀ A₁ A C : RegionAbs}
+    (hne : A₀.absId ≠ A₁.absId) (hCA : C.absId ≠ A.absId)
+    (hnotA_cons : ∀ c ∈ ctx.consumers C.absId, c ≠ A₀.absId → c ≠ A₁.absId → c ≠ A.absId)
+    (hprod0 : A₀.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₁.absId = [])
+    (hprod1 : A₁.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₀.absId = []) :
+    (mergeWaitsCtx ctx A₀ A₁ A).childTys C.absId = ctx.childTys C.absId := by
+  dsimp only [NestedResCtx.childTys, mergeWaitsCtx]
+  rw [beq_false_of_ne hCA]
+  simp only [Bool.false_eq_true, ↓reduceIte, List.flatMap_map]
+  refine flatMap_congr_mem fun cid hcid => ?_
+  by_cases hc0 : cid = A₀.absId
+  · subst hc0
+    have h1 := hprod0 hcid
+    rw [rwMergeId_left]
+    simp only [beq_self_eq_true, ↓reduceIte, h1, List.append_nil]
+  · by_cases hc1 : cid = A₁.absId
+    · subst hc1
+      have h0 := hprod1 hcid
+      rw [rwMergeId_right hne]
+      simp only [beq_self_eq_true, ↓reduceIte, h0, List.nil_append]
+    · have hcA : cid ≠ A.absId := hnotA_cons cid hcid hc0 hc1
+      rw [rwMergeId_other hc0 hc1]
+      simp only [beq_false_of_ne hcA, beq_false_of_ne hc0, beq_false_of_ne hc1,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutShrOutputs_remapMerge {ctx : NestedResCtx GF}
+    {A₀ A₁ A C : RegionAbs} (hne : A₀.absId ≠ A₁.absId) (hCA : C.absId ≠ A.absId)
+    (hnotA_cons : ∀ c ∈ ctx.consumers C.absId, c ≠ A₀.absId → c ≠ A₁.absId → c ≠ A.absId)
+    (hnoBoth_cons : ¬ (A₀.absId ∈ ctx.consumers C.absId ∧ A₁.absId ∈ ctx.consumers C.absId)) :
+    ∀ {cs : List AbsId},
+      (∀ c ∈ cs, c ∈ ctx.consumers C.absId) →
+      absChildOutShrOutputs ctx C.absId cs ⊢
+        absChildOutShrOutputs (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+          (cs.map (rwMergeId A.absId A₀.absId A₁.absId))
+  | [], _ => .rfl
+  | c :: cs, hc => by
+    dsimp only [List.map_cons, absChildOutShrOutputs]
+    refine BI.sep_mono ?_ (absChildOutShrOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons
+      (fun d hd => hc d (List.mem_cons_of_mem _ hd)))
+    have hcm := hc c List.mem_cons_self
+    dsimp only [mergeWaitsCtx]
+    rw [beq_false_of_ne hCA]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    by_cases hc0 : c = A₀.absId
+    · subst hc0; rw [rwMergeId_left]
+      simp only [beq_self_eq_true, ↓reduceIte, hcm]; exact .rfl
+    · by_cases hc1 : c = A₁.absId
+      · subst hc1
+        have hn0 : A₀.absId ∉ ctx.consumers C.absId := fun h => hnoBoth_cons ⟨h, hcm⟩
+        rw [rwMergeId_right hne]
+        simp only [beq_self_eq_true, ↓reduceIte, hn0]; exact .rfl
+      · have hcA := hnotA_cons c hcm hc0 hc1
+        rw [rwMergeId_other hc0 hc1]
+        simp only [beq_false_of_ne hcA, Bool.false_eq_true, ↓reduceIte]; exact .rfl
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutOutputs_remapMerge {ctx : NestedResCtx GF}
+    {A₀ A₁ A C : RegionAbs} (hne : A₀.absId ≠ A₁.absId) (hCA : C.absId ≠ A.absId)
+    (hnotA_cons : ∀ c ∈ ctx.consumers C.absId, c ≠ A₀.absId → c ≠ A₁.absId → c ≠ A.absId)
+    (hnoBoth_cons : ¬ (A₀.absId ∈ ctx.consumers C.absId ∧ A₁.absId ∈ ctx.consumers C.absId))
+    (hprod0 : A₀.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₁.absId = [])
+    (hprod1 : A₁.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₀.absId = []) :
+    ∀ {cs : List AbsId} {cvs : List DataVal},
+      (∀ c ∈ cs, c ∈ ctx.consumers C.absId) →
+      absChildOutOutputs ctx C.absId cs cvs ⊢
+        absChildOutOutputs (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+          (cs.map (rwMergeId A.absId A₀.absId A₁.absId)) cvs
+  | [], [], _ | [], _ :: _, _ => .rfl
+  | c :: cs, cvs, hc => by
+    have hcm := hc c List.mem_cons_self
+    let rwId := rwMergeId A.absId A₀.absId A₁.absId
+    have het : (mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys C.absId (rwId c) =
+        ctx.edgeChildTys C.absId c := by
+      dsimp only [mergeWaitsCtx, rwId]
+      rw [beq_false_of_ne hCA]; simp only [Bool.false_eq_true, ↓reduceIte]
+      by_cases hc0 : c = A₀.absId
+      · subst hc0; have h1 := hprod0 hcm
+        rw [rwMergeId_left]; simp only [beq_self_eq_true, ↓reduceIte, h1, List.append_nil]
+      · by_cases hc1 : c = A₁.absId
+        · subst hc1; have h0 := hprod1 hcm
+          rw [rwMergeId_right hne]; simp only [beq_self_eq_true, ↓reduceIte, h0, List.nil_append]
+        · have hcA := hnotA_cons c hcm hc0 hc1
+          rw [rwMergeId_other hc0 hc1]
+          simp only [beq_false_of_ne hcA, beq_false_of_ne hc0, beq_false_of_ne hc1,
+            Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    have hrem : ∀ outs, ctx.remAbs C.absId c outs ⊢
+        (mergeWaitsCtx ctx A₀ A₁ A).remAbs C.absId (rwId c) outs := fun outs => by
+      dsimp only [mergeWaitsCtx, rwId]
+      rw [beq_false_of_ne hCA]; simp only [Bool.false_eq_true, ↓reduceIte]
+      by_cases hc0 : c = A₀.absId
+      · subst hc0; rw [rwMergeId_left]; simp only [beq_self_eq_true, ↓reduceIte, hcm]; exact .rfl
+      · by_cases hc1 : c = A₁.absId
+        · subst hc1
+          have hn0 : A₀.absId ∉ ctx.consumers C.absId := fun h => hnoBoth_cons ⟨h, hcm⟩
+          rw [rwMergeId_right hne]; simp only [beq_self_eq_true, ↓reduceIte, hn0]; exact .rfl
+        · have hcA := hnotA_cons c hcm hc0 hc1
+          rw [rwMergeId_other hc0 hc1]
+          simp only [beq_false_of_ne hcA, Bool.false_eq_true, ↓reduceIte]; exact .rfl
+    dsimp only [List.map_cons, absChildOutOutputs]
+    change (if (ctx.edgeChildTys C.absId c).length ≤ cvs.length then _ else _) ⊢
+      (if ((mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys C.absId (rwId c)).length ≤ cvs.length then _ else _)
+    rw [het]
+    split
+    · exact BI.sep_mono (hrem _) (absChildOutOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons
+        hprod0 hprod1 (fun d hd => hc d (List.mem_cons_of_mem _ hd)))
+    · exact .rfl
+
+private theorem edgeSliceAux_map_rw {et₀ et₁ : AbsId → AbsId → List DataTy}
+    {prodId : AbsId} {rwId : AbsId → AbsId} {tgt : AbsId} :
+    ∀ {cs : List AbsId} {vs : List DataVal},
+      (∀ c ∈ cs, et₁ prodId (rwId c) = et₀ prodId c) →
+      (∀ c ∈ cs, rwId c = rwId tgt ↔ c = tgt) →
+      edgeSliceAux et₁ prodId (rwId tgt) (cs.map rwId) vs =
+        edgeSliceAux et₀ prodId tgt cs vs
+  | [], _, _, _ => rfl
+  | c :: cs, vs, het, hinj => by
+    dsimp only [List.map_cons, edgeSliceAux]
+    have het0 := het c List.mem_cons_self
+    have hbeq : (rwId c == rwId tgt) = (c == tgt) :=
+      Bool.eq_iff_iff.mpr (by simpa [beq_iff_eq] using hinj c List.mem_cons_self)
+    change (if (rwId c == rwId tgt) = true then vs.take (et₁ prodId (rwId c)).length
+        else edgeSliceAux et₁ prodId (rwId tgt) (cs.map rwId) (vs.drop (et₁ prodId (rwId c)).length)) =
+      (if (c == tgt) = true then vs.take (et₀ prodId c).length
+        else edgeSliceAux et₀ prodId tgt cs (vs.drop (et₀ prodId c).length))
+    rw [het0, hbeq]
+    split
+    · rfl
+    · exact edgeSliceAux_map_rw (fun d hd => het d (List.mem_cons_of_mem _ hd))
+        (fun d hd => hinj d (List.mem_cons_of_mem _ hd))
+
+private theorem extraOutsEval_remapMergeExtraOut {ctx : NestedResCtx GF}
+    {A₀ A₁ A C : RegionAbs} (hne : A₀.absId ≠ A₁.absId) (hCA : C.absId ≠ A.absId)
+    (hnotA_cons : ∀ c ∈ ctx.consumers C.absId, c ≠ A₀.absId → c ≠ A₁.absId → c ≠ A.absId)
+    (hnoBoth_cons : ¬ (A₀.absId ∈ ctx.consumers C.absId ∧ A₁.absId ∈ ctx.consumers C.absId))
+    (hprod0 : A₀.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₁.absId = [])
+    (hprod1 : A₁.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₀.absId = []) :
+    ∀ {extraOuts : List (AbsId × (List DataVal → IProp GF))} {childVals : List DataVal},
+      (∀ p ∈ extraOuts, p.1 ∈ ctx.consumers C.absId) →
+      extraOutsEval (GF := GF) (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+        (extraOuts.map (remapMergeExtraOut A.absId A₀.absId A₁.absId)) childVals =
+      extraOutsEval ctx C.absId extraOuts childVals
+  | [], _, _ => rfl
+  | p :: ps, childVals, hp => by
+    let rwId := rwMergeId A.absId A₀.absId A₁.absId
+    have hp_mem := hp p List.mem_cons_self
+    have ih := extraOutsEval_remapMergeExtraOut (extraOuts := ps) (childVals := childVals)
+      hne hCA hnotA_cons hnoBoth_cons hprod0 hprod1 (fun q hq => hp q (List.mem_cons_of_mem _ hq))
+    have hslice : edgeSliceOf (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+        (remapMergeExtraOut A.absId A₀.absId A₁.absId p).1 childVals =
+        edgeSliceOf ctx C.absId p.1 childVals := by
+      have hrw_fst : (remapMergeExtraOut A.absId A₀.absId A₁.absId p).1 = rwId p.1 := by
+        dsimp only [remapMergeExtraOut, rwId]
+        by_cases h0 : p.1 = A₀.absId
+        · rw [h0, rwMergeId_left]; simp
+        · by_cases h1 : p.1 = A₁.absId
+          · rw [h1, rwMergeId_right hne]; simp [beq_false_of_ne hne.symm]
+          · rw [rwMergeId_other h0 h1]; simp [beq_false_of_ne h0, beq_false_of_ne h1]
+      have hcons_eq : (mergeWaitsCtx ctx A₀ A₁ A).consumers C.absId = (ctx.consumers C.absId).map rwId := by
+        dsimp only [mergeWaitsCtx]; rw [beq_false_of_ne hCA]; rfl
+      dsimp only [edgeSliceOf]
+      rw [hrw_fst, hcons_eq]
+      refine edgeSliceAux_map_rw (fun c hc => ?_) (fun c hc => ?_)
+      · dsimp only [mergeWaitsCtx, rwId]
+        rw [beq_false_of_ne hCA]; simp only [Bool.false_eq_true, ↓reduceIte]
+        by_cases hc0 : c = A₀.absId
+        · subst hc0; have h1 := hprod0 hc
+          rw [rwMergeId_left]; simp only [beq_self_eq_true, ↓reduceIte, h1, List.append_nil]
+        · by_cases hc1 : c = A₁.absId
+          · subst hc1; have h0 := hprod1 hc
+            rw [rwMergeId_right hne]; simp only [beq_self_eq_true, ↓reduceIte, h0, List.nil_append]
+          · have hcA := hnotA_cons c hc hc0 hc1
+            rw [rwMergeId_other hc0 hc1]
+            simp only [beq_false_of_ne hcA, beq_false_of_ne hc0, beq_false_of_ne hc1,
+              Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+      · dsimp only [rwId]
+        constructor
+        · intro heq
+          by_cases hc0 : c = A₀.absId
+          · subst hc0; rw [rwMergeId_left] at heq
+            by_cases hp0 : p.1 = A₀.absId
+            · exact hp0.symm
+            · by_cases hp1 : p.1 = A₁.absId
+              · exact False.elim (hnoBoth_cons ⟨hc, hp1 ▸ hp_mem⟩)
+              · rw [rwMergeId_other hp0 hp1] at heq
+                exact False.elim (hnotA_cons p.1 hp_mem hp0 hp1 heq.symm)
+          · by_cases hc1 : c = A₁.absId
+            · subst hc1; rw [rwMergeId_right hne] at heq
+              by_cases hp0 : p.1 = A₀.absId
+              · exact False.elim (hnoBoth_cons ⟨hp0 ▸ hp_mem, hc⟩)
+              · by_cases hp1 : p.1 = A₁.absId
+                · exact hp1.symm
+                · rw [rwMergeId_other hp0 hp1] at heq
+                  exact False.elim (hnotA_cons p.1 hp_mem hp0 hp1 heq.symm)
+            · rw [rwMergeId_other hc0 hc1] at heq
+              by_cases hp0 : p.1 = A₀.absId
+              · rw [hp0, rwMergeId_left] at heq
+                exact False.elim (hnotA_cons c hc hc0 hc1 heq)
+              · by_cases hp1 : p.1 = A₁.absId
+                · rw [hp1, rwMergeId_right hne] at heq
+                  exact False.elim (hnotA_cons c hc hc0 hc1 heq)
+                · rw [rwMergeId_other hp0 hp1] at heq; exact heq
+        · rintro rfl; rfl
+    have hp_snd : (remapMergeExtraOut A.absId A₀.absId A₁.absId p).2 = p.2 := by
+      dsimp only [remapMergeExtraOut]; split <;> rfl
+    dsimp only [List.map_cons, extraOutsEval, List.foldr_cons]
+    change iprop((remapMergeExtraOut A.absId A₀.absId A₁.absId p).2
+        (edgeSliceOf (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+          (remapMergeExtraOut A.absId A₀.absId A₁.absId p).1 childVals) ∗
+        extraOutsEval (mergeWaitsCtx ctx A₀ A₁ A) C.absId
+          (ps.map (remapMergeExtraOut A.absId A₀.absId A₁.absId)) childVals) =
+      iprop(p.2 (edgeSliceOf ctx C.absId p.1 childVals) ∗ extraOutsEval ctx C.absId ps childVals)
+    rw [hslice, hp_snd, ih]
+
 theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ' : SemEnv Eff}
     {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A₀ A₁ A C : RegionAbs}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)}
     (hne : A₀.absId ≠ A₁.absId)
-    (hCA : C.absId ≠ A.absId) (hnotA : ∀ w ∈ C.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId)
+    (hCA : C.absId ≠ A.absId) (hC0 : C.absId ≠ A₀.absId) (hC1 : C.absId ≠ A₁.absId)
+    (hnotA : ∀ w ∈ C.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId)
+    (hnotA_cons : ∀ c ∈ ctx.consumers C.absId, c ≠ A₀.absId → c ≠ A₁.absId → c ≠ A.absId)
     (hnd_in : C.inSlotData.Nodup) (hnd_ppl : C.pendingProjLoansData.Nodup)
     (hnd_w : C.waitsOn.Nodup) (hnoBoth : ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn))
+    (hnoBoth_cons : ¬ (A₀.absId ∈ ctx.consumers C.absId ∧ A₁.absId ∈ ctx.consumers C.absId))
+    (hcons0 : A₀.absId ∈ C.waitsOn → C.absId ∈ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₁.absId C.absId = [])
+    (hcons1 : A₁.absId ∈ C.waitsOn → C.absId ∉ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₀.absId C.absId = [])
+    (hprod0 : A₀.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₁.absId = [])
+    (hprod1 : A₁.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₀.absId = [])
+    (hout_cons : ∀ p ∈ extraOuts, p.1 ∈ ctx.consumers C.absId)
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, ctx.resLoan ℓ v shr hv₁ ⊢ ctx.resLoan ℓ v shr hv₂)
     (hback_rel : ∀ v_back, ρ.getBack C.absId = some v_back →
       if C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId then
         let C_after := (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId
         ρ'.getBack C.absId = some (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId
-          (ctx.childTys A₀.absId).length (C.allInSlotData ctx.childTys)
-          (C_after.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).childTys) v_back)
+          (C.allInSlotData ctx.edgeChildTys)
+          (C_after.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys) v_back)
       else ρ'.getBack C.absId = some v_back) :
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out C extraOuts extraIn ⊢
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out C
+        extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ' (mergeWaitsCtx ctx A₀ A₁ A) q_req f_out
         ((C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId)
-        extraOuts (extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) := by
+        (extraOuts.map (remapMergeExtraOut A.absId A₀.absId A₁.absId))
+        (extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId))
+        extraShrOuts extraShrIn := by
   let ctx' := mergeWaitsCtx ctx A₀ A₁ A
-  let C_after := (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId
-  have hC_numIn : C_after.numInSlots = C.numInSlots := rfl
-  have hC_ppl : C_after.pendingProjLoansData = C.pendingProjLoansData := rfl
-  have hC_lm : C_after.numLoansMut = C.numLoansMut := rfl
-  have hC_pl : C_after.projLoansData = C.projLoansData := rfl
+  obtain ⟨C_after, hC_eq⟩ :
+      ∃ C_after, C_after = (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId := ⟨_, rfl⟩
+  rw [← hC_eq]
+  have hC_numIn : C_after.numInSlots = C.numInSlots := by rw [hC_eq]; rfl
+  have hC_ppl : C_after.pendingProjLoansData = C.pendingProjLoansData := by rw [hC_eq]; rfl
+  have hC_lm : C_after.numLoansMut = C.numLoansMut := by rw [hC_eq]; rfl
+  have hC_pl : C_after.projLoansData = C.projLoansData := by rw [hC_eq]; rfl
+  have hC_vals : C_after.vals = C.vals := by rw [hC_eq]; rfl
+  have hC_projs : C_after.projs = C.projs := by rw [hC_eq]; rfl
+  have hC_id : C_after.absId = C.absId := by rw [hC_eq]; rfl
+  have hC_aos : C_after.allOutSlotData = C.allOutSlotData := by rw [hC_eq]; rfl
+  have hC_nos : C_after.numOutSlots = C.numOutSlots := by rw [hC_eq]; rfl
+  have hC_nbm : C_after.numBorrowsMut = C.numBorrowsMut := by rw [hC_eq]; rfl
+  have hC_nps : C_after.noPureShr = C.noPureShr := by rw [hC_eq]; rfl
+  have hC_ctbr : ∀ ℓ, C_after.containsTopBorrowShrRes ℓ = C.containsTopBorrowShrRes ℓ := fun _ => by rw [hC_eq]; rfl
+  have hC_lshr : ∀ ℓ, C_after.containsLoanShr ℓ = C.containsLoanShr ℓ := fun _ => by rw [hC_eq]; rfl
+  have hC_in : C_after.inSlotData = C.inSlotData := by rw [hC_eq]; rfl
+  have hC_rlm : regionAbsLoanMutTys C_after = regionAbsLoanMutTys C := by simp [regionAbsLoanMutTys, hC_vals]
+  have hC_rbm : regionAbsBorrowMutTys C_after = regionAbsBorrowMutTys C := by simp [regionAbsBorrowMutTys, hC_vals]
+  have hcons_C : ctx'.consumers C.absId =
+      (ctx.consumers C.absId).map (rwMergeId A.absId A₀.absId A₁.absId) := by
+    dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hCA]; rfl
+  have hct_C : ctx'.childTys C.absId = ctx.childTys C.absId :=
+    childTys_mergeWaitsCtx_other hne hCA hnotA_cons hprod0 hprod1
   have hmem_waits_after : ∀ {w : AbsId}, w ∈ C.waitsOn →
       (if (if w == A₀.absId then A.absId else w) == A₁.absId then A.absId
         else if w == A₀.absId then A.absId else w) ∈ C_after.waitsOn := fun {w} hw => by
-    simp only [C_after, LLBCSharp.RegionAbs.rewriteWaitsOn, List.mem_map]
+    simp only [hC_eq, LLBCSharp.RegionAbs.rewriteWaitsOn, List.mem_map]
     exact ⟨if w == A₀.absId then A.absId else w, ⟨w, hw, rfl⟩, rfl⟩
   by_cases hwait : (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId) = true
   · dsimp only [OwnAbsEntryNested]
@@ -1653,71 +2262,93 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
       ⟨%hback, %hqreq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
     have hback' := hback_rel v_back hback
     simp only [hwait, ↓reduceIte] at hback'
-    isplitl []; · dsimp only [LLBCSharp.RegionAbs.rewriteWaitsOn]; iexact Hag
-    iexists (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
-      (C.allInSlotData ctx.childTys) (C_after.allInSlotData ctx'.childTys) v_back),
+    rw [← hC_eq] at hback'
+    isplitl []; · rw [hC_vals]; iexact Hag
+    iexists (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId
+      (C.allInSlotData ctx.edgeChildTys) (C_after.allInSlotData ctx'.edgeChildTys) v_back),
       rawHeld, [], projShrHeld, projMutHeld, resHeld
     isplitl []
     · ipureintro
-      refine ⟨hback', hqreq, fun _ h => False.elim (List.not_mem_nil h), fun p' hp' => ?_⟩
+      rw [hC_id]
+      refine ⟨hback', fun ℓ h => hC_lshr ℓ ▸ hqreq ℓ h,
+        fun _ h => False.elim (List.not_mem_nil h), fun p' hp' => ?_⟩
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hp'
       have hpw := hin_w p hp
       dsimp only [remapMergeExtraIn]
       by_cases h0 : p.1 = A₀.absId
-      · simp only [h0, beq_self_eq_true, ↓reduceIte]
+      · simp only [h0, beq_self_eq_true, Bool.true_or, ↓reduceIte]
         have hm := hmem_waits_after hpw
         simp only [h0, beq_self_eq_true, ↓reduceIte] at hm
         by_cases ha1 : (A.absId == A₁.absId) = true <;> simp only [ha1, ↓reduceIte, Bool.false_eq_true] at hm <;> exact hm
       · by_cases h1 : p.1 = A₁.absId
-        · simp only [h1, beq_false_of_ne hne.symm, beq_self_eq_true, ↓reduceIte, Bool.false_eq_true]
+        · simp only [h1, beq_false_of_ne hne.symm, beq_self_eq_true, Bool.false_or, ↓reduceIte]
           have hm := hmem_waits_after hpw
           simp only [h1, beq_false_of_ne hne.symm, beq_self_eq_true, ↓reduceIte, Bool.false_eq_true] at hm
           exact hm
-        · simp only [beq_false_of_ne h0, beq_false_of_ne h1, Bool.false_eq_true, ↓reduceIte]
+        · simp only [beq_false_of_ne h0, beq_false_of_ne h1, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
           have hm := hmem_waits_after hpw
           simpa [h0, h1] using hm
     iframe Hraw Hpsh Hpmut Hres
     irevert Hinter
     dsimp only [InterpAbsNested]
     iintro ⟨%hfout, Hboth⟩
-    isplitl []; · ipureintro; exact hfout
+    isplitl []; · ipureintro; intro ℓ; rw [hC_ctbr]; exact hfout ℓ
     isplit
     · icases BI.and_elim_l $$ Hboth with Hrel
-      iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s
-      irevert Hpsi Hpend_s Hch_s; dsimp only [C_after, LLBCSharp.RegionAbs.rewriteWaitsOn]; iintro Hpsi Hpend_s Hch_s
-      ihave Hpend0 := (absPendingProjShrInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ Hpend_s
-      ihave Hch0 := (absChildOutShrInputs_rewriteWaits hne hnotA) $$ Hch_s
-      imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend0 Hch0 with
-        ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so⟩
+      iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s HexShrIn
+      rw [hC_nps] at hp
+      ihave Hpsi0 : absProjShrInputs γt S_sym C.projs $$ [Hpsi]
+      · rw [hC_projs]; iexact Hpsi
+      ihave Hpend0 : absPendingProjShrInputs γt ctx C.projs $$ [Hpend_s]
+      · rw [hC_projs]
+        iapply (absPendingProjShrInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ Hpend_s
+      ihave Hch0 : absChildOutShrInputs ctx C.absId C.waitsOn $$ [Hch_s]
+      · have hch_eq : C_after.waitsOn =
+            ((C.waitsOn.map fun id => if id == A₀.absId then A.absId else id).map
+              fun id => if id == A₁.absId then A.absId else id) := by
+          rw [hC_eq]; rfl
+        irevert Hch_s; rw [hC_id, hch_eq]; iintro Hch_s
+        iapply (absChildOutShrInputs_rewriteWaits hne hCA
+          (fun h => (hcons0 h).1) (fun h => (hcons1 h).1)
+          (fun w hw => hw) hnotA)
+        iexact Hch_s
+      imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi0 Hpend0 Hch0 HexShrIn with
+        ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so, Hch_so, HexShrOut⟩
       imodintro; iexists ls_out; isplitl []; · ipureintro; exact hls_out
-      iframe Hshr_out Hpso
-      iapply (absPendingProjShrOutputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ _ => .rfl) $$ Hpend_so
+      rw [hC_projs, hC_id]
+      iframe Hshr_out Hpso HexShrOut
+      isplitl [Hpend_so]
+      · iapply (absPendingProjShrOutputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ _ => .rfl) $$ Hpend_so
+      · rw [hcons_C]
+        iapply (absChildOutShrOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons fun _ h => h) $$ Hch_so
     · icases BI.and_elim_r $$ Hboth with Hfun
       iintro %remIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen_rem, %hnd, %hcov⟩
-        Hwp Hmut Hpmut Hpend Hch Hpm Hres HexIn Hshr Hraw Hpsh Hpsi
-      let newSlots := C_after.allInSlotData ctx'.childTys
-      let origSlots := C.allInSlotData ctx.childTys
+        Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
+      let newSlots := C_after.allInSlotData ctx'.edgeChildTys
+      let origSlots := C.allInSlotData ctx.edgeChildTys
       let newTable := newSlots.zip remIns
       let origIns := origSlots.map (fun (k, τ) =>
-        lookupSlotDataVal newTable (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length k, τ))
+        lookupSlotDataVal newTable (remapMergeSlotKey A.absId A₀.absId A₁.absId k, τ))
       have hlen_new : remIns.length = newSlots.length := hlen_rem
       have hlen_orig : origIns.length = origSlots.length := List.length_map _
-      have hnew_split : newSlots = (C.inSlotData ++ C.pendingProjLoansData) ++ C_after.childOutSlotData ctx'.childTys := by
-        dsimp only [newSlots]; rw [allInSlotData_split, rewriteWaitsOn_inSlot_eq, rewriteWaitsOn_inSlot_eq]
-      have horig_split : origSlots = (C.inSlotData ++ C.pendingProjLoansData) ++ C.childOutSlotData ctx.childTys :=
-        allInSlotData_split ctx.childTys C
+      have hnew_split : newSlots = (C.inSlotData ++ C.pendingProjLoansData) ++ C_after.childOutSlotData ctx'.edgeChildTys := by
+        dsimp only [newSlots]; rw [allInSlotData_split, hC_in, hC_ppl]
+      have horig_split : origSlots = (C.inSlotData ++ C.pendingProjLoansData) ++ C.childOutSlotData ctx.edgeChildTys :=
+        allInSlotData_split ctx.edgeChildTys C
       have hnd_orig : origSlots.Nodup := by
         rw [horig_split]
         exact List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨hnd_in, hnd_ppl, fun p hp1 q hp2 heq =>
             pendingProjLoansData_not_inSlotData C (heq ▸ hp2) hp1⟩,
-          nodup_childOutSlotData ctx.childTys hnd_w,
-          fun p hp1 q hp2 heq => childOutSlotData_not_pre ctx.childTys C (heq ▸ hp2) hp1⟩
+          nodup_childOutSlotData ctx.edgeChildTys C.absId hnd_w,
+          fun p hp1 q hp2 heq => childOutSlotData_not_pre ctx.edgeChildTys C (heq ▸ hp2) hp1⟩
       have hnd_new : (newTable.map Prod.fst).Nodup := by
         rw [List.map_fst_zip (Nat.le_of_eq hlen_new.symm), hnew_split]
         refine List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨hnd_in, hnd_ppl, fun p hp1 q hp2 heq =>
             pendingProjLoansData_not_inSlotData C (heq ▸ hp2) hp1⟩,
-          nodup_childOutSlotData ctx'.childTys (nodup_rewriteWaitsOn_merge A.absId A₀.absId A₁.absId hnd_w hnoBoth hnotA),
-          fun p hp1 q hp2 heq => childOutSlotData_not_pre ctx'.childTys C_after (heq ▸ hp2) hp1⟩
+          nodup_childOutSlotData ctx'.edgeChildTys C_after.absId (by
+            rw [hC_eq]; exact nodup_rewriteWaitsOn_merge A.absId A₀.absId A₁.absId hnd_w hnoBoth hnotA),
+          fun p hp1 q hp2 heq => childOutSlotData_not_pre ctx'.edgeChildTys C_after (heq ▸ hp2) (by
+            rw [hC_in, hC_ppl]; exact hp1)⟩
       have hpre_len : (C.inSlotData ++ C.pendingProjLoansData).length = C.numInSlots + C.pendingProjLoansData.length := by
         dsimp only [LLBCSharp.RegionAbs.numInSlots, LLBCSharp.RegionAbs.numLoansMut]
         rw [List.length_append, LLBCSharp.RegionAbs.inSlotData_length]
@@ -1732,7 +2363,7 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
           List.take_left' (by rw [List.length_map])]
         have hsub_pre : newTable = (C.inSlotData ++ C.pendingProjLoansData).zip
               (remIns.take (C.inSlotData ++ C.pendingProjLoansData).length) ++
-            (C_after.childOutSlotData ctx'.childTys).zip
+            (C_after.childOutSlotData ctx'.edgeChildTys).zip
               (remIns.drop (C.inSlotData ++ C.pendingProjLoansData).length) := by
           dsimp only [newTable]; rw [hnew_split]
           conv => lhs; rhs; rw [← List.take_append_drop (C.inSlotData ++ C.pendingProjLoansData).length remIns]
@@ -1743,7 +2374,7 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
           simp only [List.getElem_map]
           have hni : idx < (C.inSlotData ++ C.pendingProjLoansData).length := by simpa using hi₁
           have hmem_p := List.getElem_mem hni
-          rw [remapMergeSlotKey_not_childOut _ _ _ _ (inSlotData_not_childOut C hmem_p)]
+          rw [remapMergeSlotKey_not_childOut _ _ _ (inSlotData_not_childOut C hmem_p)]
           have hmem_z := List.getElem_mem (l := (C.inSlotData ++ C.pendingProjLoansData).zip
             (remIns.take (C.inSlotData ++ C.pendingProjLoansData).length)) (n := idx)
             (by rw [List.length_zip, hlen_tk, Nat.min_self]; exact hni)
@@ -1764,13 +2395,13 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
           (remIns.drop C.numInSlots).take C.pendingProjLoansData.length := by
         rw [List.take_drop, htake_pre, ← List.take_drop]
       have hdrop_ch : origIns.drop (C.numInSlots + C.pendingProjLoansData.length) =
-          (C.childOutSlotData ctx.childTys).map (fun p =>
-            lookupSlotDataVal newTable (remapMergeSlotKey A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length p.1, p.2)) := by
+          (C.childOutSlotData ctx.edgeChildTys).map (fun p =>
+            lookupSlotDataVal newTable (remapMergeSlotKey A.absId A₀.absId A₁.absId p.1, p.2)) := by
         dsimp only [origIns]; rw [horig_split, List.map_append, List.drop_left' (by rw [List.length_map, hpre_len])]
-      have hsub_ch : ∀ cid dty idx dv,
-          ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈
-            (C_after.childOutSlotData ctx'.childTys).zip (remIns.drop (C.numInSlots + C.pendingProjLoansData.length)) →
-          ((LLBCSharp.SlotKey.childOut cid idx, dty), dv) ∈ newTable := fun cid dty idx dv hm => by
+      have hsub_ch : ∀ pid dty idx dv,
+          ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈
+            (C_after.childOutSlotData ctx'.edgeChildTys).zip (remIns.drop (C.numInSlots + C.pendingProjLoansData.length)) →
+          ((LLBCSharp.SlotKey.childOut pid C.absId idx, dty), dv) ∈ newTable := fun pid dty idx dv hm => by
         have hp_le : (C.inSlotData ++ C.pendingProjLoansData).length ≤ remIns.length :=
           hlen_new.symm ▸ (by
             rw [hnew_split]
@@ -1780,51 +2411,81 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
             (C.inSlotData ++ C.pendingProjLoansData).length := List.length_take_of_le hp_le
         have hsub_pre : newTable = (C.inSlotData ++ C.pendingProjLoansData).zip
               (remIns.take (C.inSlotData ++ C.pendingProjLoansData).length) ++
-            (C_after.childOutSlotData ctx'.childTys).zip
+            (C_after.childOutSlotData ctx'.edgeChildTys).zip
               (remIns.drop (C.inSlotData ++ C.pendingProjLoansData).length) := by
           dsimp only [newTable]; rw [hnew_split]
           conv => lhs; rhs; rw [← List.take_append_drop (C.inSlotData ++ C.pendingProjLoansData).length remIns]
           exact List.zip_append hlen_tk.symm
         rw [hsub_pre]; apply List.mem_append_right; rw [hpre_len]; exact hm
-      ihave Hch_orig : absChildOutInputs ctx C.waitsOn (origIns.drop (C.numInSlots + C.pendingProjLoansData.length)) $$ [Hch]
+      ihave Hch_orig : absChildOutInputs ctx C.absId C.waitsOn
+          (origIns.drop (C.numInSlots + C.pendingProjLoansData.length)) $$ [Hch]
       · rw [hdrop_ch]; dsimp only [LLBCSharp.RegionAbs.childOutSlotData]
-        iapply (absChildOutInputs_rewriteWaits hne hnd_new hnotA)
-        · intro cid dty idx dv hm
-          exact hsub_ch cid dty idx dv (by dsimp only [LLBCSharp.RegionAbs.childOutSlotData]; exact hm)
-        · irevert Hch
-          rw [hC_numIn, hC_ppl]
-          dsimp only [C_after, LLBCSharp.RegionAbs.rewriteWaitsOn]
-          iintro Hch; iexact Hch
-      have hC_vals : C_after.vals = C.vals := rfl
-      have hC_projs : C_after.projs = C.projs := rfl
-      have hC_id : C_after.absId = C.absId := rfl
-      have hC_aos : C_after.allOutSlotData = C.allOutSlotData := rfl
-      have hC_nos : C_after.numOutSlots = C.numOutSlots := rfl
-      have hC_nbm : C_after.numBorrowsMut = C.numBorrowsMut := rfl
-      have hC_rlm : regionAbsLoanMutTys C_after = regionAbsLoanMutTys C := by simp [regionAbsLoanMutTys, hC_vals]
-      have hC_rbm : regionAbsBorrowMutTys C_after = regionAbsBorrowMutTys C := by simp [regionAbsBorrowMutTys, hC_vals]
-      have hexIn_eq : extraInsEval (GF := GF) ctx'
-          (extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length))
+        have hch_eq : C_after.waitsOn =
+            ((C.waitsOn.map fun id => if id == A₀.absId then A.absId else id).map
+              fun id => if id == A₁.absId then A.absId else id) := by
+          rw [hC_eq]; rfl
+        irevert Hch
+        rw [hC_numIn, hC_ppl, hC_id, hch_eq]
+        iintro Hch
+        iapply (absChildOutInputs_rewriteWaits hne hCA hC0 hC1 hnd_new hcons0 hcons1 (fun w hw => hw) hnotA)
+        · intro pid dty idx dv hm
+          apply hsub_ch pid dty idx dv
+          dsimp only [LLBCSharp.RegionAbs.childOutSlotData]
+          rw [hC_id, hch_eq]
+          exact hm
+        · iexact Hch
+      ihave Hch_s_orig : absChildOutShrInputs ctx C.absId C.waitsOn $$ [Hch_s]
+      · have hch_eq : C_after.waitsOn =
+            ((C.waitsOn.map fun id => if id == A₀.absId then A.absId else id).map
+              fun id => if id == A₁.absId then A.absId else id) := by
+          rw [hC_eq]; rfl
+        irevert Hch_s; rw [hC_id, hch_eq]; iintro Hch_s
+        iapply (absChildOutShrInputs_rewriteWaits hne hCA
+          (fun h => (hcons0 h).1) (fun h => (hcons1 h).1)
+          (fun w hw => hw) hnotA)
+        iexact Hch_s
+      have hexIn_eq : extraInsEval (GF := GF) ctx' C.absId
+          (extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId))
           ([] ++ newTable) =
-          extraInsEval ctx extraIn (appliedTable ++ (C.allInSlotData ctx.childTys).zip origIns) :=
-        extraInsEval_remapMergeExtraIn hne hnotA hin_w hdisj_tbl rfl hnd_orig
+          extraInsEval ctx C.absId extraIn (appliedTable ++ (C.allInSlotData ctx.edgeChildTys).zip origIns) :=
+        extraInsEval_remapMergeExtraIn hne hCA hC0 hC1 hnotA hcons0 hcons1 hin_w hdisj_tbl rfl hnd_orig
       irevert Hwp Hmut Hpmut Hpend HexIn Hpsi
-      rw [hC_lm, hC_pl, hC_numIn, hC_ppl, hC_rlm, hC_projs, ← htk_lm, ← htk_pl, ← htk_ppl, hexIn_eq]
+      rw [hC_lm, hC_pl, hC_numIn, hC_ppl, hC_rlm, hC_projs, hC_id,
+        ← htk_lm, ← htk_pl, ← htk_ppl, hexIn_eq]
       iintro Hwp Hmut Hpmut Hpend HexIn Hpsi
       ihave Hpend0 := (absPendingProjInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ Hpend
-      have hwp_eq : (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
-          origSlots newSlots v_back remIns) = v_back origIns := rfl
-      irevert Hwp; dsimp only [origSlots, newSlots] at hwp_eq ⊢; rw [hwp_eq]; iintro Hwp
+      have hwp_eq : (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId
+          origSlots newSlots v_back remIns) = v_back origIns := by
+        dsimp only [remapMergedChildOutBackCore, origSlots, newSlots, newTable, origIns]
+        refine congrArg v_back (List.map_congr_left fun ⟨k, τ⟩ hk => ?_)
+        congr 1; congr 1
+        cases k with
+        | loan _ | symProj _ _ | pending _ _ => rfl
+        | childOut pid cid idx =>
+          have hcid : cid = C.absId := by
+            rw [allInSlotData_split, List.mem_append] at hk
+            rcases hk with hpre | hch
+            · exact absurd rfl (inSlotData_not_childOut C hpre pid cid idx)
+            · simp only [LLBCSharp.RegionAbs.childOutSlotData, List.mem_flatMap, List.mem_mapIdx] at hch
+              obtain ⟨_, _, _, _, hpair⟩ := hch; cases hpair; rfl
+          subst hcid
+          dsimp only [remapMergeSlotKey]
+          have hf : (C.absId == A₀.absId || C.absId == A₁.absId) = false := by
+            simp [beq_false_of_ne hC0, beq_false_of_ne hC1]
+          simp only [hf, Bool.false_eq_true, ↓reduceIte]
+          by_cases h0 : pid = A₀.absId <;> by_cases h1 : pid = A₁.absId <;>
+            simp [h0, h1, beq_false_of_ne hne.symm]
+      irevert Hwp; rw [hwp_eq]; iintro Hwp
       imod Hfun $$ %origIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen_orig, hnd, hcov⟩
-        Hwp Hmut Hpmut Hpend0 Hch_orig Hpm Hres HexIn Hshr Hraw Hpsh Hpsi with
-        ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
+        Hwp Hmut Hpmut Hpend0 Hch_orig Hch_s_orig Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi with
+        ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr,
+          Hshr_out, Hpso, Hextra, HexShrOut⟩
       imodintro
       iexists allOuts, ls_out
-      have hct_C : ctx'.childTys C.absId = ctx.childTys C.absId := by simp [ctx', mergeWaitsCtx, hCA]
       isplitl []
-      · ipureintro; rw [hC_aos, hC_id, hct_C]; exact hout
-      rw [hC_aos, hC_nbm, hC_rbm, hC_nos, hC_id]
-      iframe HΨ Hpout Hshr_out Hpso Hextra
+      · ipureintro; rw [hC_aos, hct_C]; exact hout
+      rw [hC_aos, hC_nbm, hC_rbm, hC_nos]
+      iframe HΨ Hpout Hshr_out Hpso HexShrOut
       isplitl [Hbm]; · iapply (absMutBorrowOutputsNested_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ => .rfl) $$ Hbm
       isplitl [Hpend_out]
       · iapply (absPendingProjOutputs_congr_ctx_of_indep (ctx₀ := ctx) (ctx₁ := mergeWaitsCtx ctx A₀ A₁ A)
@@ -1832,26 +2493,31 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
             dsimp only [mergeWaitsCtx]; exact hresLoan_indep ℓ v shr hv₁ hv₂)
         iexact Hpend_out
       isplitl [HresLoan]; · iapply (absNestedLoanResiduals_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ HresLoan
-      · simp only [mergeWaitsCtx, beq_false_of_ne hCA, Bool.false_eq_true, ↓reduceIte]
-        iexact Hrem
+      isplitl [Hrem]
+      · rw [hcons_C]
+        iapply (absChildOutOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons hprod0 hprod1 fun _ h => h) $$ Hrem
+      isplitl [HremShr]
+      · rw [hcons_C]
+        iapply (absChildOutShrOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons fun _ h => h) $$ HremShr
+      · rw [extraOutsEval_remapMergeExtraOut hne hCA hnotA_cons hnoBoth_cons hprod0 hprod1 hout_cons]
+        iexact Hextra
   · have hno₀ : A₀.absId ∉ C.waitsOn := fun h => hwait (Bool.or_eq_true _ _ |>.mpr (.inl (List.contains_iff_mem.mpr h)))
     have hno₁ : A₁.absId ∉ C.waitsOn := fun h => hwait (Bool.or_eq_true _ _ |>.mpr (.inr (List.contains_iff_mem.mpr h)))
-    have hC_eq : (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId = C := by
-      have hc0 : C.rewriteWaitsOn A.absId A₀.absId = C := by
-        simp only [LLBCSharp.RegionAbs.rewriteWaitsOn]
-        congr 1; exact (List.map_congr_left fun w hw => by
+    have hC_waits : C_after.waitsOn = C.waitsOn := by
+      dsimp only [LLBCSharp.RegionAbs.rewriteWaitsOn] at hC_eq
+      rw [hC_eq]
+      have hw0 : (C.waitsOn.map fun id => if id == A₀.absId then A.absId else id) = C.waitsOn :=
+        (List.map_congr_left fun w hw => by
           have hne0 : w ≠ A₀.absId := fun he => hno₀ (he ▸ hw)
           simp [beq_false_of_ne hne0]).trans (List.map_id _)
-      rw [hc0]
-      simp only [LLBCSharp.RegionAbs.rewriteWaitsOn]
-      congr 1; exact (List.map_congr_left fun w hw => by
+      rw [hw0]
+      exact (List.map_congr_left fun w hw => by
         have hne1 : w ≠ A₁.absId := fun he => hno₁ (he ▸ hw)
         simp [beq_false_of_ne hne1]).trans (List.map_id _)
-    rw [hC_eq]
     dsimp only [OwnAbsEntryNested]
     iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
       ⟨%hback, %hqreq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
-    have hexIn_id : extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length) = extraIn :=
+    have hexIn_id : extraIn.map (remapMergeExtraIn A.absId A₀.absId A₁.absId) = extraIn :=
       (List.map_congr_left fun p hp => by
         have hpw := hin_w p hp
         have hp0 : p.1 ≠ A₀.absId := fun h => hno₀ (h ▸ hpw)
@@ -1860,63 +2526,146 @@ theorem OwnAbsEntryNested.remapMergedChildOut {γt : LLBC.ThreadId} {M : CoPset}
     rw [hexIn_id]
     have hback' := hback_rel v_back hback
     simp only [hwait, Bool.false_eq_true, ↓reduceIte] at hback'
-    isplitl []; · iexact Hag
+    isplitl []; · rw [hC_vals]; iexact Hag
     iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
     isplitl []
-    · ipureintro; exact ⟨hback', hqreq, hdisj_tbl, hin_w⟩
+    · ipureintro; rw [hC_id, hC_waits]; exact ⟨hback', fun ℓ h => hC_lshr ℓ ▸ hqreq ℓ h, hdisj_tbl, hin_w⟩
     iframe Hraw Hpsh Hpmut Hres
-    iapply (InterpAbsNested.congr_ctx_on_indep
-      (c₀ := ctx) (c₁ := ctx')
-      (by simp [ctx', mergeWaitsCtx, hCA])
-      (fun outs => by simp [ctx', mergeWaitsCtx, hCA])
-      (fun cid hcid => ⟨by
-        have hcA : cid ≠ A.absId :=
-          hnotA cid hcid (fun he => hno₀ (he ▸ hcid)) (fun he => hno₁ (he ▸ hcid))
-        simp [ctx', mergeWaitsCtx, hcA],
-        fun outs => by
-        have hcA : cid ≠ A.absId :=
-          hnotA cid hcid (fun he => hno₀ (he ▸ hcid)) (fun he => hno₁ (he ▸ hcid))
-        simp [ctx', mergeWaitsCtx, hcA]⟩)
-      (fun _ _ _ _ _ => .rfl) (fun _ _ _ _ _ _ => .rfl)
-      (fun _ _ _ _ _ _ => .rfl) (fun _ _ _ _ v shr hv₁ hv₂ => by
-        dsimp only [ctx', mergeWaitsCtx]; exact hresLoan_indep _ v shr hv₁ hv₂)
-      (extraOuts := extraOuts) hin_w)
-    iexact Hinter
+    have hall_in_C : C_after.allInSlotData ctx'.edgeChildTys = C.allInSlotData ctx.edgeChildTys := by
+      rw [allInSlotData_split, allInSlotData_split, hC_in, hC_ppl]
+      congr 1
+      dsimp only [LLBCSharp.RegionAbs.childOutSlotData]
+      rw [hC_waits, hC_id]
+      refine flatMap_congr_mem fun pid hpid => ?_
+      have hp0 : pid ≠ A₀.absId := fun h => hno₀ (h ▸ hpid)
+      have hp1 : pid ≠ A₁.absId := fun h => hno₁ (h ▸ hpid)
+      have hpA : pid ≠ A.absId := hnotA pid hpid hp0 hp1
+      dsimp only [ctx', mergeWaitsCtx]
+      rw [beq_false_of_ne hpA, beq_false_of_ne hCA, beq_false_of_ne hC0, beq_false_of_ne hC1]
+      rfl
+    have hct_w : ∀ pid ∈ C.waitsOn, ctx'.edgeChildTys pid C.absId = ctx.edgeChildTys pid C.absId ∧
+        (∀ outs, ctx'.remAbs pid C.absId outs ⊢ ctx.remAbs pid C.absId outs) ∧
+        (ctx'.remAbsShr pid C.absId ⊢ ctx.remAbsShr pid C.absId) := fun pid hpid => by
+      have hp0 : pid ≠ A₀.absId := fun h => hno₀ (h ▸ hpid)
+      have hp1 : pid ≠ A₁.absId := fun h => hno₁ (h ▸ hpid)
+      have hpA : pid ≠ A.absId := hnotA pid hpid hp0 hp1
+      exact ⟨by
+        dsimp only [ctx', mergeWaitsCtx]
+        rw [beq_false_of_ne hpA, beq_false_of_ne hCA, beq_false_of_ne hC0, beq_false_of_ne hC1]; rfl,
+        fun _ => by dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hpA, beq_false_of_ne hCA]; exact .rfl,
+        by dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hpA, beq_false_of_ne hCA]; exact .rfl⟩
+    irevert Hinter
+    dsimp only [InterpAbsNested]
+    iintro ⟨%hfout, Hboth⟩
+    isplitl []; · ipureintro; intro ℓ; rw [hC_ctbr]; exact hfout ℓ
+    isplit
+    · icases BI.and_elim_l $$ Hboth with Hrel
+      iintro %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi Hpend_s Hch_s HexShrIn
+      rw [hC_nps] at hp
+      ihave Hpsi0 : absProjShrInputs γt S_sym C.projs $$ [Hpsi]
+      · rw [hC_projs]; iexact Hpsi
+      ihave Hpend0 : absPendingProjShrInputs γt ctx C.projs $$ [Hpend_s]
+      · rw [hC_projs]
+        iapply (absPendingProjShrInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ Hpend_s
+      ihave Hch0 : absChildOutShrInputs ctx C.absId C.waitsOn $$ [Hch_s]
+      · rw [hC_id, hC_waits]
+        iapply (absChildOutShrInputs_congr_ctx fun pid hpid => (hct_w pid hpid).2.2) $$ Hch_s
+      imod Hrel $$ %hp %ls_in %hnd Hshr Hraw Hpsh Hpsi0 Hpend0 Hch0 HexShrIn with
+        ⟨%ls_out, %hls_out, Hshr_out, Hpso, Hpend_so, Hch_so, HexShrOut⟩
+      imodintro; iexists ls_out; isplitl []; · ipureintro; exact hls_out
+      rw [hC_projs, hC_id]
+      iframe Hshr_out Hpso HexShrOut
+      isplitl [Hpend_so]
+      · iapply (absPendingProjShrOutputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ _ => .rfl) $$ Hpend_so
+      · rw [hcons_C]
+        iapply (absChildOutShrOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons fun _ h => h) $$ Hch_so
+    · icases BI.and_elim_r $$ Hboth with Hfun
+      iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnd, %hcov⟩
+        Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
+      rw [hall_in_C] at hlen
+      irevert Hmut Hpmut Hpend Hch Hch_s HexIn Hpsi
+      rw [hC_id, hC_lm, hC_pl, hC_numIn, hC_ppl, hC_rlm, hC_projs, hC_waits, hall_in_C]
+      iintro Hmut Hpmut Hpend Hch Hch_s HexIn Hpsi
+      ihave Hpend0 := (absPendingProjInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ Hpend
+      ihave Hch0 := (absChildOutInputs_congr_ctx fun pid hpid =>
+        ⟨(hct_w pid hpid).1, (hct_w pid hpid).2.1⟩) $$ Hch
+      ihave Hch_s0 := (absChildOutShrInputs_congr_ctx fun pid hpid => (hct_w pid hpid).2.2) $$ Hch_s
+      irevert HexIn
+      rw [extraInsEval_congr_ctx C.absId (c₀ := ctx') (c₁ := ctx) (fun p hp => (hct_w p.1 (hin_w p hp)).1.symm)]
+      iintro HexIn
+      imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen, hnd, hcov⟩
+        Hwp Hmut Hpmut Hpend0 Hch0 Hch_s0 Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi with
+        ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr,
+          Hshr_out, Hpso, Hextra, HexShrOut⟩
+      imodintro
+      iexists allOuts, ls_out
+      isplitl []
+      · ipureintro; rw [hC_aos, hct_C]; exact hout
+      rw [hC_aos, hC_nbm, hC_rbm, hC_nos]
+      iframe HΨ Hpout Hshr_out Hpso HexShrOut
+      isplitl [Hbm]; · iapply (absMutBorrowOutputsNested_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ => .rfl) $$ Hbm
+      isplitl [Hpend_out]
+      · iapply (absPendingProjOutputs_congr_ctx_of_indep (ctx₀ := ctx) (ctx₁ := mergeWaitsCtx ctx A₀ A₁ A)
+          fun ℓ v shr hv₁ hv₂ => by
+            dsimp only [mergeWaitsCtx]; exact hresLoan_indep ℓ v shr hv₁ hv₂)
+        iexact Hpend_out
+      isplitl [HresLoan]; · iapply (absNestedLoanResiduals_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => .rfl) $$ HresLoan
+      isplitl [Hrem]
+      · rw [hcons_C]
+        iapply (absChildOutOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons hprod0 hprod1 fun _ h => h) $$ Hrem
+      isplitl [HremShr]
+      · rw [hcons_C]
+        iapply (absChildOutShrOutputs_remapMerge hne hCA hnotA_cons hnoBoth_cons fun _ h => h) $$ HremShr
+      · rw [extraOutsEval_remapMergeExtraOut hne hCA hnotA_cons hnoBoth_cons hprod0 hprod1 hout_cons]
+        iexact Hextra
 
 theorem OwnAbsListNested.remapWaitingBacksCore {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ' : SemEnv Eff}
     {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap} {A₀ A₁ A : RegionAbs}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOutsOf extraShrInOf : AbsId → List (AbsId × IProp GF)}
     (hne : A₀.absId ≠ A₁.absId)
     {absRem : List RegionAbs}
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, ctx.resLoan ℓ v shr hv₁ ⊢ ctx.resLoan ℓ v shr hv₂)
-    (h : ∀ C ∈ absRem, C.absId ≠ A.absId ∧
+    (h : ∀ C ∈ absRem, C.absId ≠ A.absId ∧ C.absId ≠ A₀.absId ∧ C.absId ≠ A₁.absId ∧
       (∀ w ∈ C.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId) ∧
+      (∀ c ∈ ctx.consumers C.absId, c ≠ A₀.absId → c ≠ A₁.absId → c ≠ A.absId) ∧
       C.inSlotData.Nodup ∧ C.pendingProjLoansData.Nodup ∧ C.waitsOn.Nodup ∧
       ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn) ∧
+      ¬ (A₀.absId ∈ ctx.consumers C.absId ∧ A₁.absId ∈ ctx.consumers C.absId) ∧
+      (A₀.absId ∈ C.waitsOn → C.absId ∈ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₁.absId C.absId = []) ∧
+      (A₁.absId ∈ C.waitsOn → C.absId ∉ ctx.consumers A₀.absId ∧ ctx.edgeChildTys A₀.absId C.absId = []) ∧
+      (A₀.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₁.absId = []) ∧
+      (A₁.absId ∈ ctx.consumers C.absId → ctx.edgeChildTys C.absId A₀.absId = []) ∧
+      (∀ p ∈ extraOutsOf C.absId, p.1 ∈ ctx.consumers C.absId) ∧
       (∀ v_back, ρ.getBack C.absId = some v_back →
         if C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId then
           let C_after := (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId
           ρ'.getBack C.absId = some (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId
-            (ctx.childTys A₀.absId).length (C.allInSlotData ctx.childTys)
-            (C_after.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).childTys) v_back)
+            (C.allInSlotData ctx.edgeChildTys)
+            (C_after.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys) v_back)
         else ρ'.getBack C.absId = some v_back)) :
-    OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut absRem extraOutsOf extraInOf ⊢
+    OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut absRem
+        extraOutsOf extraInOf extraShrOutsOf extraShrInOf ⊢
       OwnAbsListNested γt M L S S_sym ρ' (mergeWaitsCtx ctx A₀ A₁ A) fracsReq fracsOut
         ((absRem.map (·.rewriteWaitsOn A.absId A₀.absId)).map (·.rewriteWaitsOn A.absId A₁.absId))
-        extraOutsOf
-        (fun cid => (extraInOf cid).map (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) := by
+        (fun cid => (extraOutsOf cid).map (remapMergeExtraOut A.absId A₀.absId A₁.absId))
+        (fun cid => (extraInOf cid).map (remapMergeExtraIn A.absId A₀.absId A₁.absId))
+        extraShrOutsOf extraShrInOf := by
   dsimp only [OwnAbsListNested]
   rw [BI.BigSepL.bigSepL_map, BI.BigSepL.bigSepL_map]
   refine BI.BigSepL.bigSepL_mono fun {_ C} hk => ?_
   have hCmem := List.mem_of_getElem? hk
-  obtain ⟨hCA, hnotA, hnd_in, hnd_ppl, hnd_w, hnoBoth, hback⟩ := h C hCmem
+  obtain ⟨hCA, hC0, hC1, hnotA, hnotA_cons, hnd_in, hnd_ppl, hnd_w, hnoBoth, hnoBoth_cons,
+    hcons0, hcons1, hprod0, hprod1, hout_cons, hback⟩ := h C hCmem
   exact OwnAbsEntryNested.remapMergedChildOut (GF := GF) (Eff := Eff)
     (γt := γt) (M := M) (L := L) (S := S) (S_sym := S_sym)
     (ρ := ρ) (ρ' := ρ') (ctx := ctx) (q_req := fracsReq C.absId) (f_out := fracsOut C.absId)
     (A₀ := A₀) (A₁ := A₁) (A := A) (C := C)
     (extraOuts := extraOutsOf C.absId) (extraIn := extraInOf C.absId)
-    hne hCA hnotA hnd_in hnd_ppl hnd_w hnoBoth hresLoan_indep hback
+    (extraShrOuts := extraShrOutsOf C.absId) (extraShrIn := extraShrInOf C.absId)
+    hne hCA hC0 hC1 hnotA hnotA_cons hnd_in hnd_ppl hnd_w hnoBoth hnoBoth_cons
+    hcons0 hcons1 hprod0 hprod1 hout_cons hresLoan_indep hback
 
 private def listZipSep {α β : Type _} (P : α → β → IProp GF) : List α → List β → IProp GF
   | a :: xs, b :: ys => iprop(P a b ∗ listZipSep P xs ys)
@@ -2990,7 +3739,7 @@ private theorem outTable_mem_fst_cases (B : RegionAbs) {vs : List DataVal} (k : 
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem absProjMut_merge_step_core {γt : LLBC.ThreadId} {S_sym : SymCtx}
-    {A₀ A₁ A : RegionAbs} {allIns_A : List DataVal} {childTys' : AbsId → List DataTy}
+    {A₀ A₁ A : RegionAbs} {allIns_A : List DataVal} {edgeChildTys' : AbsId → AbsId → List DataTy}
     (hm : LLBCSharp.MergeAbs A₀ A₁ A)
     (hnoUncancProj : ∀ σ τ₀ τ₁ R₀ R₁,
       LLBCSharp.AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
@@ -3000,10 +3749,10 @@ private theorem absProjMut_merge_step_core {γt : LLBC.ThreadId} {S_sym : SymCtx
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
     (huniqProjCancel : LLBCSharp.RegionAbs.uniqProjCancel A₀ A₁ = Bool.true)
     (hnd_in0 : A₀.projLoansData.Nodup)
-    (hnd_allIn : (A.allInSlotData childTys').Nodup)
+    (hnd_allIn : (A.allInSlotData edgeChildTys').Nodup)
     (hnd_out0_slots : A₀.outSlotData.Nodup) (hnd_out1_slots : A₁.outSlotData.Nodup)
-    (hlen_in : allIns_A.length = (A.allInSlotData childTys').length) :
-    let inTable := (A.allInSlotData childTys').zip allIns_A
+    (hlen_in : allIns_A.length = (A.allInSlotData edgeChildTys').length) :
+    let inTable := (A.allInSlotData edgeChildTys').zip allIns_A
     ∃ U_in₀ : IProp GF,
       (absProjMutInputs (GF := GF) γt S_sym A.projs ((allIns_A.drop A.numLoansMut).take A.projLoansData.length) ⊢
         U_in₀ ∗ absProjMutInputs γt S_sym A₁.projs
@@ -3030,9 +3779,9 @@ private theorem absProjMut_merge_step_core {γt : LLBC.ThreadId} {S_sym : SymCtx
         A.projLoansData.map (lookupSlotDataVal inTable) := by
       have hlm : (A.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ))).length = A.numLoansMut := by
         dsimp only [LLBCSharp.RegionAbs.numLoansMut]; rw [List.length_map, LLBCSharp.RegionAbs.loansMutData_length]
-      have hall : A.allInSlotData childTys' =
+      have hall : A.allInSlotData edgeChildTys' =
           (A.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ))) ++ A.projLoansData ++
-            (A.pendingProjLoansData ++ A.childOutSlotData childTys') := by
+            (A.pendingProjLoansData ++ A.childOutSlotData edgeChildTys') := by
         simp [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, List.append_assoc]
       rw [← hlm, ← map_lookupSlotDataVal_zip_mid hall hnd_allIn hlen_in]
     have hp_inA : (A.projs.filterMap projLoansTyped?).Perm (u₀_in ++ uncanc₁.filterMap projLoansTyped?) := by
@@ -3321,20 +4070,20 @@ private theorem shrTokBag_merge_local {γt : LLBC.ThreadId} {L : LLBCSharp.Loan 
     fun ℓ h => mem_mergeLoans.mpr (.inr (hcov₁ ℓ h))).mp
   exact (BI.sep_mono hr₀ hr₁).trans (shrTokBag_add γt L S f₀ f₁ (mergeLoans ls₀ ls₁)).mpr
 
-private theorem allIn_take_loansMut_eq (childTys : AbsId → List DataTy) (B : RegionAbs)
-    {allIns : List DataVal} (hnd : (B.allInSlotData childTys).Nodup)
-    (hlen : allIns.length = (B.allInSlotData childTys).length) :
+private theorem allIn_take_loansMut_eq (edgeChildTys : AbsId → AbsId → List DataTy) (B : RegionAbs)
+    {allIns : List DataVal} (hnd : (B.allInSlotData edgeChildTys).Nodup)
+    (hlen : allIns.length = (B.allInSlotData edgeChildTys).length) :
     allIns.take B.numLoansMut =
-      (regionAbsLoanMutTys B).map (fun p => lookupSlotDataVal ((B.allInSlotData childTys).zip allIns)
+      (regionAbsLoanMutTys B).map (fun p => lookupSlotDataVal ((B.allInSlotData edgeChildTys).zip allIns)
         (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)) := by
-  have hall : B.allInSlotData childTys = B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)) ++
-      (B.projLoansData ++ B.pendingProjLoansData ++ B.childOutSlotData childTys) := by
+  have hall : B.allInSlotData edgeChildTys = B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)) ++
+      (B.projLoansData ++ B.pendingProjLoansData ++ B.childOutSlotData edgeChildTys) := by
     simp [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, List.append_assoc]
   have hlen_lm : (B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ))).length = B.numLoansMut := by
     dsimp only [LLBCSharp.RegionAbs.numLoansMut]; rw [List.length_map, LLBCSharp.RegionAbs.loansMutData_length]
   have hmid := map_lookupSlotDataVal_zip_mid (pfx := [])
     (mid := B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)))
-    (suf := B.projLoansData ++ B.pendingProjLoansData ++ B.childOutSlotData childTys)
+    (suf := B.projLoansData ++ B.pendingProjLoansData ++ B.childOutSlotData edgeChildTys)
     (vs := allIns) (by simpa using hall) hnd hlen
   simp only [List.length_nil, List.drop_zero, hlen_lm] at hmid
   rw [← hmid, loansMutData_eq_map, List.map_map, List.map_map]
@@ -3403,103 +4152,337 @@ private theorem regionAbsBorrowMutTys_containsBorrowMut {B : RegionAbs} {p : LLB
   obtain ⟨w, hw, hq⟩ := hp
   exact List.any_eq_true.mpr ⟨w, hw, hval w p hq⟩
 
-private theorem allIn_drop_loansMut_take_projLoans (childTys : AbsId → List DataTy) (B : RegionAbs)
-    {allIns : List DataVal} (hnd : (B.allInSlotData childTys).Nodup)
-    (hlen : allIns.length = (B.allInSlotData childTys).length) :
+private theorem allIn_drop_loansMut_take_projLoans (edgeChildTys : AbsId → AbsId → List DataTy) (B : RegionAbs)
+    {allIns : List DataVal} (hnd : (B.allInSlotData edgeChildTys).Nodup)
+    (hlen : allIns.length = (B.allInSlotData edgeChildTys).length) :
     (allIns.drop B.numLoansMut).take B.projLoansData.length =
-      B.projLoansData.map (lookupSlotDataVal ((B.allInSlotData childTys).zip allIns)) := by
-  have hall : B.allInSlotData childTys = B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)) ++
-      B.projLoansData ++ (B.pendingProjLoansData ++ B.childOutSlotData childTys) := by
+      B.projLoansData.map (lookupSlotDataVal ((B.allInSlotData edgeChildTys).zip allIns)) := by
+  have hall : B.allInSlotData edgeChildTys = B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)) ++
+      B.projLoansData ++ (B.pendingProjLoansData ++ B.childOutSlotData edgeChildTys) := by
     simp [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, List.append_assoc]
   have hlen_lm : (B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ))).length = B.numLoansMut := by
     dsimp only [LLBCSharp.RegionAbs.numLoansMut]; rw [List.length_map, LLBCSharp.RegionAbs.loansMutData_length]
-  have hmid := map_lookupSlotDataVal_zip_mid (l := B.allInSlotData childTys)
+  have hmid := map_lookupSlotDataVal_zip_mid (l := B.allInSlotData edgeChildTys)
     (pfx := B.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)))
-    (mid := B.projLoansData) (suf := B.pendingProjLoansData ++ B.childOutSlotData childTys)
+    (mid := B.projLoansData) (suf := B.pendingProjLoansData ++ B.childOutSlotData edgeChildTys)
     (vs := allIns) hall hnd hlen
   rw [hlen_lm] at hmid; exact hmid.symm
 
-private theorem allIn_drop_numInSlots_take_pending (childTys : AbsId → List DataTy) (B : RegionAbs)
-    {allIns : List DataVal} (hnd : (B.allInSlotData childTys).Nodup)
-    (hlen : allIns.length = (B.allInSlotData childTys).length) :
+private theorem allIn_drop_numInSlots_take_pending (edgeChildTys : AbsId → AbsId → List DataTy) (B : RegionAbs)
+    {allIns : List DataVal} (hnd : (B.allInSlotData edgeChildTys).Nodup)
+    (hlen : allIns.length = (B.allInSlotData edgeChildTys).length) :
     (allIns.drop B.numInSlots).take B.pendingProjLoansData.length =
-      B.pendingProjLoansData.map (lookupSlotDataVal ((B.allInSlotData childTys).zip allIns)) := by
-  have hall : B.allInSlotData childTys = B.inSlotData ++ B.pendingProjLoansData ++ B.childOutSlotData childTys := by
+      B.pendingProjLoansData.map (lookupSlotDataVal ((B.allInSlotData edgeChildTys).zip allIns)) := by
+  have hall : B.allInSlotData edgeChildTys = B.inSlotData ++ B.pendingProjLoansData ++ B.childOutSlotData edgeChildTys := by
     simp [LLBCSharp.RegionAbs.allInSlotData, List.append_assoc]
   have hlen_in : B.inSlotData.length = B.numInSlots := rfl
-  have hmid := map_lookupSlotDataVal_zip_mid (l := B.allInSlotData childTys) (pfx := B.inSlotData)
-    (mid := B.pendingProjLoansData) (suf := B.childOutSlotData childTys)
+  have hmid := map_lookupSlotDataVal_zip_mid (l := B.allInSlotData edgeChildTys) (pfx := B.inSlotData)
+    (mid := B.pendingProjLoansData) (suf := B.childOutSlotData edgeChildTys)
     (vs := allIns) hall hnd hlen
   rw [hlen_in] at hmid; exact hmid.symm
 
-private theorem allIn_drop_childOut (childTys : AbsId → List DataTy) (B : RegionAbs)
-    {allIns : List DataVal} (hnd : (B.allInSlotData childTys).Nodup)
-    (hlen : allIns.length = (B.allInSlotData childTys).length) :
+private theorem allIn_drop_childOut (edgeChildTys : AbsId → AbsId → List DataTy) (B : RegionAbs)
+    {allIns : List DataVal} (hnd : (B.allInSlotData edgeChildTys).Nodup)
+    (hlen : allIns.length = (B.allInSlotData edgeChildTys).length) :
     allIns.drop (B.numInSlots + B.pendingProjLoansData.length) =
-      (B.childOutSlotData childTys).map (lookupSlotDataVal ((B.allInSlotData childTys).zip allIns)) := by
-  have hall : B.allInSlotData childTys = (B.inSlotData ++ B.pendingProjLoansData) ++ B.childOutSlotData childTys := by
+      (B.childOutSlotData edgeChildTys).map (lookupSlotDataVal ((B.allInSlotData edgeChildTys).zip allIns)) := by
+  have hall : B.allInSlotData edgeChildTys = (B.inSlotData ++ B.pendingProjLoansData) ++ B.childOutSlotData edgeChildTys := by
     simp [LLBCSharp.RegionAbs.allInSlotData]
   have hlen_in : B.inSlotData.length = B.numInSlots := rfl
   have hlen_pre : (B.inSlotData ++ B.pendingProjLoansData).length = B.numInSlots + B.pendingProjLoansData.length := by
     rw [List.length_append, hlen_in]
-  have hmid := map_lookupSlotDataVal_zip_mid (l := B.allInSlotData childTys)
-    (pfx := B.inSlotData ++ B.pendingProjLoansData) (mid := B.childOutSlotData childTys)
+  have hmid := map_lookupSlotDataVal_zip_mid (l := B.allInSlotData edgeChildTys)
+    (pfx := B.inSlotData ++ B.pendingProjLoansData) (mid := B.childOutSlotData edgeChildTys)
     (suf := []) (vs := allIns) (by simpa using hall) hnd hlen
-  have hlen_c : (B.childOutSlotData childTys).length = allIns.length - (B.numInSlots + B.pendingProjLoansData.length) := by
+  have hlen_c : (B.childOutSlotData edgeChildTys).length = allIns.length - (B.numInSlots + B.pendingProjLoansData.length) := by
     rw [hlen, hall, List.length_append, hlen_pre]; omega
   rw [hlen_pre] at hmid
   rw [hmid, hlen_c, List.take_of_length_le (by rw [List.length_drop]; exact Nat.le_refl _)]
 
-private theorem absChildOutShrInputs_append (ctx : NestedResCtx GF) (ws₀ ws₁ : List AbsId) :
-    absChildOutShrInputs ctx (ws₀ ++ ws₁) ⊣⊢
-      absChildOutShrInputs ctx ws₀ ∗ absChildOutShrInputs ctx ws₁ :=
-  BI.emp_sep.symm
+private theorem absChildOutShrInputs_append (ctx : NestedResCtx GF) (consId : AbsId) (ws₀ ws₁ : List AbsId) :
+    absChildOutShrInputs ctx consId (ws₀ ++ ws₁) ⊣⊢
+      absChildOutShrInputs ctx consId ws₀ ∗ absChildOutShrInputs ctx consId ws₁ := by
+  induction ws₀ with
+  | nil => exact BI.emp_sep.symm
+  | cons w ws₀ ih =>
+    dsimp only [List.cons_append, absChildOutShrInputs]
+    exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
 
-private theorem absChildOutInputs_append (ctx : NestedResCtx GF) :
+private theorem absChildOutInputs_append (ctx : NestedResCtx GF) (consId : AbsId) :
     ∀ {ws₀ ws₁ : List AbsId} {v₀ v₁ : List DataVal},
-      v₀.length = (ws₀.flatMap (fun cid => (ctx.childTys cid).mapIdx fun i t => (LLBCSharp.SlotKey.childOut cid i, t))).length →
-      absChildOutInputs ctx (ws₀ ++ ws₁) (v₀ ++ v₁) ⊣⊢
-        absChildOutInputs ctx ws₀ v₀ ∗ absChildOutInputs ctx ws₁ v₁
+      v₀.length = (ws₀.flatMap (fun pid => (ctx.edgeChildTys pid consId).mapIdx fun i t => (LLBCSharp.SlotKey.childOut pid consId i, t))).length →
+      absChildOutInputs ctx consId (ws₀ ++ ws₁) (v₀ ++ v₁) ⊣⊢
+        absChildOutInputs ctx consId ws₀ v₀ ∗ absChildOutInputs ctx consId ws₁ v₁
   | [], _, v₀, v₁, h => by
     have hnil : v₀ = [] := List.eq_nil_iff_length_eq_zero.mpr (by simpa using h)
     subst hnil; exact BI.emp_sep.symm
   | w :: ws₀, ws₁, v₀, v₁, h => by
-    have hlen_flat : ((w :: ws₀).flatMap (fun cid => (ctx.childTys cid).mapIdx fun i t => (LLBCSharp.SlotKey.childOut cid i, t))).length =
-        (ctx.childTys w).length + (ws₀.flatMap (fun cid => (ctx.childTys cid).mapIdx fun i t => (LLBCSharp.SlotKey.childOut cid i, t))).length := by
+    have hlen_flat : ((w :: ws₀).flatMap (fun pid => (ctx.edgeChildTys pid consId).mapIdx fun i t => (LLBCSharp.SlotKey.childOut pid consId i, t))).length =
+        (ctx.edgeChildTys w consId).length + (ws₀.flatMap (fun pid => (ctx.edgeChildTys pid consId).mapIdx fun i t => (LLBCSharp.SlotKey.childOut pid consId i, t))).length := by
       simp [List.length_append, List.length_mapIdx]
-    have hle : (ctx.childTys w).length ≤ v₀.length := by rw [h, hlen_flat]; exact Nat.le_add_right _ _
-    have hle' : (ctx.childTys w).length ≤ (v₀ ++ v₁).length := by rw [List.length_append]; omega
-    have hlen_drop : (v₀.drop (ctx.childTys w).length).length =
-        (ws₀.flatMap (fun cid => (ctx.childTys cid).mapIdx fun i t => (LLBCSharp.SlotKey.childOut cid i, t))).length := by
+    have hle : (ctx.edgeChildTys w consId).length ≤ v₀.length := by rw [h, hlen_flat]; exact Nat.le_add_right _ _
+    have hle' : (ctx.edgeChildTys w consId).length ≤ (v₀ ++ v₁).length := by rw [List.length_append]; omega
+    have hlen_drop : (v₀.drop (ctx.edgeChildTys w consId).length).length =
+        (ws₀.flatMap (fun pid => (ctx.edgeChildTys pid consId).mapIdx fun i t => (LLBCSharp.SlotKey.childOut pid consId i, t))).length := by
       rw [List.length_drop, h, hlen_flat]; omega
-    have ih := absChildOutInputs_append ctx (ws₀ := ws₀) (ws₁ := ws₁)
-      (v₀ := v₀.drop (ctx.childTys w).length) (v₁ := v₁) hlen_drop
+    have ih := absChildOutInputs_append ctx consId (ws₀ := ws₀) (ws₁ := ws₁)
+      (v₀ := v₀.drop (ctx.edgeChildTys w consId).length) (v₁ := v₁) hlen_drop
     dsimp only [List.cons_append, absChildOutInputs]
     simp only [hle, hle', ↓reduceIte, List.take_append_of_le_length hle, List.drop_append_of_le_length hle]
     exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
 
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutShrOutputs_append (ctx : NestedResCtx GF) (prodId : AbsId) (cs₀ cs₁ : List AbsId) :
+    absChildOutShrOutputs ctx prodId (cs₀ ++ cs₁) ⊣⊢
+      absChildOutShrOutputs ctx prodId cs₀ ∗ absChildOutShrOutputs ctx prodId cs₁ := by
+  induction cs₀ with
+  | nil => exact BI.emp_sep.symm
+  | cons c cs₀ ih =>
+    dsimp only [List.cons_append, absChildOutShrOutputs]
+    exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutOutputs_append (ctx : NestedResCtx GF) (prodId : AbsId) :
+    ∀ {cs₀ cs₁ : List AbsId} {v₀ v₁ : List DataVal},
+      v₀.length = (cs₀.flatMap (ctx.edgeChildTys prodId)).length →
+      absChildOutOutputs ctx prodId (cs₀ ++ cs₁) (v₀ ++ v₁) ⊣⊢
+        absChildOutOutputs ctx prodId cs₀ v₀ ∗ absChildOutOutputs ctx prodId cs₁ v₁
+  | [], _, v₀, v₁, h => by
+    have hnil : v₀ = [] := List.eq_nil_iff_length_eq_zero.mpr (by simpa using h)
+    subst hnil; exact BI.emp_sep.symm
+  | c :: cs₀, cs₁, v₀, v₁, h => by
+    have hlen_flat : ((c :: cs₀).flatMap (ctx.edgeChildTys prodId)).length =
+        (ctx.edgeChildTys prodId c).length + (cs₀.flatMap (ctx.edgeChildTys prodId)).length := by
+      simp [List.flatMap_cons, List.length_append]
+    have hle : (ctx.edgeChildTys prodId c).length ≤ v₀.length := by rw [h, hlen_flat]; exact Nat.le_add_right _ _
+    have hle' : (ctx.edgeChildTys prodId c).length ≤ (v₀ ++ v₁).length := by rw [List.length_append]; omega
+    have hlen_drop : (v₀.drop (ctx.edgeChildTys prodId c).length).length =
+        (cs₀.flatMap (ctx.edgeChildTys prodId)).length := by
+      rw [List.length_drop, h, hlen_flat]; omega
+    have ih := absChildOutOutputs_append ctx prodId (cs₀ := cs₀) (cs₁ := cs₁)
+      (v₀ := v₀.drop (ctx.edgeChildTys prodId c).length) (v₁ := v₁) hlen_drop
+    dsimp only [List.cons_append, absChildOutOutputs]
+    simp only [hle, hle', ↓reduceIte, List.take_append_of_le_length hle, List.drop_append_of_le_length hle]
+    exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
+
+private theorem map_flatMap_eq {α β γ : Type _} (g : β → γ) (f : α → List β) (l : List α) :
+    (l.flatMap f).map g = l.flatMap (fun x => (f x).map g) := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih => simp [List.flatMap_cons, List.map_append, ih]
+
+private theorem map_mapIdx_eq {α β γ : Type _} (g : β → γ) (f : Nat → α → β) (l : List α) :
+    (l.mapIdx f).map g = l.mapIdx (fun i x => g (f i x)) := by
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2; simp
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutShrOutputs_congr_edge {c₀ c₁ : NestedResCtx GF} {p₀ p₁ : AbsId}
+    {cs : List AbsId}
+    (h : ∀ c ∈ cs, c₀.remAbsShr p₀ c ⊢ c₁.remAbsShr p₁ c) :
+    absChildOutShrOutputs c₀ p₀ cs ⊢ absChildOutShrOutputs c₁ p₁ cs := by
+  induction cs with
+  | nil => exact .rfl
+  | cons c cs ih =>
+    dsimp only [absChildOutShrOutputs]
+    exact BI.sep_mono (h c List.mem_cons_self) (ih fun d hd => h d (List.mem_cons_of_mem _ hd))
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutOutputs_congr_edge {c₀ c₁ : NestedResCtx GF} {p₀ p₁ : AbsId} :
+    ∀ {cs : List AbsId} {vs : List DataVal},
+      (∀ c ∈ cs, c₀.edgeChildTys p₀ c = c₁.edgeChildTys p₁ c ∧
+        (∀ outs, c₀.remAbs p₀ c outs ⊢ c₁.remAbs p₁ c outs)) →
+      absChildOutOutputs c₀ p₀ cs vs ⊢ absChildOutOutputs c₁ p₁ cs vs
+  | [], [], _ => .rfl
+  | [], _ :: _, _ => .rfl
+  | c :: cs, vs, h => by
+    have ⟨ht, hr⟩ := h c List.mem_cons_self
+    dsimp only [absChildOutOutputs]
+    rw [ht]
+    split
+    · exact BI.sep_mono (hr _) (absChildOutOutputs_congr_edge fun d hd => h d (List.mem_cons_of_mem _ hd))
+    · exact .rfl
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutShrInputs_congr_edge {c₀ c₁ : NestedResCtx GF} {k₀ k₁ : AbsId}
+    {ws : List AbsId}
+    (h : ∀ p ∈ ws, c₀.remAbsShr p k₀ ⊢ c₁.remAbsShr p k₁) :
+    absChildOutShrInputs c₀ k₀ ws ⊢ absChildOutShrInputs c₁ k₁ ws := by
+  induction ws with
+  | nil => exact .rfl
+  | cons w ws ih =>
+    dsimp only [absChildOutShrInputs]
+    exact BI.sep_mono (h w List.mem_cons_self) (ih fun d hd => h d (List.mem_cons_of_mem _ hd))
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absChildOutInputs_congr_edge {c₀ c₁ : NestedResCtx GF} {k₀ k₁ : AbsId} :
+    ∀ {ws : List AbsId} {vs : List DataVal},
+      (∀ p ∈ ws, c₀.edgeChildTys p k₀ = c₁.edgeChildTys p k₁ ∧
+        (∀ outs, c₀.remAbs p k₀ outs ⊢ c₁.remAbs p k₁ outs)) →
+      absChildOutInputs c₀ k₀ ws vs ⊢ absChildOutInputs c₁ k₁ ws vs
+  | [], [], _ => .rfl
+  | [], _ :: _, _ => .rfl
+  | w :: ws, vs, h => by
+    have ⟨ht, hr⟩ := h w List.mem_cons_self
+    dsimp only [absChildOutInputs]
+    rw [ht]
+    split
+    · exact BI.sep_mono (hr _) (absChildOutInputs_congr_edge fun d hd => h d (List.mem_cons_of_mem _ hd))
+    · exact .rfl
+
+private theorem edgeSliceAux_congr_edge {e₀ e₁ : AbsId → AbsId → List DataTy} {p₀ p₁ consId : AbsId} :
+    ∀ {cs : List AbsId} {vs : List DataVal},
+      (∀ c ∈ cs, e₀ p₀ c = e₁ p₁ c) →
+      edgeSliceAux e₀ p₀ consId cs vs = edgeSliceAux e₁ p₁ consId cs vs
+  | [], _, _ => rfl
+  | c :: cs, vs, h => by
+    dsimp only [edgeSliceAux]
+    rw [h c List.mem_cons_self]
+    split
+    · rfl
+    · exact edgeSliceAux_congr_edge fun d hd => h d (List.mem_cons_of_mem _ hd)
+
+private theorem edgeSliceAux_append_left {e' e : AbsId → AbsId → List DataTy}
+    {p' p consId : AbsId} :
+    ∀ {cs₀ cs₁ : List AbsId} {v₀ v₁ : List DataVal},
+      (∀ c ∈ cs₀, e' p' c = e p c) →
+      consId ∈ cs₀ →
+      v₀.length = (cs₀.flatMap (e p)).length →
+      edgeSliceAux e' p' consId (cs₀ ++ cs₁) (v₀ ++ v₁) = edgeSliceAux e p consId cs₀ v₀
+  | [], _, _, _, _, hc, _ => absurd hc (List.not_mem_nil)
+  | c :: cs₀, cs₁, v₀, v₁, he, hc, hlen => by
+    have hlen_flat : ((c :: cs₀).flatMap (e p)).length = (e p c).length + (cs₀.flatMap (e p)).length := by
+      simp [List.flatMap_cons, List.length_append]
+    have hle : (e p c).length ≤ v₀.length := by rw [hlen, hlen_flat]; exact Nat.le_add_right _ _
+    dsimp only [List.cons_append, edgeSliceAux]
+    rw [he c List.mem_cons_self]
+    by_cases hcc : c = consId
+    · subst hcc; simp only [beq_self_eq_true, ↓reduceIte, List.take_append_of_le_length hle]
+    · have hne : (c == consId) = Bool.false := beq_false_of_ne hcc
+      have hmem : consId ∈ cs₀ := (List.mem_cons.mp hc).elim (fun h => absurd h.symm hcc) id
+      have hlen_drop : (v₀.drop (e p c).length).length = (cs₀.flatMap (e p)).length := by
+        rw [List.length_drop, hlen, hlen_flat]; omega
+      simp only [hne, Bool.false_eq_true, ↓reduceIte, List.drop_append_of_le_length hle]
+      exact edgeSliceAux_append_left (fun d hd => he d (List.mem_cons_of_mem _ hd)) hmem hlen_drop
+
+private theorem edgeSliceAux_append_right {e' e : AbsId → AbsId → List DataTy}
+    {p' p consId : AbsId} :
+    ∀ {cs₀ cs₁ : List AbsId} {v₀ v₁ : List DataVal},
+      (∀ c ∈ cs₀, e' p' c = e p c) →
+      consId ∉ cs₀ →
+      v₀.length = (cs₀.flatMap (e p)).length →
+      edgeSliceAux e' p' consId (cs₀ ++ cs₁) (v₀ ++ v₁) = edgeSliceAux e' p' consId cs₁ v₁
+  | [], cs₁, v₀, v₁, _, _, hlen => by
+    have hnil : v₀ = [] := List.eq_nil_iff_length_eq_zero.mpr (by simpa using hlen)
+    subst hnil; rfl
+  | c :: cs₀, cs₁, v₀, v₁, he, hnot, hlen => by
+    have hcc : c ≠ consId := fun h => hnot (h ▸ List.mem_cons_self)
+    have hne : (c == consId) = Bool.false := beq_false_of_ne hcc
+    have hlen_flat : ((c :: cs₀).flatMap (e p)).length = (e p c).length + (cs₀.flatMap (e p)).length := by
+      simp [List.flatMap_cons, List.length_append]
+    have hle : (e p c).length ≤ v₀.length := by rw [hlen, hlen_flat]; exact Nat.le_add_right _ _
+    have hlen_drop : (v₀.drop (e p c).length).length = (cs₀.flatMap (e p)).length := by
+      rw [List.length_drop, hlen, hlen_flat]; omega
+    dsimp only [List.cons_append, edgeSliceAux]
+    rw [he c List.mem_cons_self]
+    simp only [hne, Bool.false_eq_true, ↓reduceIte, List.drop_append_of_le_length hle]
+    exact edgeSliceAux_append_right (fun d hd => he d (List.mem_cons_of_mem _ hd))
+      (fun h => hnot (List.mem_cons_of_mem _ h)) hlen_drop
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem extraOutsEval_merge_append {ctx : NestedResCtx GF} {A₀ A₁ A : RegionAbs}
+    {extraOuts₀ extraOuts₁ : List (AbsId × (List DataVal → IProp GF))}
+    {childVals₀ childVals₁ : List DataVal}
+    (hnoBoth_cons : ∀ c ∈ ctx.consumers A₀.absId, c ∉ ctx.consumers A₁.absId)
+    (he0_nil : ∀ c ∈ ctx.consumers A₁.absId, ctx.edgeChildTys A₀.absId c = [])
+    (he1_nil : ∀ c ∈ ctx.consumers A₀.absId, ctx.edgeChildTys A₁.absId c = [])
+    (hout₀ : ∀ p ∈ extraOuts₀, p.1 ∈ ctx.consumers A₀.absId)
+    (hout₁ : ∀ p ∈ extraOuts₁, p.1 ∈ ctx.consumers A₁.absId)
+    (hlen₀ : childVals₀.length = (ctx.childTys A₀.absId).length) :
+    extraOutsEval (GF := GF) (mergeWaitsCtx ctx A₀ A₁ A) A.absId (extraOuts₀ ++ extraOuts₁) (childVals₀ ++ childVals₁) ⊣⊢
+      extraOutsEval ctx A₀.absId extraOuts₀ childVals₀ ∗
+      extraOutsEval ctx A₁.absId extraOuts₁ childVals₁ := by
+  let ctx' := mergeWaitsCtx ctx A₀ A₁ A
+  have hconsA : ctx'.consumers A.absId = ctx.consumers A₀.absId ++ ctx.consumers A₁.absId := by
+    dsimp only [ctx', mergeWaitsCtx]; simp
+  have he0_eq : ∀ c ∈ ctx.consumers A₀.absId, ctx'.edgeChildTys A.absId c = ctx.edgeChildTys A₀.absId c := fun c hc => by
+    dsimp only [ctx', mergeWaitsCtx]; simp [he1_nil c hc]
+  have he1_eq : ∀ c ∈ ctx.consumers A₁.absId, ctx'.edgeChildTys A.absId c = ctx.edgeChildTys A₁.absId c := fun c hc => by
+    dsimp only [ctx', mergeWaitsCtx]; simp [he0_nil c hc]
+  have hleft : extraOutsEval ctx' A.absId extraOuts₀ (childVals₀ ++ childVals₁) =
+      extraOutsEval ctx A₀.absId extraOuts₀ childVals₀ := by
+    induction extraOuts₀ with
+    | nil => rfl
+    | cons p ps ih =>
+      have ih' := ih (fun q hq => hout₀ q (List.mem_cons_of_mem _ hq))
+      dsimp only [extraOutsEval, List.foldr_cons]
+      have hslice : edgeSliceOf ctx' A.absId p.1 (childVals₀ ++ childVals₁) =
+          edgeSliceOf ctx A₀.absId p.1 childVals₀ := by
+        dsimp only [edgeSliceOf]
+        rw [hconsA]
+        exact edgeSliceAux_append_left he0_eq (hout₀ p List.mem_cons_self) hlen₀
+      change iprop(p.2 (edgeSliceOf ctx' A.absId p.1 (childVals₀ ++ childVals₁)) ∗
+          extraOutsEval ctx' A.absId ps (childVals₀ ++ childVals₁)) =
+        iprop(p.2 (edgeSliceOf ctx A₀.absId p.1 childVals₀) ∗ extraOutsEval ctx A₀.absId ps childVals₀)
+      rw [hslice, ih']
+  have hright : extraOutsEval ctx' A.absId extraOuts₁ (childVals₀ ++ childVals₁) =
+      extraOutsEval ctx A₁.absId extraOuts₁ childVals₁ := by
+    induction extraOuts₁ with
+    | nil => rfl
+    | cons p ps ih =>
+      have ih' := ih (fun q hq => hout₁ q (List.mem_cons_of_mem _ hq))
+      dsimp only [extraOutsEval, List.foldr_cons]
+      have hslice : edgeSliceOf ctx' A.absId p.1 (childVals₀ ++ childVals₁) =
+          edgeSliceOf ctx A₁.absId p.1 childVals₁ := by
+        dsimp only [edgeSliceOf]
+        rw [hconsA]
+        have hnot₀ : p.1 ∉ ctx.consumers A₀.absId := fun h =>
+          hnoBoth_cons p.1 h (hout₁ p List.mem_cons_self)
+        rw [edgeSliceAux_append_right he0_eq hnot₀ hlen₀]
+        exact edgeSliceAux_congr_edge he1_eq
+      change iprop(p.2 (edgeSliceOf ctx' A.absId p.1 (childVals₀ ++ childVals₁)) ∗
+          extraOutsEval ctx' A.absId ps (childVals₀ ++ childVals₁)) =
+        iprop(p.2 (edgeSliceOf ctx A₁.absId p.1 childVals₁) ∗ extraOutsEval ctx A₁.absId ps childVals₁)
+      rw [hslice, ih']
+  exact (extraOutsEval_append ctx' A.absId extraOuts₀ extraOuts₁ (childVals₀ ++ childVals₁)).trans (by
+    rw [hleft, hright]; exact .rfl)
+
 def mergeAbsBackCore {E : LeanDev.ITree.Effect}
-    (A₀ A₁ A : RegionAbs) (childTys : AbsId → List DataTy)
+    (A₀ A₁ A : RegionAbs) (edgeTys : AbsId → AbsId → List DataTy)
     (back₀ back₁ : BackClosure E) : BackClosure E := fun allIns => do
-  let ct' : AbsId → List DataTy := fun id => if (id == A.absId) = true then childTys A₀.absId ++ childTys A₁.absId else childTys id
-  let inTable := (A.allInSlotData ct').zip allIns
-  let allOuts₁ ← back₁ ((A₁.allInSlotData childTys).map (lookupSlotDataVal inTable))
+  let edgeTys' : AbsId → AbsId → List DataTy := fun pid cid =>
+    if pid == A.absId then edgeTys A₀.absId cid ++ edgeTys A₁.absId cid
+    else if cid == A.absId then edgeTys pid A₀.absId ++ edgeTys pid A₁.absId
+    else edgeTys pid cid
+  let remapCons (c_old : AbsId) : LLBCSharp.SlotKey → LLBCSharp.SlotKey
+    | .childOut p c idx => if c == c_old then .childOut p A.absId idx else .childOut p c idx
+    | k => k
+  let inTable := (A.allInSlotData edgeTys').zip allIns
+  let allOuts₁ ← back₁ ((A₁.allInSlotData edgeTys).map
+    (fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ)))
   let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
   let outTable₁ := A₁.allOutSlotData.zip outVals₁
   let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
-  let allOuts₀ ← back₀ ((A₀.allInSlotData childTys).map
-    (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)))
+  let allOuts₀ ← back₀ ((A₀.allInSlotData edgeTys).map
+    (fun (k, τ) =>
+      lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)
+        (remapCons A₀.absId k, τ)))
   let outTable := A₀.allOutSlotData.zip (allOuts₀.take A₀.allOutSlotData.length) ++ outTable₁
   return (A.allOutSlotData.map (lookupSlotDataVal outTable)) ++
     allOuts₀.drop A₀.allOutSlotData.length ++ allOuts₁.drop A₁.allOutSlotData.length
 
 private theorem allIn_childTys_eq_mergeWaits {ctx : NestedResCtx GF} {A₀ A₁ A B : RegionAbs}
+    (hBA : B.absId ≠ A.absId) (hB0 : B.absId ≠ A₀.absId) (hB1 : B.absId ≠ A₁.absId)
     (hnotA : A.absId ∉ B.waitsOn) :
-    B.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).childTys = B.allInSlotData ctx.childTys := by
-  simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData, List.flatMap]
-  congr 2; exact List.map_congr_left fun cid hcid => by
+    B.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys = B.allInSlotData ctx.edgeChildTys := by
+  simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData]
+  congr 1
+  exact flatMap_congr_mem fun cid hcid => by
     have hne : cid ≠ A.absId := fun h => hnotA (h ▸ hcid)
-    simp [mergeWaitsCtx, hne]
+    dsimp only [mergeWaitsCtx]
+    rw [beq_false_of_ne hne, beq_false_of_ne hBA, beq_false_of_ne hB0, beq_false_of_ne hB1]
+    rfl
 
 private theorem regionAbsLoanMutTys_containsLoanMut {B : RegionAbs} {p : LLBCSharp.Loan × LLBCSharp.Ty}
     (hp : p ∈ regionAbsLoanMutTys B) : B.containsLoanMut p.1 = Bool.true := by
@@ -3531,22 +4514,6 @@ private theorem optQpLe_add_sub_self_local (a b : Option ShrFrac) :
   simp only [NFrac.add_fn, NFrac.sub_fn, Qnn.add_val, Qnn.sub]
   split <;> grind
 
-private theorem extraOutsEval_map_take {n : Nat}
-    (xs : List (AbsId × (List DataVal → IProp GF))) (vs : List DataVal) :
-    extraOutsEval (xs.map fun p => (p.1, fun outs => p.2 (outs.take n))) vs =
-      extraOutsEval xs (vs.take n) := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => dsimp only [List.map_cons, extraOutsEval, List.foldr_cons]; exact congrArg (fun acc => iprop(_ ∗ acc)) ih
-
-private theorem extraOutsEval_map_drop {n : Nat}
-    (xs : List (AbsId × (List DataVal → IProp GF))) (vs : List DataVal) :
-    extraOutsEval (xs.map fun p => (p.1, fun outs => p.2 (outs.drop n))) vs =
-      extraOutsEval xs (vs.drop n) := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => dsimp only [List.map_cons, extraOutsEval, List.foldr_cons]; exact congrArg (fun acc => iprop(_ ∗ acc)) ih
-
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem mergeAbsWaits_pendingProjOutputs_step {γt : LLBC.ThreadId} {M : CoPset}
     {ctx : NestedResCtx GF} {A₀ A₁ A : RegionAbs}
@@ -3556,16 +4523,16 @@ private theorem mergeAbsWaits_pendingProjOutputs_step {γt : LLBC.ThreadId} {M :
     (hm : LLBCSharp.MergeAbs A₀ A₁ A)
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, ctx.resLoan ℓ v shr hv₁ ⊢ ctx.resLoan ℓ v shr hv₂) :
     let ctx' := mergeWaitsCtx ctx A₀ A₁ A
-    absPendingProjOutputs (GF := GF) γt M ctx (tbl₀ ++ (A₀.allInSlotData ctx.childTys).zip t₀)
+    absPendingProjOutputs (GF := GF) γt M ctx (tbl₀ ++ (A₀.allInSlotData ctx.edgeChildTys).zip t₀)
       A₀.projs (A₀.pendingProjBorrowsData.map (lookupSlotDataVal outTable)) ∗
-    absPendingProjOutputs (GF := GF) γt M ctx (tbl₁ ++ (A₁.allInSlotData ctx.childTys).zip t₁)
+    absPendingProjOutputs (GF := GF) γt M ctx (tbl₁ ++ (A₁.allInSlotData ctx.edgeChildTys).zip t₁)
       A₁.projs (A₁.pendingProjBorrowsData.map (lookupSlotDataVal outTable)) ⊢
-    absPendingProjOutputs γt M ctx' ([] ++ (A.allInSlotData ctx'.childTys).zip allIns)
+    absPendingProjOutputs γt M ctx' ([] ++ (A.allInSlotData ctx'.edgeChildTys).zip allIns)
       A.projs ((A₀.pendingProjBorrowsData.map (lookupSlotDataVal outTable)) ++
         (A₁.pendingProjBorrowsData.map (lookupSlotDataVal outTable))) := by
   intro ctx'
   iintro ⟨Hpend_o0, Hpend_o1⟩
-  let inTable := (A.allInSlotData ctx'.childTys).zip allIns
+  let inTable := (A.allInSlotData ctx'.edgeChildTys).zip allIns
   iapply (absPendingProjOutputs_congr_ctx_of_indep (ctx₀ := ctx) (ctx₁ := ctx')
     (fun ℓ v shr hv₁ hv₂ => by
       dsimp only [ctx', mergeWaitsCtx]; exact hresLoan_indep ℓ v shr hv₁ hv₂))
@@ -3581,9 +4548,9 @@ private theorem mergeAbsWaits_mutLoanInputs_left {γt : LLBC.ThreadId}
     {fullTbl : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {inVals₀ : List DataVal} {ns_lm0 ns_canc : List (LLBC.Val × ShrList)}
     (hp_lm0 : (regionAbsLoanMutTys A₀).Perm (lm₀_rem ++ canc_mut))
-    (hnd_allIn₀ : (A₀.allInSlotData ctx.childTys).Nodup)
-    (hlen_in0 : inVals₀.length = (A₀.allInSlotData ctx.childTys).length)
-    (hinVals₀ : inVals₀ = (A₀.allInSlotData ctx.childTys).map (lookupSlotDataVal fullTbl)) :
+    (hnd_allIn₀ : (A₀.allInSlotData ctx.edgeChildTys).Nodup)
+    (hlen_in0 : inVals₀.length = (A₀.allInSlotData ctx.edgeChildTys).length)
+    (hinVals₀ : inVals₀ = (A₀.allInSlotData ctx.edgeChildTys).map (lookupSlotDataVal fullTbl)) :
     absMutLoanInputsNested (GF := GF) γt L lm₀_rem
       (lm₀_rem.map (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2))) ns_lm0 ∗
     absMutLoanInputsNested γt L canc_mut
@@ -3611,7 +4578,7 @@ private theorem mergeAbsWaits_mutLoanInputs_left {γt : LLBC.ThreadId}
     list_map_of_zip_perm hlen_0 hp_zip_0
   have hlm_0_eq : inVals₀.take A₀.numLoansMut =
       (regionAbsLoanMutTys A₀).map (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)) := by
-    rw [allIn_take_loansMut_eq ctx.childTys A₀ hnd_allIn₀ hlen_in0, hinVals₀]
+    rw [allIn_take_loansMut_eq ctx.edgeChildTys A₀ hnd_allIn₀ hlen_in0, hinVals₀]
     exact List.map_congr_left fun p hp => lookupSlotDataVal_zip_map hnd_allIn₀ (by
       simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, List.mem_append]
       exact .inl (.inl (.inl (List.mem_map.mpr ⟨(p.1, eraseTyData p.2), by
@@ -3623,18 +4590,21 @@ private theorem mergeAbsWaits_mutLoanInputs_left {γt : LLBC.ThreadId}
   iapply Hres_app0 $$ Hres_app0_in
 
 private theorem mergeAbsWaits_hppl_0_eq
-    {childTys : AbsId → List DataTy} {A₀ A₁ : RegionAbs}
+    {edgeChildTys : AbsId → AbsId → List DataTy} {A₀ A₁ A : RegionAbs}
     {cancTbl outTable₁ inTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {inVals₀ : List DataVal}
-    (hnd_allIn₀ : (A₀.allInSlotData childTys).Nodup)
-    (hlen_in0 : inVals₀.length = (A₀.allInSlotData childTys).length)
-    (hinVals₀ : inVals₀ = (A₀.allInSlotData childTys).map
-      (lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)))
+    (hnd_allIn₀ : (A₀.allInSlotData edgeChildTys).Nodup)
+    (hlen_in0 : inVals₀.length = (A₀.allInSlotData edgeChildTys).length)
+    (hinVals₀ : inVals₀ = (A₀.allInSlotData edgeChildTys).map (fun (k, τ) =>
+      lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)
+        (match k with
+         | .childOut p c idx => if c == A₀.absId then .childOut p A.absId idx else .childOut p c idx
+         | k => k, τ)))
     (hcanc_sym : ∀ k ∈ cancTbl.map Prod.fst, ∃ σ R, k.1 = LLBCSharp.SlotKey.symProj σ R)
     (hout1_eq : outTable₁.map Prod.fst = A₁.outSlotData) :
     (inVals₀.drop A₀.numInSlots).take A₀.pendingProjLoansData.length =
       A₀.pendingProjLoansData.map (lookupSlotDataVal inTable) := by
-  rw [allIn_drop_numInSlots_take_pending childTys A₀ hnd_allIn₀ hlen_in0, hinVals₀]
+  rw [allIn_drop_numInSlots_take_pending edgeChildTys A₀ hnd_allIn₀ hlen_in0, hinVals₀]
   refine List.map_congr_left fun k hk => ?_
   rw [lookupSlotDataVal_zip_map hnd_allIn₀ (by simp [LLBCSharp.RegionAbs.allInSlotData, hk])]
   rw [show cancTbl ++ outTable₁ ++ inTable = cancTbl ++ (outTable₁ ++ inTable) from List.append_assoc ..]
@@ -3644,60 +4614,70 @@ private theorem mergeAbsWaits_hppl_0_eq
     | pendingProjLoans ℓ τ R => simp [LLBCSharp.AbsProj.pendingProjLoansSlotData?] at hr; rcases hr with ⟨_, _, rfl⟩; exact ⟨ℓ, R, rfl⟩
     | _ => simp [LLBCSharp.AbsProj.pendingProjLoansSlotData?] at hr
   obtain ⟨ℓk, Rk, hkk⟩ := hpend_key
+  rcases k with ⟨k₁, k₂⟩; dsimp only at hkk ⊢; rw [hkk]; dsimp only
   rw [lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => by
     obtain ⟨σ, R, hs⟩ := hcanc_sym q.1 (List.mem_map.mpr ⟨q, hq, rfl⟩)
-    rw [congrArg Prod.fst heq, hkk] at hs; cases hs]
+    have hf := congrArg Prod.fst heq; rw [hs] at hf; cases hf]
   refine lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => ?_
   have hq_fst : q.1 ∈ A₁.outSlotData := hout1_eq ▸ List.mem_map.mpr ⟨q, hq, rfl⟩
   simp only [LLBCSharp.RegionAbs.outSlotData, List.mem_append] at hq_fst
   rcases hq_fst with hbm | hpb
   · obtain ⟨r, _, hr⟩ := List.mem_map.mp hbm
-    have hf : q.1.1 = k.1 := congrArg Prod.fst heq
-    rw [← hr] at hf; rw [hkk] at hf; cases hf
+    have hf : q.1.1 = LLBCSharp.SlotKey.pending ℓk Rk := congrArg Prod.fst heq
+    rw [← hr] at hf; cases hf
   · obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hpb
     cases r with
     | projBorrows _ _ _ =>
       simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
       rcases hr with ⟨_, _, hr_eq⟩
-      have hf : q.1.1 = k.1 := congrArg Prod.fst heq
-      rw [← hr_eq] at hf; rw [hkk] at hf; cases hf
+      have hf : q.1.1 = LLBCSharp.SlotKey.pending ℓk Rk := congrArg Prod.fst heq
+      rw [← hr_eq] at hf; cases hf
     | _ => simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
 
 private theorem mergeAbsWaits_hch_0_eq
-    {childTys : AbsId → List DataTy} {A₀ A₁ : RegionAbs}
+    {edgeChildTys : AbsId → AbsId → List DataTy} {A₀ A₁ A : RegionAbs}
     {cancTbl outTable₁ inTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
     {inVals₀ : List DataVal}
-    (hnd_allIn₀ : (A₀.allInSlotData childTys).Nodup)
-    (hlen_in0 : inVals₀.length = (A₀.allInSlotData childTys).length)
-    (hinVals₀ : inVals₀ = (A₀.allInSlotData childTys).map
-      (lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)))
+    (hnd_allIn₀ : (A₀.allInSlotData edgeChildTys).Nodup)
+    (hlen_in0 : inVals₀.length = (A₀.allInSlotData edgeChildTys).length)
+    (hinVals₀ : inVals₀ = (A₀.allInSlotData edgeChildTys).map (fun (k, τ) =>
+      lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)
+        (match k with
+         | .childOut p c idx => if c == A₀.absId then .childOut p A.absId idx else .childOut p c idx
+         | k => k, τ)))
     (hcanc_sym : ∀ k ∈ cancTbl.map Prod.fst, ∃ σ R, k.1 = LLBCSharp.SlotKey.symProj σ R)
     (hout1_eq : outTable₁.map Prod.fst = A₁.outSlotData) :
     inVals₀.drop (A₀.numInSlots + A₀.pendingProjLoansData.length) =
-      (A₀.childOutSlotData childTys).map (lookupSlotDataVal inTable) := by
-  rw [allIn_drop_childOut childTys A₀ hnd_allIn₀ hlen_in0, hinVals₀]
+      (A₀.childOutSlotData edgeChildTys).map (fun p =>
+        lookupSlotDataVal inTable
+          (match p.1 with
+           | .childOut pid cid idx => if cid == A₀.absId then .childOut pid A.absId idx else .childOut pid cid idx
+           | k => k, p.2)) := by
+  rw [allIn_drop_childOut edgeChildTys A₀ hnd_allIn₀ hlen_in0, hinVals₀]
   refine List.map_congr_left fun k hk => ?_
   rw [lookupSlotDataVal_zip_map hnd_allIn₀ (by simp [LLBCSharp.RegionAbs.allInSlotData, hk])]
   simp only [LLBCSharp.RegionAbs.childOutSlotData, List.mem_flatMap, List.mem_mapIdx] at hk
-  obtain ⟨cid, _, idx, _, hkk⟩ := hk
+  obtain ⟨pid, _, idx, _, hkk⟩ := hk
+  rw [← hkk]; dsimp only
+  simp only [beq_self_eq_true, ↓reduceIte]
   rw [show cancTbl ++ outTable₁ ++ inTable = cancTbl ++ (outTable₁ ++ inTable) from List.append_assoc ..]
   rw [lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => by
     obtain ⟨σ, R, hs⟩ := hcanc_sym q.1 (List.mem_map.mpr ⟨q, hq, rfl⟩)
-    rw [congrArg Prod.fst heq, ← hkk] at hs; cases hs]
+    have hf := congrArg Prod.fst heq; rw [hs] at hf; cases hf]
   refine lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => ?_
   have hq_fst : q.1 ∈ A₁.outSlotData := hout1_eq ▸ List.mem_map.mpr ⟨q, hq, rfl⟩
   simp only [LLBCSharp.RegionAbs.outSlotData, List.mem_append] at hq_fst
   rcases hq_fst with hbm | hpb
   · obtain ⟨r, _, hr⟩ := List.mem_map.mp hbm
-    have hf : q.1.1 = k.1 := congrArg Prod.fst heq
-    rw [← hr] at hf; rw [← hkk] at hf; cases hf
+    have hf : q.1.1 = LLBCSharp.SlotKey.childOut pid A.absId idx := congrArg Prod.fst heq
+    rw [← hr] at hf; cases hf
   · obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hpb
     cases r with
     | projBorrows _ _ _ =>
       simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
       rcases hr with ⟨_, _, hr_eq⟩
-      have hf : q.1.1 = k.1 := congrArg Prod.fst heq
-      rw [← hr_eq] at hf; rw [← hkk] at hf; cases hf
+      have hf : q.1.1 = LLBCSharp.SlotKey.childOut pid A.absId idx := congrArg Prod.fst heq
+      rw [← hr_eq] at hf; cases hf
     | _ => simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -3708,110 +4688,147 @@ private theorem mergeAbsWaits_hexIn0_eq
     {inVals₀ : List DataVal}
     (hnotA₀ : A.absId ∉ A₀.waitsOn)
     (hin₀ : ∀ p ∈ extraIn₀, p.1 ∈ A₀.waitsOn)
-    (hdisj₀ : ∀ e ∈ tbl₀, ∀ aid ∈ A₀.waitsOn, ∀ i, e.1.1 ≠ LLBCSharp.SlotKey.childOut aid i)
-    (hnd_allIn₀ : (A₀.allInSlotData ctx.childTys).Nodup)
-    (hinVals₀ : inVals₀ = (A₀.allInSlotData ctx.childTys).map
-      (lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)))
+    (hw0_cons : ∀ pid ∈ A₀.waitsOn, A₀.absId ∈ ctx.consumers pid ∧ ctx.edgeChildTys pid A₁.absId = [])
+    (hdisj₀ : ∀ e ∈ tbl₀, ∀ aid ∈ A₀.waitsOn, ∀ i, e.1.1 ≠ LLBCSharp.SlotKey.childOut aid A₀.absId i)
+    (hnd_allIn₀ : (A₀.allInSlotData ctx.edgeChildTys).Nodup)
+    (hinVals₀ : inVals₀ = (A₀.allInSlotData ctx.edgeChildTys).map (fun (k, τ) =>
+      lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)
+        (match k with
+         | .childOut p c idx => if c == A₀.absId then .childOut p A.absId idx else .childOut p c idx
+         | k => k, τ)))
     (hcanc_sym : ∀ k ∈ cancTbl.map Prod.fst, ∃ σ R, k.1 = LLBCSharp.SlotKey.symProj σ R)
     (hout1_eq : outTable₁.map Prod.fst = A₁.outSlotData) :
     let ctx' := mergeWaitsCtx ctx A₀ A₁ A
-    extraInsEval (GF := GF) ctx' extraIn₀ ([] ++ inTable) =
-      extraInsEval ctx extraIn₀ (tbl₀ ++ (A₀.allInSlotData ctx.childTys).zip inVals₀) := by
+    extraInsEval (GF := GF) ctx' A.absId extraIn₀ ([] ++ inTable) =
+      extraInsEval ctx A₀.absId extraIn₀ (tbl₀ ++ (A₀.allInSlotData ctx.edgeChildTys).zip inVals₀) := by
   intro ctx'
-  rw [extraInsEval_congr_ctx (c₀ := ctx') (c₁ := ctx) (fun p hp => by
-    have hneA : p.1 ≠ A.absId := fun h => hnotA₀ (h ▸ hin₀ p hp)
-    simp [ctx', mergeWaitsCtx, hneA])]
-  refine extraInsEval_congr_table ctx fun p hp => ?_
-  have hp_w := hin₀ p hp
-  dsimp only [extractChildVals]
-  apply List.ext_getElem
-  · simp
-  · intro i hi1 hi2
-    have hi_lt : i < (ctx.childTys p.1).length := by simpa using hi1
-    simp only [List.getElem_map, List.getElem_mapIdx, List.nil_append]
-    have hmem_slot : (LLBCSharp.SlotKey.childOut p.1 i, (ctx.childTys p.1)[i]) ∈
-        A₀.allInSlotData ctx.childTys := by
-      simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData,
-        List.mem_append, List.mem_flatMap, List.mem_mapIdx]
-      exact .inr ⟨p.1, hp_w, i, hi_lt, rfl⟩
-    rw [lookupSlotDataVal_not_childOut_mem_applied (fun e he j => hdisj₀ e he p.1 hp_w j)]
-    have hzip : lookupSlotDataVal ((A₀.allInSlotData ctx.childTys).zip inVals₀)
-          (LLBCSharp.SlotKey.childOut p.1 i, (ctx.childTys p.1)[i]) =
-        lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)
-          (LLBCSharp.SlotKey.childOut p.1 i, (ctx.childTys p.1)[i]) := by
-      rw [hinVals₀, lookupSlotDataVal_zip_map hnd_allIn₀ hmem_slot]
-    rw [hzip]
-    rw [show cancTbl ++ outTable₁ ++ inTable = cancTbl ++ (outTable₁ ++ inTable) from List.append_assoc ..]
-    rw [lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => by
-      obtain ⟨σ, R, hs⟩ := hcanc_sym q.1 (List.mem_map.mpr ⟨q, hq, rfl⟩)
-      rw [congrArg Prod.fst heq] at hs; cases hs]
-    refine Eq.symm (lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => ?_)
-    have hq_fst : q.1 ∈ A₁.outSlotData := hout1_eq ▸ List.mem_map.mpr ⟨q, hq, rfl⟩
-    simp only [LLBCSharp.RegionAbs.outSlotData, List.mem_append] at hq_fst
-    rcases hq_fst with hbm | hpb
-    · obtain ⟨r, _, hr⟩ := List.mem_map.mp hbm
-      have hf : q.1.1 = LLBCSharp.SlotKey.childOut p.1 i := congrArg Prod.fst heq
-      rw [← hr] at hf; cases hf
-    · obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hpb
-      cases r with
-      | projBorrows _ _ _ =>
-        simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
-        rcases hr with ⟨_, _, hr_eq⟩
-        have hf : q.1.1 = LLBCSharp.SlotKey.childOut p.1 i := congrArg Prod.fst heq
-        rw [← hr_eq] at hf; cases hf
-      | _ => simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
+  induction extraIn₀ with
+  | nil => rfl
+  | cons p ps ih =>
+    have hp_w := hin₀ p List.mem_cons_self
+    have ih' := ih (fun q hq => hin₀ q (List.mem_cons_of_mem _ hq))
+    dsimp only [extraInsEval, List.foldr_cons]
+    change iprop(p.2 (extractChildVals ctx'.edgeChildTys p.1 A.absId ([] ++ inTable)) ∗
+        extraInsEval ctx' A.absId ps ([] ++ inTable)) =
+      iprop(p.2 (extractChildVals ctx.edgeChildTys p.1 A₀.absId _) ∗
+        extraInsEval ctx A₀.absId ps _)
+    rw [ih']
+    have hneA : p.1 ≠ A.absId := fun h => hnotA₀ (h ▸ hp_w)
+    have ⟨_, he1⟩ := hw0_cons p.1 hp_w
+    have hct : ctx'.edgeChildTys p.1 A.absId = ctx.edgeChildTys p.1 A₀.absId := by
+      dsimp only [ctx', mergeWaitsCtx]
+      rw [beq_false_of_ne hneA, beq_self_eq_true]
+      simp only [Bool.false_eq_true, ↓reduceIte, he1, List.append_nil]
+    congr 1
+    dsimp only [extractChildVals]
+    rw [hct, List.nil_append]
+    refine congrArg p.2 (List.ext_getElem (by simp) fun i hi1 hi2 => by
+      have hi_lt : i < (ctx.edgeChildTys p.1 A₀.absId).length := by simpa using hi1
+      simp only [List.getElem_map, List.getElem_mapIdx]
+      have hmem_slot : (LLBCSharp.SlotKey.childOut p.1 A₀.absId i, (ctx.edgeChildTys p.1 A₀.absId)[i]) ∈
+          A₀.allInSlotData ctx.edgeChildTys := by
+        simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData,
+          List.mem_append, List.mem_flatMap, List.mem_mapIdx]
+        exact .inr ⟨p.1, hp_w, i, hi_lt, rfl⟩
+      rw [lookupSlotDataVal_not_childOut_mem_applied (fun e he j => hdisj₀ e he p.1 hp_w j)]
+      have hzip : lookupSlotDataVal ((A₀.allInSlotData ctx.edgeChildTys).zip inVals₀)
+            (LLBCSharp.SlotKey.childOut p.1 A₀.absId i, (ctx.edgeChildTys p.1 A₀.absId)[i]) =
+          lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)
+            (LLBCSharp.SlotKey.childOut p.1 A.absId i, (ctx.edgeChildTys p.1 A₀.absId)[i]) := by
+        rw [hinVals₀, lookupSlotDataVal_zip_map
+          (f := fun (k, τ) => lookupSlotDataVal (cancTbl ++ outTable₁ ++ inTable)
+            (match k with
+             | .childOut p c idx => if c == A₀.absId then .childOut p A.absId idx else .childOut p c idx
+             | k => k, τ))
+          hnd_allIn₀ hmem_slot]
+        dsimp only
+        simp only [beq_self_eq_true, ↓reduceIte]
+      rw [hzip]
+      rw [show cancTbl ++ outTable₁ ++ inTable = cancTbl ++ (outTable₁ ++ inTable) from List.append_assoc ..]
+      rw [lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => by
+        obtain ⟨σ, R, hs⟩ := hcanc_sym q.1 (List.mem_map.mpr ⟨q, hq, rfl⟩)
+        have hf := congrArg Prod.fst heq; rw [hs] at hf; cases hf]
+      refine Eq.symm (lookupSlotDataVal_append_of_forall_ne _ _ _ fun q hq heq => ?_)
+      have hq_fst : q.1 ∈ A₁.outSlotData := hout1_eq ▸ List.mem_map.mpr ⟨q, hq, rfl⟩
+      simp only [LLBCSharp.RegionAbs.outSlotData, List.mem_append] at hq_fst
+      rcases hq_fst with hbm | hpb
+      · obtain ⟨r, _, hr⟩ := List.mem_map.mp hbm
+        have hf : q.1.1 = LLBCSharp.SlotKey.childOut p.1 A.absId i := congrArg Prod.fst heq
+        rw [← hr] at hf; cases hf
+      · obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hpb
+        cases r with
+        | projBorrows _ _ _ =>
+          simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
+          rcases hr with ⟨_, _, hr_eq⟩
+          have hf : q.1.1 = LLBCSharp.SlotKey.childOut p.1 A.absId i := congrArg Prod.fst heq
+          rw [← hr_eq] at hf; cases hf
+        | _ => simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr)
 
 private theorem mergeAbsWaits_shr_branch {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
     {ctx : NestedResCtx GF} {q₀ f₀ q₁ f₁ : FracMap} {A₀ A₁ A : RegionAbs}
     {raw₀ raw₁ : List (LLBC.Loan × ShrFrac × LLBC.Val)}
+    {extraShrOuts₀ extraShrIn₀ extraShrOuts₁ extraShrIn₁ : List (AbsId × IProp GF)}
     {psh₀ psh₁ Hboth₀ Hboth₁ : IProp GF}
     (hm : LLBCSharp.MergeAbs A₀ A₁ A)
     (hwaits_eq : A.waitsOn = A₀.waitsOn ++ A₁.waitsOn)
     (hnotA_A : A.absId ∉ A.waitsOn)
+    (hnoBoth_cons : ∀ c ∈ ctx.consumers A₀.absId, c ∉ ctx.consumers A₁.absId)
+    (hw0_cons : ∀ pid ∈ A₀.waitsOn, A₀.absId ∈ ctx.consumers pid)
+    (hw1_cons : ∀ pid ∈ A₁.waitsOn, A₀.absId ∉ ctx.consumers pid)
     (rem₁ keep₁ : FracMap)
     (hrem₁_def : rem₁ = fun ℓ => if A.containsTopBorrowShrRes ℓ then none else f₁ ℓ)
     (hkeep₁_def : keep₁ = fun ℓ => if A.containsTopBorrowShrRes ℓ then f₁ ℓ else none)
     (hf1_eq : f₁ = FracMap.add keep₁ rem₁)
-    (h_shr₀ : Hboth₀ ⊢ (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
+    (h_shr₀ : Hboth₀ ⊢ (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A₀.noPureShr = Bool.false⌝ -∗
       ∀ (ls_in : List LLBCSharp.Loan),
         ⌜ls_in.Nodup ∧ (∀ ℓ, (q₀ ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
         shrTokBag γt L S q₀ ls_in -∗ rawShrTokBag γt raw₀ -∗ psh₀ -∗
         absProjShrInputs γt S_sym A₀.projs -∗ absPendingProjShrInputs γt ctx A₀.projs -∗
-        absChildOutShrInputs ctx A₀.waitsOn ={M}=∗
+        absChildOutShrInputs ctx A₀.absId A₀.waitsOn -∗ extraShrEval extraShrIn₀ ={M}=∗
           ∃ (ls_out : List LLBCSharp.Loan),
             ⌜ls_out.Nodup ∧ (∀ ℓ, (f₀ ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             shrTokBag γt L S f₀ ls_out ∗ absProjShrOutputs γt S_sym A₀.projs ∗
-            absPendingProjShrOutputs γt M ctx A₀.projs))
-    (h_shr₁ : Hboth₁ ⊢ (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
+            absPendingProjShrOutputs γt M ctx A₀.projs ∗
+            absChildOutShrOutputs ctx A₀.absId (ctx.consumers A₀.absId) ∗ extraShrEval extraShrOuts₀))
+    (h_shr₁ : Hboth₁ ⊢ (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A₁.noPureShr = Bool.false⌝ -∗
       ∀ (ls_in : List LLBCSharp.Loan),
         ⌜ls_in.Nodup ∧ (∀ ℓ, (q₁ ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
         shrTokBag γt L S q₁ ls_in -∗ rawShrTokBag γt raw₁ -∗ psh₁ -∗
         absProjShrInputs γt S_sym A₁.projs -∗ absPendingProjShrInputs γt ctx A₁.projs -∗
-        absChildOutShrInputs ctx A₁.waitsOn ={M}=∗
+        absChildOutShrInputs ctx A₁.absId A₁.waitsOn -∗ extraShrEval extraShrIn₁ ={M}=∗
           ∃ (ls_out : List LLBCSharp.Loan),
             ⌜ls_out.Nodup ∧ (∀ ℓ, (f₁ ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             shrTokBag γt L S f₁ ls_out ∗ absProjShrOutputs γt S_sym A₁.projs ∗
-            absPendingProjShrOutputs γt M ctx A₁.projs)) :
+            absPendingProjShrOutputs γt M ctx A₁.projs ∗
+            absChildOutShrOutputs ctx A₁.absId (ctx.consumers A₁.absId) ∗ extraShrEval extraShrOuts₁)) :
     let ctx' := mergeWaitsCtx ctx A₀ A₁ A
     Hboth₀ -∗ Hboth₁ -∗
-    ⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
+    ⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A.noPureShr = Bool.false⌝ -∗
       ∀ (ls_in : List LLBCSharp.Loan),
         ⌜ls_in.Nodup ∧ (∀ ℓ, (FracMap.add (fun ℓ => optQpSub (q₀ ℓ) (rem₁ ℓ)) q₁ ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
         shrTokBag γt L S (FracMap.add (fun ℓ => optQpSub (q₀ ℓ) (rem₁ ℓ)) q₁) ls_in -∗
         rawShrTokBag γt (raw₀ ++ raw₁) -∗ (psh₀ ∗ psh₁) -∗
         absProjShrInputs γt S_sym A.projs -∗ absPendingProjShrInputs γt ctx' A.projs -∗
-        absChildOutShrInputs ctx' A.waitsOn ={M}=∗
+        absChildOutShrInputs ctx' A.absId A.waitsOn -∗ extraShrEval (extraShrIn₀ ++ extraShrIn₁) ={M}=∗
           ∃ (ls_out : List LLBCSharp.Loan),
             ⌜ls_out.Nodup ∧ (∀ ℓ, (FracMap.add f₀ keep₁ ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             shrTokBag γt L S (FracMap.add f₀ keep₁) ls_out ∗ absProjShrOutputs γt S_sym A.projs ∗
-            absPendingProjShrOutputs γt M ctx' A.projs := by
+            absPendingProjShrOutputs γt M ctx' A.projs ∗
+            absChildOutShrOutputs ctx' A.absId (ctx'.consumers A.absId) ∗
+            extraShrEval (extraShrOuts₀ ++ extraShrOuts₁) := by
   intro ctx'
-  iintro Hboth₀ Hboth₁ %hp %ls_in %⟨hnd_in, hcov_in⟩ Hshr Hraw ⟨Hpsh0, Hpsh1⟩ Hpsi Hpend_s Hch_s
+  iintro Hboth₀ Hboth₁ %⟨hp_m, hp_nps⟩ %ls_in %⟨hnd_in, hcov_in⟩ Hshr Hraw ⟨Hpsh0, Hpsh1⟩ Hpsi Hpend_s Hch_s HexShrIn
+  have hnps : A₀.noPureShr = Bool.false ∧ A₁.noPureShr = Bool.false := by
+    rw [LLBCSharp.MergeAbs.noPureShr_eq hm] at hp_nps
+    cases h0 : A₀.noPureShr <;> cases h1 : A₁.noPureShr <;> simp [h0, h1] at hp_nps ⊢
+  have hp0 : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A₀.noPureShr = Bool.false := ⟨hp_m, hnps.1⟩
+  have hp1 : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A₁.noPureShr = Bool.false := ⟨hp_m, hnps.2⟩
   ihave Hrel₀ := h_shr₀ $$ Hboth₀
   ihave Hrel₁ := h_shr₁ $$ Hboth₁
   icases (rawShrTokBag_append raw₀ raw₁).mp $$ Hraw with ⟨Hraw0, Hraw1⟩
   icases (shrTokBag_add γt L S (fun ℓ => optQpSub (q₀ ℓ) (rem₁ ℓ)) q₁ ls_in).mp $$ Hshr with ⟨Hshr0, Hshr1⟩
+  icases (extraShrEval_append extraShrIn₀ extraShrIn₁).mp $$ HexShrIn with ⟨HexShrIn0, HexShrIn1⟩
   have hcov0_sub : ∀ ℓ, (optQpSub (q₀ ℓ) (rem₁ ℓ)).isSome = Bool.true → ℓ ∈ ls_in := fun ℓ hs => hcov_in ℓ (by
     rw [FracMap.add_apply]; cases h0 : optQpSub (q₀ ℓ) (rem₁ ℓ) <;> cases h1 : q₁ ℓ <;> simp [h0, optQpAdd] at hs ⊢)
   have hcov1 : ∀ ℓ, (q₁ ℓ).isSome = Bool.true → ℓ ∈ ls_in := fun ℓ hs => hcov_in ℓ (by
@@ -3822,15 +4839,26 @@ private theorem mergeAbsWaits_shr_branch {γt : LLBC.ThreadId} {M : CoPset}
   · iapply (absPendingProjShrInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun ℓ _ _ _ v shr => by
       simp [ctx', mergeWaitsCtx]) $$ Hpend_s
   icases (absPendingProjShr_merge_step γt M ctx hm).1 $$ Hpend_ctx with ⟨Hpend0, Hpend1⟩
-  ihave Hch_all : (absChildOutShrInputs ctx A₀.waitsOn ∗ absChildOutShrInputs ctx A₁.waitsOn) $$ [Hch_s]
+  ihave Hch_all : (absChildOutShrInputs ctx' A.absId A₀.waitsOn ∗ absChildOutShrInputs ctx' A.absId A₁.waitsOn) $$ [Hch_s]
   · rw [hwaits_eq]
-    iapply (absChildOutShrInputs_append ctx A₀.waitsOn A₁.waitsOn).mp
-    iapply (absChildOutShrInputs_congr_ctx fun cid hcid => by
-      have hneA : cid ≠ A.absId := fun h => hnotA_A (h ▸ hwaits_eq ▸ hcid)
-      dsimp only [ctx', mergeWaitsCtx]; simp [hneA]) $$ Hch_s
-  icases Hch_all with ⟨Hch0, Hch1⟩
-  imod Hrel₁ $$ %hp %ls_in %⟨hnd_in, hcov1⟩ Hshr1 Hraw1 Hpsh1 Hpsi1 Hpend1 Hch1 with
-    ⟨%ls_o1, %⟨hnd_o1, hcov_o1⟩, Hsh_o1, Hpso1, Hpend_so1⟩
+    iapply (absChildOutShrInputs_append ctx' A.absId A₀.waitsOn A₁.waitsOn).mp $$ Hch_s
+  icases Hch_all with ⟨Hch0_c, Hch1_c⟩
+  ihave Hch0 : absChildOutShrInputs ctx A₀.absId A₀.waitsOn $$ [Hch0_c]
+  · iapply (absChildOutShrInputs_congr_edge (c₀ := ctx') (c₁ := ctx) (k₀ := A.absId) (k₁ := A₀.absId)
+      fun pid hpid => by
+      have hneA : pid ≠ A.absId := fun h => hnotA_A (h ▸ hwaits_eq ▸ List.mem_append_left _ hpid)
+      dsimp only [ctx', mergeWaitsCtx]
+      rw [beq_false_of_ne hneA, beq_self_eq_true]
+      simp only [Bool.false_eq_true, ↓reduceIte, hw0_cons pid hpid]; exact .rfl) $$ Hch0_c
+  ihave Hch1 : absChildOutShrInputs ctx A₁.absId A₁.waitsOn $$ [Hch1_c]
+  · iapply (absChildOutShrInputs_congr_edge (c₀ := ctx') (c₁ := ctx) (k₀ := A.absId) (k₁ := A₁.absId)
+      fun pid hpid => by
+      have hneA : pid ≠ A.absId := fun h => hnotA_A (h ▸ hwaits_eq ▸ List.mem_append_right _ hpid)
+      dsimp only [ctx', mergeWaitsCtx]
+      rw [beq_false_of_ne hneA, beq_self_eq_true]
+      simp only [Bool.false_eq_true, ↓reduceIte, hw1_cons pid hpid]; exact .rfl) $$ Hch1_c
+  imod Hrel₁ $$ %hp1 %ls_in %⟨hnd_in, hcov1⟩ Hshr1 Hraw1 Hpsh1 Hpsi1 Hpend1 Hch1 HexShrIn1 with
+    ⟨%ls_o1, %⟨hnd_o1, hcov_o1⟩, Hsh_o1, Hpso1, Hpend_so1, HremShr1, HexShrOut1⟩
   icases hps_2 $$ [HUin0 Hpso1] with ⟨Hpsi0, HUout1⟩
   · iframe HUin0 Hpso1
   have hcov_keep : ∀ ℓ, (keep₁ ℓ).isSome = Bool.true → ℓ ∈ ls_o1 := fun ℓ hs => by
@@ -3858,9 +4886,9 @@ private theorem mergeAbsWaits_shr_branch {γt : LLBC.ThreadId} {M : CoPset}
       exact mem_mergeLoans.mpr (.inl (hcov0_sub ℓ (by rw [h1]; exact h)))
     | some _ =>
       exact mem_mergeLoans.mpr (.inr (hcov_rem1 ℓ (by simp [h1])))
-  imod Hrel₀ $$ %hp %(mergeLoans ls_in ls_o1) %⟨mergeLoans_nodup hnd_in hnd_o1, hcov0⟩
-    Hshr0_full Hraw0 Hpsh0 Hpsi0 Hpend0 Hch0 with
-    ⟨%ls_o0, %⟨hnd_o0, hcov_o0⟩, Hsh_o0, Hpso0, Hpend_so0⟩
+  imod Hrel₀ $$ %hp0 %(mergeLoans ls_in ls_o1) %⟨mergeLoans_nodup hnd_in hnd_o1, hcov0⟩
+    Hshr0_full Hraw0 Hpsh0 Hpsi0 Hpend0 Hch0 HexShrIn0 with
+    ⟨%ls_o0, %⟨hnd_o0, hcov_o0⟩, Hsh_o0, Hpso0, Hpend_so0, HremShr0, HexShrOut0⟩
   imodintro
   iexists mergeLoans ls_o0 ls_o1
   isplitl []
@@ -3873,9 +4901,24 @@ private theorem mergeAbsWaits_shr_branch {γt : LLBC.ThreadId} {M : CoPset}
     · exact Or.inl (hcov_o0 ℓ (by simp [h0]))
   isplitl [Hsh_o0 Hkeep]; · iapply (shrTokBag_merge_local hnd_o0 hnd_o1 hcov_o0 hcov_keep); iframe Hsh_o0 Hkeep
   isplitl [Hpso0 HUout1]; · iapply hps_3; iframe Hpso0 HUout1
+  isplitl [Hpend_so0 Hpend_so1]
   · iapply (absPendingProjShrOutputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun ℓ _ _ _ v shr hv => by
       simp [ctx', mergeWaitsCtx])
     iapply (absPendingProjShr_merge_step γt M ctx hm).2; iframe Hpend_so0 Hpend_so1
+  isplitl [HremShr0 HremShr1]
+  · have hconsA : ctx'.consumers A.absId = ctx.consumers A₀.absId ++ ctx.consumers A₁.absId := by
+      dsimp only [ctx', mergeWaitsCtx]; simp
+    rw [hconsA]
+    iapply (absChildOutShrOutputs_append ctx' A.absId (ctx.consumers A₀.absId) (ctx.consumers A₁.absId)).mpr
+    isplitl [HremShr0]
+    · iapply (absChildOutShrOutputs_congr_edge (c₀ := ctx) (c₁ := ctx') (p₀ := A₀.absId) (p₁ := A.absId)
+        fun c hc => by
+        dsimp only [ctx', mergeWaitsCtx]; simp [hc]) $$ HremShr0
+    · iapply (absChildOutShrOutputs_congr_edge (c₀ := ctx) (c₁ := ctx') (p₀ := A₁.absId) (p₁ := A.absId)
+        fun c hc => by
+        have hnot₀ : c ∉ ctx.consumers A₀.absId := fun h => hnoBoth_cons c h hc
+        dsimp only [ctx', mergeWaitsCtx]; simp [hnot₀]) $$ HremShr1
+  · iapply (extraShrEval_append extraShrOuts₀ extraShrOuts₁).mpr; iframe HexShrOut0 HexShrOut1
 
 private theorem merge_nonPend_symProj_eq {A₀ A₁ : RegionAbs} {outVals₁ : List DataVal}
     {inTable : List ((LLBCSharp.SlotKey × DataTy) × DataVal)}
@@ -3930,14 +4973,15 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ' : SemEnv Eff}
     {ctx : NestedResCtx GF} {q₀ f₀ q₁ f₁ : FracMap} {A₀ A₁ A : RegionAbs}
     {extraOuts₀ extraIn₀ extraOuts₁ extraIn₁ : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts₀ extraShrIn₀ extraShrOuts₁ extraShrIn₁ : List (AbsId × IProp GF)}
     (hm : LLBCSharp.MergeAbs A₀ A₁ A)
     (hnoSelf₀ : A₀.absId ∉ A₀.waitsOn) (hnoSelf₁ : A₁.absId ∉ A₁.waitsOn)
     (hnotA₀ : A.absId ∉ A₀.waitsOn) (hnotA₁ : A.absId ∉ A₁.waitsOn)
     (hdisjW : ∀ w ∈ A₀.waitsOn, w ∉ A₁.waitsOn)
     (hnd_w₀ : A₀.waitsOn.Nodup) (hnd_w₁ : A₁.waitsOn.Nodup)
-    (hnd_allIn₀ : (A₀.allInSlotData ctx.childTys).Nodup)
-    (hnd_allIn₁ : (A₁.allInSlotData ctx.childTys).Nodup)
-    (hnd_allInA : (A.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).childTys).Nodup)
+    (hnd_allIn₀ : (A₀.allInSlotData ctx.edgeChildTys).Nodup)
+    (hnd_allIn₁ : (A₁.allInSlotData ctx.edgeChildTys).Nodup)
+    (hnd_allInA : (A.allInSlotData (mergeWaitsCtx ctx A₀ A₁ A).edgeChildTys).Nodup)
     (hnd_allOut₀ : A₀.allOutSlotData.Nodup)
     (hnd_allOut₁ : A₁.allOutSlotData.Nodup)
     (hnd_allOutA : A.allOutSlotData.Nodup)
@@ -3949,21 +4993,28 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     (hdisjBm : ∀ p ∈ regionAbsBorrowMutTys A₀, ∀ q ∈ regionAbsBorrowMutTys A₁, p.1 ≠ q.1)
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
     (huniqProjCancel : A₀.uniqProjCancel A₁ = Bool.true)
+    (hnoBoth_cons : ∀ c ∈ ctx.consumers A₀.absId, c ∉ ctx.consumers A₁.absId)
+    (hw0_cons : ∀ pid ∈ A₀.waitsOn, A₀.absId ∈ ctx.consumers pid ∧ ctx.edgeChildTys pid A₁.absId = [])
+    (hw1_cons : ∀ pid ∈ A₁.waitsOn, A₀.absId ∉ ctx.consumers pid ∧ ctx.edgeChildTys pid A₀.absId = [])
+    (he0_nil : ∀ c ∈ ctx.consumers A₁.absId, ctx.edgeChildTys A₀.absId c = [])
+    (he1_nil : ∀ c ∈ ctx.consumers A₀.absId, ctx.edgeChildTys A₁.absId c = [])
+    (hout_cons₀ : ∀ p ∈ extraOuts₀, p.1 ∈ ctx.consumers A₀.absId)
+    (hout_cons₁ : ∀ p ∈ extraOuts₁, p.1 ∈ ctx.consumers A₁.absId)
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, ctx.resLoan ℓ v shr hv₁ ⊢ ctx.resLoan ℓ v shr hv₂)
     (hback_rel : ∀ vb₀ vb₁ : BackClosure Eff,
       ρ.getBack A₀.absId = some vb₀ → ρ.getBack A₁.absId = some vb₁ →
-      ρ'.getBack A.absId = some (mergeAbsBackCore A₀ A₁ A ctx.childTys vb₀ vb₁)) :
+      ρ'.getBack A.absId = some (mergeAbsBackCore A₀ A₁ A ctx.edgeChildTys vb₀ vb₁)) :
     let rem₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ then none else f₁ ℓ
     let keep₁ : FracMap := fun ℓ => if A.containsTopBorrowShrRes ℓ then f₁ ℓ else none
-    let n₀ := (ctx.childTys A₀.absId).length
-    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ A₀ extraOuts₀ extraIn₀ ∗
-      OwnAbsEntryNested γt M L S S_sym ρ ctx q₁ f₁ A₁ extraOuts₁ extraIn₁ ⊢
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q₀ f₀ A₀
+        extraOuts₀ extraIn₀ extraShrOuts₀ extraShrIn₀ ∗
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q₁ f₁ A₁
+        extraOuts₁ extraIn₁ extraShrOuts₁ extraShrIn₁ ⊢
     OwnAbsEntryNested γt M L S S_sym ρ' (mergeWaitsCtx ctx A₀ A₁ A)
       (FracMap.add (fun ℓ => optQpSub (q₀ ℓ) (rem₁ ℓ)) q₁) (FracMap.add f₀ keep₁) A
-      ((extraOuts₀.map fun p => (p.1, fun outs => p.2 (outs.take n₀))) ++
-        (extraOuts₁.map fun p => (p.1, fun outs => p.2 (outs.drop n₀))))
-      (extraIn₀ ++ extraIn₁) := by
-  intro rem₁ keep₁ n₀
+      (extraOuts₀ ++ extraOuts₁) (extraIn₀ ++ extraIn₁)
+      (extraShrOuts₀ ++ extraShrOuts₁) (extraShrIn₀ ++ extraShrIn₁) := by
+  intro rem₁ keep₁
   let ctx' := mergeWaitsCtx ctx A₀ A₁ A
   have hf1_eq : f₁ = FracMap.add keep₁ rem₁ := by
     funext ℓ; by_cases hc : A.containsTopBorrowShrRes ℓ = Bool.true <;>
@@ -3978,6 +5029,16 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
   have hnd_proj₀ : A₀.projLoansData.Nodup :=
     (List.nodup_append.mp (List.nodup_append.mp (List.nodup_append.mp hnd_allIn₀).1).1).2.1
   have hnd_pendOut₁ : A₁.pendingProjBorrowsData.Nodup := (List.nodup_append.mp hnd_allOut₁).2.1
+  have hconsA : ctx'.consumers A.absId = ctx.consumers A₀.absId ++ ctx.consumers A₁.absId := by
+    dsimp only [ctx', mergeWaitsCtx]; simp
+  have hct_A_eq : ctx'.childTys A.absId = ctx.childTys A₀.absId ++ ctx.childTys A₁.absId := by
+    dsimp only [NestedResCtx.childTys]
+    rw [hconsA, List.flatMap_append]
+    congr 1
+    · exact flatMap_congr_mem fun c hc => by
+        dsimp only [ctx', mergeWaitsCtx]; simp [he1_nil c hc]
+    · exact flatMap_congr_mem fun c hc => by
+        dsimp only [ctx', mergeWaitsCtx]; simp [he0_nil c hc]
   dsimp only [OwnAbsEntryNested]
   iintro ⟨⟨#Hag₀, %vb₀, %raw₀, %tbl₀, %psh₀, %pmh₀, %res₀, ⟨%hb₀, %hq₀, %hdisj₀, %hin₀⟩,
       Hraw₀, Hpsh₀, Hpmh₀, Hres₀, Hinter₀⟩,
@@ -3994,7 +5055,7 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     isplitl []
     · iexact Hag₀
     · iexact Hag₁
-  iexists mergeAbsBackCore A₀ A₁ A ctx.childTys vb₀ vb₁, raw₀ ++ raw₁, [], BI.sep psh₀ psh₁, BI.sep pmh₀ pmh₁, BI.sep res₀ res₁
+  iexists mergeAbsBackCore A₀ A₁ A ctx.edgeChildTys vb₀ vb₁, raw₀ ++ raw₁, [], BI.sep psh₀ psh₁, BI.sep pmh₀ pmh₁, BI.sep res₀ res₁
   isplitl []
   · ipureintro; refine ⟨hback_rel vb₀ vb₁ hb₀ hb₁, fun ℓ hs => ?_, fun _ h => False.elim (List.not_mem_nil h), ?_⟩
     · rw [FracMap.add_apply] at hs
@@ -4038,28 +5099,51 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
       · next hncA => simp [optQpAdd, hncA]
   isplit
   · iapply (mergeAbsWaits_shr_branch (raw₀ := raw₀) (raw₁ := raw₁) (psh₀ := psh₀) (psh₁ := psh₁)
-      hm hwaits_eq hnotA_A rem₁ keep₁ rfl rfl hf1_eq BI.and_elim_l BI.and_elim_l) $$ Hboth₀ Hboth₁
+      (extraShrOuts₀ := extraShrOuts₀) (extraShrIn₀ := extraShrIn₀)
+      (extraShrOuts₁ := extraShrOuts₁) (extraShrIn₁ := extraShrIn₁)
+      hm hwaits_eq hnotA_A hnoBoth_cons
+      (fun pid hpid => (hw0_cons pid hpid).1) (fun pid hpid => (hw1_cons pid hpid).1)
+      rem₁ keep₁ rfl rfl hf1_eq BI.and_elim_l BI.and_elim_l) $$ Hboth₀ Hboth₁
   · icases BI.and_elim_r $$ Hboth₀ with Hfun₀
     icases BI.and_elim_r $$ Hboth₁ with Hfun₁
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen_in, %hnd_ls, %hcov_ls⟩
-      Hwp Hmut Hpmut Hpend Hch ⟨Hpm0, Hpm1⟩ ⟨Hres0, Hres1⟩ HexIn Hshr Hraw ⟨Hpsh0, Hpsh1⟩ Hpsi
-    let inTable := (A.allInSlotData ctx'.childTys).zip allIns
-    let inVals₁ := (A₁.allInSlotData ctx.childTys).map (lookupSlotDataVal inTable)
-    have hlen_in1 : inVals₁.length = (A₁.allInSlotData ctx.childTys).length := List.length_map ..
-    have hwp_unfold : mergeAbsBackCore A₀ A₁ A ctx.childTys vb₀ vb₁ allIns =
+      Hwp Hmut Hpmut Hpend Hch Hch_s ⟨Hpm0, Hpm1⟩ ⟨Hres0, Hres1⟩ HexIn HexShrIn Hshr Hraw ⟨Hpsh0, Hpsh1⟩ Hpsi
+    let remapCons : AbsId → LLBCSharp.SlotKey → LLBCSharp.SlotKey := fun c_old k =>
+      match k with
+      | .childOut p c idx => if c == c_old then .childOut p A.absId idx else .childOut p c idx
+      | k => k
+    let inTable := (A.allInSlotData ctx'.edgeChildTys).zip allIns
+    let inVals₁ := (A₁.allInSlotData ctx.edgeChildTys).map
+      (fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ))
+    have hlen_in1 : inVals₁.length = (A₁.allInSlotData ctx.edgeChildTys).length := List.length_map ..
+    have hwp_unfold : mergeAbsBackCore A₀ A₁ A ctx.edgeChildTys vb₀ vb₁ allIns =
         ITree.ITree.bind (vb₁ inVals₁) (fun allOuts₁ =>
           let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
           let outTable₁ := A₁.allOutSlotData.zip outVals₁
           let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
-          ITree.ITree.bind (vb₀ ((A₀.allInSlotData ctx.childTys).map
-            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)))) (fun allOuts₀ =>
+          ITree.ITree.bind (vb₀ ((A₀.allInSlotData ctx.edgeChildTys).map
+            (fun (k, τ) =>
+              lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)
+                (remapCons A₀.absId k, τ)))) (fun allOuts₀ =>
           let outTable := A₀.allOutSlotData.zip (allOuts₀.take A₀.allOutSlotData.length) ++ outTable₁
           ITree.ITree.ret ((A.allOutSlotData.map (lookupSlotDataVal outTable)) ++
             allOuts₀.drop A₀.allOutSlotData.length ++ allOuts₁.drop A₁.allOutSlotData.length))) := by
-      dsimp only [mergeAbsBackCore, inVals₁, inTable]
-      rfl
+      dsimp only [mergeAbsBackCore, inVals₁, inTable, remapCons]
+      have hedge_in : A.allInSlotData
+          (fun pid cid =>
+            if pid == A.absId then ctx.edgeChildTys A₀.absId cid ++ ctx.edgeChildTys A₁.absId cid
+            else if cid == A.absId then ctx.edgeChildTys pid A₀.absId ++ ctx.edgeChildTys pid A₁.absId
+            else ctx.edgeChildTys pid cid) =
+          A.allInSlotData ctx'.edgeChildTys := by
+        simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData]
+        congr 1; exact flatMap_congr_mem fun pid hpid => by
+          have hneA : pid ≠ A.absId := fun h => hnotA_A (h ▸ hpid)
+          dsimp only [ctx', mergeWaitsCtx]
+          simp [beq_false_of_ne hneA]
+      rw [hedge_in]; rfl
     irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [hwp_unfold, LeanDev.ITree.Iris.wpWith_bind_eq]; iintro Hwp
-    icases (extraInsEval_append ctx' extraIn₀ extraIn₁ ([] ++ inTable)).mp $$ HexIn with ⟨HexIn0, HexIn1⟩
+    icases (extraInsEval_append ctx' A.absId extraIn₀ extraIn₁ ([] ++ inTable)).mp $$ HexIn with ⟨HexIn0, HexIn1⟩
+    icases (extraShrEval_append extraShrIn₀ extraShrIn₁).mp $$ HexShrIn with ⟨HexShrIn0, HexShrIn1⟩
     icases (rawShrTokBag_append raw₀ raw₁).mp $$ Hraw with ⟨Hraw0, Hraw1⟩
     icases (shrTokBag_add γt L S (fun ℓ => optQpSub (q₀ ℓ) (rem₁ ℓ)) q₁ ls_in).mp $$ Hshr with ⟨Hshr0, Hshr1⟩
     have hcov0_sub : ∀ ℓ, (optQpSub (q₀ ℓ) (rem₁ ℓ)).isSome = Bool.true → ℓ ∈ ls_in := fun ℓ hs => hcov_ls ℓ (by
@@ -4069,16 +5153,16 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     obtain ⟨bm₁_rem, lm₀_rem, canc_mut, hp_bm1, hp_lm0, hp_bmA, hp_lmA⟩ := MergeAbs.slot_decomp hm
     have hlm_A_eq : allIns.take A.numLoansMut =
         (regionAbsLoanMutTys A).map (fun p => lookupSlotDataVal inTable (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)) :=
-      allIn_take_loansMut_eq ctx'.childTys A hnd_allInA hlen_in
+      allIn_take_loansMut_eq ctx'.edgeChildTys A hnd_allInA hlen_in
     have hlm_1_eq : inVals₁.take A₁.numLoansMut =
         (regionAbsLoanMutTys A₁).map (fun p => lookupSlotDataVal inTable (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)) := by
-      rw [allIn_take_loansMut_eq ctx.childTys A₁ hnd_allIn₁ hlen_in1]
+      rw [allIn_take_loansMut_eq ctx.edgeChildTys A₁ hnd_allIn₁ hlen_in1]
       refine List.map_congr_left fun p hp => ?_
-      have hmem1 : (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2) ∈ A₁.allInSlotData ctx.childTys := by
+      have hmem1 : (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2) ∈ A₁.allInSlotData ctx.edgeChildTys := by
         simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, List.mem_append]
         exact .inl (.inl (.inl (List.mem_map.mpr ⟨(p.1, eraseTyData p.2), by
           rw [loansMutData_eq_map]; exact List.mem_map.mpr ⟨p, hp, rfl⟩, rfl⟩)))
-      exact lookupSlotDataVal_zip_map hnd_allIn₁ hmem1
+      rw [lookupSlotDataVal_zip_map hnd_allIn₁ hmem1]
     irevert Hmut; rw [hlm_A_eq]; iintro Hmut
     icases (absMutLoanInputsNested_perm (ctx := ctx) hp_lmA (by simp)) $$ Hmut with
       ⟨%hvs_lm, %ns_lm, %⟨hlen_lm, hp_zip_lm⟩, Hmut_perm, Hres_lm_back⟩
@@ -4091,103 +5175,170 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     irevert Hmut_lm1; rw [← hlm_1_eq]; iintro Hmut_lm1
     have hpl_A_eq : (allIns.drop A.numLoansMut).take A.projLoansData.length =
         A.projLoansData.map (lookupSlotDataVal inTable) :=
-      allIn_drop_loansMut_take_projLoans ctx'.childTys A hnd_allInA hlen_in
+      allIn_drop_loansMut_take_projLoans ctx'.edgeChildTys A hnd_allInA hlen_in
     have hpl_1_eq : (inVals₁.drop A₁.numLoansMut).take A₁.projLoansData.length =
         A₁.projLoansData.map (lookupSlotDataVal inTable) := by
-      rw [allIn_drop_loansMut_take_projLoans ctx.childTys A₁ hnd_allIn₁ hlen_in1]
-      refine List.map_congr_left fun k hk => lookupSlotDataVal_zip_map hnd_allIn₁ (by
-        simp [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, hk])
+      rw [allIn_drop_loansMut_take_projLoans ctx.edgeChildTys A₁ hnd_allIn₁ hlen_in1]
+      refine List.map_congr_left fun k hk => ?_
+      rw [lookupSlotDataVal_zip_map hnd_allIn₁ (by
+        simp [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, hk])]
+      obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hk
+      cases r with
+      | projLoans σ τ R =>
+        simp only [LLBCSharp.AbsProj.projLoansSlotData?] at hr
+        cases hg : giveBackDataTy? R τ <;> simp [hg] at hr
+        rcases hr with ⟨rfl, rfl⟩; rfl
+      | _ => simp [LLBCSharp.AbsProj.projLoansSlotData?] at hr
     have hppl_A_eq : (allIns.drop A.numInSlots).take A.pendingProjLoansData.length =
         (A₀.pendingProjLoansData.map (lookupSlotDataVal inTable)) ++ (A₁.pendingProjLoansData.map (lookupSlotDataVal inTable)) := by
-      rw [allIn_drop_numInSlots_take_pending ctx'.childTys A hnd_allInA hlen_in, hpend_eq.1, List.map_append]
+      rw [allIn_drop_numInSlots_take_pending ctx'.edgeChildTys A hnd_allInA hlen_in, hpend_eq.1, List.map_append]
     have hppl_1_eq : (inVals₁.drop A₁.numInSlots).take A₁.pendingProjLoansData.length =
         A₁.pendingProjLoansData.map (lookupSlotDataVal inTable) := by
-      rw [allIn_drop_numInSlots_take_pending ctx.childTys A₁ hnd_allIn₁ hlen_in1]
-      refine List.map_congr_left fun k hk => lookupSlotDataVal_zip_map hnd_allIn₁ (by
-        simp [LLBCSharp.RegionAbs.allInSlotData, hk])
+      rw [allIn_drop_numInSlots_take_pending ctx.edgeChildTys A₁ hnd_allIn₁ hlen_in1]
+      refine List.map_congr_left fun k hk => ?_
+      rw [lookupSlotDataVal_zip_map hnd_allIn₁ (by
+        simp [LLBCSharp.RegionAbs.allInSlotData, hk])]
+      obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hk
+      cases r with
+      | pendingProjLoans ℓ τ R =>
+        simp only [LLBCSharp.AbsProj.pendingProjLoansSlotData?] at hr
+        cases hg : giveBackDataTy? R τ <;> simp [hg] at hr
+        rcases hr with ⟨rfl, rfl⟩; rfl
+      | _ => simp [LLBCSharp.AbsProj.pendingProjLoansSlotData?] at hr
     irevert Hpend; rw [hppl_A_eq]; iintro Hpend
     ihave Hpend_c := (absPendingProjInputs_congr_ctx (c₀ := ctx) (c₁ := ctx') fun ℓ _ _ _ v shr => by
       simp [ctx', mergeWaitsCtx]) $$ Hpend
     icases (absPendingProjInputs_merge_step γt ctx hm (by simp) (by simp)) $$ Hpend_c with
       ⟨Hpend0, Hpend1⟩
     irevert Hpend1; rw [← hppl_1_eq]; iintro Hpend1
-    have hch_A_eq : allIns.drop (A.numInSlots + A.pendingProjLoansData.length) =
-        ((A₀.childOutSlotData ctx.childTys).map (lookupSlotDataVal inTable)) ++
-          ((A₁.childOutSlotData ctx.childTys).map (lookupSlotDataVal inTable)) := by
-      rw [allIn_drop_childOut ctx'.childTys A hnd_allInA hlen_in]
-      have hch_s : A.childOutSlotData ctx'.childTys =
-          A₀.childOutSlotData ctx.childTys ++ A₁.childOutSlotData ctx.childTys := by
-        simp only [LLBCSharp.RegionAbs.childOutSlotData, hwaits_eq, List.flatMap, List.map_append, List.flatten_append]
-        congr 1
-        · congr 1; exact List.map_congr_left fun cid hcid => by
-            have hneA : cid ≠ A.absId := fun h => hnotA₀ (h ▸ hcid)
-            dsimp only [ctx', mergeWaitsCtx]; simp [hneA]
-        · congr 1; exact List.map_congr_left fun cid hcid => by
-            have hneA : cid ≠ A.absId := fun h => hnotA₁ (h ▸ hcid)
-            dsimp only [ctx', mergeWaitsCtx]; simp [hneA]
-      rw [hch_s, List.map_append]
     have hch_1_eq : inVals₁.drop (A₁.numInSlots + A₁.pendingProjLoansData.length) =
-        (A₁.childOutSlotData ctx.childTys).map (lookupSlotDataVal inTable) := by
-      rw [allIn_drop_childOut ctx.childTys A₁ hnd_allIn₁ hlen_in1]
-      refine List.map_congr_left fun k hk => lookupSlotDataVal_zip_map hnd_allIn₁ (by
-        simp [LLBCSharp.RegionAbs.allInSlotData, hk])
-    have hch_len0 : ((A₀.childOutSlotData ctx.childTys).map (lookupSlotDataVal inTable)).length =
-        (A₀.waitsOn.flatMap fun cid => (ctx'.childTys cid).mapIdx fun i t => (LLBCSharp.SlotKey.childOut cid i, t)).length := by
-      rw [List.length_map]
-      have h0 : A₀.childOutSlotData ctx.childTys =
-          A₀.waitsOn.flatMap fun cid => (ctx'.childTys cid).mapIdx fun i t => (LLBCSharp.SlotKey.childOut cid i, t) := by
-        simp only [LLBCSharp.RegionAbs.childOutSlotData, List.flatMap]
-        congr 1; exact List.map_congr_left fun cid hcid => by
-          have hneA : cid ≠ A.absId := fun h => hnotA₀ (h ▸ hcid)
-          dsimp only [ctx', mergeWaitsCtx]; simp [hneA]
-      rw [h0]
+        (A₁.waitsOn.flatMap fun pid => (ctx'.edgeChildTys pid A.absId).mapIdx fun i t =>
+          (LLBCSharp.SlotKey.childOut pid A.absId i, t)).map (lookupSlotDataVal inTable) := by
+      rw [allIn_drop_childOut ctx.edgeChildTys A₁ hnd_allIn₁ hlen_in1]
+      have hsub_1 : ((A₁.childOutSlotData ctx.edgeChildTys).map
+            (lookupSlotDataVal ((A₁.allInSlotData ctx.edgeChildTys).zip inVals₁))) =
+          (A₁.childOutSlotData ctx.edgeChildTys).map
+            (fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ)) :=
+        List.map_congr_left fun k hk => by
+          dsimp only [inVals₁]
+          exact lookupSlotDataVal_zip_map
+            (f := fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ))
+            hnd_allIn₁ (by simp [LLBCSharp.RegionAbs.allInSlotData, hk])
+      rw [hsub_1]
+      dsimp only [LLBCSharp.RegionAbs.childOutSlotData]
+      rw [map_flatMap_eq, map_flatMap_eq]
+      refine flatMap_congr_mem fun pid hpid => ?_
+      have hneA : pid ≠ A.absId := fun h => hnotA₁ (h ▸ hpid)
+      have ⟨_, he0⟩ := hw1_cons pid hpid
+      have hct : ctx'.edgeChildTys pid A.absId = ctx.edgeChildTys pid A₁.absId := by
+        dsimp only [ctx', mergeWaitsCtx]
+        rw [beq_false_of_ne hneA, beq_self_eq_true]
+        simp only [Bool.false_eq_true, ↓reduceIte, he0, List.nil_append]
+      rw [hct, map_mapIdx_eq, map_mapIdx_eq]
+      refine List.ext_getElem (by simp) fun i hi1 hi2 => ?_
+      simp only [List.getElem_mapIdx]
+      congr 1; congr 1
+      dsimp only [remapCons]
+      simp only [beq_self_eq_true, ↓reduceIte]
+    have hch_A_eq : allIns.drop (A.numInSlots + A.pendingProjLoansData.length) =
+        ((A₀.waitsOn.flatMap fun pid => (ctx'.edgeChildTys pid A.absId).mapIdx fun i t =>
+            (LLBCSharp.SlotKey.childOut pid A.absId i, t)).map (lookupSlotDataVal inTable)) ++
+          (inVals₁.drop (A₁.numInSlots + A₁.pendingProjLoansData.length)) := by
+      rw [allIn_drop_childOut ctx'.edgeChildTys A hnd_allInA hlen_in, hch_1_eq]
+      dsimp only [LLBCSharp.RegionAbs.childOutSlotData]
+      rw [hwaits_eq, List.flatMap_append, List.map_append]
+    have hch_len0 : ((A₀.waitsOn.flatMap fun pid => (ctx'.edgeChildTys pid A.absId).mapIdx fun i t =>
+            (LLBCSharp.SlotKey.childOut pid A.absId i, t)).map (lookupSlotDataVal inTable)).length =
+        (A₀.waitsOn.flatMap fun pid => (ctx'.edgeChildTys pid A.absId).mapIdx fun i t =>
+          (LLBCSharp.SlotKey.childOut pid A.absId i, t)).length := List.length_map ..
     irevert Hch; rw [hch_A_eq, hwaits_eq]; iintro Hch
-    icases (absChildOutInputs_append ctx' (ws₀ := A₀.waitsOn) (ws₁ := A₁.waitsOn) hch_len0).mp $$ Hch with
+    icases (absChildOutInputs_append ctx' A.absId (ws₀ := A₀.waitsOn) (ws₁ := A₁.waitsOn) hch_len0).mp $$ Hch with
       ⟨Hch0_c, Hch1_c⟩
-    ihave Hch1 : absChildOutInputs ctx A₁.waitsOn (inVals₁.drop (A₁.numInSlots + A₁.pendingProjLoansData.length)) $$ [Hch1_c]
-    · rw [hch_1_eq]
-      iapply (absChildOutInputs_congr_ctx fun cid hcid => by
-        have hneA : cid ≠ A.absId := fun h => hnotA₁ (h ▸ hcid)
-        refine ⟨by dsimp only [ctx', mergeWaitsCtx]; simp [hneA], fun outs => by
-          dsimp only [ctx', mergeWaitsCtx]; simp [hneA]⟩) $$ Hch1_c
+    ihave Hch1 : absChildOutInputs ctx A₁.absId A₁.waitsOn
+        (inVals₁.drop (A₁.numInSlots + A₁.pendingProjLoansData.length)) $$ [Hch1_c]
+    · iapply (absChildOutInputs_congr_edge (c₀ := ctx') (c₁ := ctx) (k₀ := A.absId) (k₁ := A₁.absId)
+        fun pid hpid => by
+        have hneA : pid ≠ A.absId := fun h => hnotA₁ (h ▸ hpid)
+        have ⟨hnc, he0⟩ := hw1_cons pid hpid
+        refine ⟨by dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hneA, beq_self_eq_true]; simp [he0],
+          fun _ => by dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hneA, beq_self_eq_true]; simp [hnc]⟩) $$ Hch1_c
+    ihave Hch_s_all : (absChildOutShrInputs ctx' A.absId A₀.waitsOn ∗
+        absChildOutShrInputs ctx' A.absId A₁.waitsOn) $$ [Hch_s]
+    · iapply (absChildOutShrInputs_append ctx' A.absId A₀.waitsOn A₁.waitsOn).mp $$ Hch_s
+    icases Hch_s_all with ⟨Hch_s0_c, Hch_s1_c⟩
+    ihave Hch_s0 : absChildOutShrInputs ctx A₀.absId A₀.waitsOn $$ [Hch_s0_c]
+    · iapply (absChildOutShrInputs_congr_edge (c₀ := ctx') (c₁ := ctx) (k₀ := A.absId) (k₁ := A₀.absId)
+        fun pid hpid => by
+        have hneA : pid ≠ A.absId := fun h => hnotA₀ (h ▸ hpid)
+        have ⟨hmc, _⟩ := hw0_cons pid hpid
+        dsimp only [ctx', mergeWaitsCtx]
+        rw [beq_false_of_ne hneA, beq_self_eq_true]
+        simp only [Bool.false_eq_true, ↓reduceIte, hmc]; exact .rfl) $$ Hch_s0_c
+    ihave Hch_s1 : absChildOutShrInputs ctx A₁.absId A₁.waitsOn $$ [Hch_s1_c]
+    · iapply (absChildOutShrInputs_congr_edge (c₀ := ctx') (c₁ := ctx) (k₀ := A.absId) (k₁ := A₁.absId)
+        fun pid hpid => by
+        have hneA : pid ≠ A.absId := fun h => hnotA₁ (h ▸ hpid)
+        have ⟨hnc, _⟩ := hw1_cons pid hpid
+        dsimp only [ctx', mergeWaitsCtx]
+        rw [beq_false_of_ne hneA, beq_self_eq_true]
+        simp only [Bool.false_eq_true, ↓reduceIte, hnc]; exact .rfl) $$ Hch_s1_c
     obtain ⟨U_ps0, U_ps1, hps1, hps2, hps3⟩ := absProjShr_merge_step_core (GF := GF) (γt := γt) (S_sym := S_sym) hm
     icases hps1 $$ Hpsi with ⟨HUps0, Hpsi1⟩
     obtain ⟨U_pm0, hpm1, hpm_cont1⟩ := absProjMut_merge_step_core (GF := GF) hm hnoUncancProj hdisjProjBorrows
       huniqProjCancel hnd_proj₀ hnd_allInA hnd_out₀ hnd_out₁ hlen_in
     icases hpm1 $$ Hpmut with ⟨HUpm0, Hpmut1⟩
     irevert Hpmut1; rw [← hpl_1_eq]; iintro Hpmut1
-    have hexIn1_eq : extraInsEval (GF := GF) ctx' extraIn₁ ([] ++ inTable) =
-        extraInsEval ctx extraIn₁ (tbl₁ ++ (A₁.allInSlotData ctx.childTys).zip inVals₁) := by
-      rw [extraInsEval_congr_ctx (c₀ := ctx') (c₁ := ctx) (fun p hp => by
-        have hneA : p.1 ≠ A.absId := fun h => hnotA₁ (h ▸ hin₁ p hp)
-        simp [ctx', mergeWaitsCtx, hneA])]
-      refine extraInsEval_congr_table ctx fun p hp => ?_
-      have hp_w := hin₁ p hp
-      dsimp only [extractChildVals]
-      apply List.ext_getElem
-      · simp
-      · intro i hi1 hi2
-        have hi_lt : i < (ctx.childTys p.1).length := by simpa using hi1
-        simp only [List.getElem_map, List.getElem_mapIdx, List.nil_append]
-        have hmem_slot : (LLBCSharp.SlotKey.childOut p.1 i, (ctx.childTys p.1)[i]) ∈
-            A₁.allInSlotData ctx.childTys := by
-          simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData,
-            List.mem_append, List.mem_flatMap, List.mem_mapIdx]
-          exact .inr ⟨p.1, hp_w, i, hi_lt, rfl⟩
-        rw [lookupSlotDataVal_not_childOut_mem_applied (fun e he j => hdisj₁ e he p.1 hp_w j)]
-        exact (lookupSlotDataVal_zip_map hnd_allIn₁ hmem_slot).symm
+    have hexIn1_eq : extraInsEval (GF := GF) ctx' A.absId extraIn₁ ([] ++ inTable) =
+        extraInsEval ctx A₁.absId extraIn₁ (tbl₁ ++ (A₁.allInSlotData ctx.edgeChildTys).zip inVals₁) := by
+      induction extraIn₁ with
+      | nil => rfl
+      | cons p ps ih =>
+        have hp_w := hin₁ p List.mem_cons_self
+        have ih' := ih (fun q hq => hin₁ q (List.mem_cons_of_mem _ hq))
+        dsimp only [extraInsEval, List.foldr_cons]
+        change iprop(p.2 (extractChildVals ctx'.edgeChildTys p.1 A.absId ([] ++ inTable)) ∗
+            extraInsEval ctx' A.absId ps ([] ++ inTable)) =
+          iprop(p.2 (extractChildVals ctx.edgeChildTys p.1 A₁.absId _) ∗
+            extraInsEval ctx A₁.absId ps _)
+        rw [ih']
+        have hneA : p.1 ≠ A.absId := fun h => hnotA₁ (h ▸ hp_w)
+        have ⟨_, he0⟩ := hw1_cons p.1 hp_w
+        have hct : ctx'.edgeChildTys p.1 A.absId = ctx.edgeChildTys p.1 A₁.absId := by
+          dsimp only [ctx', mergeWaitsCtx]
+          rw [beq_false_of_ne hneA, beq_self_eq_true]
+          simp only [Bool.false_eq_true, ↓reduceIte, he0, List.nil_append]
+        congr 1
+        dsimp only [extractChildVals]
+        rw [hct, List.nil_append]
+        refine congrArg p.2 (List.ext_getElem (by simp) fun i hi1 hi2 => by
+          have hi_lt : i < (ctx.edgeChildTys p.1 A₁.absId).length := by simpa using hi1
+          simp only [List.getElem_map, List.getElem_mapIdx]
+          have hmem_slot : (LLBCSharp.SlotKey.childOut p.1 A₁.absId i, (ctx.edgeChildTys p.1 A₁.absId)[i]) ∈
+              A₁.allInSlotData ctx.edgeChildTys := by
+            simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData,
+              List.mem_append, List.mem_flatMap, List.mem_mapIdx]
+            exact .inr ⟨p.1, hp_w, i, hi_lt, rfl⟩
+          rw [lookupSlotDataVal_not_childOut_mem_applied (fun e he j => hdisj₁ e he p.1 hp_w j)]
+          dsimp only [inVals₁]
+          rw [lookupSlotDataVal_zip_map
+            (f := fun (k, τ) => lookupSlotDataVal inTable (remapCons A₁.absId k, τ))
+            hnd_allIn₁ hmem_slot]
+          dsimp only [remapCons]
+          simp only [beq_self_eq_true, ↓reduceIte])
     irevert HexIn1; rw [hexIn1_eq]; iintro HexIn1
     imod Hfun₁ $$ %inVals₁ %ns_lm1 %Φ_panic %(fun allOuts₁ => ITree.Iris.wpMWith M Φ_panic
         (let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
          let outTable₁ := A₁.allOutSlotData.zip outVals₁
          let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
-         ITree.ITree.bind (vb₀ ((A₀.allInSlotData ctx.childTys).map
-           (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)))) fun allOuts₀ =>
+         ITree.ITree.bind (vb₀ ((A₀.allInSlotData ctx.edgeChildTys).map
+           (fun (k, τ) =>
+             lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)
+               (remapCons A₀.absId k, τ)))) fun allOuts₀ =>
          let outTable := A₀.allOutSlotData.zip (allOuts₀.take A₀.allOutSlotData.length) ++ outTable₁
          ITree.ITree.ret ((A.allOutSlotData.map (lookupSlotDataVal outTable)) ++
            allOuts₀.drop A₀.allOutSlotData.length ++ allOuts₁.drop A₁.allOutSlotData.length)) Ψ)
-      %ls_in %⟨hlen_in1, hnd_ls, hcov1⟩ Hwp Hmut_lm1 Hpmut1 Hpend1 Hch1 Hpm1 Hres1 HexIn1 Hshr1 Hraw1 Hpsh1 Hpsi1 with
-      ⟨%allOuts₁, %ls_o1, %⟨hlen_o1, hnd_o1, hcov_o1⟩, Hwp₁, Hbm1, Hpout1, Hpend_o1, HresLoan1, Hrem1, Hshr_o1, Hpso1, Hextra1⟩
+      %ls_in %⟨hlen_in1, hnd_ls, hcov1⟩ Hwp Hmut_lm1 Hpmut1 Hpend1 Hch1 Hch_s1 Hpm1 Hres1 HexIn1 HexShrIn1 Hshr1 Hraw1 Hpsh1 Hpsi1 with
+      ⟨%allOuts₁, %ls_o1, %⟨hlen_o1, hnd_o1, hcov_o1⟩, Hwp₁, Hbm1, Hpout1, Hpend_o1, HresLoan1, Hrem1, HremShr1, Hshr_o1, Hpso1, Hextra1, HexShrOut1⟩
     have hcov_keep : ∀ ℓ, (keep₁ ℓ).isSome = Bool.true → ℓ ∈ ls_o1 := fun ℓ hs => by
       by_cases hc : A.containsTopBorrowShrRes ℓ = Bool.true <;> simp [keep₁, hc] at hs
       exact hcov_o1 ℓ hs
@@ -4216,13 +5367,14 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     let outTable₁ := A₁.allOutSlotData.zip outVals₁
     let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
     let fullTbl := cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable
-    let inVals₀ := (A₀.allInSlotData ctx.childTys).map (lookupSlotDataVal fullTbl)
+    let inVals₀ := (A₀.allInSlotData ctx.edgeChildTys).map
+      (fun (k, τ) => lookupSlotDataVal fullTbl (remapCons A₀.absId k, τ))
     have hlen_out1 : outVals₁.length = A₁.allOutSlotData.length := by
       rw [List.length_take, hlen_o1]; exact Nat.min_eq_left (Nat.le_add_right _ _)
     have hlen_out1_np : (outVals₁.take A₁.outSlotData.length).length = A₁.outSlotData.length := by
       rw [List.length_take, hlen_out1]
       exact Nat.min_eq_left (by simp [LLBCSharp.RegionAbs.allOutSlotData])
-    have hlen_in0 : inVals₀.length = (A₀.allInSlotData ctx.childTys).length := List.length_map ..
+    have hlen_in0 : inVals₀.length = (A₀.allInSlotData ctx.edgeChildTys).length := List.length_map ..
     obtain ⟨U_pm1, hpm2, hpm_cont0⟩ := hpm_cont1 outVals₁ hlen_out1
     have hpout1_eq : (allOuts₁.take A₁.allOutSlotData.length).take A₁.numOutSlots = outVals₁.take A₁.numOutSlots := rfl
     irevert Hpout1; rw [hpout1_eq]; iintro Hpout1
@@ -4230,7 +5382,7 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     · iframe HUpm0 Hpout1
     have hpl_0_eq : (inVals₀.drop A₀.numLoansMut).take A₀.projLoansData.length =
         A₀.projLoansData.map (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable)) := by
-      rw [allIn_drop_loansMut_take_projLoans ctx.childTys A₀ hnd_allIn₀ hlen_in0]
+      rw [allIn_drop_loansMut_take_projLoans ctx.edgeChildTys A₀ hnd_allIn₀ hlen_in0]
       refine List.map_congr_left fun k hk => ?_
       rw [lookupSlotDataVal_zip_map hnd_allIn₀ (by
         simp [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, hk])]
@@ -4327,30 +5479,80 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
           have hf := congrArg Prod.fst heq
           rw [← hr_eq] at hf; cases hf
         | _ => simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
+    have hinVals₀_unfold : inVals₀ = (A₀.allInSlotData ctx.edgeChildTys).map (fun (k, τ) =>
+        lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable)
+          (match k with
+           | .childOut p c idx => if c == A₀.absId then .childOut p A.absId idx else .childOut p c idx
+           | k => k, τ)) := rfl
+    have hinVals₀_loan : ∀ p ∈ regionAbsLoanMutTys A₀,
+        lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2) =
+        lookupSlotDataVal (A₀.allInSlotData ctx.edgeChildTys |>.zip inVals₀)
+          (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2) := fun p hp => by
+      have hmem0 : (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2) ∈ A₀.allInSlotData ctx.edgeChildTys := by
+        simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.inSlotData, List.mem_append]
+        exact .inl (.inl (.inl (List.mem_map.mpr ⟨(p.1, eraseTyData p.2), by
+          rw [loansMutData_eq_map]; exact List.mem_map.mpr ⟨p, hp, rfl⟩, rfl⟩)))
+      dsimp only [inVals₀]
+      exact (lookupSlotDataVal_zip_map
+        (f := fun (k, τ) => lookupSlotDataVal fullTbl (remapCons A₀.absId k, τ))
+        hnd_allIn₀ hmem0).symm
+    have htake_lm0 : inVals₀.take A₀.numLoansMut =
+        (regionAbsLoanMutTys A₀).map (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)) := by
+      rw [allIn_take_loansMut_eq ctx.edgeChildTys A₀ hnd_allIn₀ hlen_in0]
+      exact List.map_congr_left fun p hp => (hinVals₀_loan p hp).symm
     irevert Hmut_lm0; rw [hlm0_eq]; iintro Hmut_lm0
-    icases (mergeAbsWaits_mutLoanInputs_left (ctx := ctx) hp_lm0 hnd_allIn₀ hlen_in0 rfl) $$
-        [Hmut_lm0 Hmut_canc] with ⟨%ns₀, Hmut0, Hres_left_back⟩
+    icases (absMutLoanInputsNested_append_intro (ctx := ctx) (slots₀ := lm₀_rem) (slots₁ := canc_mut)
+      (hvs₀ := lm₀_rem.map (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)))
+      (hvs₁ := canc_mut.map (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)))
+      (by rw [List.length_map])) $$ [Hmut_lm0 Hmut_canc] with ⟨Hmut_app0, Hres_app0⟩
     · iframe Hmut_lm0 Hmut_canc
+    irevert Hmut_app0; rw [← List.map_append]; iintro Hmut_app0
+    icases (absMutLoanInputsNested_perm (ctx := ctx) hp_lm0.symm
+      (hvs := (lm₀_rem ++ canc_mut).map (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)))
+      (by simp only [List.length_append, List.length_map])) $$ Hmut_app0 with
+      ⟨%hvs_0, %ns₀, %⟨hlen_0, hp_zip_0⟩, Hmut0, Hres_back0⟩
+    have hvs0_eq : hvs_0 = (regionAbsLoanMutTys A₀).map
+        (fun p => lookupSlotDataVal fullTbl (LLBCSharp.SlotKey.loan p.1, eraseTyData p.2)) :=
+      list_map_of_zip_perm hlen_0 hp_zip_0
+    irevert Hmut0; rw [hvs0_eq, ← htake_lm0]; iintro Hmut0
     have hppl_0_eq : (inVals₀.drop A₀.numInSlots).take A₀.pendingProjLoansData.length =
         A₀.pendingProjLoansData.map (lookupSlotDataVal inTable) :=
-      mergeAbsWaits_hppl_0_eq hnd_allIn₀ hlen_in0 rfl
+      mergeAbsWaits_hppl_0_eq hnd_allIn₀ hlen_in0 hinVals₀_unfold
         (fun k hk => hno_canc_in_out1 k hk)
         (List.map_fst_zip (Nat.le_of_eq hlen_out1_np.symm))
     irevert Hpend0; rw [← hppl_0_eq]; iintro Hpend0
     have hch_0_eq : inVals₀.drop (A₀.numInSlots + A₀.pendingProjLoansData.length) =
-        (A₀.childOutSlotData ctx.childTys).map (lookupSlotDataVal inTable) :=
-      mergeAbsWaits_hch_0_eq hnd_allIn₀ hlen_in0 rfl
+        (A₀.waitsOn.flatMap fun pid => (ctx'.edgeChildTys pid A.absId).mapIdx fun i t =>
+          (LLBCSharp.SlotKey.childOut pid A.absId i, t)).map (lookupSlotDataVal inTable) := by
+      rw [mergeAbsWaits_hch_0_eq hnd_allIn₀ hlen_in0 hinVals₀_unfold
         (fun k hk => hno_canc_in_out1 k hk)
-        (List.map_fst_zip (Nat.le_of_eq hlen_out1_np.symm))
-    ihave Hch0 : absChildOutInputs ctx A₀.waitsOn (inVals₀.drop (A₀.numInSlots + A₀.pendingProjLoansData.length)) $$ [Hch0_c]
+        (List.map_fst_zip (Nat.le_of_eq hlen_out1_np.symm))]
+      dsimp only [LLBCSharp.RegionAbs.childOutSlotData]
+      rw [map_flatMap_eq, map_flatMap_eq]
+      refine flatMap_congr_mem fun pid hpid => ?_
+      have hneA : pid ≠ A.absId := fun h => hnotA₀ (h ▸ hpid)
+      have ⟨_, he1⟩ := hw0_cons pid hpid
+      have hct : ctx'.edgeChildTys pid A.absId = ctx.edgeChildTys pid A₀.absId := by
+        dsimp only [ctx', mergeWaitsCtx]
+        rw [beq_false_of_ne hneA, beq_self_eq_true]
+        simp only [Bool.false_eq_true, ↓reduceIte, he1, List.append_nil]
+      rw [hct, map_mapIdx_eq, map_mapIdx_eq]
+      refine List.ext_getElem (by simp) fun i hi1 hi2 => ?_
+      simp only [List.getElem_mapIdx]
+      congr 1; congr 1
+      simp only [beq_self_eq_true, ↓reduceIte]
+    ihave Hch0 : absChildOutInputs ctx A₀.absId A₀.waitsOn
+        (inVals₀.drop (A₀.numInSlots + A₀.pendingProjLoansData.length)) $$ [Hch0_c]
     · rw [hch_0_eq]
-      iapply (absChildOutInputs_congr_ctx fun cid hcid => by
-        have hneA : cid ≠ A.absId := fun h => hnotA₀ (h ▸ hcid)
-        refine ⟨by dsimp only [ctx', mergeWaitsCtx]; simp [hneA], fun outs => by
-          dsimp only [ctx', mergeWaitsCtx]; simp [hneA]⟩) $$ Hch0_c
-    have hexIn0_eq : extraInsEval (GF := GF) ctx' extraIn₀ ([] ++ inTable) =
-        extraInsEval ctx extraIn₀ (tbl₀ ++ (A₀.allInSlotData ctx.childTys).zip inVals₀) :=
-      mergeAbsWaits_hexIn0_eq hnotA₀ hin₀ hdisj₀ hnd_allIn₀ rfl
+      iapply (absChildOutInputs_congr_edge (c₀ := ctx') (c₁ := ctx) (k₀ := A.absId) (k₁ := A₀.absId)
+        fun pid hpid => by
+        have hneA : pid ≠ A.absId := fun h => hnotA₀ (h ▸ hpid)
+        have ⟨hmc, he1⟩ := hw0_cons pid hpid
+        refine ⟨by dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hneA, beq_self_eq_true]; simp [he1],
+          fun _ => by dsimp only [ctx', mergeWaitsCtx]; rw [beq_false_of_ne hneA, beq_self_eq_true]; simp [hmc]⟩) $$ Hch0_c
+    have hexIn0_eq : extraInsEval (GF := GF) ctx' A.absId extraIn₀ ([] ++ inTable) =
+        extraInsEval ctx A₀.absId extraIn₀ (tbl₀ ++ (A₀.allInSlotData ctx.edgeChildTys).zip inVals₀) :=
+      mergeAbsWaits_hexIn0_eq hnotA₀ hin₀ hw0_cons hdisj₀ hnd_allIn₀ hinVals₀_unfold
         (fun k hk => hno_canc_in_out1 k hk)
         (List.map_fst_zip (Nat.le_of_eq hlen_out1_np.symm))
     irevert HexIn0; rw [hexIn0_eq]; iintro HexIn0
@@ -4360,8 +5562,8 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
          ITree.ITree.ret ((A.allOutSlotData.map (lookupSlotDataVal outTable)) ++
            allOuts₀.drop A₀.allOutSlotData.length ++ allOuts₁.drop A₁.allOutSlotData.length)) Ψ)
       %(mergeLoans ls_in ls_o1) %⟨hlen_in0, mergeLoans_nodup hnd_ls hnd_o1, hcov0⟩
-        Hwp₁ Hmut0 Hpmut0 Hpend0 Hch0 Hpm0 Hres0 HexIn0 Hshr0_full Hraw0 Hpsh0 Hpsi0 with
-      ⟨%allOuts₀, %ls_o0, %⟨hlen_o0, hnd_o0, hcov_o0⟩, Hwp₀, Hbm0, Hpout0, Hpend_o0, HresLoan0, Hrem0, Hshr_o0, Hpso0, Hextra0⟩
+        Hwp₁ Hmut0 Hpmut0 Hpend0 Hch0 Hch_s0 Hpm0 Hres0 HexIn0 HexShrIn0 Hshr0_full Hraw0 Hpsh0 Hpsi0 with
+      ⟨%allOuts₀, %ls_o0, %⟨hlen_o0, hnd_o0, hcov_o0⟩, Hwp₀, Hbm0, Hpout0, Hpend_o0, HresLoan0, Hrem0, HremShr0, Hshr_o0, Hpso0, Hextra0, HexShrOut0⟩
     let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
     let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
     let outTable₀ := A₀.allOutSlotData.zip outVals₀
@@ -4374,7 +5576,7 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
     have hlen_ch1 : childVals₁.length = (ctx.childTys A₁.absId).length := by
       rw [List.length_drop, hlen_o1]; omega
     have hlen_allA : allOuts_A.length = A.allOutSlotData.length + (ctx'.childTys A.absId).length := by
-      simp [allOuts_A, ctx', mergeWaitsCtx, List.length_append, List.length_map, hlen_ch0, hlen_ch1]
+      simp [allOuts_A, hct_A_eq, List.length_append, List.length_map, hlen_ch0, hlen_ch1]
     have htake_allA : allOuts_A.take A.allOutSlotData.length = A.allOutSlotData.map (lookupSlotDataVal outTable) := by
       have h : allOuts_A = (A.allOutSlotData.map (lookupSlotDataVal outTable)) ++ (childVals₀ ++ childVals₁) :=
         List.append_assoc ..
@@ -4505,25 +5707,50 @@ theorem OwnAbsEntryNested.mergeAbsWaits {γt : LLBC.ThreadId} {M : CoPset}
       irevert Hpend_o0 Hpend_o1; rw [hpo0_eq, hpo1_eq]; iintro Hpend_o0 Hpend_o1; rw [hpoA_eq]
       iapply (mergeAbsWaits_pendingProjOutputs_step hm hresLoan_indep)
       iframe Hpend_o0 Hpend_o1
-    isplitl [HresLoan0 HresLoan1 Hres_lm_back Hres_lm_app Hres_left_back]
+    isplitl [HresLoan0 HresLoan1 Hres_lm_back Hres_lm_app Hres_app0 Hres_back0]
     · iapply (absNestedLoanResiduals_congr_ctx (c₀ := ctx) (c₁ := ctx') fun _ _ _ _ _ _ => by
         simp [ctx', mergeWaitsCtx])
-      ihave ⟨Hres_lm0, _⟩ := Hres_left_back $$ HresLoan0
+      ihave Hres_app0_in := Hres_back0 $$ HresLoan0
+      ihave ⟨Hres_lm0, Hres_canc⟩ := Hres_app0 $$ Hres_app0_in
       ihave Hres_lm_step := Hres_lm_app $$ Hres_lm0
       ihave Hres_lm_in := Hres_lm_step $$ HresLoan1
       iapply Hres_lm_back; iexact Hres_lm_in
     isplitl [Hrem0 Hrem1]
-    · rw [hdrop_allA]
-      simp only [mergeWaitsCtx, beq_self_eq_true, ↓reduceIte,
-        List.take_left' hlen_ch0, List.drop_left' hlen_ch0]
-      iframe Hrem0 Hrem1
+    · rw [hdrop_allA, hconsA]
+      have hlen_c0 : childVals₀.length = ((ctx.consumers A₀.absId).flatMap (ctx'.edgeChildTys A.absId)).length := by
+        rw [hlen_ch0]; dsimp only [NestedResCtx.childTys]
+        congr 1; exact flatMap_congr_mem fun c hc => by
+          dsimp only [ctx', mergeWaitsCtx]; simp [he1_nil c hc]
+      iapply (absChildOutOutputs_append ctx' A.absId (cs₀ := ctx.consumers A₀.absId)
+        (cs₁ := ctx.consumers A₁.absId) hlen_c0).mpr
+      isplitl [Hrem0]
+      · iapply (absChildOutOutputs_congr_edge (c₀ := ctx) (c₁ := ctx') (p₀ := A₀.absId) (p₁ := A.absId)
+          fun c hc => by
+          refine ⟨by dsimp only [ctx', mergeWaitsCtx]; simp [he1_nil c hc],
+            fun _ => by dsimp only [ctx', mergeWaitsCtx]; simp [hc]⟩) $$ Hrem0
+      · iapply (absChildOutOutputs_congr_edge (c₀ := ctx) (c₁ := ctx') (p₀ := A₁.absId) (p₁ := A.absId)
+          fun c hc => by
+          have hnot₀ : c ∉ ctx.consumers A₀.absId := fun h => hnoBoth_cons c h hc
+          refine ⟨by dsimp only [ctx', mergeWaitsCtx]; simp [he0_nil c hc],
+            fun _ => by dsimp only [ctx', mergeWaitsCtx]; simp [hnot₀]⟩) $$ Hrem1
+    isplitl [HremShr0 HremShr1]
+    · rw [hconsA]
+      iapply (absChildOutShrOutputs_append ctx' A.absId (ctx.consumers A₀.absId) (ctx.consumers A₁.absId)).mpr
+      isplitl [HremShr0]
+      · iapply (absChildOutShrOutputs_congr_edge (c₀ := ctx) (c₁ := ctx') (p₀ := A₀.absId) (p₁ := A.absId)
+          fun c hc => by
+          dsimp only [ctx', mergeWaitsCtx]; simp [hc]) $$ HremShr0
+      · iapply (absChildOutShrOutputs_congr_edge (c₀ := ctx) (c₁ := ctx') (p₀ := A₁.absId) (p₁ := A.absId)
+          fun c hc => by
+          have hnot₀ : c ∉ ctx.consumers A₀.absId := fun h => hnoBoth_cons c h hc
+          dsimp only [ctx', mergeWaitsCtx]; simp [hnot₀]) $$ HremShr1
     isplitl [Hshr_o0 Hkeep]; · iapply (shrTokBag_merge_local hnd_o0 hnd_o1 hcov_o0 hcov_keep); iframe Hshr_o0 Hkeep
     isplitl [Hpso0 HUps1]; · iapply hps3; iframe Hpso0 HUps1
-    · iapply (extraOutsEval_append (extraOuts₀.map fun p => (p.1, fun outs => p.2 (outs.take n₀)))
-        (extraOuts₁.map fun p => (p.1, fun outs => p.2 (outs.drop n₀))) (allOuts_A.drop A.allOutSlotData.length)).mpr
-      rw [extraOutsEval_map_take, extraOutsEval_map_drop, hdrop_allA,
-        List.take_left' hlen_ch0, List.drop_left' hlen_ch0]
+    isplitl [Hextra0 Hextra1]
+    · rw [hdrop_allA]
+      iapply (extraOutsEval_merge_append hnoBoth_cons he0_nil he1_nil hout_cons₀ hout_cons₁ hlen_ch0).mpr
       iframe Hextra0 Hextra1
+    · iapply (extraShrEval_append extraShrOuts₀ extraShrOuts₁).mpr; iframe HexShrOut0 HexShrOut1
 
 end StateRelNestedHelpers
 

@@ -127,7 +127,7 @@ theorem prog_fnSpecs_quant_sound {hlc : HasLC} {st : Iris.Stuckness}
       hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false := by
     intro fn fd_s hf
     obtain ⟨f_sem, _, absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body,
-      hinit, _, _, hregs_p, hregs_r, _, _, _, hflat⟩ :=
+      hinit, _, _, hregs_p, hregs_r, _, _, hflat⟩ :=
       hbc fd_s (List.mem_of_find?_eq_some hf)
     exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false⟩
   iintro #Hprog

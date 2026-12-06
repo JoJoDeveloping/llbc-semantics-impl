@@ -176,6 +176,16 @@ theorem insideSharedValue_of_insideBorrowedValue_false {h : Hole}
     simp only [Hole.insideBorrowedValue, Bool.or_eq_false_iff] at hb
     cases δ <;> simp [Hole.insideSharedValue, ValStep.isShared, ValStep.isBorrowed, ih hb.2] at hb ⊢
 
+private theorem absSumCnt_updateAbsNoPureShr (cnt : Val → Nat) (Ω : State) (absId : AbsId) (b : Bool) :
+    absSumCnt cnt (Ω.updateAbsNoPureShr absId b).abs = absSumCnt cnt Ω.abs := by
+  simp only [State.updateAbsNoPureShr]
+  generalize Ω.abs = As
+  induction As with
+  | nil => rfl
+  | cons B Bs ih =>
+    cases hB : B.absId == absId <;>
+      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, absSumCnt_cons, ih]
+
 theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
     (hrel : StateRelCoreI Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
     Ω_r.LoanShrClean := by
@@ -202,6 +212,8 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
     exact h2
   | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact isZeroOf_mergeParentChildWaits hz hA₀ hA₁ hne hmerge
+  | absTaintNoPureShr _ _ _ _ =>
+    exact ⟨hz.1, by simpa [absSumCnt_updateAbsNoPureShr] using hz.2⟩
   | clearAbs _ _ _ => exact hz.of_removeAbs _
   | freshMutLoan hlook _ hupd _ _ hnotInShr _ _ =>
     have hv := lookup_badLoanShrClean_zero hz hlook (hall.uniqueAbsIn _)
@@ -410,6 +422,11 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
     · simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll] at ha' ⊢; exact ha'
   | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact fun ℓ => atMostOneOf_mergeParentChildWaits (hu ℓ) hA₀ hA₁ hne hmerge
+  | absTaintNoPureShr _ _ _ _ =>
+    intro ℓ
+    have hℓ := hu ℓ
+    exact ⟨hℓ.1, hℓ.2.1, by simpa [absSumCnt_updateAbsNoPureShr] using hℓ.2.2.1,
+      fun h => hℓ.2.2.2 ⟨h.1, by simpa [absSumCnt_updateAbsNoPureShr] using h.2⟩⟩
   | clearAbs _ _ _ => exact fun ℓ => (hu ℓ).of_removeAbs _
   | freshMutLoan hlook _ hupd hfreshAnon _ _ _ _ =>
     exact fun ℓ => (hu ℓ).of_hole_move_to_set (valHoleAdditive_countLoanShr ℓ)
@@ -683,8 +700,8 @@ theorem findSharedLoanVal?_mergeParentChildWaits {Ω : State} {A₀ A₁ A' : Re
     (hA₀ : Ω.findAbs? A₀.absId = some A₀) (hA₁ : Ω.findAbs? A₁.absId = some A₁)
     (hne : A₀.absId ≠ A₁.absId)
     (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A') (ℓ : Loan) :
-    ((((Ω.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-      { A' with childOutTys := A₀.childOutTys }).findSharedLoanVal? ℓ =
+    (((((Ω.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+      A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }).findSharedLoanVal? ℓ =
       Ω.findSharedLoanVal? ℓ := by
   have hamo := hu ℓ
   have hamo' := atMostOneOf_mergeParentChildWaits hamo hA₀ hA₁ hne hmerge
@@ -696,7 +713,7 @@ theorem findSharedLoanVal?_mergeParentChildWaits {Ω : State} {A₀ A₁ A' : Re
     · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
       rcases hB with hB_rw | rfl
       · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hB_rw
-        obtain ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩ := hB_rw
+        obtain ⟨B₁, ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩, rfl⟩ := hB_rw
         exact .inr ⟨B₀, hB₀, z, hz, hf⟩
       · rcases (mergeAbs_findSharedLoan_iff hmerge ℓ w).mp ⟨z, hz, hf⟩ with
             ⟨z₀, hz₀, hf₀⟩ | ⟨z₁, hz₁, hf₁⟩
@@ -708,16 +725,17 @@ theorem findSharedLoanVal?_mergeParentChildWaits {Ω : State} {A₀ A₁ A' : Re
       · have hBA₀ := eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hB he₀
         rw [hBA₀] at hz
         obtain ⟨z', hz', hf'⟩ := (mergeAbs_findSharedLoan_iff hmerge ℓ w).mpr (.inl ⟨z, hz, hf⟩)
-        exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+        exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
           List.mem_append_right _ (List.mem_singleton_self _), z', hz', hf'⟩
       · by_cases he₁ : (B.absId == A₁.absId) = Bool.true
         · have hBA₁ := eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hB he₁
           rw [hBA₁] at hz
           obtain ⟨z', hz', hf'⟩ := (mergeAbs_findSharedLoan_iff hmerge ℓ w).mpr (.inr ⟨z, hz, hf⟩)
-          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
             List.mem_append_right _ (List.mem_singleton_self _), z', hz', hf'⟩
-        · refine .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
-            List.mem_append_left _ (List.mem_map.mpr ⟨B, ?_, rfl⟩), z, hz, hf⟩
+        · refine .inr ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
+            List.mem_append_left _ (List.mem_map.mpr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+              List.mem_map.mpr ⟨B, ?_, rfl⟩, rfl⟩), z, hz, hf⟩
           simp only [State.removeAbs, List.mem_filter, bne]
           exact ⟨⟨hB, by simp [Bool.eq_false_iff.mpr he₀]⟩, by simp [Bool.eq_false_iff.mpr he₁]⟩
 

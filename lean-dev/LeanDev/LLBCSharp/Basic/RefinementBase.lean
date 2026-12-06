@@ -220,7 +220,8 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != A₀.absId && id != A₁.absId && id != absId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
 
   /-- `MergeAbs-Mut`: `⊢ A₀' ⋈ A₁' = A` implies
       `⊢ (A₀' ∪ {loan^m ℓ}) ⋈ (A₁' ∪ {borrow^m ℓ _}) = A`. -/
@@ -528,6 +529,22 @@ theorem MergeAbs.waitsOn_nodup {A₀ A₁ A : RegionAbs}
     exact nodup_dedupAbsIdsAux [] _
   | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih =>
     exact ih
+
+theorem MergeAbs.edgeOutTys_eq {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) : A.edgeOutTys = A₀.edgeOutTys ++ A₁.edgeOutTys := by
+  induction h with
+  | union => rfl
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
+
+theorem MergeAbs.childOutTys_eq {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) : A.childOutTys = A₀.childOutTys ++ A₁.childOutTys := by
+  simp only [RegionAbs.childOutTys, h.edgeOutTys_eq, List.flatMap_append]
+
+theorem MergeAbs.noPureShr_eq {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) : A.noPureShr = (A₀.noPureShr || A₁.noPureShr) := by
+  induction h with
+  | union => rfl
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
 
 theorem RewriteBorrowShr.abs_map_absId_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) :

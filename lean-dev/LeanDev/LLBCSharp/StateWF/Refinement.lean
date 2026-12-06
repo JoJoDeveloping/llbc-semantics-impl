@@ -1052,9 +1052,9 @@ private theorem State.envBorrowsHaveLoan_of_reborrowShared
       ℓ = ℓ₁ ∨ (∃ p ∈ splits, ℓ = p.2) ∨
         ∃ id' v', Ω₁ id' = some v' ∧ v'.containsBorrowShrRes ℓ = Bool.true)
     (hrew_ls : ∀ ℓ, Ω₁.containsLoanShr ℓ → Ω₃.containsLoanShr ℓ) :
-    (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [])).EnvBorrowsHaveLoan := by
+    (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [] Bool.false)).EnvBorrowsHaveLoan := by
   have hpush : ∀ {ℓ'}, (Ω₁.containsLoanShr ℓ' ∨ 1 ≤ (Val.loanShr ℓ_a v_a).countLoanShr ℓ') →
-      (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [])).containsLoanShr ℓ' := by
+      (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [] Bool.false)).containsLoanShr ℓ' := by
     rintro ℓ' (hls₁ | hpos)
     · rcases hrew_ls ℓ' hls₁ with hE | ⟨B, hB, hc⟩
       · exact .inl hE
@@ -1262,7 +1262,7 @@ theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R
         rw [hBA] at hc'
         obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
         obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inl ⟨z, hz, hzc⟩)
-        exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+        exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
           List.mem_append_right _ (List.mem_singleton_self _),
           List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
       · by_cases h₁ : (B.absId == A₁.absId) = Bool.true
@@ -1270,14 +1270,22 @@ theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R
           rw [hBA] at hc'
           obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
           obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inr ⟨z, hz, hzc⟩)
-          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
             List.mem_append_right _ (List.mem_singleton_self _),
             List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
-        · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+        · exact .inr ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
             List.mem_append_left _ (List.mem_map.mpr
-              ⟨B, List.mem_filter.mpr
-                ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
-                  by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩), hc'⟩
+              ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+                List.mem_map.mpr ⟨B, List.mem_filter.mpr
+                  ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
+                    by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩, rfl⟩), hc'⟩
+  | @absTaintNoPureShr Ω_l A _ _ _ _ _ =>
+    intro id w ℓ hid hb
+    rcases hno id w ℓ hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · have hc'' : (if B.absId == A.absId then { B with noPureShr := Bool.true } else B).containsLoanShr ℓ =
+          Bool.true := by split <;> exact hc'
+      exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, hc''⟩
   | @clearAbs Ω_l A _ hA hempty _ _ huniq =>
     intro id w ℓ hid hb
     rcases hno id w ℓ hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
@@ -1501,11 +1509,11 @@ theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R
         (((Ω_mid.pushAbs
           { absId := id_outer, regions := regions_outer,
             vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in],
-            projs := [], waitsOn := [] }).pushAbs
+            projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }).pushAbs
           { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
             projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                      τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-            waitsOn := [id_outer] }).pushAbs
+            waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
           { absId := id_main, regions := τ_in.distinctRegions,
             vals := As.flatMap RegionAbs.vals,
             projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -2745,9 +2753,9 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reborrowShared
     (hrew_any : ∀ {ℓ}, Ω₃.AnyBorInLoanShr ℓ →
       ℓ = ℓ₁ ∨ (∃ p ∈ splits, ℓ = p.2) ∨ Ω₁.AnyBorInLoanShr ℓ)
     (hrew_ls : ∀ ℓ, Ω₁.containsLoanShr ℓ → Ω₃.containsLoanShr ℓ) :
-    (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [])).AllSharedLoansBorrowsHaveLoan := by
+    (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [] Bool.false)).AllSharedLoansBorrowsHaveLoan := by
   have hpush : ∀ {ℓ'}, (Ω₁.containsLoanShr ℓ' ∨ 1 ≤ (Val.loanShr ℓ_a v_a).countLoanShr ℓ') →
-      (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [])).containsLoanShr ℓ' := by
+      (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [] Bool.false)).containsLoanShr ℓ' := by
     rintro ℓ' (hls₁ | hpos)
     · rcases hrew_ls ℓ' hls₁ with hE | ⟨B, hB, hc⟩
       · exact .inl hE
@@ -2770,7 +2778,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reborrowShared
         (State.lookup_of_update hupd) (by rw [hts]; exact h1))
     · right; omega
   have hfrom_Ωl : ∀ {ℓ'}, Ω_l.containsLoanShr ℓ' →
-      (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [])).containsLoanShr ℓ' := by
+      (Ω₃.pushAbs (RegionAbs.mk absId regions [.borrowShr ℓ_h τ_b, .loanShr ℓ_a v_a] [] [] [] Bool.false)).containsLoanShr ℓ' := by
     intro ℓ' hls_Ω
     obtain ⟨hf, ht⟩ := state_update_hole_balance (valHoleAdditive_countLoanShr ℓ') hlook hupd huniq
     have hsplit : Ω₁.containsLoanShr ℓ' ∨ 1 ≤ (Val.loanShr ℓ₀ v).countLoanShr ℓ' := by
@@ -2972,7 +2980,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
       · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
         rcases hB with hrem | rfl
         · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hrem
-          obtain ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩ := hrem
+          obtain ⟨B₁, ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩, rfl⟩ := hrem
           exact .inr ⟨B₀, hB₀, z, hzm, hzb⟩
         · rcases hm.mem_vals_imp hzm with hz₀ | hz₁
           · exact .inr ⟨A₀, List.mem_of_find?_eq_some hA₀, z, hz₀, hzb⟩
@@ -2984,7 +2992,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
         rw [hBA] at hc'
         obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
         obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inl ⟨z, hz, hzc⟩)
-        exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+        exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
           List.mem_append_right _ (List.mem_singleton_self _),
           List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
       · by_cases h₁ : (B.absId == A₁.absId) = Bool.true
@@ -2992,14 +3000,28 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
           rw [hBA] at hc'
           obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
           obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inr ⟨z, hz, hzc⟩)
-          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          exact .inr ⟨{ A' with edgeOutTys := A₀.edgeOutTys },
             List.mem_append_right _ (List.mem_singleton_self _),
             List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
-        · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+        · exact .inr ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
             List.mem_append_left _ (List.mem_map.mpr
-              ⟨B, List.mem_filter.mpr
-                ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
-                  by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩), hc'⟩
+              ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+                List.mem_map.mpr ⟨B, List.mem_filter.mpr
+                  ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
+                    by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩, rfl⟩), hc'⟩
+  | @absTaintNoPureShr Ω_l A _ _ _ _ _ =>
+    intro ℓ hany_r
+    have hany_l : Ω_l.AnyBorInLoanShr ℓ := by
+      rcases hany_r with hE | ⟨B', hB', z, hzm, hzb⟩
+      · exact .inl hE
+      · simp only [State.updateAbsNoPureShr, List.mem_map] at hB'
+        obtain ⟨B₀, hB₀, hEq⟩ := hB'
+        split at hEq <;> subst hEq <;> exact .inr ⟨B₀, hB₀, z, hzm, hzb⟩
+    rcases hshr ℓ hany_l with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · have hc'' : (if B.absId == A.absId then { B with noPureShr := Bool.true } else B).containsLoanShr ℓ =
+          Bool.true := by split <;> exact hc'
+      exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, hc''⟩
   | @clearAbs Ω_l A _ hA hempty _ _ huniq =>
     intro ℓ hany_r
     have hany_l : Ω_l.AnyBorInLoanShr ℓ := by
@@ -3344,11 +3366,11 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
         (((Ω_mid.pushAbs
           { absId := id_outer, regions := regions_outer,
             vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in],
-            projs := [], waitsOn := [] }).pushAbs
+            projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }).pushAbs
           { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
             projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                      τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-            waitsOn := [id_outer] }).pushAbs
+            waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
           { absId := id_main, regions := τ_in.distinctRegions,
             vals := As.flatMap RegionAbs.vals,
             projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),

@@ -1477,6 +1477,7 @@ inductive StateRelStep where
   | absCommAppend (absId : AbsId) (k : Nat)
   | absPerm (absId : AbsId) (vals' : List Val)
   | absPermProjs (absId : AbsId) (projs' : List AbsProj)
+  | absTaintNoPureShr (absId : AbsId)
   | clearAbs (absId : AbsId)
   | pushEmptyAbs (absId : AbsId) (regions : List RegionVar := [])
   | substLoan (ℓ_new ℓ_old : Loan)
@@ -1839,7 +1840,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1868,7 +1871,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1900,7 +1905,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
             vals := A₀.vals ++ (pre₁ ++ suf₁)
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-              (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+              (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
         if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
            !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
            Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1931,7 +1938,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           vals := A₀.vals ++ A₁.vals
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId)) }
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
@@ -1963,7 +1972,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
@@ -1976,8 +1986,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeWaitersBool Ω A₀ A₁ then
+         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -1994,7 +2003,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
@@ -2010,8 +2020,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
          !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
-         mergeWaitersBool Ω A₀ A₁ then
+         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -2028,7 +2037,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
               (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-            childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
         if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
            !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
            A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
@@ -2042,8 +2052,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
            (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
            (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-           mergeWaitersBool Ω A₀ A₁ then
+           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
           some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
         else none
       | _, _ => none
@@ -2061,7 +2070,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
          A₀.projs == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
@@ -2078,8 +2088,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeWaitersBool Ω A₀ A₁ then
+         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -2095,8 +2104,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((waits₀ ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
-      let A_res : RegionAbs := { A' with childOutTys := A₀.childOutTys }
+          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+          noPureShr := A₀.noPureShr || A₁.noPureShr }
+      let A_res : RegionAbs := { A' with edgeOutTys := A₀.edgeOutTys }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          A₀.waitsOn.contains absId₁ && decide A₀.waitsOn.Nodup &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
@@ -2110,7 +2120,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (Ω.abs.all fun C => C.absId == absId₀ || C.absId == absId₁ || !C.waitsOn.contains absId₁) &&
          (A₀.waitsOn.all fun w => w == absId₁ || !A₁.waitsOn.contains w) &&
          !Ω.waitsReachable absId₁ absId₀ then
-        some ((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).pushAbs A_res)
+        some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_res)
       else none
     | _, _ => none
   | .joinNestedMutBor h ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer =>
@@ -2133,20 +2143,23 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
               regions := regions_outer
               vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in]
               projs := []
-              waitsOn := [] }
+              waitsOn := []
+              edgeOutTys := [(id_pipe, [])] }
           let A_pipe : RegionAbs :=
             { absId := id_pipe
               regions := τ_in.distinctRegions
               vals := []
               projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                        τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
-              waitsOn := [id_outer] }
+              waitsOn := [id_outer]
+              edgeOutTys := [(id_main, [])] }
           let A_main : RegionAbs :=
             { absId := id_main
               regions := τ_in.distinctRegions
               vals := As.flatMap RegionAbs.vals
               projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
-              waitsOn := [id_pipe] }
+              waitsOn := [id_pipe]
+              edgeOutTys := [] }
           some (((Ω_mid.pushAbs A_outer).pushAbs A_pipe).pushAbs A_main)
         else none
       | none => none
@@ -2272,6 +2285,14 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup) &&
          decide (Ω.UniqueAbsAt absId) then
         some (Ω.updateAbsProjs absId projs')
+      else none
+    | none => none
+  | .absTaintNoPureShr absId =>
+    match Ω.findAbs? absId with
+    | some A =>
+      if A.absId == absId && !A.noPureShr && decide (Ω.UniqueAbsAt absId) &&
+         (Ω.abs.all fun C => !C.waitsOn.contains absId || C.noPureShr) then
+        some (Ω.updateAbsNoPureShr absId Bool.true)
       else none
     | none => none
   | .clearAbs absId =>
@@ -3020,6 +3041,14 @@ private def pickPermAbsStep? (Ω Ω_target : State) : Option (StateRelStep × St
       else none
     | none => none
   permProjsStep?.orElse fun _ =>
+  let taintStep? := Ω.abs.findSome? fun A =>
+    match Ω_target.findAbs? A.absId with
+    | some B =>
+      if !A.noPureShr && B.noPureShr then
+        tryStep? Ω (.absTaintNoPureShr A.absId)
+      else none
+    | none => none
+  taintStep?.orElse fun _ =>
   Ω_target.abs.findSome? fun B =>
     if B.vals.isEmpty && B.projs.isEmpty && !Ω.hasAbsId B.absId then
       tryStep? Ω (.pushEmptyAbs B.absId B.regions)

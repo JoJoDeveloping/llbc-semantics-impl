@@ -408,17 +408,139 @@ def retOuterChildEdge {GF : BundledGFunctors}
     (ρ_out ρ_in : RegionVar) (_cvs : List DataVal) : IProp GF :=
   let id_out := (lookupRegionAbsId? (absIds.zip regions) ρ_out).getD 0
   let id_pipe := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0
-  iprop(ctx₁.remAbs id_out [] ∗
-    extraOutsEval ((edgesExtraOuts edges id_out).filter fun p => p.1 == id_pipe) [])
+  iprop(ctx₁.remAbs id_out id_pipe [] ∗
+    extraOutsEval ctx₁ id_out ((edgesExtraOuts edges id_out).filter fun p => p.1 == id_pipe) [])
 
-private theorem extraOutsEval_eq_bigSepL_br {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] (xs : List (AbsId × (List DataVal → IProp GF))) (vs : List DataVal) :
-    extraOutsEval (GF := GF) xs vs ⊣⊢ [∗list] p ∈ xs, p.2 vs := by
+def retOuterChildEdgeShr {GF : BundledGFunctors}
+    (ctx₁ : NestedResCtx GF) (edges : List (HandoffEdge GF))
+    (regions nestedInner : List RegionVar) (absIds pipeIds : List AbsId)
+    (ρ_out ρ_in : RegionVar) : IProp GF :=
+  let id_out := (lookupRegionAbsId? (absIds.zip regions) ρ_out).getD 0
+  let id_pipe := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0
+  iprop(ctx₁.remAbsShr id_out id_pipe ∗
+    extraShrEval ((edgesExtraShrOuts edges id_out).filter fun p => p.1 == id_pipe))
+
+private theorem edgeSliceAux_nil_br (edgeChildTys : AbsId → AbsId → List DataTy)
+    (prodId consId : AbsId) :
+    ∀ cs : List AbsId, edgeSliceAux edgeChildTys prodId consId cs [] = []
+  | [] => rfl
+  | c :: cs => by
+    dsimp only [edgeSliceAux]
+    split
+    · simp
+    · simpa using edgeSliceAux_nil_br edgeChildTys prodId consId cs
+
+private theorem extraOutsEval_nil_eq_bigSepL_br {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (ctx : NestedResCtx GF) (prodId : AbsId)
+    (xs : List (AbsId × (List DataVal → IProp GF))) :
+    extraOutsEval (GF := GF) ctx prodId xs [] ⊣⊢ [∗list] p ∈ xs, p.2 [] := by
   induction xs with
   | nil => exact .rfl
   | cons x xs ih =>
+    have hsl : edgeSliceOf ctx prodId x.1 [] = [] :=
+      edgeSliceAux_nil_br ctx.edgeChildTys prodId x.1 (ctx.consumers prodId)
     dsimp only [extraOutsEval, List.foldr_cons, BI.BigSepL.bigSepL_cons]
+    rw [hsl]
     exact BI.sep_congr .rfl ih
+
+private theorem extraShrEval_eq_bigSepL_br {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (xs : List (AbsId × IProp GF)) :
+    extraShrEval (GF := GF) xs ⊣⊢ [∗list] p ∈ xs, p.2 := by
+  induction xs with
+  | nil => exact .rfl
+  | cons x xs ih =>
+    dsimp only [extraShrEval, List.foldr_cons, BI.BigSepL.bigSepL_cons]
+    exact BI.sep_congr .rfl ih
+
+private theorem absChildOutOutputs_eq_bigSepL_of_nil_br {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {ctx : NestedResCtx GF} {prodId : AbsId} :
+    ∀ {cids : List AbsId},
+      (∀ cid ∈ cids, ctx.edgeChildTys prodId cid = []) →
+      absChildOutOutputs ctx prodId cids [] ⊢ [∗list] cid ∈ cids, ctx.remAbs prodId cid []
+  | [], _ => by dsimp only [absChildOutOutputs]; exact BI.BigSepL.bigSepL_nil.mpr
+  | cid :: cids, hnil => by
+    have h0 := hnil cid (.head _)
+    dsimp only [absChildOutOutputs]
+    rw [h0, List.length_nil, List.take_zero, List.drop_zero]
+    simp only [Nat.zero_le, ↓reduceIte]
+    refine BI.sep_mono .rfl (absChildOutOutputs_eq_bigSepL_of_nil_br fun q hq => hnil q (.tail _ hq)) |>.trans ?_
+    exact (BI.BigSepL.bigSepL_cons (Φ := fun _ cid => ctx.remAbs prodId cid [])).mpr
+
+private theorem absChildOutShrOutputs_iff_bigSepL_br {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {ctx : NestedResCtx GF} {prodId : AbsId} :
+    ∀ {cids : List AbsId},
+      absChildOutShrOutputs ctx prodId cids ⊣⊢ [∗list] cid ∈ cids, ctx.remAbsShr prodId cid
+  | [] => by dsimp only [absChildOutShrOutputs]; exact BI.BigSepL.bigSepL_nil.symm
+  | cid :: cids => by
+    dsimp only [absChildOutShrOutputs]
+    exact (BI.sep_congr .rfl absChildOutShrOutputs_iff_bigSepL_br).trans
+      (BI.BigSepL.bigSepL_cons (Φ := fun _ cid => ctx.remAbsShr prodId cid)).symm
+
+private theorem list_perm_filter_split_br {α : Type _} (p : α → Bool) :
+    ∀ (xs : List α), xs.Perm (xs.filter p ++ xs.filter (fun x => !p x))
+  | [] => .nil
+  | x :: xs => by
+    by_cases hx : p x = Bool.true
+    · simp only [List.filter_cons, hx, ↓reduceIte, Bool.not_true, Bool.false_eq_true, List.cons_append]
+      exact List.Perm.cons x (list_perm_filter_split_br p xs)
+    · have hxf : p x = Bool.false := Bool.eq_false_iff.mpr hx
+      simp only [List.filter_cons, hxf, Bool.false_eq_true, ↓reduceIte, Bool.not_false]
+      exact (List.Perm.cons x (list_perm_filter_split_br p xs)).trans List.perm_middle.symm
+
+private theorem extraShrEval_partition_by_key_br {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {α : Type _} [BEq α] [LawfulBEq α]
+    (key : AbsId × IProp GF → α) :
+    ∀ {ks : List α} {xs : List (AbsId × IProp GF)},
+      ks.Nodup →
+      (∀ x ∈ xs, key x ∈ ks) →
+      extraShrEval (GF := GF) xs ⊣⊢
+        [∗list] k ∈ ks, extraShrEval (xs.filter fun x => key x == k)
+  | [], xs, _, hcov => by
+    have hnil : xs = [] := by
+      cases xs with
+      | nil => rfl
+      | cons x _ => exact absurd (hcov x (.head _)) (by simp)
+    subst hnil; exact BI.BigSepL.bigSepL_nil.symm
+  | k :: ks, xs, hnd, hcov => by
+    obtain ⟨hk_not, hnd_tl⟩ := List.nodup_cons.mp hnd
+    have hperm := list_perm_filter_split_br (fun x => key x == k) xs
+    have happ : extraShrEval (GF := GF) (xs.filter (fun x => key x == k) ++ xs.filter (fun x => !(key x == k))) ⊣⊢
+        extraShrEval (xs.filter fun x => key x == k) ∗
+          extraShrEval (xs.filter fun x => !(key x == k)) := by
+      refine (extraShrEval_eq_bigSepL_br _).trans ?_
+      refine (BI.BigSepL.bigSepL_append (Φ := fun (_ : Nat) (p : AbsId × IProp GF) => p.2)).trans ?_
+      exact BI.sep_congr (extraShrEval_eq_bigSepL_br _).symm (extraShrEval_eq_bigSepL_br _).symm
+    have hsp := (extraShrEval_perm hperm).trans happ
+    have hcov_tl : ∀ x ∈ xs.filter (fun x => !(key x == k)), key x ∈ ks := by
+      intro x hx
+      obtain ⟨hxm, hne⟩ := List.mem_filter.mp hx
+      rcases List.mem_cons.mp (hcov x hxm) with heq | hmem
+      · simp [heq] at hne
+      · exact hmem
+    have hfilt_eq : ∀ k' ∈ ks,
+        (xs.filter (fun x => !(key x == k))).filter (fun x => key x == k') =
+          xs.filter (fun x => key x == k') := fun k' hk' => by
+      rw [List.filter_filter]
+      apply List.filter_congr
+      intro x _
+      by_cases hkx : key x == k'
+      · have hne' : (key x == k) = Bool.false := by
+          have := beq_iff_eq.mp hkx
+          exact beq_false_of_ne (fun he => hk_not (he ▸ this ▸ hk'))
+        simp [hkx, hne']
+      · simp [hkx]
+    have hih := extraShrEval_partition_by_key_br key (ks := ks)
+      (xs := xs.filter (fun x => !(key x == k))) hnd_tl hcov_tl
+    refine hsp.trans ((BI.sep_congr_right hih).trans ?_)
+    have hcongr_ks :
+        ([∗list] k' ∈ ks, extraShrEval ((xs.filter fun x => !(key x == k)).filter fun x => key x == k')) ⊣⊢
+        ([∗list] k' ∈ ks, extraShrEval (xs.filter fun x => key x == k')) := by
+      refine ⟨BI.BigSepL.bigSepL_mono (PROP := IProp GF) ?_,
+          BI.BigSepL.bigSepL_mono (PROP := IProp GF) ?_⟩
+      · intro _ k' hk'; rw [hfilt_eq k' (List.mem_of_getElem? hk')]
+      · intro _ k' hk'; rw [hfilt_eq k' (List.mem_of_getElem? hk')]
+    exact (BI.sep_congr_right hcongr_ks).trans
+      (BI.BigSepL.bigSepL_cons (Φ := fun _ k => extraShrEval (xs.filter fun x => key x == k))).symm
 
 private theorem edges_flatMap_filter_perm_br {GF : BundledGFunctors}
     (id_p : AbsId) (es : List (HandoffEdge GF)) :
@@ -492,50 +614,65 @@ theorem retOuterChildEdge_pack {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
     {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
     {r : RegionVar} {id_m : AbsId} {waitingInners : List RegionVar} {childTysLen : Nat}
     (hid_out : (lookupRegionAbsId? (absIds.zip regions) r).getD 0 = id_m)
-    (hdup_or_le1 : waitingInners.length ≤ 1 ∨
-      (ctx₁.remAbs id_m [] ⊢ ctx₁.remAbs id_m [] ∗ ctx₁.remAbs id_m []))
+    (hcons_perm : (ctx₁.consumers id_m).Perm
+      (waitingInners.map fun ρ_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0))
+    (hcons_nil : ∀ cid ∈ ctx₁.consumers id_m, ctx₁.edgeChildTys id_m cid = [])
     (hnd_w : (waitingInners.map fun ρ_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0).Nodup)
     (hsub_w : ∀ p ∈ edgesExtraOuts edges id_m,
       p.1 ∈ waitingInners.map fun ρ_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0) :
     ∀ cvs : List DataVal, cvs.length = childTysLen →
-      ctx₁.remAbs id_m [] ∗ extraOutsEval (edgesExtraOuts edges id_m) [] ⊢
+      absChildOutOutputs ctx₁ id_m (ctx₁.consumers id_m) [] ∗
+        extraOutsEval ctx₁ id_m (edgesExtraOuts edges id_m) [] ⊢
         [∗list] ρ_in ∈ waitingInners,
           retOuterChildEdge ctx₁ edges regions nestedInner absIds pipeIds r ρ_in cvs := by
   intro cvs _
-  have go_copies : ∀ (ws : List RegionVar),
-      ws.length ≤ 1 ∨ (ctx₁.remAbs id_m [] ⊢ ctx₁.remAbs id_m [] ∗ ctx₁.remAbs id_m []) →
-      ctx₁.remAbs id_m [] ⊢ [∗list] _ρ ∈ ws, ctx₁.remAbs id_m [] := by
-    intro ws hcond
-    rcases hcond with hle1 | hdup
-    · cases ws with
-      | nil => iintro _; iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-      | cons w0 ws' =>
-        cases ws' with
-        | nil =>
-          iintro H; iapply BI.BigSepL.bigSepL_cons.mpr
-          isplitl [H]; · iexact H
-          · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-        | cons _ _ => simp at hle1
-    · induction ws with
-      | nil => iintro _; iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-      | cons _ ws' ih =>
-        iintro H
-        icases hdup $$ H with ⟨H1, H2⟩
-        iapply BI.BigSepL.bigSepL_cons.mpr
-        isplitl [H1]; · iexact H1
-        · iapply ih; iexact H2
-  have hrem_w : ctx₁.remAbs id_m [] ⊢ [∗list] _ρ ∈ waitingInners, ctx₁.remAbs id_m [] :=
-    go_copies waitingInners hdup_or_le1
-  have hex_part : extraOutsEval (edgesExtraOuts edges id_m) [] ⊢
+  have hrem_w : absChildOutOutputs ctx₁ id_m (ctx₁.consumers id_m) [] ⊢
       [∗list] ρ_in ∈ waitingInners,
-        extraOutsEval ((edgesExtraOuts edges id_m).filter fun p =>
+        ctx₁.remAbs id_m ((lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0) [] := by
+    refine (absChildOutOutputs_eq_bigSepL_of_nil_br hcons_nil).trans ?_
+    refine (BI.BigSepL.bigSepL_perm hcons_perm).1.trans ?_
+    rw [BI.BigSepL.bigSepL_map]
+  have hex_part : extraOutsEval ctx₁ id_m (edgesExtraOuts edges id_m) [] ⊢
+      [∗list] ρ_in ∈ waitingInners,
+        extraOutsEval ctx₁ id_m ((edgesExtraOuts edges id_m).filter fun p =>
           p.1 == (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0) [] := by
-    refine ((extraOutsEval_partition_by_key (hvs := []) Prod.fst hnd_w hsub_w).trans ?_).1
+    refine ((extraOutsEval_partition_by_key ctx₁ id_m (hvs := []) Prod.fst hnd_w hsub_w).trans ?_).1
     rw [BI.BigSepL.bigSepL_map]; exact .rfl
   refine (BI.sep_mono hrem_w hex_part).trans ?_
   refine (BI.BigSepL.bigSepL_sep_eqv (PROP := IProp GF)).2.trans ?_
   refine BI.BigSepL.bigSepL_mono fun {_ _} _ => ?_
   dsimp only [retOuterChildEdge]; rw [hid_out]
+
+theorem retOuterChildEdgeShr_pack {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {ctx₁ : NestedResCtx GF} {edges : List (HandoffEdge GF)}
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {r : RegionVar} {id_m : AbsId} {waitingInners : List RegionVar}
+    (hid_out : (lookupRegionAbsId? (absIds.zip regions) r).getD 0 = id_m)
+    (hcons_perm : (ctx₁.consumers id_m).Perm
+      (waitingInners.map fun ρ_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0))
+    (hnd_w : (waitingInners.map fun ρ_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0).Nodup)
+    (hsub_w : ∀ p ∈ edgesExtraShrOuts edges id_m,
+      p.1 ∈ waitingInners.map fun ρ_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0) :
+    absChildOutShrOutputs ctx₁ id_m (ctx₁.consumers id_m) ∗
+      extraShrEval (edgesExtraShrOuts edges id_m) ⊢
+      [∗list] ρ_in ∈ waitingInners,
+        retOuterChildEdgeShr ctx₁ edges regions nestedInner absIds pipeIds r ρ_in := by
+  have hrem_w : absChildOutShrOutputs ctx₁ id_m (ctx₁.consumers id_m) ⊢
+      [∗list] ρ_in ∈ waitingInners,
+        ctx₁.remAbsShr id_m ((lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0) := by
+    refine absChildOutShrOutputs_iff_bigSepL_br.1.trans ?_
+    refine (BI.BigSepL.bigSepL_perm hcons_perm).1.trans ?_
+    rw [BI.BigSepL.bigSepL_map]
+  have hex_part : extraShrEval (edgesExtraShrOuts edges id_m) ⊢
+      [∗list] ρ_in ∈ waitingInners,
+        extraShrEval ((edgesExtraShrOuts edges id_m).filter fun p =>
+          p.1 == (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ_in).getD 0) := by
+    refine ((extraShrEval_partition_by_key_br Prod.fst hnd_w hsub_w).trans ?_).1
+    rw [BI.BigSepL.bigSepL_map]; exact .rfl
+  refine (BI.sep_mono hrem_w hex_part).trans ?_
+  refine (BI.BigSepL.bigSepL_sep_eqv (PROP := IProp GF)).2.trans ?_
+  refine BI.BigSepL.bigSepL_mono fun {_ _} _ => ?_
+  dsimp only [retOuterChildEdgeShr]; rw [hid_out]
 
 theorem retOuterChildEdge_extract {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {ctx₁ : NestedResCtx GF} {edges : List (HandoffEdge GF)}
@@ -550,7 +687,8 @@ theorem retOuterChildEdge_extract {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Ir
     ∀ cvs : List DataVal, cvs.length = (outerParents.map Prod.snd).sum →
       concreteChildEdgesIn (retOuterChildEdge ctx₁ edges regions nestedInner absIds pipeIds)
           r outerParents cvs ⊢
-        ([∗list] cid ∈ outerWaits, ctx₁.remAbs cid []) ∗ extraOutsEval (edgesExtraIns edges id_p) [] := by
+        ([∗list] cid ∈ outerWaits, ctx₁.remAbs cid id_p []) ∗
+        extraOutsEval ctx₁ id_p (edgesExtraIns edges id_p) [] := by
   intro cvs hlen
   have hign : ∀ ρ' r' cvs',
       retOuterChildEdge ctx₁ edges regions nestedInner absIds pipeIds ρ' r' cvs' =
@@ -559,36 +697,39 @@ theorem retOuterChildEdge_extract {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Ir
   have hsplit : ([∗list] p ∈ outerParents,
         retOuterChildEdge ctx₁ edges regions nestedInner absIds pipeIds p.1 r []) ⊢
       ([∗list] p ∈ outerParents,
-        ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) []) ∗
+        ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p []) ∗
       ([∗list] p ∈ outerParents,
-        extraOutsEval ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
-          fun q => q.1 == id_p) []) := by
+        extraOutsEval ctx₁ ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)
+          ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+            fun q => q.1 == id_p) []) := by
     iintro H
     have hmono : ([∗list] p ∈ outerParents,
         retOuterChildEdge ctx₁ edges regions nestedInner absIds pipeIds p.1 r []) ⊢
         [∗list] p ∈ outerParents,
-          ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) [] ∗
-          extraOutsEval ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
-            fun q => q.1 == id_p) [] := by
+          ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p [] ∗
+          extraOutsEval ctx₁ ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)
+            ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+              fun q => q.1 == id_p) [] := by
       refine BI.BigSepL.bigSepL_mono fun {_ _} _ => ?_
       dsimp only [retOuterChildEdge]; rw [hid_p]
     iapply BI.BigSepL.bigSepL_sep_eqv.1
     iapply hmono
     iexact H
   have hrem_ent : ([∗list] p ∈ outerParents,
-        ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) []) ⊢
-      [∗list] cid ∈ outerWaits, ctx₁.remAbs cid [] := by
+        ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p []) ⊢
+      [∗list] cid ∈ outerWaits, ctx₁.remAbs cid id_p [] := by
     have hmap : ([∗list] cid ∈ outerParents.map (fun p => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0),
-          ctx₁.remAbs cid []) =
-        [∗list] p ∈ outerParents, ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) [] :=
+          ctx₁.remAbs cid id_p []) =
+        [∗list] p ∈ outerParents, ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p [] :=
       BI.BigSepL.bigSepL_map (f := fun (p : RegionVar × Nat) => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)
-        (Φ := fun _ cid => ctx₁.remAbs cid [])
+        (Φ := fun _ cid => ctx₁.remAbs cid id_p [])
     rw [← hmap]
     exact (BI.BigSepL.bigSepL_perm hwaits_perm).1
   have hex_flat : ∀ ps : List (RegionVar × Nat),
       ([∗list] p ∈ ps,
-        extraOutsEval ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
-          fun q => q.1 == id_p) []) ⊣⊢
+        extraOutsEval ctx₁ ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)
+          ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+            fun q => q.1 == id_p) []) ⊣⊢
       [∗list] e ∈ (ps.flatMap fun p =>
         edges.filter fun e => (e.prodId == (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) &&
           (e.consId == id_p)),
@@ -602,7 +743,7 @@ theorem retOuterChildEdge_extract {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Ir
         (BI.BigSepL.bigSepL_append (Φ := fun (_ : Nat) (e : HandoffEdge GF) => e.pred [])).symm)
       dsimp only [edgesExtraOuts]
       rw [List.filter_map]
-      refine (extraOutsEval_eq_bigSepL_br _ _).trans ?_
+      refine (extraOutsEval_nil_eq_bigSepL_br _ _ _).trans ?_
       rw [BI.BigSepL.bigSepL_map, List.filter_filter]
       dsimp only [Function.comp_def]
       have hfeq : (edges.filter fun e => ((e.consId == id_p) &&
@@ -619,16 +760,105 @@ theorem retOuterChildEdge_extract {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Ir
     rw [List.flatMap_map] at hpe
     exact hpe
   have hex_ent : ([∗list] p ∈ outerParents,
-        extraOutsEval ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
-          fun q => q.1 == id_p) []) ⊢
-      extraOutsEval (edgesExtraIns edges id_p) [] := by
+        extraOutsEval ctx₁ ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)
+          ((edgesExtraOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+            fun q => q.1 == id_p) []) ⊢
+      extraOutsEval ctx₁ id_p (edgesExtraIns edges id_p) [] := by
     have hmap_ex : ([∗list] p ∈ (edges.filter fun e => e.consId == id_p).map
           (fun (e : HandoffEdge GF) => (e.prodId, e.pred)), p.2 []) =
         [∗list] e ∈ edges.filter (fun e => e.consId == id_p), e.pred [] := by
       rw [BI.BigSepL.bigSepL_map]
     refine (hex_flat outerParents).1.trans ((BI.BigSepL.bigSepL_perm hperm_map).1.trans ?_)
-    rw [← hmap_ex]; dsimp only [edgesExtraIns]; exact (extraOutsEval_eq_bigSepL_br _ _).2
+    rw [← hmap_ex]; dsimp only [edgesExtraIns]; exact (extraOutsEval_nil_eq_bigSepL_br _ _ _).2
   exact hconc.trans (hsplit.trans (BI.sep_mono hrem_ent hex_ent))
+
+theorem retOuterChildEdgeShr_extract {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {ctx₁ : NestedResCtx GF} {edges : List (HandoffEdge GF)}
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {r : RegionVar} {id_p : AbsId}
+    {outerParents : List (RegionVar × Nat)} {outerWaits : List AbsId}
+    (hid_p : (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0 = id_p)
+    (hnd_op : (outerParents.map fun p => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0).Nodup)
+    (hwaits_perm : (outerParents.map fun p => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0).Perm outerWaits)
+    (hcov_in : ∀ e ∈ edges, e.consId = id_p →
+      e.prodId ∈ outerParents.map fun p => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) :
+    ([∗list] p ∈ outerParents,
+        retOuterChildEdgeShr ctx₁ edges regions nestedInner absIds pipeIds p.1 r) ⊢
+      ([∗list] cid ∈ outerWaits, ctx₁.remAbsShr cid id_p) ∗
+      extraShrEval (edgesExtraShrIns edges id_p) := by
+  have hsplit : ([∗list] p ∈ outerParents,
+        retOuterChildEdgeShr ctx₁ edges regions nestedInner absIds pipeIds p.1 r) ⊢
+      ([∗list] p ∈ outerParents,
+        ctx₁.remAbsShr ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p) ∗
+      ([∗list] p ∈ outerParents,
+        extraShrEval ((edgesExtraShrOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+          fun q => q.1 == id_p)) := by
+    iintro H
+    have hmono : ([∗list] p ∈ outerParents,
+        retOuterChildEdgeShr ctx₁ edges regions nestedInner absIds pipeIds p.1 r) ⊢
+        [∗list] p ∈ outerParents,
+          ctx₁.remAbsShr ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p ∗
+          extraShrEval ((edgesExtraShrOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+            fun q => q.1 == id_p) := by
+      refine BI.BigSepL.bigSepL_mono fun {_ _} _ => ?_
+      dsimp only [retOuterChildEdgeShr]; rw [hid_p]
+    iapply BI.BigSepL.bigSepL_sep_eqv.1
+    iapply hmono
+    iexact H
+  have hrem_ent : ([∗list] p ∈ outerParents,
+        ctx₁.remAbsShr ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p) ⊢
+      [∗list] cid ∈ outerWaits, ctx₁.remAbsShr cid id_p := by
+    have hmap : ([∗list] cid ∈ outerParents.map (fun p => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0),
+          ctx₁.remAbsShr cid id_p) =
+        [∗list] p ∈ outerParents, ctx₁.remAbsShr ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) id_p :=
+      BI.BigSepL.bigSepL_map (f := fun (p : RegionVar × Nat) => (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)
+        (Φ := fun _ cid => ctx₁.remAbsShr cid id_p)
+    rw [← hmap]
+    exact (BI.BigSepL.bigSepL_perm hwaits_perm).1
+  have hex_flat : ∀ ps : List (RegionVar × Nat),
+      ([∗list] p ∈ ps,
+        extraShrEval ((edgesExtraShrOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+          fun q => q.1 == id_p)) ⊣⊢
+      [∗list] e ∈ (ps.flatMap fun p =>
+        edges.filter fun e => (e.prodId == (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) &&
+          (e.consId == id_p)),
+        e.shrPred := by
+    intro ps
+    induction ps with
+    | nil => exact .rfl
+    | cons p ps ih =>
+      rw [List.flatMap_cons]
+      refine BI.BigSepL.bigSepL_cons.trans ((BI.sep_congr ?_ ih).trans
+        (BI.BigSepL.bigSepL_append (Φ := fun (_ : Nat) (e : HandoffEdge GF) => e.shrPred)).symm)
+      dsimp only [edgesExtraShrOuts]
+      rw [List.filter_map]
+      refine (extraShrEval_eq_bigSepL_br _).trans ?_
+      rw [BI.BigSepL.bigSepL_map, List.filter_filter]
+      dsimp only [Function.comp_def]
+      have hfeq : (edges.filter fun e => ((e.consId == id_p) &&
+          (e.prodId == (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0))) =
+          (edges.filter fun e => (e.prodId == (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) &&
+            (e.consId == id_p)) := by
+        apply List.filter_congr; intro e _; simp [Bool.and_comm]
+      rw [hfeq]; exact .rfl
+  have hperm_map : (outerParents.flatMap fun p =>
+        edges.filter fun e => (e.prodId == (lookupRegionAbsId? (absIds.zip regions) p.1).getD 0) &&
+          (e.consId == id_p)).Perm
+      (edges.filter fun e => e.consId == id_p) := by
+    have hpe := edges_flatMap_filter_perm_br id_p edges _ hnd_op hcov_in
+    rw [List.flatMap_map] at hpe
+    exact hpe
+  have hex_ent : ([∗list] p ∈ outerParents,
+        extraShrEval ((edgesExtraShrOuts edges ((lookupRegionAbsId? (absIds.zip regions) p.1).getD 0)).filter
+          fun q => q.1 == id_p)) ⊢
+      extraShrEval (edgesExtraShrIns edges id_p) := by
+    have hmap_ex : ([∗list] p ∈ (edges.filter fun e => e.consId == id_p).map
+          (fun (e : HandoffEdge GF) => (e.prodId, e.shrPred)), p.2) =
+        [∗list] e ∈ edges.filter (fun e => e.consId == id_p), e.shrPred := by
+      rw [BI.BigSepL.bigSepL_map]
+    refine (hex_flat outerParents).1.trans ((BI.BigSepL.bigSepL_perm hperm_map).1.trans ?_)
+    rw [← hmap_ex]; dsimp only [edgesExtraShrIns]; exact (extraShrEval_eq_bigSepL_br _).2
+  exact hsplit.trans (BI.sep_mono hrem_ent hex_ent)
 
 end OuterChildEdgeBridge
 

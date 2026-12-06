@@ -5376,6 +5376,10 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     fun _ _ => LLBCSharp.IrisWP.ProjResShr γt [0] [] (.adt (mutexGuardSpec 0 τ)) v_g_in
   let outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF :=
     fun _ _ _ => iprop(emp)
+  let remAbsShr : RegionVar → IProp GF :=
+    fun _ => iprop(emp)
+  let outerChildEdgeShr : RegionVar → RegionVar → IProp GF :=
+    fun _ _ => iprop(emp)
   have hmut_sig : (guardDerefMutSigOf τ name).toSymbolicStub.hasMutSignature = Bool.true := by
     simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub,
       LLBCSharp.FunDecl.hasMutSignature, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
@@ -5392,7 +5396,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     (guardDerefMutSigOf τ name).toSymbolicStub from rfl]
   simp only [hne_inner, hmut_sig, Bool.false_eq_true, ↓reduceIte]
   iexists (.borrowMut ℓ_ret v_v), hv_cur, [v_back1, v_back0_pipe, v_back0_main], [],
-    resBor, resLoan, remAbs, outerChildEdge
+    resBor, resLoan, remAbs, outerChildEdge, remAbsShr, outerChildEdgeShr
   have hleaves_ret : LLBCSharp.IrisWP.llbcShrLeavesNested
       (guardDerefMutSigOf τ name).toSymbolicStub.retTy (.borrowMut ℓ_ret v_v) hv_cur = [] := by
     simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
@@ -5586,6 +5590,9 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           isplitl []
           · iapply BI.BigSepL.bigSepL_singleton.mpr
             dsimp only [outerChildEdge]; ipureintro; trivial
+          isplitl []
+          · iapply BI.BigSepL.bigSepL_singleton.mpr
+            dsimp only [outerChildEdgeShr]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; simp only [List.filter, List.map]; ipureintro; trivial
           · unfold LLBCSharp.IrisWP.concreteProjShr; exact BI.true_intro
         · iexfalso
@@ -5668,7 +5675,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         dsimp only [List.filterMap, List.length]
         isplit
         · iintro %hfalse; exact absurd hfalse Bool.false_ne_true
-        · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p Hpend_in Hchild_in
+        · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p Hpend_in Hchild_in _Hchild_shr
           have hpnil : pipeIns = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_p)
           subst hpnil
           have hbp : v_back0_pipe [] = ITree.ret [] := by
@@ -5692,7 +5699,9 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           isplitl []; · ipureintro; rfl
           iframe HΨ_p
           isplitl []; · unfold LLBCSharp.IrisWP.concretePendingProjOutputs; ipureintro; trivial
+          isplitl [Hproj_shr]
           · dsimp only [remAbs, List.drop]; iexact Hproj_shr
+          · dsimp only [remAbsShr]; ipureintro; trivial
       · -- `ConcreteAbsInterpMainNestedG` for region `0`
         rw [hrem0, hret_mut0, hret_adtshr0]
         dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
@@ -5708,7 +5717,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         dsimp only [List.length, Nat.add_zero]
         isplit
         · iintro %hfalse; exact absurd hfalse Bool.false_ne_true
-        · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hmut_m _Hpmut_m Hrem _Hshr_m _Hpshr_m
+        · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hmut_m _Hpmut_m Hrem _Hrem_shr _Hshr_m _Hpshr_m
           have hmnil : mainIns = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_m)
           subst hmnil
           have hbm : v_back0_main [] = ITree.ret [] := by

@@ -1322,11 +1322,11 @@ inductive ReleaseAbsValsNestedI (projs : List AbsProj) :
 
 /-- Rewire `pipe_ρ`'s `BackClosure` when `.pendingProjLoans ℓ τ R` resolves to `.projLoans σ_new τ R`. -/
 def wrapBackResolvePendingLoan {E : Effect} (ℓ : Loan) (σ_new : SymId)
-    (A_old : RegionAbs) (childTys : AbsId → List DataTy) (backB : BackClosure E) :
+    (A_old : RegionAbs) (edgeChildTys : AbsId → AbsId → List DataTy) (backB : BackClosure E) :
     BackClosure E :=
   let A_new : RegionAbs := { A_old with projs := A_old.projs.map (AbsProj.resolvePendingLoan ℓ σ_new) }
   fun remVals =>
-    let newTable := (A_new.allInSlotData childTys).zip remVals
+    let newTable := (A_new.allInSlotData edgeChildTys).zip remVals
     let remapTable := A_old.projs.filterMap fun
       | .pendingProjLoans ℓ' τ R =>
         if ℓ' == ℓ then
@@ -1334,11 +1334,11 @@ def wrapBackResolvePendingLoan {E : Effect} (ℓ : Loan) (σ_new : SymId)
             ((SlotKey.pending ℓ R, dty), lookupSlotDataVal newTable (.symProj σ_new R, dty))
         else none
       | _ => none
-    backB ((A_old.allInSlotData childTys).map (lookupSlotDataVal (remapTable ++ newTable)))
+    backB ((A_old.allInSlotData edgeChildTys).map (lookupSlotDataVal (remapTable ++ newTable)))
 
 /-- Apply `wrapBackResolvePendingLoan` across every `(u, ℓ, σ_new, τ_in)` in `nestedPairs`
     and every abstraction containing `.pendingProjLoans ℓ`. -/
-def applyPendingLoanWrapsITree {E : Effect} (childTys : AbsId → List DataTy)
+def applyPendingLoanWrapsITree {E : Effect} (edgeChildTys : AbsId → AbsId → List DataTy)
     (absList : List RegionAbs) :
     List (Unnamed × Loan × SymId × Ty) → SemEnv E → SemEnv E
   | [], ρ => ρ
@@ -1347,33 +1347,39 @@ def applyPendingLoanWrapsITree {E : Effect} (childTys : AbsId → List DataTy)
       if B.projs.any (fun p => p.isPendingProjLoans && p.containsLoan ℓ) then
         match acc.getBack B.absId with
         | some backB =>
-          acc.setBack B.absId (wrapBackResolvePendingLoan ℓ σ_new B childTys backB)
+          acc.setBack B.absId (wrapBackResolvePendingLoan ℓ σ_new B edgeChildTys backB)
         | none => acc
       else acc) ρ
-    applyPendingLoanWrapsITree childTys
+    applyPendingLoanWrapsITree edgeChildTys
       (absList.map fun B => { B with projs := B.projs.map (AbsProj.resolvePendingLoan ℓ σ_new) })
       rest ρ'
 
-/-- Partially apply `childOuts` at `SlotKey.childOut childId idx` across every `C ∈ absList`
-    whose `waitsOn` contains `childId`. -/
-def applyChildOutsITree {E : Effect} (childId : AbsId) (childOuts : List DataVal)
-    (childTys : AbsId → List DataTy) : List RegionAbs → SemEnv E → SemEnv E
+/-- Partition `vals` according to the lengths of each edge's `DataTy` schema in `edgeOutTys`. -/
+def sliceEdgeVals : List (AbsId × List DataTy) → List DataVal → List (AbsId × List DataVal)
+  | [], _ => []
+  | (cid, tys) :: rest, vals =>
+    (cid, vals.take tys.length) :: sliceEdgeVals rest (vals.drop tys.length)
+
+/-- Partially apply `edgeSlices C.absId` at `SlotKey.childOut prodId C.absId idx` across every
+    `C ∈ absList` whose `waitsOn` contains `prodId`. -/
+def applyChildOutsITree {E : Effect} (prodId : AbsId) (edgeSlices : AbsId → List DataVal)
+    (edgeChildTys : AbsId → AbsId → List DataTy) : List RegionAbs → SemEnv E → SemEnv E
   | [], ρ => ρ
   | C :: rest, ρ =>
     let ρ' :=
-      if C.waitsOn.contains childId then
-        let C_after : RegionAbs := C.removeWaitsOn childId
+      if C.waitsOn.contains prodId then
+        let C_after : RegionAbs := C.removeWaitsOn prodId
         match ρ.getBack C.absId with
         | some backC =>
           ρ.setBack C.absId
-            (BackClosure.partialApplyChildOut childId childOuts
-              (C.allInSlotData childTys) (C_after.allInSlotData childTys) backC)
+            (BackClosure.partialApplyChildOut prodId C.absId (edgeSlices C.absId)
+              (C.allInSlotData edgeChildTys) (C_after.allInSlotData edgeChildTys) backC)
         | none => ρ
       else ρ
-    applyChildOutsITree childId childOuts childTys rest ρ'
+    applyChildOutsITree prodId edgeSlices edgeChildTys rest ρ'
 
-/-- Stage 1b nested-abstraction `wrapBackSlot` operating on `allInSlotData childTys`
-    (preserving `pendingProjLoansData ++ childOutSlotData childTys` after `applyPendingLoanWrapsITree`). -/
+/-- Stage 1b nested-abstraction `wrapBackSlot` operating on `allInSlotData edgeChildTys`
+    (preserving `pendingProjLoansData ++ childOutSlotData edgeChildTys` after `applyPendingLoanWrapsITree`). -/
 def wrapBackSlotNested {E : Effect} (extraSlots : List (SlotKey × DataTy))
     (link : ProjReleaseLink) (dv_child : DataVal)
     (backAnc : BackClosure E) : BackClosure E :=
@@ -1385,7 +1391,7 @@ def wrapBackSlotNested {E : Effect} (extraSlots : List (SlotKey × DataTy))
 
 /-- Stage 1b nested-abstraction `applyProjLinksITree` threading `ProjReleaseLink` outputs
     across ancestors that may have `pendingProjLoans` or `waitsOn ≠ []`. -/
-def applyProjLinksNestedITree {E : Effect} (childTys : AbsId → List DataTy)
+def applyProjLinksNestedITree {E : Effect} (edgeChildTys : AbsId → AbsId → List DataTy)
     (absList : List RegionAbs) (outTable : List ((SlotKey × DataTy) × DataVal)) :
     List ProjReleaseLink → SemEnv E → Option (SemEnv E)
   | [], ρ => some ρ
@@ -1395,33 +1401,36 @@ def applyProjLinksNestedITree {E : Effect} (childTys : AbsId → List DataTy)
       let dv_child := lookupSlotDataVal outTable (link.childSlot, link.dty)
       let extraSlots :=
         match absList.find? (fun B => B.absId == link.ancId) with
-        | some B => B.pendingProjLoansData ++ B.childOutSlotData childTys
+        | some B => B.pendingProjLoansData ++ B.childOutSlotData edgeChildTys
         | none => []
-      applyProjLinksNestedITree childTys absList outTable rest
+      applyProjLinksNestedITree edgeChildTys absList outTable rest
         (ρ.setBack link.ancId (wrapBackSlotNested extraSlots link dv_child backAnc))
     | none => none
 
 /-- Continuation transformer for `ReorgITreeM.endAbstractionNested` (0 `.later`s):
     resolves pending loan wraps against `absPreResolve`, applies Stage 1b nested proj links
-    over `allInSlotData childTys`, and then partially applies `childVals` onto waiting parents. -/
+    over `allInSlotData edgeChildTys`, and then partially applies `childVals` onto waiting parents. -/
 def applyReorgEndAbsNestedITree {E : Effect} {R : Type} (A : RegionAbs)
     (absPreResolve : List RegionAbs) (Ω_rem_afterProjs : State) (links : List ProjReleaseLink)
     (pairs : List (Unnamed × SymId × Ty))
     (nestedPairs : List (Unnamed × Loan × SymId × Ty))
     (k_shr : ContITree E R) : ContITree E R :=
-  let childTys : AbsId → List DataTy := fun id =>
-    if id == A.absId then A.childOutTys else Ω_rem_afterProjs.childTysOf id
+  let edgeChildTys : AbsId → AbsId → List DataTy := fun pid cid =>
+    if pid == A.absId then A.edgeOutTysFor cid else Ω_rem_afterProjs.edgeChildTysOf pid cid
   fun ρ =>
     match ρ.getBack A.absId with
     | some backA =>
       ITree.bind (backA []) fun allOuts =>
         let outVals := allOuts.take A.allOutSlotData.length
         let childVals := allOuts.drop A.allOutSlotData.length
+        let slices := sliceEdgeVals A.edgeOutTys childVals
+        let edgeSlices : AbsId → List DataVal := fun cid =>
+          (slices.find? (fun p => p.1 == cid)).elim [] Prod.snd
         let ρ₁ := bindEndAbsPairs outVals pairs 0 ρ
-        let ρ₂ := applyPendingLoanWrapsITree childTys absPreResolve nestedPairs ρ₁
-        match applyProjLinksNestedITree childTys Ω_rem_afterProjs.abs (A.allOutSlotData.zip outVals) links ρ₂ with
+        let ρ₂ := applyPendingLoanWrapsITree edgeChildTys absPreResolve nestedPairs ρ₁
+        match applyProjLinksNestedITree edgeChildTys Ω_rem_afterProjs.abs (A.allOutSlotData.zip outVals) links ρ₂ with
         | some ρ₃ =>
-          let ρ₄ := applyChildOutsITree A.absId childVals childTys Ω_rem_afterProjs.abs ρ₃
+          let ρ₄ := applyChildOutsITree A.absId edgeSlices edgeChildTys Ω_rem_afterProjs.abs ρ₃
           k_shr ρ₄
         | none => ITree.panic
     | none => ITree.panic
@@ -1568,7 +1577,7 @@ def applyReorgSplitPendingMutITree {E : Effect} {R_eff : Type}
     (ℓ : Loan) (τ_in : Ty) (R_reg : List RegionVar)
     (pre_p suf_p : List AbsProj)
     (k : ContITree E R_eff) : ContITree E R_eff :=
-  let childTys := Ω.childTysOf
+  let edgeChildTys := Ω.edgeChildTysOf
   match holeToITreeState Ω h_borrow, h_loan.root, Ω.lookup h_borrow, Ω.findAbs? pipeId with
   | some m_v, .abs absId _, some (.borrowMut _ v_gb), some A_pipe =>
     let (v_outer, pipe_vals, pipe_projs) := splitPendingByTy R_reg v_gb τ_in
@@ -1585,11 +1594,11 @@ def applyReorgSplitPendingMutITree {E : Effect} {R_eff : Type}
             | some backOuter, some backPipe =>
               ITree.bind (m_v ρ) fun dv_v =>
                 let backOuter' : BackClosure E := fun remVals =>
-                  let remTable := (A_outer'.allInSlotData childTys).zip remVals
+                  let remTable := (A_outer'.allInSlotData edgeChildTys).zip remVals
                   let dv_loan := outerMergeLoansVal remTable v_outer dv_v
                   let fullTable := ((SlotKey.loan ℓ, eraseTyData τ_in), dv_loan) :: remTable
-                  let fullArgs := (A_outer.allInSlotData childTys).map (lookupSlotDataVal fullTable)
-                  backOuter (fullArgs ++ remVals.drop (A_outer'.allInSlotData childTys).length)
+                  let fullArgs := (A_outer.allInSlotData edgeChildTys).map (lookupSlotDataVal fullTable)
+                  backOuter (fullArgs ++ remVals.drop (A_outer'.allInSlotData edgeChildTys).length)
                 let backPipe' : BackClosure E := fun pipeInVals =>
                   ITree.bind (backPipe pipeInVals) fun pipeOutVals =>
                     let oldOutTable := A_pipe.allOutSlotData.zip pipeOutVals
@@ -2683,7 +2692,8 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
         intro _; first | rfl | decide | assumption)
       (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
         intro _; first | exact .refl _ | decide | assumption)
-      (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys) :
+      (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee := by decide) :
       SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
   | expandSymSum {Ω Ω_mid₀ Ω_mid₁ : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
@@ -2800,7 +2810,7 @@ theorem SymEvalStmtITree.length_eq {E : Effect} {prog : Prog} {fnEnv : FnEnv E} 
   | .brk _ _ _ => rfl
   | .cont _ _ _ => rfl
   | .loop _ hcont => (SymEvalLoopContITree.length_eq hcont).2
-  | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
   | .expandSymSum _ _ _ _ _ _ heval₀ heval₁ _ => by
     have ih₀ := SymEvalStmtITree.length_eq heval₀
     have ih₁ := SymEvalStmtITree.length_eq heval₁
@@ -2942,8 +2952,6 @@ def BorrowChecksSem {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
           StateRelITree Ω' Ω₁ (finalContITree fd absIds) (K[i]'(by omega)))) ∧
-      (fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.true →
-        Stmt.noEmitBackCalls prog fd.body = Bool.true) ∧
       fd.nestedInnerRegions = []
 
 /-- Top-level user-facing borrow-checking predicate against a native Lean function `FnLean E fd`. -/
@@ -3150,9 +3158,7 @@ def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : Fun
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
-          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega)))) ∧
-      ((fd.params.any (fun (_, τ) => τ.hasShrBorrows) || fd.retTy.hasShrBorrows) = Bool.true →
-        Stmt.noEmitBackCalls prog fd.body = Bool.true)
+          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))))
 
 /-- Stage 1b user-facing borrow-checking predicate against `FnLeanNested E fd`. -/
 def BorrowChecksITreeNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)

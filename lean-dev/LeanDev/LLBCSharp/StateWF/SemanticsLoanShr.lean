@@ -1464,7 +1464,7 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
     · exact .inr ⟨B, List.mem_append_left _ hB, hz⟩
   refine ⟨fun id v ℓ hid hb => hkeep ℓ (hno id v ℓ hid hb), ?_, hkeep⟩
   cases hinst with
-  | @mk A_in A_out absIds _ hlen _ _ _ hin hout _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen _ _ _ hin hout _ _ _ _ _ _ nps =>
     intro ℓ_s w_s ℓ hf hb
     dsimp only [State.findSharedLoanVal?, State.pushAbsList, HOrElse.hOrElse, OrElse.orElse] at hf
     cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome?
@@ -1483,7 +1483,8 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
         have hAm : A ∈ (absIds.zip regions).map (fun x =>
             { absId := x.1, regions := [x.2],
               vals := (A_in x.2).1 ++ (A_out x.2).1,
-              projs := (A_in x.2).2 ++ (A_out x.2).2 }) := by
+              projs := (A_in x.2).2 ++ (A_out x.2).2,
+              noPureShr := nps }) := by
           rw [hEqA]; simp
         have hzm : z ∈ A.vals := by rw [hEqz]; simp
         obtain ⟨⟨aid, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hAm
@@ -1496,13 +1497,14 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
           let A_abs : RegionAbs :=
             { absId := aid', regions := [regions[i]],
               vals := (A_in regions[i]).1 ++ (A_out regions[i]).1,
-              projs := (A_in regions[i]).2 ++ (A_out regions[i]).2 }
+              projs := (A_in regions[i]).2 ++ (A_out regions[i]).2,
+              noPureShr := nps }
           refine .inr ⟨A_abs, ?_, ?_⟩
           · refine List.mem_append_right _ (List.mem_map.mpr ?_)
             exact ⟨(aid', regions[i]), List.mem_iff_getElem.mpr ⟨i, by simp [hlen, hi], by simp [aid']⟩, rfl⟩
           · exact List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds
-      _ _ _ _ _ _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys mainChildTys =>
+      _ _ _ _ _ _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys outerEdgeTys nps =>
     intro ℓ_s w_s ℓ hf hb
     dsimp only [State.findSharedLoanVal?, State.pushAbsList, HOrElse.hOrElse, OrElse.orElse] at hf
     cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome?
@@ -1521,7 +1523,7 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
         have hAm : A ∈ buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy)
             absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun _ => [])
             (fun ρ => P_in ρ ++ P_out ρ) (fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
-            (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) pipeChildTys mainChildTys := by
+            (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) pipeChildTys outerEdgeTys nps := by
           rw [hEqA]; simp
         have hzm : z ∈ A.vals := by rw [hEqz]; simp
         dsimp only [buildNestedAbsList] at hAm
@@ -1532,7 +1534,7 @@ theorem InstSig.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionV
             (Ω.pushAbsList (buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy)
               absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun _ => [])
               (fun ρ => P_in ρ ++ P_out ρ) (fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
-              (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) pipeChildTys mainChildTys)).containsLoanShr ℓ := by
+              (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) pipeChildTys outerEdgeTys nps)).containsLoanShr ℓ := by
           intro ρ₀ z₀ hout_m hfz₀
           obtain ⟨ρ', hρ', u, hu, hls⟩ :=
             sem_projOutputNested_abs_findSharedLoan?_has_loanShr hout hout_m hfz₀ hb
@@ -1574,14 +1576,15 @@ theorem InstSig.preserves_borrowsHaveLoan {Ω : State} {regions : List RegionVar
   obtain ⟨hno', hshr', hkeep⟩ := hinst.pushAbsList_borrowsHaveLoan hret_regs hno hshr
   refine ⟨hno', hshr', hkeep, fun ℓ hb => ?_⟩
   cases hinst with
-  | @mk A_in A_out absIds _ hlen _ _ _ _ hout _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen _ _ _ _ hout _ _ _ _ _ _ nps =>
     obtain ⟨ρ, hρ, u, hu, hls⟩ := sem_projOutput_borrowShrRes_has_loanShr hout hb
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem (hret_regs ρ hρ)
     let aid := absIds[i]'(hlen ▸ hi)
     let A_abs : RegionAbs :=
       { absId := aid, regions := [regions[i]],
         vals := (A_in regions[i]).1 ++ (A_out regions[i]).1,
-        projs := (A_in regions[i]).2 ++ (A_out regions[i]).2 }
+        projs := (A_in regions[i]).2 ++ (A_out regions[i]).2,
+        noPureShr := nps }
     refine .inr ⟨A_abs, ?_, ?_⟩
     · refine List.mem_append_right _ (List.mem_map.mpr ?_)
       exact ⟨(aid, regions[i]), List.mem_iff_getElem.mpr ⟨i, by simp [hlen, hi], by simp [aid]⟩, rfl⟩

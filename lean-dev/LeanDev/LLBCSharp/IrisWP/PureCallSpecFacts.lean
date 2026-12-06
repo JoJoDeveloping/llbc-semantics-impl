@@ -2117,12 +2117,14 @@ theorem buildNestedAbsList_absId_mem
     {outerOf : RegionVar → List RegionVar}
     {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
     {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
-    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
     (hlen : absIds.length = regions.length) (hlenPipe : pipeIds.length = nestedInner.length)
     (hnd : (absIds ++ pipeIds).Nodup) (hndReg : regions.Nodup) (hndNested : nestedInner.Nodup)
     {A : RegionAbs}
     (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-      pipeChildTys mainChildTys) :
+      pipeChildTys outerEdgeTys noPureShr) :
     A.absId ∈ absIds ++ pipeIds := by
   have hndSplit := List.nodup_append.mp hnd
   have hm := (lookupRegionAbsId?_mem_inj hlen hndSplit.1 hndReg).1
@@ -2177,9 +2179,10 @@ theorem buildNestedAbsList_absId_nodup
     (hlen : absIds.length = regions.length) (hlenPipe : pipeIds.length = nestedInner.length)
     (hnd : (absIds ++ pipeIds).Nodup) (hndReg : regions.Nodup) (hndNested : nestedInner.Nodup)
     (pipeChildTys : RegionVar → List DataTy := fun _ => [])
-    (mainChildTys : RegionVar → List DataTy := fun _ => []) :
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+    (noPureShr : Bool := Bool.false) :
     ((buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-      pipeChildTys mainChildTys).map
+      pipeChildTys outerEdgeTys noPureShr).map
       RegionAbs.absId).Nodup := by
   have hndSplit := List.nodup_append.mp hnd
   have hm := lookupRegionAbsId?_mem_inj hlen hndSplit.1 hndReg
@@ -2206,15 +2209,20 @@ theorem buildNestedAbsList_absId_nodup
             [{ absId := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0, regions := [ρ],
                vals := pipeVals ρ, projs := pipeProjs ρ,
                waitsOn := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions)),
-               childOutTys := pipeChildTys ρ },
+               edgeOutTys := [((lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, pipeChildTys ρ)],
+               noPureShr := noPureShr },
              { absId := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, regions := [ρ],
                vals := mainVals ρ, projs := mainProjs ρ,
                waitsOn := [(lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0],
-               childOutTys := mainChildTys ρ }]
+               edgeOutTys := [],
+               noPureShr := noPureShr }]
           else
             [{ absId := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, regions := [ρ],
                vals := mainVals ρ, projs := mainProjs ρ, waitsOn := [],
-               childOutTys := mainChildTys ρ }]).map RegionAbs.absId →
+               edgeOutTys := (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap
+                 fun r_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) r_in).map
+                   fun id_pipe => (id_pipe, outerEdgeTys ρ r_in),
+               noPureShr := noPureShr }]).map RegionAbs.absId →
         (a = id_m ∧ id_m ∈ absIds ∧ lookupRegionAbsId? (absIds.zip regions) ρ = some id_m) ∨
         (∃ id_p ∈ pipeIds, ρ ∈ nestedInner ∧ a = id_p ∧
           lookupRegionAbsId? (pipeIds.zip nestedInner) ρ = some id_p) := by
@@ -2237,25 +2245,294 @@ theorem buildNestedAbsList_absId_nodup
     · subst heq; exact hdisj a hid₂ a hid_p₁ rfl
     · subst heq; exact hne (hp.2 ρ₁ hρn₁ ρ₂ hρn₂ a hlk_p₁ hlk_p₂)
 
+private theorem nodup_filterMap_of_inj {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α}, xs.Nodup →
+    (∀ x₁ ∈ xs, ∀ x₂ ∈ xs, ∀ b, f x₁ = some b → f x₂ = some b → x₁ = x₂) →
+    (xs.filterMap f).Nodup
+  | [], _, _ => .nil
+  | x :: xs, hnd, hinj => by
+    simp only [List.nodup_cons] at hnd
+    have hrest : (xs.filterMap f).Nodup :=
+      nodup_filterMap_of_inj hnd.2 (fun a ha b hb =>
+        hinj a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb))
+    simp only [List.filterMap_cons]
+    cases hfx : f x with
+    | none => exact hrest
+    | some b =>
+      refine List.nodup_cons.mpr ⟨fun hb => ?_, hrest⟩
+      rw [List.mem_filterMap] at hb
+      rcases hb with ⟨y, hy, hfy⟩
+      have hxy := hinj x List.mem_cons_self y (List.mem_cons_of_mem _ hy) b hfx hfy
+      exact hnd.1 (hxy ▸ hy)
+
+theorem buildNestedAbsList_consumers_nodup
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
+    (hlenPipe : pipeIds.length = nestedInner.length)
+    (hnd : (absIds ++ pipeIds).Nodup) (hndNested : nestedInner.Nodup)
+    {A : RegionAbs}
+    (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys outerEdgeTys noPureShr) :
+    A.consumers.Nodup := by
+  have hp := lookupRegionAbsId?_mem_inj hlenPipe (List.nodup_append.mp hnd).2.1 hndNested
+  simp only [buildNestedAbsList, List.mem_flatMap] at hA
+  rcases hA with ⟨ρ, _, hmem⟩
+  split at hmem
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with rfl | rfl <;> simp [RegionAbs.consumers]
+  · simp only [List.mem_singleton] at hmem
+    subst hmem
+    have hmap :
+        (RegionAbs.consumers
+          { absId := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0
+            regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ, waitsOn := []
+            edgeOutTys := (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap
+              fun r_in => (lookupRegionAbsId? (pipeIds.zip nestedInner) r_in).map
+                fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
+            noPureShr := noPureShr }) =
+        (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap
+          (lookupRegionAbsId? (pipeIds.zip nestedInner)) := by
+      simp only [RegionAbs.consumers]
+      induction nestedInner.filter (fun r_in => (outerOf r_in).contains ρ) with
+      | nil => rfl
+      | cons r rs ih =>
+        simp only [List.filterMap_cons]
+        cases hlk : lookupRegionAbsId? (pipeIds.zip nestedInner) r with
+        | none => exact ih
+        | some id_p => simp [ih]
+    rw [hmap]
+    refine nodup_filterMap_of_inj (list_nodup_filter _ hndNested) ?_
+    intro x₁ hx₁ x₂ hx₂
+    exact hp.2 x₁ (List.mem_filter.mp hx₁).1 x₂ (List.mem_filter.mp hx₂).1
+
+theorem buildNestedAbsList_consumers_subset_absId
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
+    (hlen : absIds.length = regions.length) (hlenPipe : pipeIds.length = nestedInner.length)
+    (hnd : (absIds ++ pipeIds).Nodup) (hndReg : regions.Nodup) (hndNested : nestedInner.Nodup)
+    (hnestedSub : ∀ r ∈ nestedInner, r ∈ regions)
+    {A : RegionAbs}
+    (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys outerEdgeTys noPureShr)
+    {cid : AbsId} (hcid : cid ∈ A.consumers) :
+    ∃ C ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys outerEdgeTys noPureShr, C.absId = cid := by
+  have hndSplit := List.nodup_append.mp hnd
+  have hm := (lookupRegionAbsId?_mem_inj hlen hndSplit.1 hndReg).1
+  have hp := (lookupRegionAbsId?_mem_inj hlenPipe hndSplit.2.1 hndNested).1
+  have hA' := hA
+  simp only [buildNestedAbsList, List.mem_flatMap] at hA'
+  rcases hA' with ⟨ρ, hρ, hmem⟩
+  split at hmem
+  · rename_i hnest
+    have hρn : ρ ∈ nestedInner := List.contains_iff_mem.mp hnest
+    obtain ⟨id_m, _, hlk_m⟩ := hm ρ hρ
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with rfl | rfl
+    · simp only [RegionAbs.consumers, List.map_cons, List.map_nil, List.mem_singleton, hlk_m,
+        Option.getD_some] at hcid
+      subst hcid
+      refine ⟨{ absId := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, regions := [ρ],
+                vals := mainVals ρ, projs := mainProjs ρ,
+                waitsOn := [(lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0],
+                edgeOutTys := [], noPureShr := noPureShr }, ?_, by simp [hlk_m]⟩
+      rw [buildNestedAbsList, List.mem_flatMap]
+      refine ⟨ρ, hρ, ?_⟩
+      simp only [hnest, ↓reduceIte]
+      exact List.mem_cons_of_mem _ List.mem_cons_self
+    · simp [RegionAbs.consumers] at hcid
+  · simp only [List.mem_singleton] at hmem
+    subst hmem
+    simp only [RegionAbs.consumers, List.mem_map, List.mem_filterMap, List.mem_filter,
+      Option.map_eq_some_iff] at hcid
+    rcases hcid with ⟨⟨_, _⟩, ⟨r_in, ⟨hr_in, _⟩, id_p, hlk_p, heq_pair⟩, heq_cid⟩
+    cases heq_pair; cases heq_cid
+    have hr_reg : r_in ∈ regions := hnestedSub r_in hr_in
+    have hr_nest : nestedInner.contains r_in = Bool.true := List.contains_iff_mem.mpr hr_in
+    refine ⟨{ absId := (lookupRegionAbsId? (pipeIds.zip nestedInner) r_in).getD 0, regions := [r_in],
+              vals := pipeVals r_in, projs := pipeProjs r_in,
+              waitsOn := (outerOf r_in).filterMap (lookupRegionAbsId? (absIds.zip regions)),
+              edgeOutTys := [((lookupRegionAbsId? (absIds.zip regions) r_in).getD 0, pipeChildTys r_in)],
+              noPureShr := noPureShr }, ?_, by simp [hlk_p]⟩
+    rw [buildNestedAbsList, List.mem_flatMap]
+    refine ⟨r_in, hr_reg, ?_⟩
+    simp only [hr_nest, ↓reduceIte]
+    exact List.mem_cons_self
+
+theorem buildNestedAbsList_transpose_coherence
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
+    (hlen : absIds.length = regions.length) (hlenPipe : pipeIds.length = nestedInner.length)
+    (hnd : (absIds ++ pipeIds).Nodup) (hndReg : regions.Nodup) (hndNested : nestedInner.Nodup)
+    (houterSub : ∀ r_in ∈ nestedInner, ∀ r_out ∈ outerOf r_in, r_out ∈ regions ∧ r_out ∉ nestedInner)
+    {A C : RegionAbs}
+    (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys outerEdgeTys noPureShr)
+    (hC : C ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys outerEdgeTys noPureShr) :
+    C.absId ∈ A.consumers ↔ A.absId ∈ C.waitsOn := by
+  have hndSplit := List.nodup_append.mp hnd
+  have hm := lookupRegionAbsId?_mem_inj hlen hndSplit.1 hndReg
+  have hp := lookupRegionAbsId?_mem_inj hlenPipe hndSplit.2.1 hndNested
+  have hdisj := hndSplit.2.2
+  simp only [buildNestedAbsList, List.mem_flatMap] at hA hC
+  rcases hA with ⟨ρA, hρA, hmemA⟩
+  rcases hC with ⟨ρC, hρC, hmemC⟩
+  obtain ⟨id_mA, hid_mA, hlk_mA⟩ := hm.1 ρA hρA
+  obtain ⟨id_mC, hid_mC, hlk_mC⟩ := hm.1 ρC hρC
+  split at hmemA
+  · rename_i hnestA
+    have hρAn : ρA ∈ nestedInner := List.contains_iff_mem.mp hnestA
+    obtain ⟨id_pA, hid_pA, hlk_pA⟩ := hp.1 ρA hρAn
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmemA
+    rcases hmemA with rfl | rfl
+    · split at hmemC
+      · rename_i hnestC
+        have hρCn : ρC ∈ nestedInner := List.contains_iff_mem.mp hnestC
+        obtain ⟨id_pC, hid_pC, hlk_pC⟩ := hp.1 ρC hρCn
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hmemC
+        rcases hmemC with rfl | rfl
+        · constructor
+          · intro hc
+            simp only [RegionAbs.consumers, List.map_cons, List.map_nil, List.mem_singleton,
+              hlk_pC, hlk_mA, Option.getD_some] at hc
+            exact False.elim (hdisj id_mA hid_mA id_pC hid_pC hc.symm)
+          · intro hw
+            simp only [List.mem_filterMap, hlk_pA, Option.getD_some] at hw
+            rcases hw with ⟨r_out, hr_out, hlk_out⟩
+            have hr_reg := (houterSub ρC hρCn r_out hr_out).1
+            obtain ⟨id_out, hid_out, hlk_out'⟩ := hm.1 r_out hr_reg
+            rw [hlk_out'] at hlk_out
+            cases hlk_out
+            exact False.elim (hdisj _ hid_out _ hid_pA rfl)
+        · simp only [RegionAbs.consumers, List.map_cons, List.map_nil, List.mem_singleton,
+            hlk_mC, hlk_mA, hlk_pA, hlk_pC, Option.getD_some]
+          constructor
+          · intro heq
+            have hρeq := hm.2 ρC hρC ρA hρA id_mC hlk_mC (heq ▸ hlk_mA)
+            subst hρeq
+            rw [hlk_pC] at hlk_pA
+            cases hlk_pA; rfl
+          · intro heq
+            have hρeq := hp.2 ρA hρAn ρC hρCn id_pA hlk_pA (heq ▸ hlk_pC)
+            subst hρeq
+            rw [hlk_mC] at hlk_mA
+            cases hlk_mA; rfl
+      · rename_i hnotC
+        simp only [List.mem_singleton] at hmemC
+        subst hmemC
+        simp only [RegionAbs.consumers, List.map_cons, List.map_nil, List.mem_singleton,
+          hlk_mC, hlk_mA, Option.getD_some, List.not_mem_nil, iff_false]
+        intro heq
+        have hρeq := hm.2 ρC hρC ρA hρA id_mC hlk_mC (heq ▸ hlk_mA)
+        subst hρeq
+        exact hnotC hnestA
+    · simp only [RegionAbs.consumers, List.map_nil, List.not_mem_nil, false_iff]
+      intro hw
+      split at hmemC
+      · rename_i hnestC
+        have hρCn : ρC ∈ nestedInner := List.contains_iff_mem.mp hnestC
+        obtain ⟨id_pC, hid_pC, hlk_pC⟩ := hp.1 ρC hρCn
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hmemC
+        rcases hmemC with rfl | rfl
+        · simp only [List.mem_filterMap, hlk_mA, Option.getD_some] at hw
+          rcases hw with ⟨r_out, hr_out, hlk_out⟩
+          have hr_spec := houterSub ρC hρCn r_out hr_out
+          have hρeq := hm.2 r_out hr_spec.1 ρA hρA id_mA hlk_out hlk_mA
+          exact hr_spec.2 (hρeq ▸ hρAn)
+        · simp only [List.mem_singleton, hlk_pC, hlk_mA, Option.getD_some] at hw
+          exact hdisj id_mA hid_mA id_pC hid_pC hw
+      · simp only [List.mem_singleton] at hmemC
+        subst hmemC
+        simp at hw
+  · rename_i hnotA
+    simp only [List.mem_singleton] at hmemA
+    subst hmemA
+    split at hmemC
+    · rename_i hnestC
+      have hρCn : ρC ∈ nestedInner := List.contains_iff_mem.mp hnestC
+      obtain ⟨id_pC, hid_pC, hlk_pC⟩ := hp.1 ρC hρCn
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hmemC
+      rcases hmemC with rfl | rfl
+      · constructor
+        · intro hc
+          simp only [RegionAbs.consumers, List.mem_map, List.mem_filterMap, List.mem_filter,
+            Option.map_eq_some_iff, hlk_pC, Option.getD_some] at hc
+          rcases hc with ⟨⟨_, _⟩, ⟨r_in, ⟨hr_in, hr_cont⟩, id_p, hlk_p, heq_pair⟩, heq_id⟩
+          cases heq_pair; cases heq_id
+          have hρeq := hp.2 r_in hr_in ρC hρCn _ hlk_p hlk_pC
+          subst hρeq
+          simp only [List.mem_filterMap, hlk_mA, Option.getD_some]
+          exact ⟨ρA, List.contains_iff_mem.mp hr_cont, hlk_mA⟩
+        · intro hw
+          simp only [List.mem_filterMap, hlk_mA, Option.getD_some] at hw
+          rcases hw with ⟨r_out, hr_out, hlk_out⟩
+          have hr_spec := houterSub ρC hρCn r_out hr_out
+          have hρeq := hm.2 r_out hr_spec.1 ρA hρA id_mA hlk_out hlk_mA
+          subst hρeq
+          simp only [RegionAbs.consumers, List.mem_map, List.mem_filterMap, List.mem_filter,
+            Option.map_eq_some_iff, hlk_pC, Option.getD_some]
+          exact ⟨(id_pC, outerEdgeTys r_out ρC),
+            ⟨ρC, ⟨hρCn, List.contains_iff_mem.mpr hr_out⟩, id_pC, hlk_pC, rfl⟩, rfl⟩
+      · constructor
+        · intro hc
+          simp only [RegionAbs.consumers, List.mem_map, List.mem_filterMap, List.mem_filter,
+            Option.map_eq_some_iff, hlk_mC, Option.getD_some] at hc
+          rcases hc with ⟨⟨_, _⟩, ⟨r_in, ⟨hr_in, _⟩, id_p, hlk_p, heq_pair⟩, heq_id⟩
+          cases heq_pair; cases heq_id
+          obtain ⟨id_p', hid_p', hlk_p'⟩ := hp.1 r_in hr_in
+          rw [hlk_p'] at hlk_p; cases hlk_p
+          exact False.elim (hdisj _ hid_mC _ hid_p' rfl)
+        · intro hw
+          simp only [List.mem_singleton, hlk_pC, hlk_mA, Option.getD_some] at hw
+          exact False.elim (hdisj id_mA hid_mA id_pC hid_pC hw)
+    · rename_i hnotC
+      simp only [List.mem_singleton] at hmemC
+      subst hmemC
+      simp only [RegionAbs.consumers, List.mem_map, List.mem_filterMap, List.mem_filter,
+        Option.map_eq_some_iff, hlk_mC, Option.getD_some, List.not_mem_nil,
+        iff_false]
+      rintro ⟨⟨_, _⟩, ⟨r_in, ⟨hr_in, _⟩, id_p, hlk_p, heq_pair⟩, heq_id⟩
+      cases heq_pair; cases heq_id
+      obtain ⟨id_p', hid_p', hlk_p'⟩ := hp.1 r_in hr_in
+      rw [hlk_p'] at hlk_p; cases hlk_p
+      exact hdisj _ hid_mC _ hid_p' rfl
+
 theorem InstSig.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
     {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
     (As.map RegionAbs.absId).Nodup := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ _ _ _ noPureShr =>
     have hmap : (((absIds.zip regions).map (fun (id, ρ) =>
         ({ absId := id, regions := [ρ],
            vals := (A_in ρ).1 ++ (A_out ρ).1,
-           projs := (A_in ρ).2 ++ (A_out ρ).2 } : RegionAbs))).map
+           projs := (A_in ρ).2 ++ (A_out ρ).2,
+           noPureShr := noPureShr } : RegionAbs))).map
         RegionAbs.absId) = absIds := by
       rw [List.map_map]
       exact map_fst_zip_eq_left hlen
     rw [hmap]
     exact hnodupAbs
-  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr =>
     exact buildNestedAbsList_absId_nodup regions _ absIds pipeIds _ _ _ _ _
-      hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys mainChildTys
+      hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys outerEdgeTys noPureShr
 
 theorem InstSig.freshAbs {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
@@ -2263,14 +2540,14 @@ theorem InstSig.freshAbs {Ω : State} {regions : List RegionVar}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
     ∀ A ∈ As, Ω.FreshAbsId A.absId := by
   cases hinst with
-  | mk _ _ hfresh _ _ _ _ _ _ =>
+  | mk _ _ hfresh _ _ _ _ _ _ _ _ _ _ =>
     intro A hA
     rcases List.mem_map.mp hA with ⟨⟨id, ρ⟩, hz, rfl⟩
     exact hfresh id (List.of_mem_zip hz).1
-  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr =>
     intro A hA
     exact hfresh A.absId (buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
-      (mainChildTys := mainChildTys) hlen hlenPipe hndAbs hndReg
+      (outerEdgeTys := outerEdgeTys) (noPureShr := noPureShr) hlen hlenPipe hndAbs hndReg
       (list_nodup_filter _ hndReg) hA)
 
 theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
@@ -2278,7 +2555,7 @@ theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : Lis
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hnested : nestedInnerRegionsOf regions paramTys retTy = []) :
-    ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj),
+    ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj) (noPureShr : Bool),
       absIds.length = regions.length ∧ absIds.Nodup ∧
       (∀ id ∈ absIds, Ω.FreshAbsId id) ∧
       WellTypedArgs Ω regions argVals paramTys ∧
@@ -2295,11 +2572,12 @@ theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : Lis
         { absId := id
           regions := [ρ]
           vals := (A_in ρ).1 ++ (A_out ρ).1
-          projs := (A_in ρ).2 ++ (A_out ρ).2 }) := by
+          projs := (A_in ρ).2 ++ (A_out ρ).2
+          noPureShr := noPureShr }) := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnd hf ht hin hout hshr hdisj hpart hopaque =>
-    exact ⟨absIds, A_in, A_out, hlen, hnd, hf, ht, hin, hout, hshr, hdisj, hpart, hopaque, rfl⟩
-  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen hnd hf ht hin hout hshr hdisj hpart hopaque _ _ noPureShr =>
+    exact ⟨absIds, A_in, A_out, noPureShr, hlen, hnd, hf, ht, hin, hout, hshr, hdisj, hpart, hopaque, rfl⟩
+  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact False.elim (hne hnested)
 
 theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
@@ -2310,7 +2588,9 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
     ∃ (absIds pipeIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj)
       (A_in_dir A_in_nest : RegionVar → List Val)
       (P_in P_out : RegionVar → List AbsProj)
-      (pipeChildTys mainChildTys : RegionVar → List DataTy),
+      (pipeChildTys : RegionVar → List DataTy)
+      (outerEdgeTys : RegionVar → RegionVar → List DataTy)
+      (noPureShr : Bool),
       hasSelfNestedMutTys paramTys retTy = Bool.false ∧
       regions.Nodup ∧
       absIds.length = regions.length ∧
@@ -2335,14 +2615,14 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
         (outerRegionsOfInnerTys paramTys retTy)
         (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
         (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-        pipeChildTys mainChildTys := by
+        pipeChildTys outerEdgeTys noPureShr := by
   cases hinst with
-  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil =>
+  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil _ _ =>
     exact False.elim (hnested hnil)
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ hself hndReg hlen hlenPipe hndAbs
-      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hws2 hord pipeChildTys mainChildTys =>
-    exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
-      hself, hndReg, hlen, hlenPipe, hndAbs,
+      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hws2 hord pipeChildTys outerEdgeTys noPureShr =>
+    exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, outerEdgeTys,
+      noPureShr, hself, hndReg, hlen, hlenPipe, hndAbs,
       hf, ht, hin, hA_in_vals, hout, hshr, hdisj, hpart, hopaque, hws2, hord, rfl⟩
 
 /-! ## 4. `BorrowChecksSem` & `BorrowChecksITree` Region Compatibility -/

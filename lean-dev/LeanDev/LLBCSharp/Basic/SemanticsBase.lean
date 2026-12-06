@@ -1410,7 +1410,8 @@ def buildNestedAbsList (regions nestedInner : List RegionVar)
     (mainVals : RegionVar → List Val)
     (mainProjs : RegionVar → List AbsProj)
     (pipeChildTys : RegionVar → List DataTy := fun _ => [])
-    (mainChildTys : RegionVar → List DataTy := fun _ => []) : List RegionAbs :=
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+    (noPureShr : Bool := Bool.false) : List RegionAbs :=
   let mainPairs := absIds.zip regions
   let pipePairs := pipeIds.zip nestedInner
   regions.flatMap fun ρ =>
@@ -1419,12 +1420,37 @@ def buildNestedAbsList (regions nestedInner : List RegionVar)
       let id_pipe := (lookupRegionAbsId? pipePairs ρ).getD 0
       let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? mainPairs)
       [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
-          waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+          waitsOn := pipeWaits, edgeOutTys := [(id_main, pipeChildTys ρ)],
+          noPureShr := noPureShr },
         { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-          waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+          waitsOn := [id_pipe], edgeOutTys := [], noPureShr := noPureShr } ]
     else
+      let outEdges := (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+        (lookupRegionAbsId? pipePairs r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in)
       [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-          waitsOn := [], childOutTys := mainChildTys ρ } ]
+          waitsOn := [], edgeOutTys := outEdges, noPureShr := noPureShr } ]
+
+def FunDecl.outerEdgeDataTysAt (fd : FunDecl) (ρ_out ρ_in : RegionVar) : List DataTy :=
+  Ty.nestedMutInnerDataTysForOuter ρ_out ρ_in fd.retTy
+
+theorem mem_buildNestedAbsList_noPureShr
+    (regions nestedInner : List RegionVar)
+    (absIds pipeIds : List AbsId)
+    (outerOf : RegionVar → List RegionVar)
+    (pipeVals : RegionVar → List Val) (pipeProjs : RegionVar → List AbsProj)
+    (mainVals : RegionVar → List Val) (mainProjs : RegionVar → List AbsProj)
+    (pipeChildTys : RegionVar → List DataTy)
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy)
+    (noPureShr : Bool) :
+    ∀ A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr,
+      A.noPureShr = noPureShr := by
+  intro A hA
+  simp only [buildNestedAbsList, List.mem_flatMap] at hA
+  rcases hA with ⟨ρ, _, hmem⟩
+  split at hmem <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+  · rcases hmem with rfl | rfl <;> rfl
+  · subst hmem; rfl
 
 private theorem flatMap_congr_left {α β : Type _} {f g : α → List β} :
     ∀ {xs : List α}, (∀ x ∈ xs, f x = g x) → xs.flatMap f = xs.flatMap g
@@ -1440,12 +1466,13 @@ theorem buildNestedAbsList_nil_nestedInner
     (mainVals : RegionVar → List Val) (mainProjs : RegionVar → List AbsProj)
     (hlen : absIds.length = regions.length) (hnd : regions.Nodup)
     (pipeChildTys : RegionVar → List DataTy := fun _ => [])
-    (mainChildTys : RegionVar → List DataTy := fun _ => []) :
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+    (noPureShr : Bool := Bool.false) :
     buildNestedAbsList regions [] absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
-      pipeChildTys mainChildTys =
+      pipeChildTys outerEdgeTys noPureShr =
       (absIds.zip regions).map (fun (id, ρ) =>
         { absId := id, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
-          childOutTys := mainChildTys ρ }) := by
+          edgeOutTys := [], noPureShr := noPureShr }) := by
   induction regions generalizing absIds with
   | nil =>
     cases absIds with
@@ -1465,7 +1492,8 @@ theorem buildNestedAbsList_nil_nestedInner
         have hne_r : r ≠ ρ := fun hEq => hnd.1 (hEq ▸ hρ)
         simp [lookupRegionAbsId?, hne_r]
       have hih := ih as hlen hnd.2
-      simp only [buildNestedAbsList, List.contains_nil, Bool.false_eq_true, ↓reduceIte] at hih ⊢
+      simp only [buildNestedAbsList, List.contains_nil, Bool.false_eq_true, ↓reduceIte,
+        List.filter_nil, List.filterMap_nil] at hih ⊢
       rw [List.flatMap_cons, List.zip_cons_cons, List.map_cons, List.singleton_append,
         List.cons.injEq]
       refine ⟨?_, ?_⟩
@@ -1495,13 +1523,15 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
         decide)
       (hopaqueRet : opaqueSharedRetOk argVals paramTys retTy = Bool.true := by decide)
       (hnested : nestedInnerRegionsOf regions paramTys retTy = [] := by decide)
-      (hself : hasSelfNestedMutTys paramTys retTy = Bool.false := by decide) :
+      (hself : hasSelfNestedMutTys paramTys retTy = Bool.false := by decide)
+      (noPureShr : Bool := Bool.false) :
       InstSig Ω regions paramTys argVals retTy
         ((absIds.zip regions).map (fun (id, ρ) =>
           { absId := id
             regions := [ρ]
             vals := (A_in ρ).1 ++ (A_out ρ).1
-            projs := (A_in ρ).2 ++ (A_out ρ).2 }))
+            projs := (A_in ρ).2 ++ (A_out ρ).2
+            noPureShr := noPureShr }))
         v_out
   | mkNested {A_in A_out : RegionVar → List Val × List AbsProj}
       {A_in_dir A_in_nest : RegionVar → List Val}
@@ -1532,13 +1562,14 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true := by decide)
       (hord : nestedArgMutOrderOk regions argVals paramTys = Bool.true := by decide)
       (pipeChildTys : RegionVar → List DataTy := fun _ => [])
-      (mainChildTys : RegionVar → List DataTy := fun _ => []) :
+      (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+      (noPureShr : Bool := Bool.false) :
       InstSig Ω regions paramTys argVals retTy
         (buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
           (outerRegionsOfInnerTys paramTys retTy)
           (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
           (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-          pipeChildTys mainChildTys)
+          pipeChildTys outerEdgeTys noPureShr)
         v_out
 
 /-- Evaluate call argument operands left-to-right into values (`Ω₀ ⊢ \vec{op} ⇓ (\vec{v}, Ω_n)`). -/
@@ -2011,7 +2042,8 @@ inductive InitSym (fd : FunDecl) :
         { absId := id
           regions := [ρ]
           vals := (A_ext ρ).1 ++ (A_out_params ρ).1
-          projs := (A_ext ρ).2 ++ (A_out_params ρ).2 }))
+          projs := (A_ext ρ).2 ++ (A_out_params ρ).2
+          noPureShr := !fd.isPureShrCallee }))
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hnested : fd.nestedInnerRegions = [] := by decide)
@@ -2038,7 +2070,8 @@ inductive InitSym (fd : FunDecl) :
       (hA_in : A_in = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
         fd.outerRegionsOfInner
         (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-        (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2))
+        (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+        (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by decide) :
@@ -2055,7 +2088,8 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
         { absId := id
           regions := [ρ]
           vals := (A_out_ret ρ).1 ++ (A_ext ρ).1
-          projs := (A_out_ret ρ).2 ++ (A_ext ρ).2 }))
+          projs := (A_out_ret ρ).2 ++ (A_ext ρ).2
+          noPureShr := !fd.isPureShrCallee }))
       (hnested : fd.nestedInnerRegions = [] := by decide)
       (houtlives : fd.outlives = [] := by decide) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
@@ -2085,7 +2119,8 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
         (fun ρ => (links ρ).flatMap InternalLink.pipeVals)
         (fun ρ => A_out_ret_pipe ρ ++ A_ext_pipe ρ ++ (links ρ).flatMap (InternalLink.pipeProjs ρ))
         (fun ρ => (A_out_ret_main ρ).1 ++ (A_ext ρ).1 ++ (links ρ).flatMap InternalLink.mainVals)
-        (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))) :
+        (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
+        (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
 /-! ## Stage 1b Compatibility & Disjointness Lemmas -/
@@ -2281,7 +2316,7 @@ theorem InstSig.hasSelfNestedMut_false {Ω : State} {regions : List RegionVar}
     (h : InstSig Ω regions paramTys argVals retTy As v_out) :
     hasSelfNestedMutTys paramTys retTy = Bool.false := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ _ _ hs => exact hs
-  | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact hs
+  | mk _ _ _ _ _ _ _ _ _ _ _ hs _ => exact hs
+  | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact hs
 
 end LeanDev.LLBCSharp

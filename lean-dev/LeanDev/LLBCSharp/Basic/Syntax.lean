@@ -178,6 +178,42 @@ def flatMut : Ty → Bool
   | .refMut _ τ | .unsafeCell τ => !τ.hasBorrows
   | .adt s => s.flatMut
 
+/-- Nested-borrow shape predicate: allows arbitrary `.refMut` depth while preserving
+    `!τ.hasBorrows` inside `.unsafeCell` and `flatMut` inside `.ref` / `.adt`. -/
+def nestedMutShapeOk : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.nestedMutShapeOk && τ₁.nestedMutShapeOk
+  | .ref _ τ => τ.flatMut
+  | .refMut _ τ => τ.nestedMutShapeOk
+  | .unsafeCell τ => !τ.hasBorrows
+  | .adt s => s.flatMut
+
+theorem hasBorrows_false_imp_nestedMutShapeOk :
+    ∀ {τ : Ty}, τ.hasBorrows = Bool.false → τ.nestedMutShapeOk = Bool.true
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [hasBorrows, Bool.or_eq_false_iff] at h
+    simp [nestedMutShapeOk, hasBorrows_false_imp_nestedMutShapeOk h.1,
+      hasBorrows_false_imp_nestedMutShapeOk h.2]
+  | .ref _ _, h | .refMut _ _, h => by simp [hasBorrows] at h
+  | .unsafeCell _, h => by simp [hasBorrows] at h; simp [nestedMutShapeOk, h]
+  | .adt s, h => by
+    simp only [hasBorrows, LLBC.AdtSpec.hasBorrows_eq, Bool.or_eq_false_iff] at h
+    simp [nestedMutShapeOk, LLBC.AdtSpec.flatMut_eq, h.2]
+
+theorem flatMut_imp_nestedMutShapeOk :
+    ∀ {τ : Ty}, τ.flatMut = Bool.true → τ.nestedMutShapeOk = Bool.true
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [flatMut, Bool.and_eq_true] at h
+    simp [nestedMutShapeOk, flatMut_imp_nestedMutShapeOk h.1, flatMut_imp_nestedMutShapeOk h.2]
+  | .ref _ _, h => by simpa [flatMut, nestedMutShapeOk] using h
+  | .refMut _ _, h => by
+    simp only [flatMut, Bool.not_eq_true'] at h
+    dsimp only [nestedMutShapeOk]
+    exact hasBorrows_false_imp_nestedMutShapeOk h
+  | .unsafeCell _, h | .adt _, h => by simpa [flatMut, nestedMutShapeOk] using h
+
 /-- Whether a symbolic value of type `τ` has no borrows inside `UnsafeCell`/`Adt` type args
     and can be forgotten via `ToAbs`. -/
 def isFlatSymForget : Ty → Bool
@@ -476,23 +512,21 @@ theorem FunDecl.isStage1aSig_iff (fd : FunDecl) :
     fd.isStage1aSig = Bool.true ↔ fd.nestedInnerRegions = [] ∧ fd.outlives = [] := by
   simp [FunDecl.isStage1aSig]
 
+/-- Whether a callee's region abstractions support pure-shared backward execution:
+    both `pureShrOk = true` and `emitBack = false`. -/
+def FunDecl.isPureShrCallee (fd : FunDecl) : Bool :=
+  fd.pureShrOk && !fd.emitBack
+
+@[simp]
+theorem FunDecl.isPureShrCallee_eq (fd : FunDecl) :
+    fd.isPureShrCallee = (fd.pureShrOk && !fd.emitBack) := rfl
+
 /-- A program is a list of function declarations (`Prog`). -/
 abbrev Prog := List FunDecl
 
 /-- Look up a function declaration by name in a program. -/
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
-
-/-- Whether every `.call` in `s` resolves in `prog` to a declaration with `emitBack = false`. -/
-def Stmt.noEmitBackCalls (prog : Prog) : Stmt → Bool
-  | .skip | .assign _ _ | .output _ | .ret | .panic | .brk _ | .cont _ => Bool.true
-  | .seq s₀ s₁ | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ =>
-    s₀.noEmitBackCalls prog && s₁.noEmitBackCalls prog
-  | .loop s => s.noEmitBackCalls prog
-  | .call _ fnName _ =>
-    match prog.findFun? fnName with
-    | some d => !d.emitBack
-    | none => Bool.true
 
 /-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
 

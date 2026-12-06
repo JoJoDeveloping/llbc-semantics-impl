@@ -41,8 +41,10 @@ theorem NestedCtxWF.empty {GF : BundledGFunctors} :
 
 theorem NestedCtxWF.rbFreshCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF}
     (hctx : NestedCtxWF ctx) (_absId : AbsId) :
-    NestedCtxWF (rbFreshCtx ctx _absId) :=
-  hctx.with_remAbs_childTys _ _
+    NestedCtxWF (rbFreshCtx ctx _absId) where
+  loanChildSlot_isChildOut := hctx.loanChildSlot_isChildOut
+  hresLoan_indep := hctx.hresLoan_indep
+  hresBor_dup := hctx.hresBor_dup
 
 theorem NestedCtxWF.mergeWaitsCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF}
     (hctx : NestedCtxWF ctx) (A₀ A₁ A : RegionAbs) :
@@ -52,12 +54,9 @@ theorem NestedCtxWF.mergeWaitsCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF
     cases h0 : ctx.loanChildSlot? ℓ with
     | none => simp [IrisWP.mergeWaitsCtx, h0] at hk
     | some k₀ =>
-      obtain ⟨cid, i, rfl⟩ := hctx.loanChildSlot_isChildOut ℓ k₀ h0
+      obtain ⟨p, c, i, rfl⟩ := hctx.loanChildSlot_isChildOut ℓ k₀ h0
       simp only [IrisWP.mergeWaitsCtx, h0, Option.map_some, Option.some.injEq] at hk
-      rw [← hk]; dsimp only [remapMergeSlotKey]
-      split
-      · exact ⟨_, _, rfl⟩
-      · split <;> exact ⟨_, _, rfl⟩
+      rw [← hk]; exact ⟨_, _, _, rfl⟩
   hresLoan_indep := hctx.hresLoan_indep
   hresBor_dup := hctx.hresBor_dup
 
@@ -69,10 +68,9 @@ theorem NestedCtxWF.mergeParentChildCtx {GF : BundledGFunctors} {ctx : NestedRes
     cases h0 : ctx.loanChildSlot? ℓ with
     | none => simp [IrisWP.mergeParentChildCtx, h0] at hk
     | some k₀ =>
-      obtain ⟨cid, i, rfl⟩ := hctx.loanChildSlot_isChildOut ℓ k₀ h0
+      obtain ⟨p, c, i, rfl⟩ := hctx.loanChildSlot_isChildOut ℓ k₀ h0
       simp only [IrisWP.mergeParentChildCtx, h0, Option.map_some, Option.some.injEq] at hk
-      rw [← hk]; dsimp only [remapParentSlotKey]
-      split <;> exact ⟨_, _, rfl⟩
+      rw [← hk]; exact ⟨_, _, _, rfl⟩
   hresLoan_indep := hctx.hresLoan_indep
   hresBor_dup := hctx.hresBor_dup
 
@@ -88,20 +86,20 @@ private theorem NestedCtxWF.rbFreshCtxList {GF : BundledGFunctors} {ctx : Nested
 
 private theorem rbFreshCtxList_eq_of_mem {GF : BundledGFunctors} (ctx : NestedResCtx GF) :
     ∀ {ids : List AbsId} {id : AbsId}, id ∈ ids →
-      (rbFreshCtxList ctx ids).childTys id = [] ∧
-        ((emp : IProp GF) ⊢ (rbFreshCtxList ctx ids).remAbs id [])
+      (rbFreshCtxList ctx ids).consumers id = [] ∧
+        ∀ cid, (rbFreshCtxList ctx ids).edgeChildTys id cid = []
   | id' :: ids, id, hm => by
     rcases List.mem_cons.mp hm with rfl | htl
-    · exact ⟨by simp [rbFreshCtxList, rbFreshCtx], by simp [rbFreshCtxList, rbFreshCtx]⟩
+    · exact ⟨by simp [rbFreshCtxList, rbFreshCtx], fun cid => by simp [rbFreshCtxList, rbFreshCtx]⟩
     · have ih := rbFreshCtxList_eq_of_mem ctx htl
       dsimp only [rbFreshCtxList, rbFreshCtx]
       constructor
       · split
         · rfl
         · exact ih.1
-      · split
-        · exact .rfl
-        · exact ih.2
+      · intro cid; split
+        · rfl
+        · exact ih.2 cid
 
 end NestedCtx
 
@@ -293,20 +291,14 @@ private theorem OwnStateNestedBaseFrameAt.congr_ctx_fresh {γt : LLBC.ThreadId} 
   · unfold OwnStateNested
     iexists edges; isplitl []
     · ipureintro
-      rcases hmeta with ⟨⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15,
-        hchildTys, hremAbs⟩, hedges⟩
-      refine ⟨⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, ?_, ?_⟩, hedges⟩
-      · intro B hB
-        have hne : B.absId ≠ absId := fun he => hfresh ⟨B, hB, he⟩
-        simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
-        exact hchildTys B hB
-      · intro B hB
-        have hne : B.absId ≠ absId := fun he => hfresh ⟨B, hB, he⟩
-        rcases hremAbs B hB with hdup | hcnt
-        · left; intro vs
-          simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
-          exact hdup vs
-        · exact .inr hcnt
+      rcases hmeta with ⟨⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, hdag⟩, hedges⟩
+      refine ⟨⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, fun B hB => ?_⟩, hedges⟩
+      have hne : B.absId ≠ absId := fun he => hfresh ⟨B, hB, he⟩
+      obtain ⟨hnd_c, hiff, hed, hcons⟩ := hdag B hB
+      refine ⟨by simpa [rbFreshCtx, hne] using hnd_c,
+        fun cid => by simpa [rbFreshCtx, hne] using hiff cid,
+        fun cid => by simpa [rbFreshCtx, hne] using hed cid,
+        by simpa [rbFreshCtx, hne] using hcons⟩
     iframe Henv Hpool Hsb
     iapply (OwnAbsListNested.congr_ctx_fresh fun B hB => ⟨fun he => hfresh ⟨B, hB, he⟩, fun hw => by
       obtain ⟨T, hT, hTid⟩ := hwo.targets_exist B hB absId hw
@@ -595,25 +587,26 @@ private theorem extSymCtxPin_mergeParentChildWaits {S_sym_ext S_sym : SymCtx} {�
     (hall : Ω_l.AllUniqueAbs)
     (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
     (hm : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A') :
-    let A := { A' with childOutTys := A₀.childOutTys }
+    let A := { A' with edgeOutTys := A₀.edgeOutTys }
     ExtSymCtxPin S_sym_ext S_sym
-      ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs A) := by
+      (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId).pushAbs A) := by
   intro A
-  let Ω_r := ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs A)
+  let Ω_r := (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId).pushAbs A)
   have hmem₀ := List.mem_of_find?_eq_some hA₀
   have hmem₁ := List.mem_of_find?_eq_some hA₁
   have hmem_rw : ∀ B ∈ Ω_l.abs, B.absId ≠ A₀.absId → B.absId ≠ A₁.absId →
-      B.rewriteWaitsOn A'.absId A₀.absId ∈ Ω_r.abs := by
+      (B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId ∈ Ω_r.abs := by
     intro B hB h0 h1
-    refine List.mem_append_left _ (List.mem_map.mpr ⟨B,
-      List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hB, by simp [h0]⟩, by simp [h1]⟩, rfl⟩)
+    refine List.mem_append_left _ (List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨B,
+      List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hB, by simp [h0]⟩, by simp [h1]⟩, rfl⟩, rfl⟩)
   intro σ sr hs
   obtain ⟨⟨B, hB, τ, R, hpb⟩, hno_pl, hno_vs, hS⟩ := hpin σ sr hs
   have hmem_r : ∀ {C : RegionAbs}, C ∈ Ω_r.abs →
       C = A ∨ ∃ C₀ ∈ Ω_l.abs, C₀.vals = C.vals ∧ C₀.projs = C.projs := by
     intro C hC
     rcases List.mem_append.mp hC with hC_rw | hC_A
-    · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC_rw
+    · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hC_rw
+      obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
       exact .inr ⟨C₀, (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1, rfl, rfl⟩
     · exact .inl (List.mem_singleton.mp hC_A)
   refine ⟨?_, ?_, ?_, hS⟩
@@ -627,7 +620,8 @@ private theorem extSymCtxPin_mergeParentChildWaits {S_sym_ext S_sym : SymCtx} {�
         exact ⟨A, List.mem_append_right _ List.mem_cons_self, τ, R,
           show AbsProj.projBorrows σ τ R ∈ A'.projs from
             mergeAbs_mem_projBorrows hm (hno_pl A₀ hmem₀) (hno_pl A₁ hmem₁) (.inr (hBA₁ ▸ hpb))⟩
-      · exact ⟨B.rewriteWaitsOn A'.absId A₀.absId, hmem_rw B hB h0 h1, τ, R, hpb⟩
+      · exact ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
+          hmem_rw B hB h0 h1, τ, R, hpb⟩
   · intro C hC p hp hpl
     rcases hmem_r hC with rfl | ⟨C₀, hC₀, _, hpe⟩
     · rcases MergeAbs.projs_mem hm hp with hp₀ | hp₁
@@ -749,12 +743,13 @@ private theorem extSymCtxPin_joinNestedMutBor {S_sym_ext S_sym S_sym' : SymCtx} 
     (hS_ne : ∀ σ, ¬ Ω_l.FreshSym σ → S_sym' σ = S_sym σ) :
     let A_outer : RegionAbs :=
       { absId := id_outer, regions := regions_outer,
-        vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }
+        vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+        edgeOutTys := [(id_pipe, [])] }
     let A_pipe : RegionAbs :=
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }
     let A_main : RegionAbs :=
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := As.flatMap RegionAbs.vals,
@@ -915,12 +910,13 @@ private theorem stateProjWF_joinNestedMutBor {Ω_l Ω_mid : State} {h : Hole} {�
     (hnoRefInRef : τ_in.noRefInRef = Bool.true) :
     let A_outer : RegionAbs :=
       { absId := id_outer, regions := regions_outer,
-        vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }
+        vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+        edgeOutTys := [(id_pipe, [])] }
     let A_pipe : RegionAbs :=
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }
     let A_main : RegionAbs :=
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := As.flatMap RegionAbs.vals,
@@ -1465,10 +1461,7 @@ private theorem stateRel_mergeAbsWaits_nested_bridge {γt : LLBC.ThreadId} {E : 
       Val.borrowMut ℓ (.ignored τ) ∈ A.vals)
     (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
       (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
-      A.containsLoanMut ℓ = Bool.true)
-    (hmergeWaiters : (Ω_l.abs.countP (fun C =>
-      C.absId != A₀.absId && C.absId != A₁.absId &&
-        (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId))) ≤ 1) :
+      A.containsLoanMut ℓ = Bool.true) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
         (synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k_r ρ) Φ -∗
@@ -1485,7 +1478,7 @@ private theorem stateRel_mergeAbsWaits_nested_bridge {γt : LLBC.ThreadId} {E : 
         A.absId A₁.absId).pushAbs A) k_r (synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k_r) :=
     .mergeAbsWaits hA₀ hA₁ hne hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc hnoUncancProj
       hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows
-      hnoReach hnoCancelBorrow hnoCancelLoan hmergeWaiters
+      hnoReach hnoCancelBorrow hnoCancelLoan
   have hmem₀ := List.mem_of_find?_eq_some hA₀
   have hmem₁ := List.mem_of_find?_eq_some hA₁
   have hdisjProjLoans := hwf.projWF.mergeAbs_disj_projLoansData hmem₀ hmem₁ hne
@@ -1509,7 +1502,7 @@ private theorem stateRel_mergeAbsWaits_nested_bridge {γt : LLBC.ThreadId} {E : 
       hwf.pendingProjSlotWF.inSlotNodup hwf.pendingProjSlotWF.outSlotNodup
       hdisjProjLoans hctx.hresLoan_indep hA₀ hA₁ hne hm huniq₀ huniq₁ hfreshAbs
       hnoUncanc hnoUncancProj hdisjProjBorrows huniqProjCancel
-      hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hmergeWaiters
+      hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach
       hnoCancelBorrow hnoCancelLoan
   ihave Hmw := hmw $$ Hst Hwp
   imod Hmw with
@@ -1637,18 +1630,18 @@ private theorem stateRel_mergeParentChildWaits_nested_bridge {γt : LLBC.ThreadI
       A'.containsLoanMut ℓ = Bool.true) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
-        (synthesizeMergeParentChildITree Ω_l A₀ A₁ { A' with childOutTys := A₀.childOutTys } k_r ρ) Φ -∗
+        (synthesizeMergeParentChildITree Ω_l A₀ A₁ { A' with edgeOutTys := A₀.edgeOutTys } k_r ρ) Φ -∗
       LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
         ⌜NestedReorgBaseWF
-          ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-            { A' with childOutTys := A₀.childOutTys }) ρ' ∧ NestedCtxWF ctx'⌝ ∗
+          (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId).pushAbs
+            { A' with edgeOutTys := A₀.edgeOutTys }) ρ' ∧ NestedCtxWF ctx'⌝ ∗
         OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx'
-          ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-            { A' with childOutTys := A₀.childOutTys }) ρ' S_sym_ext ∗
+          (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId).pushAbs
+            { A' with edgeOutTys := A₀.edgeOutTys }) ρ' S_sym_ext ∗
         LeanDev.ITree.Iris.wpMWith E Φ_panic (k_r ρ') Φ) := by
-  let A : RegionAbs := { A' with childOutTys := A₀.childOutTys }
+  let A : RegionAbs := { A' with edgeOutTys := A₀.edgeOutTys }
   let Ω_r : State :=
-    ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs A)
+    (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId).pushAbs A)
   have hrel_step : StateRelITree Ω_l Ω_r k_r (synthesizeMergeParentChildITree Ω_l A₀ A₁ A k_r) :=
     .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hm huniq₀ huniq₁ hfreshAbs
       hnoDupShr hnoDupMut hnoUncanc hnoUncancProj hdisjProjBorrows huniqProjCancel
@@ -1686,7 +1679,8 @@ private theorem stateRel_mergeParentChildWaits_nested_bridge {γt : LLBC.ThreadI
       rcases hc with ⟨id, w, hg, hc⟩ | ⟨B, hB, w, hw, hc⟩
       · exact .inl ⟨id, w, hg, hc⟩
       · rcases List.mem_append.mp hB with hB_rw | hB_A
-        · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+        · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hB_rw
+          obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
           exact .inr ⟨C₀, (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1, w, hw, hc⟩
         · rcases List.mem_singleton.mp hB_A with rfl
           rcases MergeAbs.vals_subset hm hw with hw₀ | hw₁
@@ -1799,13 +1793,15 @@ private theorem stateRel_mergeParentChildWaits_nested_bridge {γt : LLBC.ThreadI
         List.map_map, Function.comp_def, A]
     · intro B hB
       rcases List.mem_append.mp hB with hB_rw | hB_A
-      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+      · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hB_rw
+        obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
         exact hwf.projWF.inSlotNodup C₀ (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1
       · rw [List.mem_singleton.mp hB_A]
         exact hpm.inSlotNodup A' (List.mem_append_right _ List.mem_cons_self)
     · intro B hB
       rcases List.mem_append.mp hB with hB_rw | hB_A
-      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+      · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hB_rw
+        obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
         exact hwf.projWF.outSlotNodup C₀ (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1
       · rw [List.mem_singleton.mp hB_A]
         exact hpm.outSlotNodup A' (List.mem_append_right _ List.mem_cons_self)
@@ -1814,7 +1810,8 @@ private theorem stateRel_mergeParentChildWaits_nested_bridge {γt : LLBC.ThreadI
       rcases hmem with ⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩
       · exact .inl ⟨id, w, hg, hcw⟩
       · rcases List.mem_append.mp hB with hB_rw | hB_A
-        · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+        · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hB_rw
+          obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
           exact .inr ⟨C₀, List.mem_append_left _ (hrem_er ▸ hC₀), w, hw, hcw⟩
         · rw [List.mem_singleton.mp hB_A] at hw
           exact .inr ⟨A', List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
@@ -1822,21 +1819,23 @@ private theorem stateRel_mergeParentChildWaits_nested_bridge {γt : LLBC.ThreadI
       · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
         · exact .inl ⟨id, w, hg, hcw⟩
         · rcases List.mem_append.mp hB with hB_rw | hB_A
-          · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+          · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hB_rw
+            obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
             exact .inr ⟨C₀, List.mem_append_left _ (hrem_er ▸ hC₀), w, hw, hcw⟩
           · rw [List.mem_singleton.mp hB_A] at hw
             exact .inr ⟨A', List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
       · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
         · exact .inl ⟨id, w, hg, hcw⟩
         · rcases List.mem_append.mp hB with hB₀ | hB_A
-          · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
-              List.mem_append_left _ (List.mem_map.mpr ⟨B, hrem_er ▸ hB₀, rfl⟩), w, hw, hcw⟩
+          · exact .inr ⟨(B.rewriteWaitsOn A'.absId A₀.absId).rewriteWaitsOn A'.absId A₁.absId,
+              List.mem_append_left _ (List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨B, hrem_er ▸ hB₀, rfl⟩, rfl⟩), w, hw, hcw⟩
           · rw [List.mem_singleton.mp hB_A] at hw
             exact .inr ⟨A, List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
   have hwf' := nestedReorgBaseWF_of_stateRel hwf hrel_step hsym' hproj' hwf_wo' hwf_pp'
     (fun B hB w hw => by
       rcases List.mem_append.mp hB with hB_rw | hB_A
-      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+      · obtain ⟨C₁, hC₁, rfl⟩ := List.mem_map.mp hB_rw
+        obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC₁
         exact hwf.absNoNestedRef C₀ (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1 w hw
       · rw [List.mem_singleton.mp hB_A] at hw
         rcases MergeAbs.vals_subset hm hw with hw₀ | hw₁
@@ -1894,11 +1893,12 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
         ⌜NestedReorgBaseWF
           (((Ω_mid.pushAbs
             { absId := id_outer, regions := regions_outer,
-              vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }).pushAbs
+              vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+              edgeOutTys := [(id_pipe, [])] }).pushAbs
             { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
               projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                        τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-              waitsOn := [id_outer] }).pushAbs
+              waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
             { absId := id_main, regions := τ_in.distinctRegions,
               vals := As.flatMap RegionAbs.vals,
               projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -1906,11 +1906,12 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
         OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx'
           (((Ω_mid.pushAbs
             { absId := id_outer, regions := regions_outer,
-              vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }).pushAbs
+              vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+              edgeOutTys := [(id_pipe, [])] }).pushAbs
             { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
               projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                        τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-              waitsOn := [id_outer] }).pushAbs
+              waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
             { absId := id_main, regions := τ_in.distinctRegions,
               vals := As.flatMap RegionAbs.vals,
               projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -1919,11 +1920,12 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
   have hrel_step : StateRelITree Ω_l
       (((Ω_mid.pushAbs
         { absId := id_outer, regions := regions_outer,
-          vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }).pushAbs
+          vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+          edgeOutTys := [(id_pipe, [])] }).pushAbs
         { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
           projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                    τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-          waitsOn := [id_outer] }).pushAbs
+          waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
         { absId := id_main, regions := τ_in.distinctRegions,
           vals := As.flatMap RegionAbs.vals,
           projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -1958,11 +1960,12 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
   icases OwnStateNested.extract_envSymWT $$ Hst' with ⟨%henvWT', Hst'⟩
   let Ω_r := (((Ω_mid.pushAbs
       { absId := id_outer, regions := regions_outer,
-        vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [] }).pushAbs
+        vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
+        edgeOutTys := [(id_pipe, [])] }).pushAbs
       { absId := id_pipe, regions := τ_in.distinctRegions, vals := [],
         projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
                  τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r]),
-        waitsOn := [id_outer] }).pushAbs
+        waitsOn := [id_outer], edgeOutTys := [(id_main, [])] }).pushAbs
       { absId := id_main, regions := τ_in.distinctRegions,
         vals := As.flatMap RegionAbs.vals,
         projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r]),
@@ -2082,6 +2085,92 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
     isplitl []; · ipureintro; exact hpin'
     · iexact Hst'
   · iexact Hwp'
+
+private theorem stateRel_absTaintNoPureShr_nested_frame_sound {γt : LLBC.ThreadId} {M : CoPset}
+    {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {ctx : NestedResCtx GF}
+    {Ω_l : State} {ρ : SemEnv Eff} {A : RegionAbs}
+    (hwf : NestedReorgBaseWF Ω_l ρ)
+    (hA : Ω_l.findAbs? A.absId = some A)
+    (hfalse : A.noPureShr = Bool.false)
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true)
+    {S_sym_ext : SymCtx} :
+    OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext ⊢
+      ⌜NestedReorgBaseWF (Ω_l.updateAbsNoPureShr A.absId Bool.true) ρ⌝ ∗
+        OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
+          (Ω_l.updateAbsNoPureShr A.absId Bool.true) ρ S_sym_ext := by
+  let Ω_r := Ω_l.updateAbsNoPureShr A.absId Bool.true
+  let upd : RegionAbs → RegionAbs := fun B =>
+    if B.absId == A.absId then { B with noPureShr := Bool.true } else B
+  have hupd_vals : ∀ B, (upd B).vals = B.vals := fun B => by dsimp only [upd]; split <;> rfl
+  have hupd_projs : ∀ B, (upd B).projs = B.projs := fun B => by dsimp only [upd]; split <;> rfl
+  have hupd_id : ∀ B, (upd B).absId = B.absId := fun B => by dsimp only [upd]; split <;> rfl
+  iintro Hfr
+  icases OwnStateNestedBaseFrameAt.destr $$ Hfr with
+    ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool,
+      %edges, %hpin, %hmeta, Henv, Habs, Hpool, Hsb⟩
+  ihave Hst : OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
+      fracsReq fracsOut f_pool qTargets ls_pool L_ext S_ext Ω_l ρ $$ [Henv Habs Hpool Hsb]
+  · unfold OwnStateNested; iexists edges; isplitl []; · ipureintro; exact hmeta
+    · iframe Henv Habs Hpool Hsb
+  ihave Hst' := (stateRel_absTaintNoPureShr_nested_sound (A := A) hwf.waitsOnWF hwf.pendingProjWF) $$ Hst
+  icases Hst' with ⟨⟨%hwf_wo', %hwf_pp'⟩, Hst'⟩
+  have hpin' : ExtSymCtxPin S_sym_ext S_sym Ω_r := by
+    intro σ sr hs
+    obtain ⟨⟨B, hB, τ, R, hpb⟩, hno_pl, hno_vs, hS⟩ := hpin σ sr hs
+    refine ⟨⟨upd B, List.mem_map.mpr ⟨B, hB, rfl⟩, τ, R, hupd_projs B ▸ hpb⟩, ?_, ?_, hS⟩
+    · intro C hC p hp hpl
+      obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC
+      exact hno_pl C₀ hC₀ p (hupd_projs C₀ ▸ hp) hpl
+    · intro hvs
+      apply hno_vs
+      rcases hvs with h_env | ⟨C, hC, hvc⟩
+      · exact .inl h_env
+      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC
+        rw [RegionAbs.containsValsSym, hupd_vals C₀] at hvc
+        exact .inr ⟨C₀, hC₀, hvc⟩
+  have hsym' : StateSymWT Ω_r ρ := by
+    intro σ τ hc
+    apply hwf.symWT σ τ
+    rcases hc with h_env | ⟨B, hB, w, hw, hwc⟩
+    · exact .inl h_env
+    · obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
+      exact .inr ⟨B₀, hB₀, w, hupd_vals B₀ ▸ hw, hwc⟩
+  have hproj' : StateProjWF Ω_r := by
+    refine StateProjWF.of_projs_preserved hwf.projWF ?_ ?_ ?_ ?_ ?_
+    · simp only [Ω_r, State.updateAbsNoPureShr, List.map_map, Function.comp_def]
+      congr 1; funext B; rw [hupd_id B, hupd_projs B]
+    · intro B hB; obtain ⟨B₀, hB₀, hEq⟩ := List.mem_map.mp hB
+      split at hEq <;> subst hEq <;> exact hwf.projWF.inSlotNodup B₀ hB₀
+    · intro B hB; obtain ⟨B₀, hB₀, hEq⟩ := List.mem_map.mp hB
+      split at hEq <;> subst hEq <;> exact hwf.projWF.outSlotNodup B₀ hB₀
+    · intro σ hm
+      rw [mem_stateValSymBs_iff] at hm ⊢
+      rcases hm with h_env | ⟨B, hB, w, hw, hwc⟩
+      · exact .inl h_env
+      · obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
+        exact .inr ⟨B₀, hB₀, w, hupd_vals B₀ ▸ hw, hwc⟩
+    · intro σ τ; constructor
+      · rintro (h_env | ⟨B, hB, w, hw, hwc⟩)
+        · exact .inl h_env
+        · obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
+          exact .inr ⟨B₀, hB₀, w, hupd_vals B₀ ▸ hw, hwc⟩
+      · rintro (h_env | ⟨B₀, hB₀, w, hw, hwc⟩)
+        · exact .inl h_env
+        · exact .inr ⟨upd B₀, List.mem_map.mpr ⟨B₀, hB₀, rfl⟩, w, (hupd_vals B₀).symm ▸ hw, hwc⟩
+  have habs' : ∀ B ∈ Ω_r.abs, ∀ w ∈ B.vals, absValNoNestedRef w = Bool.true := by
+    intro B hB w hw
+    obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
+    exact hwf.absNoNestedRef B₀ hB₀ w (hupd_vals B₀ ▸ hw)
+  have hwf' := nestedReorgBaseWF_of_stateRel hwf
+    (.absTaintNoPureShr (R := Unit) (k_r := fun _ => LeanDev.ITree.ITree.ret ())
+      hA hfalse huniq hnoPureWaiter) hsym' hproj' hwf_wo' hwf_pp' habs'
+  isplitl []; · ipureintro; exact hwf'
+  unfold OwnStateNestedBaseFrameAt
+  iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
+  isplitl []; · ipureintro; exact hpin'
+  · iexact Hst'
 
 private theorem stateRel_refl_nested_bridge {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
@@ -2252,11 +2341,10 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
       hnoWaiter hnoCancelBorrow hnoCancelLoan hwaits₀ hwaits₁ hnoPending₀ hnoPending₁ hchild₀ hchild₁
   | @mergeAbsWaits Ω_l A₀ A₁ A k_r hA₀ hA₁ hne hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut
       hnoUncanc hnoUncancProj hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits
-      hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCancelBorrow hnoCancelLoan hmergeWaiters =>
+      hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCancelBorrow hnoCancelLoan =>
     exact stateRel_mergeAbsWaits_nested_bridge hctx hwf hA₀ hA₁ hne hm huniq₀ huniq₁ hfreshAbs
       hnoDupShr hnoDupMut hnoUncanc hnoUncancProj hdisjProjBorrows huniqProjCancel
       hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCancelBorrow hnoCancelLoan
-      hmergeWaiters
   | @mergeParentChildWaits Ω_l A₀ A₁ A' k_r hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hm
       huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc hnoUncancProj hdisjProjBorrows
       huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCancelBorrow
@@ -2265,6 +2353,9 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
       hnoPending₀ hnoPending₁ hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc
       hnoUncancProj hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits
       hnoReach₁₀ hnoCancelBorrow hnoCancelLoan
+  | @absTaintNoPureShr Ω_l A k_r hA hfalse huniq hnoPureWaiter =>
+    exact frame_ent_to_wp_nested hctx
+      (stateRel_absTaintNoPureShr_nested_frame_sound hwf hA hfalse huniq hnoPureWaiter)
   | @clearAbs Ω_l A k_r hA hempty hwaits hnoWaiter huniq =>
     exact frame_ent_to_wp_nested hctx
       (stateRel_clearAbs_nested_frame_sound hwf hA hempty hwaits hnoWaiter huniq)

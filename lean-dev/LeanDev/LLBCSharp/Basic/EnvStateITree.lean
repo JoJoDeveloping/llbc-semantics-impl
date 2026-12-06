@@ -134,21 +134,23 @@ def RegionAbs.pendingProjLoansData (A : RegionAbs) : List (SlotKey × DataTy) :=
 def RegionAbs.pendingProjBorrowsData (A : RegionAbs) : List (SlotKey × DataTy) :=
   A.projs.filterMap AbsProj.pendingProjBorrowsSlotData?
 
-/-- Ordered list of child residual input slots `(SlotKey.childOut childAbs idx, dty)` induced by
-    `A.waitsOn` and a child output schema `childTys`. -/
-def RegionAbs.childOutSlotData (childTys : AbsId → List DataTy) (A : RegionAbs) :
+/-- Ordered list of child residual input slots `(SlotKey.childOut prodId A.absId idx, dty)` induced by
+    `A.waitsOn` and an edge output schema `edgeChildTys : prodId → consId → List DataTy`. -/
+def RegionAbs.childOutSlotData (edgeChildTys : AbsId → AbsId → List DataTy) (A : RegionAbs) :
     List (SlotKey × DataTy) :=
-  A.waitsOn.flatMap (fun cid => (childTys cid).mapIdx (fun idx dty => (.childOut cid idx, dty)))
+  A.waitsOn.flatMap (fun pid => (edgeChildTys pid A.absId).mapIdx (fun idx dty => (.childOut pid A.absId idx, dty)))
 
 @[simp]
 theorem RegionAbs.projLoansData_nil_projs (absId : AbsId) (regions : List RegionVar)
-    (vals : List Val) (waitsOn : List AbsId := []) (childOutTys : List DataTy := []) :
-    (RegionAbs.mk absId regions vals [] waitsOn childOutTys).projLoansData = [] := rfl
+    (vals : List Val) (waitsOn : List AbsId := [])
+    (edgeOutTys : List (AbsId × List DataTy) := []) (noPureShr : Bool := Bool.false) :
+    (RegionAbs.mk absId regions vals [] waitsOn edgeOutTys noPureShr).projLoansData = [] := rfl
 
 @[simp]
 theorem RegionAbs.projBorrowsData_nil_projs (absId : AbsId) (regions : List RegionVar)
-    (vals : List Val) (waitsOn : List AbsId := []) (childOutTys : List DataTy := []) :
-    (RegionAbs.mk absId regions vals [] waitsOn childOutTys).projBorrowsData = [] := rfl
+    (vals : List Val) (waitsOn : List AbsId := [])
+    (edgeOutTys : List (AbsId × List DataTy) := []) (noPureShr : Bool := Bool.false) :
+    (RegionAbs.mk absId regions vals [] waitsOn edgeOutTys noPureShr).projBorrowsData = [] := rfl
 
 @[simp]
 theorem RegionAbs.projLoansData_eq_nil_of_projs_nil {A : RegionAbs} (h : A.projs = []) :
@@ -172,8 +174,8 @@ theorem RegionAbs.pendingProjBorrowsData_eq_nil_of_projs_nil {A : RegionAbs} (h 
 
 @[simp]
 theorem RegionAbs.childOutSlotData_eq_nil_of_waitsOn_nil
-    (childTys : AbsId → List DataTy) {A : RegionAbs} (h : A.waitsOn = []) :
-    A.childOutSlotData childTys = [] := by
+    (edgeChildTys : AbsId → AbsId → List DataTy) {A : RegionAbs} (h : A.waitsOn = []) :
+    A.childOutSlotData edgeChildTys = [] := by
   simp [RegionAbs.childOutSlotData, h]
 
 /-- Unified `SlotKey`-indexed input slots for `A.absId`'s backward closure. -/
@@ -186,9 +188,9 @@ theorem RegionAbs.childOutSlotData_eq_nil_of_waitsOn_nil
 
 /-- Full Stage 1b `SlotKey`-indexed input slots for `A`, extending `inSlotData` with
     `pendingProjLoansData` and `childOutSlotData`. -/
-def RegionAbs.allInSlotData (childTys : AbsId → List DataTy) (A : RegionAbs) :
+def RegionAbs.allInSlotData (edgeChildTys : AbsId → AbsId → List DataTy) (A : RegionAbs) :
     List (SlotKey × DataTy) :=
-  A.inSlotData ++ A.pendingProjLoansData ++ A.childOutSlotData childTys
+  A.inSlotData ++ A.pendingProjLoansData ++ A.childOutSlotData edgeChildTys
 
 /-- Full Stage 1b `SlotKey`-indexed output slots for `A`, extending `outSlotData` with
     `pendingProjBorrowsData`. -/
@@ -197,9 +199,9 @@ def RegionAbs.allOutSlotData (A : RegionAbs) : List (SlotKey × DataTy) :=
 
 @[simp]
 theorem RegionAbs.allInSlotData_of_no_pending_no_waits
-    (childTys : AbsId → List DataTy) {A : RegionAbs}
+    (edgeChildTys : AbsId → AbsId → List DataTy) {A : RegionAbs}
     (hp : A.pendingProjLoansData = []) (hw : A.waitsOn = []) :
-    A.allInSlotData childTys = A.inSlotData := by
+    A.allInSlotData edgeChildTys = A.inSlotData := by
   simp [RegionAbs.allInSlotData, hp, hw]
 
 @[simp]
@@ -422,20 +424,20 @@ end DataEnv
 abbrev BackClosure (E : LeanDev.ITree.Effect) :=
   List DataVal → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ E) (List DataVal)
 
-/-- Partially apply `BackClosure` at all `SlotKey.childOut childId idx` slots using `childOuts`.
-    Slots matching `childId` in `origSlots` are filled from `childOuts[idx]?` (defaulting via
+/-- Partially apply `BackClosure` at all `SlotKey.childOut prodId consId idx` slots using `childOuts`.
+    Slots matching `(prodId, consId)` in `origSlots` are filled from `childOuts[idx]?` (defaulting via
     `defaultValOfDataTy`), and the remaining slots receive `remInputs` matching `remSlots`. -/
 def BackClosure.partialApplyChildOut {E : LeanDev.ITree.Effect}
-    (childId : AbsId) (childOuts : List DataVal)
+    (prodId consId : AbsId) (childOuts : List DataVal)
     (origSlots remSlots : List (SlotKey × DataTy))
     (parentBack : BackClosure E) : BackClosure E := fun remInputs =>
   let childTable : List ((SlotKey × DataTy) × DataVal) :=
     (origSlots.filter (fun (k, _) =>
       match k with
-      | .childOut cid _ => cid == childId
+      | .childOut pid cid _ => pid == prodId && cid == consId
       | _ => false)).map (fun (k, dty) =>
         let dv := match k with
-          | .childOut _ idx => childOuts[idx]?.getD (defaultValOfDataTy dty)
+          | .childOut _ _ idx => childOuts[idx]?.getD (defaultValOfDataTy dty)
           | _ => defaultValOfDataTy dty
         ((k, dty), dv))
   let remTable := remSlots.zip remInputs

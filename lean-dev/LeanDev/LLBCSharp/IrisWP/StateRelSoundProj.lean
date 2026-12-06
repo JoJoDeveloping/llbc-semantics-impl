@@ -891,7 +891,7 @@ theorem StateProjWF.preserves_substLoan {Ω : State} {ℓ_new ℓ_old : Loan}
      | .loan ℓ => SlotKey.loan (subL ℓ)
      | .symProj σ R => .symProj σ R
      | .pending ℓ R => .pending ℓ R
-     | .childOut c i => .childOut c i, d)
+     | .childOut p c i => .childOut p c i, d)
   have hnodup_map_on : ∀ {α β : Type} {f : α → β} {xs : List α},
       xs.Nodup → (∀ a ∈ xs, ∀ b ∈ xs, f a = f b → a = b) → (xs.map f).Nodup := by
     intro α β f xs hnd hinj
@@ -916,18 +916,18 @@ theorem StateProjWF.preserves_substLoan {Ω : State} {ℓ_new ℓ_old : Loan}
       cases k₂ with
       | loan ℓ₂ =>
         exact congrArg (·, d₁) (congrArg SlotKey.loan (hinj_on hA _ _ (hc _ _ h₁) (hc _ _ h₂) (SlotKey.loan.inj hk)))
-      | symProj _ _ | pending _ _ | childOut _ _ => cases hk
+      | symProj _ _ | pending _ _ | childOut _ _ _ => cases hk
     | symProj σ₁ R₁ =>
       cases k₂ with
       | symProj σ₂ R₂ => simp only [SlotKey.symProj.injEq] at hk; simp [hk]
-      | loan _ | pending _ _ | childOut _ _ => cases hk
+      | loan _ | pending _ _ | childOut _ _ _ => cases hk
     | pending ℓ₁ R₁ =>
       cases k₂ with
       | pending ℓ₂ R₂ => simp only [SlotKey.pending.injEq] at hk; simp [hk]
-      | loan _ | symProj _ _ | childOut _ _ => cases hk
-    | childOut c₁ i₁ =>
+      | loan _ | symProj _ _ | childOut _ _ _ => cases hk
+    | childOut p₁ c₁ i₁ =>
       cases k₂ with
-      | childOut c₂ i₂ => simp only [SlotKey.childOut.injEq] at hk; simp [hk]
+      | childOut p₂ c₂ i₂ => simp only [SlotKey.childOut.injEq] at hk; simp [hk]
       | loan _ | symProj _ _ | pending _ _ => cases hk
   have hpl_symProj : ∀ (ps : List AbsProj) (k : SlotKey) (d : DataTy),
       (k, d) ∈ ps.filterMap AbsProj.projLoansSlotData? → ∃ σ R, k = .symProj σ R := by
@@ -2738,7 +2738,7 @@ theorem StateProjWF.preserves_substSymB {Ω : State} {σ_new σ_old : SymId}
      | .loan ℓ => .loan ℓ
      | .symProj s R => .symProj (subS s) R
      | .pending ℓ R => .pending ℓ R
-     | .childOut c i => .childOut c i, d)
+     | .childOut p c i => .childOut p c i, d)
   have hpl_subst : ∀ ps : List AbsProj,
       (ps.map (AbsProj.substSymB σ_new σ_old)).filterMap AbsProj.projLoansSlotData? =
         (ps.filterMap AbsProj.projLoansSlotData?).map subSlot := by
@@ -2921,18 +2921,18 @@ theorem StateProjWF.preserves_substSymB {Ω : State} {σ_new σ_old : SymId}
     | loan ℓ₁ =>
       cases k₂ with
       | loan ℓ₂ => cases hk; rfl
-      | symProj _ _ | pending _ _ | childOut _ _ => cases hk
+      | symProj _ _ | pending _ _ | childOut _ _ _ => cases hk
     | pending ℓ₁ R₁ =>
       cases k₂ with
       | pending ℓ₂ R₂ => cases hk; rfl
-      | loan _ | symProj _ _ | childOut _ _ => cases hk
-    | childOut c₁ i₁ =>
+      | loan _ | symProj _ _ | childOut _ _ _ => cases hk
+    | childOut p₁ c₁ i₁ =>
       cases k₂ with
-      | childOut c₂ i₂ => cases hk; rfl
+      | childOut p₂ c₂ i₂ => cases hk; rfl
       | loan _ | symProj _ _ | pending _ _ => cases hk
     | symProj s₁ R₁ =>
       cases k₂ with
-      | loan _ | pending _ _ | childOut _ _ => cases hk
+      | loan _ | pending _ _ | childOut _ _ _ => cases hk
       | symProj s₂ R₂ =>
         simp only [SlotKey.symProj.injEq] at hk
         rcases hk with ⟨hs, rfl⟩
@@ -2981,18 +2981,18 @@ theorem StateProjWF.preserves_substSymB {Ω : State} {σ_new σ_old : SymId}
     | loan ℓ₁ =>
       cases k₂ with
       | loan ℓ₂ => cases hk; rfl
-      | symProj _ _ | pending _ _ | childOut _ _ => cases hk
+      | symProj _ _ | pending _ _ | childOut _ _ _ => cases hk
     | pending ℓ₁ R₁ =>
       cases k₂ with
       | pending ℓ₂ R₂ => cases hk; rfl
-      | loan _ | symProj _ _ | childOut _ _ => cases hk
-    | childOut c₁ i₁ =>
+      | loan _ | symProj _ _ | childOut _ _ _ => cases hk
+    | childOut p₁ c₁ i₁ =>
       cases k₂ with
-      | childOut c₂ i₂ => cases hk; rfl
+      | childOut p₂ c₂ i₂ => cases hk; rfl
       | loan _ | symProj _ _ | pending _ _ => cases hk
     | symProj s₁ R₁ =>
       cases k₂ with
-      | loan _ | pending _ _ | childOut _ _ => cases hk
+      | loan _ | pending _ _ | childOut _ _ _ => cases hk
       | symProj s₂ R₂ =>
         simp only [SlotKey.symProj.injEq] at hk
         rcases hk with ⟨hs, rfl⟩

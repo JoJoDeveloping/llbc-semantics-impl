@@ -1788,9 +1788,12 @@ private theorem list_sum_ite_fst_le_one_ns {rs : List RegionVar} (hnd : rs.Nodup
 private theorem buildNestedAbsList_absSumCnt (regions nestedInner : List RegionVar)
     (absIds pipeIds : List AbsId) (outerOf : RegionVar → List RegionVar)
     (pProjs : RegionVar → List AbsProj)
-    (mVals : RegionVar → List Val) (mProjs : RegionVar → List AbsProj) (f : Val → Nat) :
+    (mVals : RegionVar → List Val) (mProjs : RegionVar → List AbsProj) (f : Val → Nat)
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool} :
     absSumCnt f (buildNestedAbsList regions nestedInner absIds pipeIds outerOf
-      (fun _ => []) pProjs mVals mProjs) =
+      (fun _ => []) pProjs mVals mProjs pipeChildTys outerEdgeTys noPureShr) =
     (regions.map fun r => listSumCnt f (mVals r)).sum := by
   dsimp only [buildNestedAbsList, absSumCnt]
   rw [List.map_flatMap]
@@ -1806,9 +1809,12 @@ theorem buildNestedAbsList_mem_cases {regions nestedInner : List RegionVar}
     {absIds pipeIds : List AbsId} {outerOf : RegionVar → List RegionVar}
     {pProjs : RegionVar → List AbsProj}
     {mVals : RegionVar → List Val} {mProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
     {A : RegionAbs}
     (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf
-      (fun _ => []) pProjs mVals mProjs) :
+      (fun _ => []) pProjs mVals mProjs pipeChildTys outerEdgeTys noPureShr) :
     (∃ ρ ∈ nestedInner, ρ ∈ regions ∧ A.regions = [ρ] ∧ A.vals = [] ∧ A.projs = pProjs ρ) ∨
     (∃ ρ ∈ regions, A.regions = [ρ] ∧ A.vals = mVals ρ ∧ A.projs = mProjs ρ) := by
   dsimp only [buildNestedAbsList] at hA
@@ -2512,16 +2518,23 @@ theorem buildNestedAbsList_mem_main {regions nestedInner : List RegionVar}
     {absIds pipeIds : List AbsId} {outerOf : RegionVar → List RegionVar}
     {pProjs : RegionVar → List AbsProj}
     {mVals : RegionVar → List Val} {mProjs : RegionVar → List AbsProj}
+    (pipeChildTys : RegionVar → List DataTy := fun _ => [])
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+    (noPureShr : Bool := Bool.false)
     {ρ : RegionVar} (hρ : ρ ∈ regions) :
-    ∃ id_m wa,
-      { absId := id_m, regions := [ρ], vals := mVals ρ, projs := mProjs ρ, waitsOn := wa : RegionAbs } ∈
-        buildNestedAbsList regions nestedInner absIds pipeIds outerOf (fun _ => []) pProjs mVals mProjs := by
+    ∃ id_m wa edges,
+      { absId := id_m, regions := [ρ], vals := mVals ρ, projs := mProjs ρ, waitsOn := wa,
+        edgeOutTys := edges, noPureShr := noPureShr : RegionAbs } ∈
+        buildNestedAbsList regions nestedInner absIds pipeIds outerOf (fun _ => []) pProjs mVals mProjs
+          pipeChildTys outerEdgeTys noPureShr := by
   dsimp only [buildNestedAbsList]
   by_cases hni : ρ ∈ nestedInner
   · exact ⟨(lookupRegionAbsId? (absIds.zip regions) ρ).getD 0,
-      [(lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0],
+      [(lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0], [],
       List.mem_flatMap.mpr ⟨ρ, hρ, by simp [hni]⟩⟩
   · exact ⟨(lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, [],
+      (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).filterMap fun r_in =>
+        (lookupRegionAbsId? (pipeIds.zip nestedInner) r_in).map fun id_pipe => (id_pipe, outerEdgeTys ρ r_in),
       List.mem_flatMap.mpr ⟨ρ, hρ, by simp [hni]⟩⟩
 
 private theorem zip_nodup_cnt_le_ns {cnt : Val → Nat} {xs : List Var} {vs : List Val}
@@ -2594,7 +2607,8 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
         ¬ AbsMap.containsSym A_out_params σ ∧ ¬ PipeProjMap.containsSym P_out_params σ)
     (hA_in : A_in = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
       fd.outerRegionsOfInner (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2))
+      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) :
@@ -2634,7 +2648,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
       fd.outerRegionsOfInner (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
       hnodupRegions (fun _ h => (List.mem_filter.mp h).1) (hnodupRegions.filter _)
-      hlenAbs hlenPipe hnodupAbs).1
+      hlenAbs hlenPipe hnodupAbs (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)).1
   refine ⟨⟨hall, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
   · -- NoMixedLoans
     intro ℓ hshr

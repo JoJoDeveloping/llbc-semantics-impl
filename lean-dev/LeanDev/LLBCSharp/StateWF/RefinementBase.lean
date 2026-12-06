@@ -87,8 +87,8 @@ theorem atMostOneOf_mergeParentChildWaits {cnt : Val → Nat} {Ω_l : State} {A�
     (hne : A₀.absId ≠ A₁.absId)
     (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A') :
     AtMostOneOf cnt
-      ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-        { A' with childOutTys := A₀.childOutTys }) := by
+      (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+        A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }) := by
   rcases hamo with ⟨hcnt, hpair, habs, hcross⟩
   have hA₁_rem : (Ω_l.removeAbs A₀.absId).findAbs? A₁.absId = some A₁ := by
     rw [State.findAbs?_removeAbs_ne Ω_l hne.symm, hA₁]
@@ -96,12 +96,12 @@ theorem atMostOneOf_mergeParentChildWaits {cnt : Val → Nat} {Ω_l : State} {A�
   have hb₁ := absSumCnt_removeAbs_add_of_find cnt (As := (Ω_l.removeAbs A₀.absId).abs) hA₁_rem
   have hm := mergeAbs_listSumCnt_le cnt hmerge
   change listSumCnt cnt A'.vals ≤ listSumCnt cnt A₀.vals + listSumCnt cnt A₁.vals at hm
-  have hsingle : absSumCnt cnt [{ A' with childOutTys := A₀.childOutTys }] = listSumCnt cnt A'.vals := by
+  have hsingle : absSumCnt cnt [{ A' with edgeOutTys := A₀.edgeOutTys }] = listSumCnt cnt A'.vals := by
     simp [absSumCnt]
   have habs_le :
       absSumCnt cnt
-        ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-          { A' with childOutTys := A₀.childOutTys }).abs ≤
+        (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+          A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }).abs ≤
         absSumCnt cnt Ω_l.abs := by
     simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll, hsingle]
     simp only [State.removeAbs] at hb₀ hb₁ ⊢
@@ -115,15 +115,15 @@ theorem isZeroOf_mergeParentChildWaits {cnt : Val → Nat} {Ω_l : State} {A₀ 
     (hne : A₀.absId ≠ A₁.absId)
     (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A') :
     IsZeroOf cnt
-      ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
-        { A' with childOutTys := A₀.childOutTys }) := by
+      (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+        A'.absId A₁.absId).pushAbs { A' with edgeOutTys := A₀.edgeOutTys }) := by
   have hA₁_rem : (Ω_l.removeAbs A₀.absId).findAbs? A₁.absId = some A₁ := by
     rw [State.findAbs?_removeAbs_ne Ω_l hne.symm, hA₁]
   have hb₀ := absSumCnt_removeAbs_add_of_find cnt hA₀
   have hb₁ := absSumCnt_removeAbs_add_of_find cnt (As := (Ω_l.removeAbs A₀.absId).abs) hA₁_rem
   have hm := mergeAbs_listSumCnt_le cnt hmerge
   change listSumCnt cnt A'.vals ≤ listSumCnt cnt A₀.vals + listSumCnt cnt A₁.vals at hm
-  have hsingle : absSumCnt cnt [{ A' with childOutTys := A₀.childOutTys }] = listSumCnt cnt A'.vals := by
+  have hsingle : absSumCnt cnt [{ A' with edgeOutTys := A₀.edgeOutTys }] = listSumCnt cnt A'.vals := by
     simp [absSumCnt]
   have habs_z := hz.2
   refine ⟨hz.1, ?_⟩
@@ -136,19 +136,50 @@ private theorem anyValTree_mergeParentChildWaits_imp {f : Val → Nat} {Ω_l : S
     (hA₀ : Ω_l.findAbs? A₀.absId = some A₀)
     (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
     (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A')
-    (hany : ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll
-      A'.absId A₀.absId).pushAbs { A' with childOutTys := A₀.childOutTys }).AnyValTree f) :
+    (hany : (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll
+      A'.absId A₀.absId).rewriteWaitsOnAll A'.absId A₁.absId).pushAbs
+      { A' with edgeOutTys := A₀.edgeOutTys }).AnyValTree f) :
     Ω_l.AnyValTree f := by
   rcases hany with hE | ⟨B', hB', u, hu, hpos⟩
   · exact Or.inl hE
   · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB'
     rcases hB' with hB_rw | rfl
     · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hB_rw
-      obtain ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩ := hB_rw
+      obtain ⟨B₁, ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩, rfl⟩ := hB_rw
       exact Or.inr ⟨B₀, hB₀, u, hu, hpos⟩
     · rcases MergeAbs.vals_subset hmerge hu with hw₀ | hw₁
       · exact Or.inr ⟨A₀, List.mem_of_find?_eq_some hA₀, u, hw₀, hpos⟩
       · exact Or.inr ⟨A₁, List.mem_of_find?_eq_some hA₁, u, hw₁, hpos⟩
+
+private theorem absSumCnt_updateAbsNoPureShr (cnt : Val → Nat) (Ω : State) (absId : AbsId) (b : Bool) :
+    absSumCnt cnt (Ω.updateAbsNoPureShr absId b).abs = absSumCnt cnt Ω.abs := by
+  simp only [State.updateAbsNoPureShr]
+  generalize Ω.abs = As
+  induction As with
+  | nil => rfl
+  | cons B Bs ih =>
+    cases hB : B.absId == absId <;>
+      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, absSumCnt_cons, ih]
+
+private theorem atMostOneOf_updateAbsNoPureShr {cnt : Val → Nat} {Ω : State}
+    (hamo : AtMostOneOf cnt Ω) (absId : AbsId) (b : Bool) :
+    AtMostOneOf cnt (Ω.updateAbsNoPureShr absId b) :=
+  ⟨hamo.1, hamo.2.1, by simpa [absSumCnt_updateAbsNoPureShr] using hamo.2.2.1,
+    fun h => hamo.2.2.2 ⟨h.1, by simpa [absSumCnt_updateAbsNoPureShr] using h.2⟩⟩
+
+private theorem isZeroOf_updateAbsNoPureShr {cnt : Val → Nat} {Ω : State}
+    (hz : IsZeroOf cnt Ω) (absId : AbsId) (b : Bool) :
+    IsZeroOf cnt (Ω.updateAbsNoPureShr absId b) :=
+  ⟨hz.1, by simpa [absSumCnt_updateAbsNoPureShr] using hz.2⟩
+
+private theorem anyValTree_updateAbsNoPureShr_imp {f : Val → Nat} {Ω : State}
+    {absId : AbsId} {b : Bool} (hany : (Ω.updateAbsNoPureShr absId b).AnyValTree f) :
+    Ω.AnyValTree f := by
+  rcases hany with hE | ⟨B', hB', u, hu, hpos⟩
+  · exact Or.inl hE
+  · simp only [State.updateAbsNoPureShr, List.mem_map] at hB'
+    obtain ⟨B₀, hB₀, hEq⟩ := hB'
+    split at hEq <;> subst hEq <;> exact Or.inr ⟨B₀, hB₀, u, hu, hpos⟩
 
 /-! ## 5. Preservation Across Refinement (`StateRel`) -/
 
@@ -246,14 +277,16 @@ theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
       (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
   | @mergeParentChildWaits Ω₀ A₀ A₁ A' _ _ _ _ _ _ _ _ _ _ hfreshAbs _ _ _ _ _ _ _ _ _ =>
     have heq :
-        (((Ω₀.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).abs.map
-          RegionAbs.absId =
+        ((((Ω₀.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).rewriteWaitsOnAll
+          A'.absId A₁.absId).abs.map RegionAbs.absId =
         ((Ω₀.removeAbs A₀.absId).removeAbs A₁.absId).abs.map RegionAbs.absId := by
       simp
     have hrem := (h.removeAbs A₀.absId).removeAbs A₁.absId
     exact State.AllUniqueAbs.pushAbs
       (by unfold State.AllUniqueAbs at hrem ⊢; rw [heq]; exact hrem)
       (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
+  | absTaintNoPureShr _ _ _ _ =>
+    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsNoPureShr]
   | clearAbs _ _ _ =>
     exact h.removeAbs _
   | freshMutLoan _ _ hupd _ _ _ _ _ =>
@@ -421,6 +454,15 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (anyValTree_mergeParentChildWaits_imp hA₀ hA₁ hmerge
           ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
+  | absTaintNoPureShr _ _ _ _ =>
+    intro ℓ hshr
+    have hshr_l : _ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
+      (anyValTree_updateAbsNoPureShr_imp ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
+    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
+    exact ⟨fun h => hlm ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
+        (anyValTree_updateAbsNoPureShr_imp ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
+      fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
+        (anyValTree_updateAbsNoPureShr_imp ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
   | @clearAbs Ω₀ A _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
@@ -1135,6 +1177,10 @@ theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
     intro σ'
     rw [atMostOneSym_iff]
     exact atMostOneOf_mergeParentChildWaits ((atMostOneSym_iff).mp (huniqSym σ')) hA₀ hA₁ hne hmerge
+  | absTaintNoPureShr _ _ _ _ =>
+    intro σ'
+    rw [atMostOneSym_iff]
+    exact atMostOneOf_updateAbsNoPureShr ((atMostOneSym_iff).mp (huniqSym σ')) _ _
   | @clearAbs Ω_l A _ _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
@@ -1538,6 +1584,10 @@ theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact atMostOneOf_mergeParentChildWaits ((atMostOneLoanMut_iff).mp (huniqMut ℓ')) hA₀ hA₁ hne hmerge
+  | absTaintNoPureShr _ _ _ _ =>
+    intro ℓ'
+    rw [atMostOneLoanMut_iff]
+    exact atMostOneOf_updateAbsNoPureShr ((atMostOneLoanMut_iff).mp (huniqMut ℓ')) _ _
   | @clearAbs Ω_l A _ _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
@@ -1952,6 +2002,10 @@ theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact atMostOneOf_mergeParentChildWaits ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')) hA₀ hA₁ hne hmerge
+  | absTaintNoPureShr _ _ _ _ =>
+    intro ℓ'
+    rw [atMostOneBorrowMut_iff]
+    exact atMostOneOf_updateAbsNoPureShr ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')) _ _
   | @clearAbs Ω_l A _ _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
@@ -2517,10 +2571,14 @@ theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
       (hmerge.noStackedLoanShr (h.2 A₀ (List.mem_of_find?_eq_some hA₀))
         (h.2 A₁ (List.mem_of_find?_eq_some hA₁)))
   | @mergeParentChildWaits Ω_l A₀ A₁ A' hA₀ hA₁ _ _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
-    exact (((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).pushAbs
-      { A' with childOutTys := A₀.childOutTys }
+    exact (((((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).rewriteWaitsOnAll _ _).pushAbs
+      { A' with edgeOutTys := A₀.edgeOutTys }
       (hmerge.noStackedLoanShr (h.2 A₀ (List.mem_of_find?_eq_some hA₀))
-        (h.2 A₁ (List.mem_of_find?_eq_some hA₁)))
+        (h.2 A₁ (List.mem_of_find?_eq_some hA₁))))
+  | absTaintNoPureShr _ _ _ _ =>
+    refine ⟨h.1, fun B hB v hv => ?_⟩
+    obtain ⟨B₀, hB₀, hEq⟩ := List.mem_map.mp hB
+    split at hEq <;> subst hEq <;> exact h.2 B₀ hB₀ v hv
   | clearAbs _ _ _ =>
     exact h.removeAbs _
   | freshMutLoan hlook _ hupd _ _ _ _ _ =>
@@ -2682,7 +2740,9 @@ theorem StateRelCoreI.preserves_envIsEnvVal {Ω_l Ω_r : State}
   | mergeAbsWaits =>
     exact ((((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).rewriteWaitsOnAll _ _).pushAbs _
   | mergeParentChildWaits =>
-    exact (((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).pushAbs _
+    exact ((((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).rewriteWaitsOnAll _ _).pushAbs _
+  | absTaintNoPureShr =>
+    exact h
   | clearAbs =>
     exact h.removeAbs _
   | freshMutLoan hlook _ hupd _ _ _ hnotInAbs _ =>
@@ -3160,6 +3220,9 @@ theorem StateRelCoreI.preserves_sharedLoansTyped {Ω_l Ω_r : State}
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, isZeroOf_mergeParentChildWaits hzl hA₀ hA₁ hne hmerge,
       isZeroOf_mergeParentChildWaits hzb hA₀ hA₁ hne hmerge⟩
+  | absTaintNoPureShr _ _ _ _ =>
+    intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
+    exact ⟨τ_ref, isZeroOf_updateAbsNoPureShr hzl _ _, isZeroOf_updateAbsNoPureShr hzb _ _⟩
   | @clearAbs _ A =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_removeAbs A.absId, hzb.of_removeAbs A.absId⟩

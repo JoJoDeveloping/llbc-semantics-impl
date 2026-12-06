@@ -50,6 +50,7 @@ import LeanDev.Examples.UnsafeMutexGuardLoop
 import LeanDev.Examples.NestedMutSwapAdequacy
 import LeanDev.Examples.UnsafeVecMutRef
 import LeanDev.Examples.OutlivesAndSharedRebor
+import LeanDev.Examples.MutexIncr
 
 namespace LeanDev.LLBC
 
@@ -98,6 +99,7 @@ def example_option_mut_loop : IO Unit := OptionMutLoop.example_option_mut_loop
 def example_unsafe_refmut : IO Unit := UnsafeRefMut.example_unsafe_refmut
 def example_unsafe_mutex_guard : IO Unit := UnsafeMutexGuard.example_unsafe_mutex_guard
 def example_unsafe_mutex_guard_loop : IO Unit := UnsafeMutexGuardLoop.example_unsafe_mutex_guard_loop
+def example_mutex_incr : IO Unit := MutexIncr.example_mutex_incr
 
 def runAllExamples : IO Unit := do
   example1
@@ -145,10 +147,11 @@ def runAllExamples : IO Unit := do
   example_unsafe_refmut
   example_unsafe_mutex_guard
   example_unsafe_mutex_guard_loop
+  example_mutex_incr
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 72 active example entry points (57 Stage 1a + 15 unconditional Stage 1b/2a/2b). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 73 active example entry points (57 Stage 1a + 16 unconditional Stage 1b/2a/2b). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -325,7 +328,11 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_rebor_shr_pair" [])
       (LLBCSharp.initPLRtState LeanDev.Examples.OutlivesAndSharedRebor.reborShrPairProg)
-      (fun v _ => v = .val [.lit (.int 42)]) :=
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_incr" [])
+      (initPLProgRtState MutexIncr.mutexIncrLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 12)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -397,7 +404,8 @@ theorem all_examples_main_adequate :
    UnsafeVecMutRef.main_push_mutate_forget_adequate,
    LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_adequate,
    LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr3_adequate,
-   LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_pair_adequate⟩
+   LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_pair_adequate,
+   MutexIncr.main_incr_adequate⟩
 
 #print axioms all_examples_main_adequate
 
