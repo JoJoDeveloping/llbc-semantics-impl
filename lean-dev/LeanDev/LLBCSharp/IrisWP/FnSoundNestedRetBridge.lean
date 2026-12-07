@@ -396,6 +396,22 @@ theorem retResLoanPullback_indep {GF : BundledGFunctors}
   · iapply (hindep m.ℓ_ret v shr hv₁ hv₂)
     iexact Hres
 
+theorem retResLoanPullback_dup {GF : BundledGFunctors}
+    {ctx₁ : NestedResCtx GF} {L : Loan → LLBC.Loan} {muts_ret : List RetMutLeaf}
+    (hdup : ∀ ℓ v shr hv, ctx₁.resLoan ℓ v shr hv ⊢ ctx₁.resLoan ℓ v shr hv ∗ ctx₁.resLoan ℓ v shr hv)
+    (ℓ_pl : LLBC.Loan) (v : LLBC.Val) (shr : ShrList) (hv : DataVal) :
+    retResLoanPullback ctx₁ L muts_ret ℓ_pl v shr hv ⊢
+      retResLoanPullback ctx₁ L muts_ret ℓ_pl v shr hv ∗
+      retResLoanPullback ctx₁ L muts_ret ℓ_pl v shr hv := by
+  dsimp only [retResLoanPullback]
+  iintro ⟨%m, %hm, Hres⟩
+  ihave ⟨Hres₁, Hres₂⟩ := (hdup m.ℓ_ret v shr hv) $$ Hres
+  isplitl [Hres₁]
+  · iexists m; isplitl []; · ipureintro; exact hm
+    · iexact Hres₁
+  · iexists m; isplitl []; · ipureintro; exact hm
+    · iexact Hres₂
+
 end ResLoanPullback
 
 /-! ## Section 4: `retOuterChildEdge` Ignoring `cvs` and Pack/Extract Bridges -/

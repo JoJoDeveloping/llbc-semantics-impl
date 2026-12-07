@@ -690,7 +690,7 @@ theorem nestedChildEraseOk_llbcNestedPendingBorrowsAt {r : RegionVar} :
         subst hp
         simp only [Bool.and_eq_true] at hc
         have hnest : isNestedMutSlot τ_in = Bool.true := by
-          simp [isNestedMutSlot, hc.1.1.2, hc.1.2]
+          simp [isNestedMutSlot, hc.1.1.2, Ty.flatMut_imp_nestedMutShapeOk hc.1.2]
         have hcb : (τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.true := by
           simp [hc.1.1.2, hc.1.2, hc.2]
         simp only [Ty.nestedChildEraseOk, hcb, ↓reduceIte, beq_iff_eq] at h

@@ -356,7 +356,7 @@ theorem symAdtBackVal?_isSome (R : List RegionVar) (s : LLBC.AdtSpec) (dv : Data
     from its concrete `DataVal` `dv` (using `symAdtBackVal?` on `.adt` leaves). -/
 def symGiveBackData? (R : List RegionVar) : Ty → DataVal → Option DataVal
   | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .unsafeCell _, _ | .ref _ _, _ => none
-  | .refMut ρ _, dv => if R.contains ρ then some dv else none
+  | .refMut ρ τ, dv => if R.contains ρ then some dv else symGiveBackData? R τ dv
   | .pair τ₀ τ₁, .pair dv₀ dv₁ =>
     combinePairBackVal (symGiveBackData? R τ₀ dv₀) (symGiveBackData? R τ₁ dv₁)
   | .pair τ₀ τ₁, _ => (giveBackDataTy? R (.pair τ₀ τ₁)).map defaultValOfDataTy
@@ -377,9 +377,11 @@ theorem symGiveBackData?_isSome (R : List RegionVar) (τ : Ty) (dv : DataVal) :
     simp [symGiveBackData?, giveBackDataTy?]
   | adt s =>
     simpa [symGiveBackData?, giveBackDataTy?] using symAdtBackVal?_isSome R s dv
-  | refMut ρ _ =>
+  | refMut ρ τ ih =>
     simp only [symGiveBackData?, giveBackDataTy?]
-    split <;> rfl
+    split
+    · rfl
+    · exact ih dv
   | pair τ₀ τ₁ ih₀ ih₁ =>
     cases dv with
     | pair dv₀ dv₁ =>

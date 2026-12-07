@@ -1285,10 +1285,16 @@ theorem projInput_inner_mutProj_match_gen {γt : LLBC.ThreadId} {Ω : LLBCSharp.
         simp [giveBackDataTy, giveBackDataTy?]
       rw [← hgb]
       exact .exact (.refMut r τ_leaf)
-    · dsimp only [ProjResMut]; rw [hc]
+    · dsimp only [ProjResMut]; simp only [hc, hflat, Bool.false_eq_true, ↓reduceIte]
       simp only [activeBorrowMutTys, List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.map_cons, List.map_nil, Val.ty, flattenDataValToTys_self]
-      exact absMutBorrowOutputsNested_single_plain_pi hflat
+      dsimp only [absMutBorrowOutputsNested]
+      have hn : isNestedMutSlot τ_leaf = Bool.false := by simp [isNestedMutSlot, hflat]
+      simp only [hn, Bool.false_eq_true, ↓reduceIte]
+      iintro ⟨%vin', %hp, Hpt⟩
+      isplitl [Hpt]
+      · iexists vin'; iframe Hpt; ipureintro; exact hp.2
+      · ipureintro; trivial
   | @symProj σ τ_sv τ hreg _ _ =>
     have ⟨shrOrig, _, hS, _⟩ : ∃ shrOrig hv_sb,
         S_sym σ = some (.owned v_in_llbc shrOrig) ∧

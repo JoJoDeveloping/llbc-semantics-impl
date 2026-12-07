@@ -354,7 +354,7 @@ theorem releaseAbsValsNested_insert_loop {hlc : HasLC} {GF : BundledGFunctors}
     (hno_dup_bor : ∀ ℓ', (vs.map (Val.countBorrowMut ℓ')).sum ≤ 1)
     (hrel_nonNested : ∀ u σ τ, (u, σ, τ) ∈ pairs →
       (∀ ℓ, (u, ℓ, σ, τ) ∉ nestedPairs) →
-      (τ.hasBorrows && τ.flatMut) = Bool.false)
+      (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false)
     (hnd_in : ∀ B ∈ Ω_cur.abs, B.inSlotData.Nodup)
     (hnd_ppl : ∀ B ∈ Ω_cur.abs, B.pendingProjLoansData.Nodup)
     (hnd_waits : ∀ B ∈ Ω_cur.abs, B.waitsOn.Nodup)
@@ -455,7 +455,7 @@ theorem releaseAbsValsNested_insert_loop {hlc : HasLC} {GF : BundledGFunctors}
       have hprops_full := ReleaseAbsValsNestedI.props (.mutBorrow hnone hfresh hrest hsz hty hpl hnonNested)
       have hprops_rest := ReleaseAbsValsNestedI.props hrest
       have hnd_sym := hprops_full.2.1
-      have hnn : (τ.hasBorrows && τ.flatMut) = Bool.false := by
+      have hnn : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by
         apply hrel_nonNested u σ τ List.mem_cons_self
         intro ℓ' hm_n
         have hm_p := hprops_rest.2.2.2.1 _ hm_n
@@ -478,7 +478,7 @@ theorem releaseAbsValsNested_insert_loop {hlc : HasLC} {GF : BundledGFunctors}
         omega
       have hrel_nn₁ : ∀ u' σ' τ', (u', σ', τ') ∈ pairs_rest →
           (∀ ℓ', (u', ℓ', σ', τ') ∉ nestedPairs) →
-          (τ'.hasBorrows && τ'.flatMut) = Bool.false :=
+          (τ'.hasBorrows && τ'.nestedMutShapeOk) = Bool.false :=
         fun u' σ' τ' hp hne => hrel_nonNested u' σ' τ' (List.mem_cons_of_mem _ hp) hne
       have hfind_eq : ∀ ℓ', (Ω₀.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))).findSharedLoanVal? ℓ' =
           Ω₀.findSharedLoanVal? ℓ' :=
@@ -554,7 +554,7 @@ theorem releaseAbsValsNested_insert_loop {hlc : HasLC} {GF : BundledGFunctors}
         omega
       have hrel_nn₂ : ∀ u' σ' τ', (u', σ', τ') ∈ pairs_rest →
           (∀ ℓ', (u', ℓ', σ', τ') ∉ nestedPairs_rest) →
-          (τ'.hasBorrows && τ'.flatMut) = Bool.false :=
+          (τ'.hasBorrows && τ'.nestedMutShapeOk) = Bool.false :=
         fun u' σ' τ' hp hne =>
           hrel_nonNested u' σ' τ' (List.mem_cons_of_mem _ hp) (fun ℓ' hm => by
             rcases List.mem_cons.mp hm with h_eq | hm_r

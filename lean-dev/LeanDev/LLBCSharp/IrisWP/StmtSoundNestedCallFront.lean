@@ -211,6 +211,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
       CtxWF ctx →
       (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
       (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ, (∀ v shr hv, resLoan' ℓ v shr hv ⊢ resLoan' ℓ v shr hv ∗ resLoan' ℓ v shr hv) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
       (∀ ℓ k, loanChildSlot' ℓ = some k →
         (∃ p c i, k = LLBCSharp.SlotKey.childOut p c i) ∨ ctx.loanChildSlot? ℓ = some k) →
       CtxWF ⟨resBor', resLoan', consumers', edgeChildTys', remAbs', remAbsShr', loanChildSlot'⟩) →
@@ -247,6 +248,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     ShrTokMatch shrRets (llbcShrLeavesNested fd.retTy v_ret_llbc hv_ret) →
     (∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂) →
     (∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr) →
+    (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv) →
     backHVs.length = fd.regions.length +
       (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length →
     (∀ x, ρ_backs.getVar (.prog x) = ρ_n.getVar (.prog x)) →
@@ -1069,6 +1071,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
       CtxWF ctx →
       (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
       (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ, (∀ v shr hv, resLoan' ℓ v shr hv ⊢ resLoan' ℓ v shr hv ∗ resLoan' ℓ v shr hv) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
       (∀ ℓ k, loanChildSlot' ℓ = some k →
         (∃ p c i, k = LLBCSharp.SlotKey.childOut p c i) ∨ ctx.loanChildSlot? ℓ = some k) →
       CtxWF ⟨resBor', resLoan', consumers', edgeChildTys', remAbs', remAbsShr', loanChildSlot'⟩)
@@ -1088,7 +1091,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
   intro R γt st E fnEnv env bMap qTargets L_ext S_ext S_sym_ext Ω₀ Ω_n Ω_abs Ω'
     dest fnName args fd argVals As v_out v_p h u k
     hsub _hregions henv hfn hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
-    _htys hret_regs _hcompat_out _hcompat_in _hcompat_bor hchild_call hnoPureShr
+    _htys hret_regs _hcompat_out _hcompat_in _hcompat_bor hchild_call hnoPureShr hout_fd
   have hpure : ∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
       !fd.emitBack = Bool.true := fun A hA _ hnp => by
     have h1 := hnoPureShr A hA
@@ -1486,12 +1489,19 @@ theorem stmt_callSymbolic_nested_of_postHooks
       iexists f_sem
       isplitl []
       · ipureintro
-        refine ⟨hfn_sem, by omega, by omega, fun _ => hws2,
-          forall₂_param_tyMatches_of_map_snd htm_args, ?_⟩
         by_cases his : (!(nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty) = Bool.true
-        · simp only [his, ↓reduceIte]
-          rw [← flatMap_leaves_map_snd llbcShrLeavesNested]
-          exact hshr_args_nest
+        · have his_empty : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty = Bool.false := by
+            simpa using his
+          have hisN2 : fd.isStage1bNested2Sig = Bool.true :=
+            isStage1bNested2Sig_of_ws2_outlives_empty fd his_empty hws2 hout_fd
+          have hfl_f : fd.isStage1aFlatSig = Bool.false :=
+            FunDecl.isStage1aFlatSig_false_of_isStage1bNested2Sig hisN2
+          refine ⟨hfn_sem, by omega, by omega, ?_, ?_, ?_⟩
+          · simp only [hfl_f, hisN2, Bool.false_eq_true, ↓reduceIte]; exact hws2
+          · simpa [hfl_f, hisN2] using forall₂_param_tyMatches_of_map_snd htm_args
+          · simp only [hfl_f, hisN2, Bool.false_eq_true, ↓reduceIte]
+            rw [← flatMap_leaves_map_snd llbcShrLeavesNested]
+            exact hshr_args_nest
         · have his_f : (!(nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty) = Bool.false :=
             Bool.eq_false_iff.mpr his
           have hne_nil : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] := by
@@ -1499,9 +1509,17 @@ theorem stmt_callSymbolic_nested_of_postHooks
             | nil => rfl
             | cons _ _ => rw [hni] at his_f; simp at his_f
           have hnn_p := (hflat_wf hne_nil).1
-          simp only [his_f, Bool.false_eq_true, ↓reduceIte]
-          rw [← flatMap_leaves_map_snd llbcShrLeaves]
-          exact hshr_args_flat hnn_p
+          have hnn_ret := (hflat_wf hne_nil).2
+          have hfl_t : fd.isStage1aFlatSig = Bool.true :=
+            isStage1aFlatSig_of_hasNestedMut_false_outlives_empty fd
+              (fun τ hτ => by simpa [Bool.not_eq_true'] using List.all_eq_true.mp hnn_p τ hτ)
+              hnn_ret hout_fd
+          refine ⟨hfn_sem, by omega, by omega, ?_, ?_, ?_⟩
+          · simp only [hfl_t, ↓reduceIte]
+          · simpa [hfl_t] using forall₂_param_tyMatches_of_map_snd htm_args
+          · simp only [hfl_t, ↓reduceIte]
+            rw [← flatMap_leaves_map_snd llbcShrLeaves]
+            exact hshr_args_flat hnn_p
       isplitl [Hown_args]
       · iapply (ownVal_list_add_isLLBC_front hval_llbcs)
         iexact Hown_args
@@ -1558,15 +1576,16 @@ theorem stmt_callSymbolic_nested_of_postHooks
                     (fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2))).length :=
             fun r hr ps_dir ps_nest projs_in pipe_in hpj =>
               (h_region_all r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj).2.2.2.2.2.1 hne_ni
-          have his_empty : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty = Bool.true := by
-            change (nestedInnerRegionsOf fd.regions paramTys fd.retTy).isEmpty = Bool.true
-            rw [hne_ni]; rfl
-          irevert Hpost; dsimp only [funSpecPostNested, idx]; rw [his_empty]; simp only [↓reduceIte]; iintro Hpost
+          have ⟨hnn_p, hnn_ret⟩ := hflat_wf hne_ni
+          have hfl_t : fd.isStage1aFlatSig = Bool.true :=
+            isStage1aFlatSig_of_hasNestedMut_false_outlives_empty fd
+              (fun τ hτ => by simpa [Bool.not_eq_true'] using List.all_eq_true.mp hnn_p τ hτ)
+              hnn_ret hout_fd
+          irevert Hpost; dsimp only [funSpecPostNested, idx]; rw [hfl_t]; simp only [↓reduceIte]; iintro Hpost
           icases Hpost with ⟨%v_ret_llbc, %hv_ret, %backHVs, %shrRets,
             ⟨%hvs_len, %hvret_llbc, %hvret_nool, %hvret_sz, %htm_ret, %hback_len, %hshr_ret⟩,
             Hown_ret, Hshr_rets, HΨ, Hconc⟩
           imod HΨ
-          have ⟨hnn_p, hnn_ret⟩ := hflat_wf hne_ni
           by_cases hms : fd.hasMutSignature = Bool.true
           · simp only [hms, ↓reduceIte] at hback_len ⊢
             obtain ⟨ρ_backs, hbind⟩ := bindCallBacks_exists_of_length_eq As backHVs ρ_anon (by
@@ -1686,11 +1705,16 @@ theorem stmt_callSymbolic_nested_of_postHooks
             | cons _ _ => rfl
           have hmut : fd.hasMutSignature = Bool.true :=
             hasMutSignature_true_of_nestedInner_ne_nil rfl rfl rfl hne_ni'
-          irevert Hpost; dsimp only [funSpecPostNested, idx]; rw [his_empty]
+          have hisN2 : fd.isStage1bNested2Sig = Bool.true :=
+            isStage1bNested2Sig_of_ws2_outlives_empty fd his_empty hws2 hout_fd
+          have hfl_f : fd.isStage1aFlatSig = Bool.false :=
+            FunDecl.isStage1aFlatSig_false_of_isStage1bNested2Sig hisN2
+          irevert Hpost; dsimp only [funSpecPostNested, idx]; rw [hfl_f, hisN2]
           simp only [Bool.false_eq_true, ↓reduceIte, hmut]; iintro Hpost
           icases Hpost with ⟨%v_ret_llbc, %hv_ret, %backHVs, %shrRets, %resBor, %resLoan, %remAbs, %outerChildEdge,
             %remAbsShr, %outerChildEdgeShr,
-            ⟨%hvs_len, %hvret_llbc, %hvret_nool, %hvret_sz, %htm_ret, %hback_len, %hshr_ret, %hresLoan_indep, %hresBor_dup⟩,
+            ⟨%hvs_len, %hvret_llbc, %hvret_nool, %hvret_sz, %htm_ret, %hback_len, %hshr_ret,
+              %hresLoan_indep, %hresBor_dup, %hresLoan_dup⟩,
             Hown_ret, Hshr_rets, HΨ, Hconc⟩
           imod HΨ
           obtain ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, outerEdgeTys, noPureShr,
@@ -1750,7 +1774,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef
             (fun τ hτ => List.all_eq_true.mp (hnested_noRef hne_ni') τ hτ)
             habs_n hndR hret_regs hne_ni' hws2 hret_child hpure hargs hinst hchild_call habs hres hlook hoverwrite hupd hfresh
-            hsize_p hsize_v ⟨hvret_llbc, hvret_nool, hvret_sz, hvs_len⟩ htm_ret hshr_ret hresLoan_indep hresBor_dup hback_len
+            hsize_p hsize_v ⟨hvret_llbc, hvret_nool, hvret_sz, hvs_len⟩ htm_ret hshr_ret hresLoan_indep hresBor_dup hresLoan_dup hback_len
             hρ_backs_prog hρ_backs_sym hρ_backs_anon hρ_backs_old hbind hρ_anon_peek
             (fun σ τ h_ex => by
               obtain ⟨A, hA, w, hw, hct⟩ := h_ex
@@ -1792,13 +1816,17 @@ theorem stmt_callSymbolic_nested_callProp_of_postHooks
     (fun _ _ _ hctx =>
       { loanChildSlot_isChildOut := hctx.loanChildSlot_isChildOut
         hresLoan_indep := hctx.hresLoan_indep
+        hresLoan_dup := hctx.hresLoan_dup
         hresBor_dup := hctx.hresBor_dup })
-    (fun _ _ _ _ _ _ _ _ hctx hbor hloan hmono =>
+    (fun _ _ _ _ _ _ _ _ hctx hbor hloan hloan_dup hmono =>
       { loanChildSlot_isChildOut := fun ℓ k hk =>
           (hmono ℓ k hk).elim id (hctx.loanChildSlot_isChildOut ℓ k)
         hresLoan_indep := fun ℓ v shr hv₁ hv₂ =>
           (hloan ℓ).elim (fun h => h v shr hv₁ hv₂)
             (fun heq => by dsimp only; rw [heq]; exact hctx.hresLoan_indep ℓ v shr hv₁ hv₂)
+        hresLoan_dup := fun ℓ v shr hv =>
+          (hloan_dup ℓ).elim (fun h => h v shr hv)
+            (fun heq => by dsimp only; rw [heq]; exact hctx.hresLoan_dup ℓ v shr hv)
         hresBor_dup := fun ℓ v shr =>
           (hbor ℓ).elim (fun h => h v shr)
             (fun heq => by dsimp only; rw [heq]; exact hctx.hresBor_dup ℓ v shr) })

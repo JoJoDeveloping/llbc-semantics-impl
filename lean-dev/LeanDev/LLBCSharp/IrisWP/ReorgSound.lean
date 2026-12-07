@@ -35,7 +35,7 @@ inductive ReorgITreeM.IsNonNested {E : LeanDev.ITree.Effect} {R : Type} :
       (hty : EqUpToRegions (stateValTy Ω v) τ)
       (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
-      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.flatMut) = Bool.false) :
+      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false) :
       IsNonNested (.endMutBorrow (E := E) (R := R) (m := m) hloan hbor hnotInBor hnotInAbs hvalid
         hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending hnonNestedSlot (k := k))
   | endSharedReservedBorrow {m : SymMode} {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}

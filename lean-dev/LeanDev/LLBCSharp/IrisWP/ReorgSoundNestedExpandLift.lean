@@ -1609,7 +1609,7 @@ theorem OwnAbsEntryNested.expandSymRefMut {γt : LLBC.ThreadId} {M : CoPset}
     icases (absProjMutInputs_append hlen_pre_p).mp $$ Hpmut' with ⟨Hpm_pre, Hpm_suf⟩
     ihave Hloan_proj : projMutAtom (GF := GF) γt S_sym σ (.refMut r τ₀) R_reg dv_ℓ $$ [Hloan_new]
     · dsimp only [projMutAtom]; rw [hS_old]; dsimp only; rw [hlv]
-      iapply (ProjResMut.expandSymRefMut (by simp [hmemReg])).mpr
+      iapply (ProjResMut.expandSymRefMut (List.contains_iff_mem.mpr hmemReg) hnoBor).mpr
       irevert Hloan_new; rw [hL_new]; iintro ⟨%v_in_llbc, Hpt, %Hop⟩
       iexists v_in_llbc; iframe Hpt; ipureintro; exact ⟨hnoBor, Hop⟩
     have hlen_fullArgs : fullArgs.length = A.inSlotData.length := by simp [fullArgs, RegionAbs.inSlotData]

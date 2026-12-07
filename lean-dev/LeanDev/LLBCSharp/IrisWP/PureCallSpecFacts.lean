@@ -492,12 +492,14 @@ private theorem giveBackDataTyLLBC_eq_none_of_noReg (R : List RegionVar) :
         have := h ρ hρ; simp [LLBC.Ty.containsRegion] at this; exact this.2
       simp [giveBackDataTyLLBC?, ih₀ h₀, ih₁ h₁])
     (fun _ _ _ _ => rfl)
-    (fun ρ₀ _ _ h => by
+    (fun ρ₀ _ ih h => by
       have hρ₀ : R.contains ρ₀ = Bool.false :=
         Bool.eq_false_iff.mpr fun hm => by
           have := h ρ₀ (List.contains_iff_mem.mp hm)
           simp [LLBC.Ty.containsRegion] at this
-      simp only [giveBackDataTyLLBC?, hρ₀, Bool.false_eq_true, ↓reduceIte])
+      simp only [giveBackDataTyLLBC?, hρ₀, Bool.false_eq_true, ↓reduceIte]
+      exact ih fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.Ty.containsRegion] at this; exact this.2)
     (fun _ _ _ => rfl)
     (fun _ _ _ => rfl)
     (fun _ ih h => ih h)
@@ -542,12 +544,16 @@ theorem giveBackDataTy?_eq_none_of_containsAnyRegion_false {R : List RegionVar} 
     exact Bool.eq_false_iff.mpr (h ρ hρ)
   induction τ with
   | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => rfl
-  | refMut ρ _ =>
+  | refMut ρ τ ih =>
     have hnot : R.contains ρ = Bool.false :=
       Bool.eq_false_iff.mpr fun hm => by
         have := hall ρ (List.contains_iff_mem.mp hm)
         simp [Ty.containsRegion] at this
+    have hτ : τ.containsAnyRegion R = Bool.false := by
+      simp only [Ty.containsAnyRegion, List.any_eq_false] at h ⊢
+      intro ρ' hρ' hc; exact h ρ' hρ' (by simp [Ty.containsRegion, hc])
     simp only [giveBackDataTy?, hnot, Bool.false_eq_true, ↓reduceIte]
+    exact ih hτ (fun ρ' hρ' => by have := hall ρ' hρ'; simp [Ty.containsRegion] at this; exact this.2)
   | pair τ₀ τ₁ ih₀ ih₁ =>
     have h₀ : τ₀.containsAnyRegion R = Bool.false := by
       simp only [Ty.containsAnyRegion, List.any_eq_false] at h ⊢
@@ -957,11 +963,14 @@ private theorem llbc_giveBackDataTy_eq_of_maskMatch (R R' : List RegionVar) :
         rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
         simp [giveBackDataTyLLBC?, ih₀ _ h₀ hm₀, ih₁ _ h₁ hm₁])
     (fun _ _ _ _ h _ => by cases h; rfl)
-    (fun _ _ _ _ h hmap => by
+    (fun _ _ ih _ h hmap => by
       cases h with
       | refMut _ _ h₀ =>
         simp only [LLBC.Ty.allRegions, List.map_cons, List.cons.injEq] at hmap
-        simp only [giveBackDataTyLLBC?, hmap.1, llbc_eraseTyData_eq_of_eqUpToRegions _ _ h₀])
+        simp only [giveBackDataTyLLBC?, hmap.1, llbc_eraseTyData_eq_of_eqUpToRegions _ _ h₀]
+        split
+        · rfl
+        · exact ih _ h₀ hmap.2)
     (fun _ _ _ h _ => by cases h; rfl)
     (fun _ _ _ h _ => by cases h; rfl)
     (fun _ ih _ h hmap => by cases h with | adt hadt => exact ih _ hadt hmap)
@@ -1006,9 +1015,12 @@ theorem giveBackDataTy?_eq_of_projMaskMatch {τ τ' : Ty} {R R' : List RegionVar
     rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
     simp [giveBackDataTy?, ih₀ hm₀, ih₁ hm₁]
   | ref _ _ _ => rfl
-  | refMut _ _ h₀ =>
+  | refMut _ _ h₀ ih =>
     simp only [Ty.allRegions, List.map_cons, List.cons.injEq] at hmap
     simp only [giveBackDataTy?, hmap.1, eraseTyData_eq_of_eqUpToRegions h₀]
+    split
+    · rfl
+    · exact ih hmap.2
   | adt hadt =>
     exact llbc_combineAdtBackTys_eq_of_maskMatch R R' hadt hmap
 

@@ -359,7 +359,7 @@ private theorem symTyMatchesShr_of_eqUpToRegions {τ₁ τ₂ : Ty} {v : LLBC.Va
         have hnb₁ : _ := eqUpToRegions_hasBorrows heq₀ ▸ hnb₂
         have heq' := eq_of_eqUpToRegions_of_hasBorrows_false hnb₁ hnr heq₀
         subst heq'; exact hplain hnb₁)
-      (fun hs => ih ((Ty.hasRef_eq_of_eqUpToRegions heq₀).trans hs) heq₀ hnr)
+      (fun hs => ih ((eqUpToRegions_hasBorrows heq₀).trans hs) heq₀ hnr)
   | pair _ _ ih₀ ih₁ =>
     cases heq with | pair heq₀ heq₁ =>
     simp only [Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
@@ -815,7 +815,7 @@ private theorem projResShrCore_distinctRegions_to_symRawShrTokBag_aux {γt : LLB
             ([∗list] r ∈ rs, ProjResShrCore Bool.false γt [r] shr τ_in u_in) :=
           BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_refMut]; simp [hhs])
         ihave H'' := H' $$ H
-        iapply (ih_shr hhs hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
+        iapply (ih_shr (Ty.hasBorrows_of_hasRef hhs) hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
     | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
       intro htok
       simp only [symShrLeaves, symShrTokMatch_append_iff] at htok
@@ -912,7 +912,7 @@ private theorem projResShrCore_distinctRegions_to_symRawShrTokBag_aux {γt : LLB
           ([∗list] r ∈ rs, ProjResShrCore Bool.false γt [r] shr τ_in v_in) :=
         BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_refMut]; simp [hhs])
       ihave H'' := H' $$ H
-      iapply (ih_own hhs hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
+      iapply (ih_own (Ty.hasBorrows_of_hasRef hhs) hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
   | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
     intro htok
     simp only [symShrLeaves, symShrTokMatch_append_iff] at htok
@@ -1256,7 +1256,7 @@ private theorem projResMut_collectHelperOutTable {γt : LLBC.ThreadId} {L : Loan
     have hw_eq := eq_of_eqUpToRegions_of_hasBorrows_false ((eqUpToRegions_hasBorrows heq_b).trans hflat) ((eqUpToRegions_noRawPtrRegions heq_b).trans hnr) heq_b
     obtain ⟨gb, hmem⟩ := hsub r (by simp [Ty.allRegions]) (by simp [giveBackDataTy?])
     iintro H; icases bigSepL_extract_mem (List.Pairwise.of_map Prod.fst (fun {_ _} h he => h (congrArg _ he)) hnd) hmem $$ H with ⟨Hhd, _⟩
-    icases (ProjResMut.expandSymRefMut (r := r) (R := [r]) (by simp)).mp $$ Hhd with ⟨%v_out_llbc', %⟨_, hplain⟩, Hpt⟩
+    icases (ProjResMut.expandSymRefMut (r := r) (R := [r]) (by simp) hflat).mp $$ Hhd with ⟨%v_out_llbc', %⟨_, hplain⟩, Hpt⟩
     dsimp only at hplain; rw [← hw_eq] at hplain
     iexists [((.loan ℓ, eraseTyData w.ty), gb)]; isplit
     · ipureintro; exact ⟨by simp [collectHelperOutTable, projSymBRegVal?_eq_some_of_mem hnd hmem], rfl, rfl⟩
@@ -1664,7 +1664,7 @@ private theorem joinNested_outer_entry {γt : LLBC.ThreadId} {M : CoPset}
   · iintro _ %ls_in ⟨%hls, _⟩ Hshr _ _ _ _ _ _; imodintro; iexists ls_in; isplitl []; · ipureintro; exact ⟨hls, fun _ h => by simp [FracMap.empty] at h⟩
     iframe Hshr; isplitl [] <;> (simp [A_outer, ctx', joinNestedCtx, absProjShrOutputs, absPendingProjShrOutputs, absChildOutShrOutputs, extraShrEval]; ipureintro; trivial)
   · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hallLen, %hls, _⟩ Hwp Hmut _ _ _ _ _ Hauth _ _ Hshr _ _ _
-    have hns_in : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hbor, hflat]
+    have hns_in : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hbor, Ty.flatMut_imp_nestedMutShapeOk hflat]
     have hmut_tys : regionAbsLoanMutTys A_outer = [(ℓ_pp, τ_in)] := by simp [A_outer, regionAbsLoanMutTys, activeLoanMutTys]
     have hbor_tys : regionAbsBorrowMutTys A_outer = [(ℓ₀, τ_in)] := by simp [A_outer, regionAbsBorrowMutTys, activeBorrowMutTys, Val.ty]
     have hin_len : (A_outer.allInSlotData ctx'.edgeChildTys).length = 1 := by
@@ -2770,6 +2770,11 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
       simp [NestedResCtx.childTys, ctx', joinNestedCtx, hne_op, hne_op.symm, hne_om.symm, hne_pm.symm]
   have hctx'_wf : UniversalNestedCtxWF ctx' :=
     { loanChildSlot_isChildOut := hctx.loanChildSlot_isChildOut
+      hresLoan_dup := fun ℓ v shr hv => by
+        dsimp only [ctx', joinNestedCtx]
+        split
+        · iintro #H; isplitl [] <;> iexact H
+        · exact hctx.hresLoan_dup ℓ v shr hv
       hresLoan_indep := fun ℓ v shr hv₁ hv₂ => by
         dsimp only [ctx', joinNestedCtx]
         split

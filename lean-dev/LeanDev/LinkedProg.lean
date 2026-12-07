@@ -62,14 +62,15 @@ def ExternFun.WellFormed {Eff : LeanDev.ITree.Effect} (ef : ExternFun Eff) : Pro
   ef.sig.regions.Nodup
 
 /-- Decidable Stage 1a flatness & region well-formedness check for an external function signature:
-    empty `nestedInnerRegions`, all parameter/return regions declared in `sig.regions`, and no
-    self-nested mutable borrows. -/
+    empty `nestedInnerRegions`, all parameter/return regions declared in `sig.regions`, no
+    self-nested mutable borrows, and empty `outlives`. -/
 def ExternFun.isFlatWF {Eff : LeanDev.ITree.Effect} (ef : ExternFun Eff) : Bool :=
   let fd_s := ef.sig.toSymbolicStub
   fd_s.nestedInnerRegions.isEmpty &&
   fd_s.params.all (fun p => p.2.allRegions.all (fun ρ => fd_s.regions.contains ρ)) &&
   fd_s.retTy.allRegions.all (fun ρ => fd_s.regions.contains ρ) &&
-  !LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy
+  !LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy &&
+  fd_s.outlives.isEmpty
 
 /-- A linked program combining borrow-checked safe `LLBC` functions (`safeFuns` with ITree
     semantics `safeFnEnv`), external `PL` functions (`externFuns`) carrying `LLBC` signatures
@@ -819,7 +820,8 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       fd_s.nestedInnerRegions = [] ∧
       (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
       (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
-      LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false := by
+      LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
+      fd_s.outlives = [] := by
     intro fn fd_s hf
     simp only [LinkedProg.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append] at hf
     cases hsafe : (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == fn) with
@@ -828,15 +830,16 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       obtain ⟨fd, hmem, _, rfl⟩ := findFun?_safe_of_find?_symbolic hsafe
       obtain ⟨f_sem, _, _, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, hflat⟩ :=
         hbc fd hmem
-      exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false⟩
+      exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false,
+        LLBCSharp.IrisWP.InitSym.outlives_eq_nil hinit⟩
     | none =>
       rw [hsafe, Option.none_or] at hf
       obtain ⟨ef, hef_mem, _, rfl⟩ := find_externFun_stub hf
       have hflat_ef := List.all_eq_true.mp hext_flat ef hef_mem
       dsimp only [ExternFun.isFlatWF] at hflat_ef
       simp only [Bool.and_eq_true] at hflat_ef
-      rcases hflat_ef with ⟨⟨⟨hni_empty, hp_all⟩, hr_all⟩, hself⟩
-      refine ⟨List.isEmpty_iff.mp hni_empty, ?_, ?_, ?_⟩
+      rcases hflat_ef with ⟨⟨⟨⟨hni_empty, hp_all⟩, hr_all⟩, hself⟩, hout_empty⟩
+      refine ⟨List.isEmpty_iff.mp hni_empty, ?_, ?_, ?_, List.isEmpty_iff.mp hout_empty⟩
       · intro p hp_mem ρ hρ_mem
         exact List.contains_iff_mem.mp (List.all_eq_true.mp (List.all_eq_true.mp hp_all p hp_mem) ρ hρ_mem)
       · intro ρ hρ_mem

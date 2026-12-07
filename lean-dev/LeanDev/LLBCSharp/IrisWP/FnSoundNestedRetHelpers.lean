@@ -249,6 +249,22 @@ theorem retResLoanPullbackSpine_indep {GF : BundledGFunctors}
   iexists m; isplitl []; · ipureintro; exact hm
   · iapply (hindep m.ℓ_ret v shr hv₁ hv₂); iexact Hres
 
+theorem retResLoanPullbackSpine_dup {GF : BundledGFunctors}
+    {ctx₁ : NestedResCtx GF} {L : Loan → LLBC.Loan} {muts_ret : List RetMutLeaf}
+    (hdup : ∀ ℓ v shr hv, ctx₁.resLoan ℓ v shr hv ⊢ ctx₁.resLoan ℓ v shr hv ∗ ctx₁.resLoan ℓ v shr hv)
+    (ℓ_pl : LLBC.Loan) (v : LLBC.Val) (shr : ShrList) (hv : DataVal) :
+    retResLoanPullbackSpine ctx₁ L muts_ret ℓ_pl v shr hv ⊢
+      retResLoanPullbackSpine ctx₁ L muts_ret ℓ_pl v shr hv ∗
+      retResLoanPullbackSpine ctx₁ L muts_ret ℓ_pl v shr hv := by
+  dsimp only [retResLoanPullbackSpine]
+  iintro ⟨%m, %hm, Hres⟩
+  ihave ⟨Hres₁, Hres₂⟩ := (hdup m.ℓ_ret v shr hv) $$ Hres
+  isplitl [Hres₁]
+  · iexists m; isplitl []; · ipureintro; exact hm
+    · iexact Hres₁
+  · iexists m; isplitl []; · ipureintro; exact hm
+    · iexact Hres₂
+
 theorem hasShrBorrows_false_llbcLoansAt {r : RegionVar} :
     ∀ {τ : Ty} {v : LLBC.Val} {ℓ : LLBC.Loan} {τ_m : Ty},
       τ.hasShrBorrows = Bool.false →

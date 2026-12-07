@@ -1199,7 +1199,7 @@ theorem NestedReorgBaseWF.preserves_endMutBorrow {Eff : LeanDev.ITree.Effect}
     (hty : EqUpToRegions (stateValTy Ω v) τ)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
       ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
-    (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.flatMut) = Bool.false)
+    (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false)
     (hρ : ∀ σ, ρ'.getVar (.sym σ) = ρ.getVar (.sym σ)) :
     NestedReorgBaseWF Ω' ρ' := by
   let k : ContITree Eff Unit := fun _ => LeanDev.ITree.ITree.ret ()

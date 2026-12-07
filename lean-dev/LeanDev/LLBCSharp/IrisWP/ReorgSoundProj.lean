@@ -2149,15 +2149,17 @@ private theorem combineAdtBackTys_nil (s : LLBC.AdtSpec) :
   · intro _ _ ih₀ ih₁; simp [giveBackDataTyLLBC?, ih₀, ih₁, combinePairBackTy]
   · intro _ _ ih₀ ih₁; simp [giveBackDataTyLLBC?, ih₀, ih₁]
   · intro _ _ _; rfl
-  · intro _ _ _; rfl
+  · intro _ _ ih; exact ih
   · intro _ _; rfl
   · intro _ _; rfl
   · intro _ ih; exact ih
 
 theorem giveBackDataTy?_nil (τ : Ty) : giveBackDataTy? [] τ = none := by
   induction τ with
-  | bool | int | unit | rawPtr _ | ref _ _ | refMut _ _ | unsafeCell _ =>
+  | bool | int | unit | rawPtr _ | ref _ _ | unsafeCell _ =>
     simp [giveBackDataTy?]
+  | refMut _ _ ih =>
+    simpa [giveBackDataTy?] using ih
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp [giveBackDataTy?, ih₀, ih₁, combinePairBackTy]
   | sum τ₀ τ₁ ih₀ ih₁ =>

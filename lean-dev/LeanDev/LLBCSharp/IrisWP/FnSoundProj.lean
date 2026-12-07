@@ -531,18 +531,34 @@ theorem ProjResMut.extract_dataValHasTy {hlc : HasLC} {GF : BundledGFunctors}
   | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ =>
     dsimp only [ProjResMut, giveBackDataTy, giveBackDataTy?]
     iintro %heq; subst heq; ipureintro; exact .litUnit
-  | refMut ρ τ₀ =>
+  | refMut ρ τ₀ ih =>
     dsimp only [ProjResMut, giveBackDataTy, giveBackDataTy?]
     by_cases hR : R.contains ρ = Bool.true
     · simp only [hR, ↓reduceIte]
       cases v_llbc with
       | borrowMut ℓ_pl _ =>
-        iintro ⟨%v_in_llbc, ⟨_, %hp⟩, _⟩
-        ipureintro; exact hp.valHasType
+        dsimp only
+        by_cases hbor : τ₀.hasBorrows = Bool.true
+        · simp only [hbor, ↓reduceIte]
+          iintro ⟨%v_in_llbc, %shr_in, _, _, ⟨%hm, _⟩⟩
+          ipureintro; exact hm.valHasType
+        · have hnb : τ₀.hasBorrows = Bool.false := Bool.eq_false_iff.mpr hbor
+          simp only [hnb, Bool.false_eq_true, ↓reduceIte]
+          iintro ⟨%v_in_llbc, ⟨_, %hp⟩, _⟩
+          ipureintro; exact hp.valHasType
       | _ => exact BI.false_elim
     · have hRf : R.contains ρ = Bool.false := Bool.eq_false_iff.mpr hR
       simp only [hRf, Bool.false_eq_true, ↓reduceIte]
-      iintro %heq; subst heq; ipureintro; exact .litUnit
+      cases ho : giveBackDataTy? R τ₀ with
+      | none =>
+        simp only [Option.getD_none]
+        iintro %heq; subst heq; ipureintro; exact .litUnit
+      | some _ =>
+        cases v_llbc with
+        | borrowMut _ v_snap =>
+          iintro H; ihave %hd := ih v_snap gb $$ H
+          ipureintro; simpa [giveBackDataTy, ho] using hd
+        | _ => exact BI.false_elim
   | pair τ₀ τ₁ ih₀ ih₁ =>
     dsimp only [ProjResMut, giveBackDataTy, giveBackDataTy?]
     cases ho₀ : giveBackDataTy? R τ₀ <;> cases ho₁ : giveBackDataTy? R τ₁

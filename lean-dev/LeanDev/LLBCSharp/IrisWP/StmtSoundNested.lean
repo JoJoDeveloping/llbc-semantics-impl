@@ -1,5 +1,6 @@
 import LeanDev.LLBCSharp.IrisWP.OwnStateNested
 import LeanDev.LLBCSharp.IrisWP.StmtSoundProj
+import LeanDev.LLBCSharp.IrisWP.StmtSoundDagContract
 import LeanDev.LLBCSharp.IrisWP.EvalAssignSound
 import LeanDev.LLBCSharp.IrisWP.PureCallSpecFacts
 import LeanDev.LLBCSharp.IrisWP.ITreeSemRules
@@ -206,18 +207,6 @@ def concretePendingProjOutputs (γt : LLBC.ThreadId) (E : CoPset)
             concretePendingProjOutputs γt E resLoan r childHVs rest retHVs)
   | _, _, _ => iprop(False)
 
-/-- Separating conjunction of `outerChildEdge ρ' r` inputs sliced according to `outerParents`. -/
-def concreteChildEdgesIn
-    (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF) (r : RegionVar) :
-    List (RegionVar × Nat) → List DataVal → IProp GF
-  | [], [] => iprop(emp)
-  | [], _ :: _ => iprop(False)
-  | (ρ', n) :: rest, hvs =>
-      if n ≤ hvs.length then
-        iprop(outerChildEdge ρ' r (hvs.take n) ∗
-          concreteChildEdgesIn outerChildEdge r rest (hvs.drop n))
-      else iprop(False)
-
 /-- Stage 1b concrete call-boundary interpretation for an **outer (non-inner)** region `r`:
     matches `main_{ρ'}` (`vals = (A_in r).1 ++ (A_out r).1`, `waitsOn = []`), producing
     `resBor` on nested borrows out, `resLoan` on nested loans in, and `outerChildEdge r ρ_in childVals`
@@ -365,20 +354,32 @@ def funSpecArgsNested {prog : Prog} (i : FunSpecIdxNested (hlc := hlc) (GF := GF
     List PL.PLVal :=
   i.arg_pls
 
-/-- Unified Stage 1a/1b precondition for `FunSpecIdxNested`:
-    delegates identically to Stage 1a `funSpecPre` when `nestedInnerRegionsOf = []`, and uses
-    `llbcShrLeavesNested` + `wellShapedNested2Sig` when `nestedInnerRegionsOf ≠ []`. -/
+/-- Unified Stage 1a/1b/2b precondition for `FunSpecIdxNested`:
+    dispatches 3-way on `i.fd.isStage1aFlatSig` (Stage 1a `llbcShrLeaves`),
+    `i.fd.isStage1bNested2Sig` (Stage 1b `llbcShrLeavesNested` + `wellShapedNested2Sig`),
+    and general DAG (`llbcShrLeavesDag` + `wellShapedDagSig`). -/
 def funSpecPreNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog} (fnEnv : FnEnv Eff)
     (i : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog) : IProp GF :=
   let paramTys := i.fd.params.map Prod.snd
-  let isNested := !(nestedInnerRegionsOf i.fd.regions paramTys i.fd.retTy).isEmpty
-  let leavesFn := if isNested then llbcShrLeavesNested else llbcShrLeaves
+  let leavesFn :=
+    if i.fd.isStage1aFlatSig then llbcShrLeaves
+    else if i.fd.isStage1bNested2Sig then llbcShrLeavesNested
+    else llbcShrLeavesDag
+  let wfCond : Prop :=
+    if i.fd.isStage1aFlatSig then True
+    else if i.fd.isStage1bNested2Sig then
+      wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy = Bool.true
+    else
+      wellShapedDagSig i.fd.regions paramTys i.fd.retTy i.fd.outlives = Bool.true
+  let tmFn : LLBCSharp.Ty → LLBC.Val → DataVal → Prop :=
+    if i.fd.isStage1aFlatSig then TyMatchesLLBC
+    else if i.fd.isStage1bNested2Sig then TyMatchesLLBC
+    else TyMatchesLLBCDag
   iprop(∃ (f_sem : FnSem Eff),
     ⌜fnEnv i.fnName = some f_sem ∧
       i.arg_llbcs.length = i.fd.params.length ∧ i.arg_hvs.length = i.fd.params.length ∧
-      (isNested = Bool.true →
-        wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy = Bool.true) ∧
-      List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+      wfCond ∧
+      List.Forall₂ (fun p v_hv => tmFn p.2 v_hv.1 v_hv.2)
         i.fd.params (i.arg_llbcs.zip i.arg_hvs) ∧
       ShrTokMatch i.shrArgs ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
         fun q => leavesFn q.1.2 q.2.1 q.2.2)⌝ ∗
@@ -387,19 +388,19 @@ def funSpecPreNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog} (fnEnv : F
     rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
     ▷ LeanDev.ITree.Iris.wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree)
 
-/-- Unified Stage 1a/1b postcondition for `FunSpecIdxNested`:
-    delegates to `ConcreteAbsInterpProjG`/`ConcreteAbsInterpG` when `nestedInnerRegionsOf = []`,
-    and existentially quantifies Amendment E predicates `(resBor, resLoan, remAbs, outerChildEdge)`
-    over `(pipe_r, main_r)` / `main_{ρ'}` when `nestedInnerRegionsOf ≠ []`. -/
+/-- Unified Stage 1a/1b/2b postcondition for `FunSpecIdxNested`:
+    - Branch 1 (`isStage1aFlatSig`): Stage 1a `ConcreteAbsInterpProjG`/`ConcreteAbsInterpG`;
+    - Branch 2 (`isStage1bNested2Sig`): Stage 1b depth-2 nested (`ConcreteAbsInterpPipeG`,
+      `ConcreteAbsInterpMainNestedG`, `ConcreteAbsInterpOuterNestedG`) with `hresLoan_dup`;
+    - Branch 3 (`else` — general DAG): `ConcreteAbsInterpDagPipeG` + `ConcreteAbsInterpDagMainG`
+      over `pairRegionsWithDagBacks` with `outlEdge`/`outlEdgeShr` and `hresLoan_dup`. -/
 def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
     (i : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog) :
     PL.Iris.RtVal → IProp GF
   | .val vs_ret =>
     let paramTys := i.fd.params.map Prod.snd
-    let nestedInner := nestedInnerRegionsOf i.fd.regions paramTys i.fd.retTy
-    let outerOf := outerRegionsOfInnerTys paramTys i.fd.retTy
     let hasMut := i.fd.hasMutSignature
-    if nestedInner.isEmpty then
+    if i.fd.isStage1aFlatSig then
       iprop(∃ (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
           (backHVs : List (BackClosure Eff))
           (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)),
@@ -426,7 +427,9 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
               (llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
               ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
               (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)))
-    else
+    else if i.fd.isStage1bNested2Sig then
+      let nestedInner := nestedInnerRegionsOf i.fd.regions paramTys i.fd.retTy
+      let outerOf := outerRegionsOfInnerTys paramTys i.fd.retTy
       iprop(∃ (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
           (backHVs : List (BackClosure Eff))
           (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
@@ -442,7 +445,8 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
           backHVs.length = (if hasMut then i.fd.regions.length + nestedInner.length else 0) ∧
           ShrTokMatch shrRets (llbcShrLeavesNested i.fd.retTy v_ret_llbc hv_ret) ∧
           (∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂) ∧
-          (∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr)⌝ ∗
+          (∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr) ∧
+          (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
         LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
         rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
         (|={E}=> i.Ψ_itree (hv_ret, if hasMut then backHVs else [])) ∗
@@ -495,6 +499,92 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
                   (i.fd.outerChildDataTysAt r).length
                   b_main (!i.fd.emitBack)
             | _ => iprop(False)))
+    else
+      let nestedInnerDag := nestedInnerRegionsDagOf i.fd.regions paramTys i.fd.retTy
+      let outerOfDag := outerRegionsOfInnerDagTys paramTys i.fd.retTy
+      let outlChildren := outlivesChildrenFor i.fd.regions nestedInnerDag outerOfDag i.fd.outlives
+      iprop(∃ (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+          (backHVs : List (BackClosure Eff))
+          (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+          (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
+          (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
+          (remAbs : RegionVar → List DataVal → IProp GF)
+          (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+          (outlEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+          (remAbsShr : RegionVar → IProp GF)
+          (outerChildEdgeShr : RegionVar → RegionVar → IProp GF)
+          (outlEdgeShr : RegionVar → RegionVar → IProp GF),
+        ⌜vs_ret.length = i.fd.retTy.sizeof ∧ v_ret_llbc.isLLBC = Bool.true ∧
+          v_ret_llbc.hasOuterLoan = Bool.false ∧
+          v_ret_llbc.sizeof = i.fd.retTy.sizeof ∧ TyMatchesLLBCDag i.fd.retTy v_ret_llbc hv_ret ∧
+          backHVs.length = (if hasMut then i.fd.regions.length + nestedInnerDag.length else 0) ∧
+          ShrTokMatch shrRets (llbcShrLeavesDag i.fd.retTy v_ret_llbc hv_ret) ∧
+          (∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂) ∧
+          (∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr) ∧
+          (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
+        LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
+        rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
+        (|={E}=> i.Ψ_itree (hv_ret, if hasMut then backHVs else [])) ∗
+        ([∗list] entry ∈ pairRegionsWithDagBacks i.fd.regions nestedInnerDag
+            (if hasMut then backHVs else
+              i.fd.regions.flatMap fun r =>
+                if nestedInnerDag.contains r then [unitBackITreeNested, unitBackITreeNested]
+                else [unitBackITreeNested]),
+          let r := entry.1
+          let outlInEdges := (outlChildren r).map
+            (fun rs => (rs, (i.fd.remEdgeSlotTysFor rs r).length))
+          let nestOutTargets := (nestedInnerDag.filter (fun ρ_in => (outerOfDag ρ_in).contains r)).map
+            (fun ρ_in => (ρ_in, (i.fd.dagOuterEdgeDataTysAt r ρ_in).length))
+          let outlOutTargets := (i.fd.regions.filter (fun rl => (outlChildren rl).contains r)).map
+            (fun rl => (rl, (i.fd.remEdgeSlotTysFor r rl).length))
+          if entry.2.1 then
+            match entry.2.2 with
+            | [b_pipe, b_main] =>
+                let outerParents := ((outerOfDag r).filter (fun ρ' => i.fd.regions.contains ρ')).map
+                  (fun ρ' => (ρ', (i.fd.dagOuterEdgeDataTysAt ρ' r).length))
+                iprop(ConcreteAbsInterpDagPipeG γt E resBor resLoan remAbs outerChildEdge
+                  remAbsShr outerChildEdgeShr r
+                  (llbcDagPendingLoansListAt r i.fd.params i.arg_llbcs)
+                  outerParents
+                  (llbcDagPendingBorrowsAt r i.fd.retTy v_ret_llbc)
+                  (i.fd.remSlotTysFor r).length
+                  b_pipe (!i.fd.emitBack) ∗
+                ConcreteAbsInterpDagMainG γt E resBor resLoan remAbs outerChildEdge outlEdge
+                  remAbsShr outerChildEdgeShr outlEdgeShr r Bool.true
+                  (llbcLoansAt r i.fd.retTy v_ret_llbc)
+                  (llbcMutProjSlotsAt r i.fd.retTy v_ret_llbc ++
+                    llbcDagRetMutProjSlotsAt r i.fd.retTy v_ret_llbc)
+                  (adtShrSlotsAt r i.fd.retTy v_ret_llbc ++
+                    llbcDagAdtShrSlotsAt r i.fd.retTy v_ret_llbc)
+                  (i.fd.remSlotTysFor r).length
+                  outlInEdges
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
+                  (((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+                    ((i.fd.params.zip i.arg_llbcs).flatMap fun q =>
+                      llbcDagParamMutSlotsAt r q.1.2 q.2))
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
+                    llbcDagAdtShrSlotsAt r q.1.2 q.2)
+                  nestOutTargets outlOutTargets
+                  (shrTokAt r shrRets) (shrTokAt r i.shrArgs)
+                  b_main (!i.fd.emitBack))
+            | _ => iprop(False)
+          else
+            match entry.2.2 with
+            | [b_main] =>
+                ConcreteAbsInterpDagMainG γt E resBor resLoan remAbs outerChildEdge outlEdge
+                  remAbsShr outerChildEdgeShr outlEdgeShr r Bool.false
+                  (llbcLoansAt r i.fd.retTy v_ret_llbc)
+                  (llbcMutProjSlotsAt r i.fd.retTy v_ret_llbc)
+                  (adtShrSlotsAt r i.fd.retTy v_ret_llbc)
+                  0
+                  outlInEdges
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
+                  nestOutTargets outlOutTargets
+                  (shrTokAt r shrRets) (shrTokAt r i.shrArgs)
+                  b_main (!i.fd.emitBack)
+            | _ => iprop(False)))
   | .eff .panic => iprop(|={E}=> i.Φ_panic)
   | _ => iprop(False)
 
@@ -508,6 +598,189 @@ abbrev ProgFnSpecsNested (γt : LLBC.ThreadId) (st : Iris.Stuckness) (E : CoPset
     (funSpecPostNested (hlc := hlc) (GF := GF) γt E)
 
 end NestedContract
+
+private theorem hasBorrows_false_imp_flatMut :
+    ∀ {τ : Ty}, τ.hasBorrows = Bool.false → τ.flatMut = Bool.true
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.flatMut, hasBorrows_false_imp_flatMut h.1, hasBorrows_false_imp_flatMut h.2]
+  | .ref _ _, h => by simp [Ty.hasBorrows] at h
+  | .refMut _ _, h => by simp [Ty.hasBorrows] at h
+  | .unsafeCell τ, h => by
+    simp only [Ty.hasBorrows] at h
+    simp [Ty.flatMut, h]
+  | .adt s, h => by
+    simp only [Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq, Bool.or_eq_false_iff] at h
+    simp [Ty.flatMut, LLBC.AdtSpec.flatMut_eq, h.2]
+
+private theorem nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false :
+    ∀ {τ : Ty}, τ.hasNestedMut = Bool.false → τ.nestedMutShapeOk = τ.flatMut
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ | .ref _ _, _ | .unsafeCell _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at h
+    simp [Ty.nestedMutShapeOk, Ty.flatMut,
+      nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.1,
+      nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.2]
+  | .refMut _ τ_in, h => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at h
+    simp only [Ty.nestedMutShapeOk, Ty.flatMut,
+      nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.2]
+    rcases h.1 with hb | hf
+    · simp [hb, hasBorrows_false_imp_flatMut hb]
+    · cases hb' : τ_in.hasBorrows
+      · exact absurd (hasBorrows_false_imp_flatMut hb') (by rw [hf]; decide)
+      · simp [hf]
+
+private theorem collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false (ρ : RegionVar) :
+    ∀ {τ : Ty}, τ.hasNestedMut = Bool.false → τ.collectNestedOuterRegionsDag ρ = []
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at h
+    simp [Ty.collectNestedOuterRegionsDag,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.1,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.2]
+  | .ref _ τ, h | .unsafeCell τ, h => by
+    simp only [Ty.hasNestedMut] at h
+    simp only [Ty.collectNestedOuterRegionsDag]
+    exact collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h
+  | .refMut ρ' τ_in, h => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at h
+    have hshape : τ_in.nestedMutShapeOk = τ_in.flatMut :=
+      nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.2
+    have hcond : (ρ' != ρ && τ_in.hasBorrows && τ_in.nestedMutShapeOk && τ_in.containsRegion ρ) =
+        Bool.false := by
+      rw [hshape]
+      rcases h.1 with hb | hf
+      · simp [hb]
+      · simp [hf]
+    simp [Ty.collectNestedOuterRegionsDag, hcond,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.2]
+
+private theorem collectNestedOuterRegions_eq_nil_of_hasNestedMut_false (ρ : RegionVar) :
+    ∀ {τ : Ty}, τ.hasNestedMut = Bool.false → τ.collectNestedOuterRegions ρ = []
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at h
+    simp [Ty.collectNestedOuterRegions,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.1,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.2]
+  | .ref _ τ, h | .unsafeCell τ, h => by
+    simp only [Ty.hasNestedMut] at h
+    simp only [Ty.collectNestedOuterRegions]
+    exact collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h
+  | .refMut ρ' τ_in, h => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at h
+    have hcond : (ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ) =
+        Bool.false := by
+      rcases h.1 with hb | hf
+      · simp [hb]
+      · simp [hf]
+    simp [Ty.collectNestedOuterRegions, hcond,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.2]
+
+theorem collectNestedOuterRegionsDag_eq_of_noNestedMutInSum (ρ : RegionVar) :
+    ∀ {τ : Ty}, τ.noNestedMutInSum = Bool.true →
+      τ.collectNestedOuterRegionsDag ρ = τ.collectNestedOuterRegions ρ
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ => rfl
+  | .pair _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ h.1,
+      collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ h.2]
+  | .sum _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.1.1.1,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.1.1.2,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.1.1.1,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.1.1.2]
+  | .ref _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h]
+  | .unsafeCell _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h,
+      collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h]
+  | .refMut _ τ_in, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.1,
+      collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ h.2]
+
+theorem nestedInnerRegionsDagOf_eq_nestedInnerRegionsOf_of_noNestedMutInSum
+    (regions : List RegionVar) (paramTys : List Ty) (retTy : Ty)
+    (hp : ∀ τ ∈ paramTys, τ.noNestedMutInSum = Bool.true)
+    (hr : retTy.noNestedMutInSum = Bool.true) :
+    nestedInnerRegionsDagOf regions paramTys retTy = nestedInnerRegionsOf regions paramTys retTy := by
+  dsimp only [nestedInnerRegionsDagOf, nestedInnerRegionsOf]
+  refine List.filter_congr fun ρ _ => ?_
+  dsimp only [isNestedInnerRegionDag, isNestedInnerRegion,
+    outerRegionsOfInnerDag, outerRegionsOfInner]
+  have hfm : (paramTys.map (fun τ => ("", τ))).flatMap
+        (fun (_, τ) => τ.collectNestedOuterRegionsDag ρ) =
+      (paramTys.map (fun τ => ("", τ))).flatMap
+        (fun (_, τ) => τ.collectNestedOuterRegions ρ) := by
+    rw [List.flatMap_map, List.flatMap_map]
+    clear hr
+    induction paramTys with
+    | nil => rfl
+    | cons τ τs ih =>
+      simp only [List.flatMap_cons]
+      rw [collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ (hp τ List.mem_cons_self),
+        ih (fun σ hσ => hp σ (List.mem_cons_of_mem _ hσ))]
+  rw [hfm, collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ hr]
+
+theorem isStage1aFlatSig_of_hasNestedMut_false_outlives_empty (fd : FunDecl)
+    (hp : ∀ τ ∈ fd.params.map Prod.snd, τ.hasNestedMut = Bool.false)
+    (hr : fd.retTy.hasNestedMut = Bool.false)
+    (hout : fd.outlives = []) :
+    fd.isStage1aFlatSig = Bool.true := by
+  dsimp only [FunDecl.isStage1aFlatSig]
+  have hdag : nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] := by
+    rw [nestedInnerRegionsDagOf, List.filter_eq_nil_iff]
+    intro ρ _
+    dsimp only [isNestedInnerRegionDag, outerRegionsOfInnerDag]
+    have hfm : ((fd.params.map Prod.snd).map (fun τ => ("", τ))).flatMap
+        (fun (_, τ) => τ.collectNestedOuterRegionsDag ρ) = [] := by
+      rw [List.flatMap_map, List.flatMap_eq_nil_iff]
+      intro τ hτ
+      exact collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ (hp τ hτ)
+    rw [hfm, collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ hr]
+    decide
+  rw [hdag, hout]
+  rfl
+
+theorem isStage1aFlatSig_of_nestedInner_empty_outlives_empty (fd : FunDecl)
+    (hp : ∀ τ ∈ fd.params.map Prod.snd, τ.noNestedMutInSum = Bool.true)
+    (hr : fd.retTy.noNestedMutInSum = Bool.true)
+    (hempty : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty = Bool.true)
+    (hout : fd.outlives = []) :
+    fd.isStage1aFlatSig = Bool.true := by
+  dsimp only [FunDecl.isStage1aFlatSig]
+  rw [nestedInnerRegionsDagOf_eq_nestedInnerRegionsOf_of_noNestedMutInSum
+    fd.regions (fd.params.map Prod.snd) fd.retTy hp hr, hempty, hout]
+  rfl
+
+theorem isStage1bNested2Sig_of_ws2_outlives_empty (fd : FunDecl)
+    (hne : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty = Bool.false)
+    (hws : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
+    (hout : fd.outlives = []) :
+    fd.isStage1bNested2Sig = Bool.true := by
+  have hne_nil : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
+    intro hnil
+    rw [hnil] at hne
+    exact Bool.noConfusion hne
+  have hp := wellShapedNested2Sig_params_noNestedMutInSum hne_nil hws
+  have hr := wellShapedNested2Sig_ret_noNestedMutInSum hne_nil hws
+  have hdag_eq := nestedInnerRegionsDagOf_eq_nestedInnerRegionsOf_of_noNestedMutInSum
+    fd.regions (fd.params.map Prod.snd) fd.retTy hp hr
+  dsimp only [FunDecl.isStage1bNested2Sig]
+  rw [hne, hout, hws, hdag_eq]
+  simp
 
 /-! ## Section 2: `WellTypedArgsNested` / `ProjInputsNested` Extraction & `ProjOutputNested` Installation -/
 

@@ -350,8 +350,10 @@ private theorem ProjResMut_unit_of_giveBackDataTy?_none_es {γt : LLBC.ThreadId}
   induction τ generalizing v with
   | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => dsimp only [ProjResMut]; iintro _; ipureintro; rfl
   | refMut ρ τ =>
-    dsimp only [giveBackDataTy?] at h; have hR : R.contains ρ = false := by cases hc : R.contains ρ <;> simp_all
-    dsimp only [ProjResMut]; simp only [hR, Bool.false_eq_true, ↓reduceIte]; iintro _; ipureintro; trivial
+    dsimp only [giveBackDataTy?] at h
+    have hR : R.contains ρ = false := by cases hc : R.contains ρ <;> simp_all
+    have hτ : giveBackDataTy? R τ = none := by simp only [hR, Bool.false_eq_true, ↓reduceIte] at h; exact h
+    dsimp only [ProjResMut]; simp only [hR, Bool.false_eq_true, ↓reduceIte, hτ]; iintro _; ipureintro; trivial
   | pair τ₀ τ₁ _ _ =>
     dsimp only [giveBackDataTy?] at h
     have h01 : giveBackDataTy? R τ₀ = none ∧ giveBackDataTy? R τ₁ = none := by

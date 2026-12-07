@@ -142,7 +142,8 @@ def FunDecl.initStateAutoNested? (fd : FunDecl) : Option (List Val × State) :=
      decide fd.regions.Nodup &&
      decide ((fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) &&
      initExternNestedListCheck State.empty 0 0 fd.paramTys &&
-     wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy then
+     wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy &&
+     fd.outlives.isEmpty then
     match projOutputNestedListVal? State.empty fd.extSymCountNested fd.extLoanCount fd.paramTys with
     | some paramVals =>
       some (paramVals, fd.initSymState paramVals fd.initAbsNested)
@@ -155,8 +156,8 @@ theorem initSym_of_initStateAutoNested? {fd : FunDecl} {paramVals : List Val} {�
   simp only [FunDecl.initStateAutoNested?] at h
   split at h <;> try contradiction
   rename_i hcond
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hnodupReg⟩, hnodupVars⟩, hext_chk⟩, hws2⟩
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, decide_eq_true_eq] at hcond
+  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hnodupReg⟩, hnodupVars⟩, hext_chk⟩, hws2⟩, houtlives⟩
   split at h <;> try contradiction
   rename_i paramVals' hproj_val
   injection h with hEq
@@ -165,7 +166,7 @@ theorem initSym_of_initStateAutoNested? {fd : FunDecl} {paramVals : List Val} {�
   have hext_spec := initExternNestedListCheck_spec hext_chk
   have hproj_spec := projOutputNestedListVal?_spec hproj_val
   refine .mkNested (fun hne => by simp [hne] at hnested) hself rfl fd.pipeIds_length
-    hnodupAll hext_spec.1 hproj_spec.1 ?_ ?_ rfl hnodupVars hnodupReg hws2
+    hnodupAll hext_spec.1 hproj_spec.1 ?_ ?_ rfl hnodupVars hnodupReg hws2 houtlives
   · intro ℓ hℓ_ext
     have hℓ_lt : (ℓ : Nat) < fd.extLoanCount := by
       have hb := (hext_spec.2.2 ℓ hℓ_ext).2

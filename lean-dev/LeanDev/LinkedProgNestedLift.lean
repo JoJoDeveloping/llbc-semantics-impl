@@ -45,7 +45,16 @@ theorem ExternFun.nestedInnerRegions_nil_of_isFlatWF {Eff : LeanDev.ITree.Effect
     ef.sig.toSymbolicStub.nestedInnerRegions = [] := by
   dsimp only [ExternFun.isFlatWF] at hflat
   simp only [Bool.and_eq_true, List.isEmpty_iff] at hflat
-  exact hflat.1.1.1
+  exact hflat.1.1.1.1
+
+theorem ExternFun.isStage1aFlatSig_of_isFlatWF {Eff : LeanDev.ITree.Effect}
+    {ef : ExternFun Eff} (hflat : ef.isFlatWF = Bool.true) :
+    ef.sig.toSymbolicStub.isStage1aFlatSig = Bool.true := by
+  dsimp only [ExternFun.isFlatWF] at hflat
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, List.all_eq_true,
+    List.contains_iff_mem] at hflat
+  exact LLBCSharp.IrisWP.isStage1aFlatSig_of_nestedInnerRegions_nil
+    hflat.1.1.1.1 hflat.1.1.1.2 hflat.1.1.2 hflat.1.2 hflat.2
 
 private theorem nestedInnerRegionsOf_eq_nestedInnerRegions (fd : LLBCSharp.FunDecl) :
     LLBCSharp.nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy =
@@ -69,7 +78,7 @@ theorem ExternFun.funDeclNestedSigWF_of_isFlatWF {Eff : LeanDev.ITree.Effect}
   simp only [Bool.and_eq_true] at hflat
   dsimp only [funDeclNestedSigWF, ExternFun.toNested, ExternFunNested.toSymbolicStub]
   simp only [List.map_nil, Bool.and_eq_true, Bool.or_eq_true]
-  exact ⟨⟨⟨⟨⟨hflat.1.1.2, hflat.1.2⟩, hws2⟩, hflat.2⟩, Or.inl hni_empty⟩, Or.inr ⟨rfl, rfl⟩⟩
+  exact ⟨⟨⟨⟨⟨hflat.1.1.1.2, hflat.1.1.2⟩, hws2⟩, hflat.1.2⟩, Or.inl hni_empty⟩, Or.inr ⟨rfl, rfl⟩⟩
 
 theorem ExternFun.toNested_wellFormed {Eff : LeanDev.ITree.Effect} {ef : ExternFun Eff}
     (hwf : ef.WellFormed) (hflat : ef.isFlatWF = Bool.true) :
@@ -156,11 +165,11 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
       (lp.toFlatSubProg externs safes fnEnv).toSymbolicProg.findFun? fn = some fd_s →
         lp.toSymbolicProg.findFun? fn = some fd_s ∧
         (lp.toFlatSubProg externs safes fnEnv).fnEnv fn = lp.fnEnv fn ∧
-        fd_s.nestedInnerRegions = [])
+        fd_s.isStage1aFlatSig = Bool.true)
     (hef_sub_sym : (lp.toFlatSubProg externs safes fnEnv).toSymbolicProg.findFun? ef.sig.name =
       some ef.sig.toSymbolicStub)
     (hef_sub_sem : (lp.toFlatSubProg externs safes fnEnv).fnEnv ef.sig.name = lp.fnEnv ef.sig.name)
-    (hef_flat : ef.sig.toSymbolicStub.nestedInnerRegions = [])
+    (hef_flat : ef.sig.toSymbolicStub.isStage1aFlatSig = Bool.true)
     (hsound : ExternFnBodySound st MSpecs (lp.toFlatSubProg externs safes fnEnv) ef) :
     ExternFnBodySoundNested st MSpecs lp ef.toNested := by
   let lp_sub := lp.toFlatSubProg externs safes fnEnv
@@ -180,14 +189,11 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
     unfold LLBCSharp.IrisWP.ProgFnSpecs LLBC.Iris.LAllFnSpecs
     iintro %j₀ Hpre_j₀
     obtain ⟨hj_nest, hj_sem, hj_flat⟩ := hflat_sym j₀.fnName j₀.fd j₀.hfd
-    have hne_j : (LLBCSharp.nestedInnerRegionsOf j₀.fd.regions (j₀.fd.params.map Prod.snd) j₀.fd.retTy).isEmpty =
-        Bool.true := by
-      rw [nestedInnerRegionsOf_eq_nestedInnerRegions, hj_flat]; rfl
     let j : LLBCSharp.IrisWP.FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg :=
       ⟨j₀.fnName, j₀.fd, hj_nest, j₀.arg_pls, j₀.arg_llbcs, j₀.arg_hvs, j₀.shrArgs,
         j₀.hlen_pls, j₀.Φ_panic, j₀.Ψ_itree⟩
-    have hpre_eq := LLBCSharp.IrisWP.funSpecPreNested_eq_funSpecPre γt' E' lp.fnEnv j hne_j
-    have hpost_eq := LLBCSharp.IrisWP.funSpecPostNested_eq_funSpecPost γt' E' j hne_j
+    have hpre_eq := LLBCSharp.IrisWP.funSpecPreNested_eq_funSpecPre γt' E' lp.fnEnv j hj_flat
+    have hpost_eq := LLBCSharp.IrisWP.funSpecPostNested_eq_funSpecPost γt' E' j hj_flat
     have hpre_chg := funSpecPre_changeProg γt' E' (fnEnv₁ := lp_sub.fnEnv) (fnEnv₂ := lp.fnEnv)
       j₀ ⟨j.fnName, j.fd, hj_nest, j.arg_pls, j.arg_llbcs, j.arg_hvs, j.shrArgs,
         j.hlen_pls, j.Φ_panic, j.Ψ_itree⟩
@@ -209,15 +215,12 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
   let i₀ : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) lp_sub.toSymbolicProg :=
     ⟨i.fnName, i.fd, (by rw [hi_fn, hi_fd]; exact hef_sub_sym),
       i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs, i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩
-  have hne_i : (LLBCSharp.nestedInnerRegionsOf i.fd.regions (i.fd.params.map Prod.snd) i.fd.retTy).isEmpty =
-      Bool.true := by
-    rw [nestedInnerRegionsOf_eq_nestedInnerRegions, hi_fd]
-    change ef.sig.toSymbolicStub.nestedInnerRegions.isEmpty = Bool.true
-    rw [hef_flat]; rfl
+  have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by
+    rw [hi_fd]; exact hef_flat
   have hpre_rw : LLBCSharp.IrisWP.funSpecPreBodyNested γt E lp.fnEnv i ⊢
       LLBCSharp.IrisWP.funSpecPreBody γt E lp_sub.fnEnv i₀ := by
     unfold LLBCSharp.IrisWP.funSpecPreBodyNested LLBCSharp.IrisWP.funSpecPreBody
-    simp only [hne_i, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    simp only [hflat_i, ↓reduceIte]
     iintro ⟨%f_sem, %⟨hfn, hl1, hl2, _, htm, hshr⟩, Hargs, Htoks, Hwp⟩
     iexists f_sem
     isplitl []
@@ -228,7 +231,7 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
       exact hfn
     · iframe Hargs Htoks Hwp
   ihave Hpre₀ := hpre_rw $$ Hpre
-  have hpost_eq := LLBCSharp.IrisWP.funSpecPostNested_eq_funSpecPost γt E i hne_i
+  have hpost_eq := LLBCSharp.IrisWP.funSpecPostNested_eq_funSpecPost γt E i hflat_i
   have hpost_chg := funSpecPost_changeProg γt E
     ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
       i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩ i₀ rfl rfl rfl rfl rfl
@@ -277,7 +280,7 @@ theorem externFnBodySound_toNested_leaf {hlc : HasLC} {st : Stuckness}
     (hef_nest_sem : lp.fnEnv ef.sig.name = some ef.fSem)
     (hsound : ExternFnBodySound st MSpecs (lp.toFlatSubProg [ef] [] (fun _ => none)) ef) :
     ExternFnBodySoundNested st MSpecs lp ef.toNested := by
-  have hef_flat := ef.nestedInnerRegions_nil_of_isFlatWF hflat
+  have hef_flat := ef.isStage1aFlatSig_of_isFlatWF hflat
   refine externFnBodySound_toNested_of_sub (lp := lp) (externs := [ef]) (safes := [])
     (fnEnv := fun _ => none) (ef := ef) ?_ ?_ ?_ ?_ hef_flat hsound
   · intro d hd

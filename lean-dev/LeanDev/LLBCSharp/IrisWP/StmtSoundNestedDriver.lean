@@ -11,7 +11,8 @@ directly over `SymEvalStmtITree`, `SymEvalContITree`, and `SymEvalLoopContITree`
 `OwnStateNested` / `OwnStateNestedBaseFrameAt` and `NestedReorgBaseWF`, parameterized over:
 - `CtxWF : NestedResCtx GF → Prop`, and
 - `StmtNestedHooks` (`ReorgNestedSoundProp`, `StateRelNestedSoundProp`,
-  `EvalAssignNestedSoundProp`, `CallNestedSoundProp`, `ExpandSymSumNestedSoundProp`).
+  `EvalAssignNestedSoundProp`, `CallNestedSoundProp`, `CallDagSoundProp`,
+  `ExpandSymSumNestedSoundProp`).
 
 All non-hook branches (`skip`, `seq`, `ifTrue`, `ifFalse`, `ifSymbolic`, `matchSum`,
 `matchSymbolic`, `output`, `ret`, `panic`, `brk`, `cont`, `loop`, `join`, `loopFixpoint`,
@@ -3376,9 +3377,36 @@ def CallNestedSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTys →
     (∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee) →
+    fd.outlives = [] →
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
+
+def CallDagSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
+    (Eff : LeanDev.ITree.Effect) [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    (CtxWF : NestedResCtx GF → Prop) (prog : Prog) : Prop :=
+  ∀ {R : Type} {γt : LLBC.ThreadId} {st : Iris.Stuckness} {E : CoPset}
+    {fnEnv : FnEnv Eff} {env : PL.Iris.VarEnv}
+    {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
+    {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {k : ContITree Eff R},
+    ↑LLBC.Iris.syncN ⊆ E → (∀ fn fd', prog.findFun? fn = some fd' → fd'.regions.Nodup) → EnvMatchesBMap bMap env →
+    prog.findFun? fnName = some fd → EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
+    InstSigDag Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.outlives As v_out →
+    Ω_abs = Ω_n.pushAbsList As → ResolvePlace Ω_abs .mut dest h → Ω_abs.lookup h = some v_p →
+    v_p.canOverwriteInAssign = Bool.true → Ω_abs.update h v_out = some Ω' → Ω' (.unnamed u) = none →
+    v_p.sizeof = dest.ty.sizeof → v_out.sizeof = dest.ty.sizeof → Ω₀.envTypesPreserved Ω_n = Bool.true →
+    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
+    EqUpToRegions (stateValTy Ω_abs v_out) dest.ty →
+    ((v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty) →
+    (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
+    As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
+    As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
+    (∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee) →
+    ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
+        Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
+        (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
 
 def ExpandSymSumNestedSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (Eff : LeanDev.ITree.Effect) [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -3410,6 +3438,7 @@ structure StmtNestedHooks (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
   stateRel : StateRelNestedSoundProp GF Eff CtxWF
   assign : EvalAssignNestedSoundProp GF Eff CtxWF
   call : CallNestedSoundProp GF Eff CtxWF prog
+  callDagSound : CallDagSoundProp GF Eff CtxWF prog
   expandSum : ExpandSymSumNestedSoundProp GF Eff CtxWF
 
 private theorem BranchPostNested.mono_append_left {R : Type} {CtxWF : NestedResCtx GF → Prop}
@@ -4275,8 +4304,10 @@ local macro "solve_nested_rec_cases" hsub:term "," hregions:term "," henv:term "
   · exact fun Ω i {R} k => case_brk_nested Ω i k
   · exact fun Ω i {R} k => case_cont_nested Ω i k
   · exact fun _ hcont ihb ihc => case_loop_nested hcont ihb ihc
-  · exact fun hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hnoPureShr =>
-      ($hooks).call $hsub $hregions $henv hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hnoPureShr
+  · exact fun hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hnoPureShr houtlives =>
+      ($hooks).call $hsub $hregions $henv hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hnoPureShr houtlives
+  · exact fun hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hedge hnoPureShr =>
+      ($hooks).callDagSound $hsub $hregions $henv hfd hargs hinst habs hres hlook hov hupd hfr hszp hszv htys hret htyo htyp htyb hchild hedge hnoPureShr
   · exact fun hlook hfr0 hfr1 hupd0 hupd1 huniq he0 he1 habsShr ih0 ih1 =>
       ($hooks).expandSum $hsub $henv hlook hfr0 hfr1 hupd0 hupd1 huniq habsShr he0 he1 ih0 ih1
   · exact fun _ hlen0 hlen hjoin _ ih => case_join_nested $hsub ($hooks).stateRel hlen0 hlen hjoin ih
@@ -4310,7 +4341,7 @@ private theorem stmt_sound_nested_stmt {CtxWF : NestedResCtx GF → Prop}
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S₀ s₁ S K K₀)
     (fun {R} S_body s S K K_exit _ =>
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S_body s S K K_exit)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ _ h
   solve_nested_rec_cases hsub, hregions, henv, hooks
 
@@ -4329,7 +4360,7 @@ private theorem stmt_sound_nested_cont {CtxWF : NestedResCtx GF → Prop}
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S₀ s₁ S K K₀)
     (fun {R} S_body s S K K_exit _ =>
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S_body s S K K_exit)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ _ h
   solve_nested_rec_cases hsub, hregions, henv, hooks
 
@@ -4348,7 +4379,7 @@ private theorem stmt_sound_nested_loop {CtxWF : NestedResCtx GF → Prop}
       ⊢ ContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S₀ s₁ S K K₀)
     (fun {R} S_body s S K K_exit _ =>
       ⊢ LoopContGoalNested CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext (R := R) S_body s S K K_exit)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ _ h
   solve_nested_rec_cases hsub, hregions, henv, hooks
 

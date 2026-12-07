@@ -2203,7 +2203,7 @@ inductive SymTyMatchesOwn : LLBCSharp.Ty → LLBC.Val → DataVal → Prop where
       (hsz : v_in.sizeof = τ.sizeof)
       (ht : DataValHasTy hv (eraseTyData τ))
       (hplain : τ.hasBorrows = Bool.false → OwnPlainValTy τ v_in hv)
-      (hshr : τ.hasRef = Bool.true → SymTyMatchesOwn τ v_in hv) :
+      (hbor : τ.hasBorrows = Bool.true → SymTyMatchesOwn τ v_in hv) :
       SymTyMatchesOwn (.refMut ρ τ) (.borrowMut ℓ v_in) hv
   | pair {τ₀ τ₁ : LLBCSharp.Ty} {v₀ v₁ : LLBC.Val} {hv₀ hv₁ : DataVal}
       (h₀ : SymTyMatchesOwn τ₀ v₀ hv₀) (h₁ : SymTyMatchesOwn τ₁ v₁ hv₁) :
@@ -2243,7 +2243,7 @@ inductive SymTyMatchesShr : LLBCSharp.Ty → LLBC.Val → DataVal → Prop where
       (hsz : u_in.sizeof = τ.sizeof)
       (ht : DataValHasTy hv (eraseTyData τ))
       (hplain : τ.hasBorrows = Bool.false → ShrPlainValTy τ u_in hv)
-      (hshr : τ.hasRef = Bool.true → SymTyMatchesShr τ u_in hv) :
+      (hbor : τ.hasBorrows = Bool.true → SymTyMatchesShr τ u_in hv) :
       SymTyMatchesShr (.refMut ρ τ) (.borrowMut ℓ u_in) hv
   | pair {τ₀ τ₁ : LLBCSharp.Ty} {u₀ u₁ : LLBC.Val} {hv₀ hv₁ : DataVal}
       (h₀ : SymTyMatchesShr τ₀ u₀ hv₀) (h₁ : SymTyMatchesShr τ₁ u₁ hv₁) :
@@ -2486,6 +2486,13 @@ def symShrLeaves : LLBCSharp.Ty → LLBC.Val → DataVal → List (LLBC.Loan × 
       if τ_in.hasRef then symShrLeaves τ_in v_in hv else []
   | _, _, _ => []
 
+theorem _root_.LeanDev.LLBCSharp.Ty.hasBorrows_of_hasRef {τ : LLBCSharp.Ty}
+    (h : τ.hasRef = Bool.true) : τ.hasBorrows = Bool.true := by
+  cases hnb : τ.hasBorrows
+  · rw [LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb] at h
+    cases h
+  · rfl
+
 theorem symShrLeaves_length_of_own {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
     (h : SymTyMatchesOwn τ v hv) : (symShrLeaves τ v hv).length = symShrLeafCount τ v := by
   induction h with
@@ -2493,7 +2500,7 @@ theorem symShrLeaves_length_of_own {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : Data
       dsimp only [symShrLeaves, symShrLeafCount]
       cases hs : τ_in.hasRef
       · rfl
-      · simp only [↓reduceIte]; exact ih_shr hs
+      · simp only [↓reduceIte]; exact ih_shr (LLBCSharp.Ty.hasBorrows_of_hasRef hs)
   | _ => simp [symShrLeaves, symShrLeafCount, *]
 
 theorem symShrLeaves_length_of_shr {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
@@ -2503,7 +2510,7 @@ theorem symShrLeaves_length_of_shr {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : Data
       dsimp only [symShrLeaves, symShrLeafCount]
       cases hs : τ_in.hasRef
       · rfl
-      · simp only [↓reduceIte]; exact ih_shr hs
+      · simp only [↓reduceIte]; exact ih_shr (LLBCSharp.Ty.hasBorrows_of_hasRef hs)
   | _ => simp [symShrLeaves, symShrLeafCount, *]
 
 /-- Pre-order positional alignment between `shr : ShrList` and top-level
@@ -2679,7 +2686,7 @@ private theorem symShrTokMatch_append_and_split_aux :
       · simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htok ⊢
         subst htok; rfl
       · simp only [hhs, ↓reduceIte] at htok ⊢
-        exact ih_shr hhs shr hlen htok
+        exact ih_shr (LLBCSharp.Ty.hasBorrows_of_hasRef hhs) shr hlen htok
   | @pair τ₀ τ₁ u₀ u₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
       intro htok
       simp only [symShrLeaves] at htok
@@ -2798,7 +2805,7 @@ theorem SymShrTokMatch_splitShrFor_eq_some {τ : LLBCSharp.Ty} {v : LLBC.Val} {h
       · simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htok ⊢
         subst htok; rfl
       · simp only [hhs, ↓reduceIte] at htok ⊢
-        exact ih_shr hhs htok
+        exact ih_shr (LLBCSharp.Ty.hasBorrows_of_hasRef hhs) htok
   | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
       simp only [symShrLeaves] at htok
       obtain ⟨shr₀, shr₁, rfl, htok₀, htok₁⟩ := symShrTokMatch_append_iff.mp htok
@@ -3481,11 +3488,24 @@ def ProjResMut (γt : LLBC.ThreadId) (R : List LLBCSharp.RegionVar) :
       if R.contains ρ then
         match v_llbc with
         | .borrowMut ℓ_pl _ =>
-          iprop(∃ v_in_llbc : LLBC.Val,
-            ⌜τ_in.hasBorrows = Bool.false ∧ OwnPlainValTy τ_in v_in_llbc gb⌝ ∗
-            (ℓ_pl ↦mut[γt] v_in_llbc))
+          if τ_in.hasBorrows then
+            iprop(∃ (v_in_llbc : LLBC.Val) (shr_in : ShrList),
+              (ℓ_pl ↦mut[γt] v_in_llbc) ∗
+              symRawShrTokBag γt shr_in ∗
+              ⌜SymTyMatchesOwn τ_in v_in_llbc gb ∧
+               SymShrTokMatch shr_in (symShrLeaves τ_in v_in_llbc gb)⌝)
+          else
+            iprop(∃ v_in_llbc : LLBC.Val,
+              ⌜τ_in.hasBorrows = Bool.false ∧ OwnPlainValTy τ_in v_in_llbc gb⌝ ∗
+              (ℓ_pl ↦mut[γt] v_in_llbc))
         | _ => iprop(False)
-      else iprop(⌜gb = .lit .unit⌝)
+      else
+        match giveBackDataTy? R τ_in with
+        | none => iprop(⌜gb = .lit .unit⌝)
+        | some _ =>
+          match v_llbc with
+          | .borrowMut _ v_snap => ProjResMut γt R τ_in v_snap gb
+          | _ => iprop(False)
   | .pair τ₀ τ₁, v_llbc, gb =>
       match giveBackDataTy? R τ₀, giveBackDataTy? R τ₁ with
       | none, none => iprop(⌜gb = .lit .unit⌝)
@@ -3874,14 +3894,19 @@ theorem ShareKeysMatch.projResMut_equiv {γt : LLBC.ThreadId} {R : List LLBCShar
     ProjResMut (GF := GF) γt R τ v_own gb ⊣⊢ ProjResMut γt R τ u_shr gb := by
   induction τ generalizing v_own u_shr gb with
   | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => exact .rfl
-  | refMut ρ _ =>
+  | refMut ρ τ_in ih =>
     dsimp only [ProjResMut]
     by_cases hR : R.contains ρ = Bool.true
     · simp only [hR, ↓reduceIte]
       cases h <;> exact .rfl
     · have hRf : R.contains ρ = Bool.false := Bool.eq_false_iff.mpr hR
       simp only [hRf, Bool.false_eq_true, ↓reduceIte]
-      exact .rfl
+      cases giveBackDataTy? R τ_in with
+      | none => exact .rfl
+      | some _ =>
+        cases h with
+        | borrowMut hsub => exact ih hsub
+        | _ => exact .rfl
   | pair τ₀ τ₁ ih₀ ih₁ =>
     dsimp only [ProjResMut]
     cases giveBackDataTy? R τ₀ <;> cases giveBackDataTy? R τ₁
@@ -4524,7 +4549,7 @@ private theorem symRawShrTokBag_to_projResShr_partition_aux
       · simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htok ⊢
         subst htok; exact (BI.emp_sep (P := iprop(emp))).mpr
       · simp only [hhs, ↓reduceIte] at htok ⊢
-        exact ih_shr hhs Bool.false shr hlen htok (fun h => by cases h) (fun h => by cases h)
+        exact ih_shr (LLBCSharp.Ty.hasBorrows_of_hasRef hhs) Bool.false shr hlen htok (fun h => by cases h) (fun h => by cases h)
     | @pair τ₀ τ₁ u₀ u₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
       intro htok hno₀ hno₁
       have hno₀' : allowAdt = Bool.true →
@@ -4615,7 +4640,7 @@ private theorem symRawShrTokBag_to_projResShr_partition_aux
     · simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htok ⊢
       subst htok; exact (BI.emp_sep (P := iprop(emp))).mpr
     · simp only [hhs, ↓reduceIte] at htok ⊢
-      exact ih_shr hhs Bool.false shr hlen htok (fun h => by cases h) (fun h => by cases h)
+      exact ih_shr (LLBCSharp.Ty.hasBorrows_of_hasRef hhs) Bool.false shr hlen htok (fun h => by cases h) (fun h => by cases h)
   | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
     intro htok hno₀ hno₁
     have hno₀' : allowAdt = Bool.true →
@@ -10523,12 +10548,13 @@ theorem ProjResMut.expandSymPair_none_none {γt : LLBC.ThreadId} {R : List LLBCS
     have hp : ProjResMut (GF := GF) γt R τ v (.lit .unit) = iprop(⌜DataVal.lit .unit = .lit .unit⌝) := by
       cases τ with
       | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => rfl
-      | refMut ρ _ =>
+      | refMut ρ τ_in =>
         simp only [giveBackDataTy?] at hn
-        split at hn <;> try contradiction
-        rename_i hf
-        dsimp only [ProjResMut]
-        simp only [hf, Bool.false_eq_true, ↓reduceIte]
+        split at hn
+        · contradiction
+        · rename_i hf
+          dsimp only [ProjResMut]
+          simp only [hf, Bool.false_eq_true, ↓reduceIte, hn]
       | pair τa τb =>
         simp only [giveBackDataTy?, combinePairBackTy] at hn
         cases ha : giveBackDataTy? R τa <;> cases hb : giveBackDataTy? R τb <;> rw [ha, hb] at hn <;> try contradiction
@@ -10794,18 +10820,104 @@ theorem OwnValLoanFrac.expandSymRefMut {γt : LLBC.ThreadId}
   have hlook₀ : (ρ.set (.sym σ₀) hv).lookup? (.sym σ₀) = some hv := by simp [DataEnv.lookup?_set]
   ipureintro; exact ⟨hlook₀, hplain, hplain.sizeof_eq, rfl, rfl⟩
 
+private theorem symShrLeaves_eq_nil_of_hasRef_false
+    {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal} (h : τ.hasRef = Bool.false) :
+    symShrLeaves τ v hv = [] := by
+  induction τ generalizing v hv with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ =>
+    cases v <;> cases hv <;> rfl
+  | pair _ _ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.hasRef, Bool.or_eq_false_iff] at h
+    cases v <;> cases hv <;> try rfl
+    simp [symShrLeaves, ih₀ h.1, ih₁ h.2]
+  | sum _ _ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.hasRef, Bool.or_eq_false_iff] at h
+    cases v <;> cases hv <;> try rfl
+    · exact ih₀ h.1
+    · exact ih₁ h.2
+  | ref _ _ => simp [LLBCSharp.Ty.hasRef] at h
+  | refMut _ _ _ =>
+    cases v <;> try rfl
+    simp only [LLBCSharp.Ty.hasRef] at h
+    simp [symShrLeaves, h]
+
+/-- Expand a symbolic mutable reference node `.symB σ (.refMut r τ₀)` (`τ₀.hasBorrows = true`)
+    inside `OwnValLoanFrac` into `.borrowMut ℓ (.symB σ₀ τ₀)` under `L'`, `ρ'`, and `S_sym'`. -/
+theorem OwnValLoanFrac.expandSymRefMutNested {γt : LLBC.ThreadId}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {f_bor f_loan : FracMap} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : LLBCSharp.Ty}
+    {ℓ : LLBCSharp.Loan} {v_llbc : LLBC.Val} {hv : DataVal} {S_sym : SymCtx}
+    (hbor : τ₀.hasBorrows = Bool.true) :
+    OwnValLoanFrac (GF := GF) γt L S ρ f_bor f_loan (.symB σ (.refMut r τ₀)) v_llbc hv S_sym ⊢
+      ∃ ℓ_pl v_in shrOrig,
+        ⌜v_llbc = .borrowMut ℓ_pl v_in ∧
+          S_sym σ = some (.owned (.borrowMut ℓ_pl v_in) shrOrig) ∧
+          SymTyMatchesOwn τ₀ v_in hv ∧
+          SymShrTokMatch shrOrig (symShrLeaves τ₀ v_in hv) ∧
+          f_bor = FracMap.empty ∧ f_loan = FracMap.empty⌝ ∗
+        OwnValLoanFrac γt (fun ℓ' => if ℓ' == ℓ then ℓ_pl else L ℓ') S (ρ.set (.sym σ₀) hv)
+          FracMap.empty FracMap.empty (.borrowMut ℓ (.symB σ₀ τ₀)) (.borrowMut ℓ_pl v_in) hv
+          (S_sym.put σ₀ (.owned v_in shrOrig)) := by
+  dsimp only [OwnValLoanFrac]
+  iintro ⟨%shrOrig, %hp⟩
+  rcases hp with ⟨_, hsym, hmatch, htok, _, rfl, rfl⟩
+  cases hmatch with | @refMut _ _ ℓ_pl v_in _ _ _ _ _ _ _ fbor =>
+  have hmatch₀ := fbor hbor
+  have htok' : SymShrTokMatch shrOrig (symShrLeaves τ₀ v_in hv) := by
+    dsimp only [symShrLeaves] at htok
+    cases hhs : τ₀.hasRef
+    · simp only [hhs, Bool.false_eq_true, ↓reduceIte] at htok
+      rwa [symShrLeaves_eq_nil_of_hasRef_false hhs]
+    · simpa [hhs] using htok
+  iexists ℓ_pl, v_in, shrOrig
+  isplit; · ipureintro; exact ⟨rfl, hsym, hmatch₀, htok', rfl, rfl⟩
+  iexists v_in
+  isplit; · ipureintro; simp
+  have hlook₀ : (ρ.set (.sym σ₀) hv).lookup? (.sym σ₀) = some hv := by simp [DataEnv.lookup?_set]
+  iexists shrOrig; ipureintro; exact ⟨hlook₀, SymCtx.put_self _ _ _, hmatch₀, htok', hmatch₀.sizeof_eq, rfl, rfl⟩
+
 /-- Extract detached `(L' ℓ ↦mut[γt] v_in_llbc) ∗ ⌜OwnPlainValTy τ₀ v_in_llbc gb⌝`
-    from `ProjResMut` when expanding `.symB σ (.refMut r τ₀)` owned in `R` (`r ∈ R`). -/
+    from `ProjResMut` when expanding `.symB σ (.refMut r τ₀)` owned in `R` (`r ∈ R`, flat `τ₀`). -/
 theorem ProjResMut.expandSymRefMut {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
     {r : RegionVar} {τ₀ : LLBCSharp.Ty} {ℓ_pl : LLBC.Loan} {v_in : LLBC.Val} {gb : DataVal}
-    (hmem : R.contains r = Bool.true) :
+    (hmem : R.contains r = Bool.true)
+    (hnoBor : τ₀.hasBorrows = Bool.false) :
     ProjResMut (GF := GF) γt R (.refMut r τ₀) (.borrowMut ℓ_pl v_in) gb ⊣⊢
       ∃ v_in_llbc : LLBC.Val,
         ⌜τ₀.hasBorrows = Bool.false ∧ OwnPlainValTy τ₀ v_in_llbc gb⌝ ∗
         (ℓ_pl ↦mut[γt] v_in_llbc) := by
   dsimp only [ProjResMut]
-  simp only [hmem, ↓reduceIte]
+  simp only [hmem, hnoBor, Bool.false_eq_true, ↓reduceIte]
   exact .rfl
+
+/-- Extract `(ℓ_pl ↦mut[γt] v_gb) ∗ symRawShrTokBag γt shr_gb ∗ ⌜SymTyMatchesOwn ...⌝`
+    from `ProjResMut` when expanding `.symB σ (.refMut r τ₀)` owned in `R` (`r ∈ R`, nested `τ₀`). -/
+theorem ProjResMut.expandSymRefMut_nested {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
+    {r : RegionVar} {τ₀ : LLBCSharp.Ty} {ℓ_pl : LLBC.Loan} {v_in : LLBC.Val} {gb : DataVal}
+    (hmem : R.contains r = Bool.true)
+    (hbor : τ₀.hasBorrows = Bool.true) :
+    ProjResMut (GF := GF) γt R (.refMut r τ₀) (.borrowMut ℓ_pl v_in) gb ⊣⊢
+      ∃ (v_gb : LLBC.Val) (shr_gb : ShrList),
+        (ℓ_pl ↦mut[γt] v_gb) ∗
+        symRawShrTokBag γt shr_gb ∗
+        ⌜SymTyMatchesOwn τ₀ v_gb gb ∧
+         SymShrTokMatch shr_gb (symShrLeaves τ₀ v_gb gb)⌝ := by
+  dsimp only [ProjResMut]
+  simp only [hmem, hbor, ↓reduceIte]
+  exact .rfl
+
+/-- Unfold `ProjResMut` on `.refMut r τ₀` when `r ∉ R` and `giveBackDataTy? R τ₀` is `some _`. -/
+theorem ProjResMut.expandSymRefMut_skip {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
+    {r : RegionVar} {τ₀ : LLBCSharp.Ty} {ℓ_pl : LLBC.Loan} {v_in : LLBC.Val} {gb : DataVal}
+    (hnotMem : R.contains r = Bool.false)
+    (hsome : (giveBackDataTy? R τ₀).isSome = Bool.true) :
+    ProjResMut (GF := GF) γt R (.refMut r τ₀) (.borrowMut ℓ_pl v_in) gb =
+      ProjResMut γt R τ₀ v_in gb := by
+  dsimp only [ProjResMut]
+  simp only [hnotMem, Bool.false_eq_true, ↓reduceIte]
+  cases hgb : giveBackDataTy? R τ₀ with
+  | none => rw [hgb] at hsome; cases hsome
+  | some _ => rfl
 
 /-- Expand a symbolic shared reference node `.symB σ (.ref r τ₀)` together with `ProjResShr`
     (when `r ∈ R`), splitting the positional `symRawShrTok γt ℓ_pl q u_pl` into two halves

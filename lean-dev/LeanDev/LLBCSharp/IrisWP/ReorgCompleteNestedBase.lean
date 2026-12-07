@@ -17,8 +17,11 @@ and `NestedCtxWF` (`UniversalNestedCtxWF`), discharging:
 - all 9 lifted Stage 1a non-nested constructors (`endMutBorrow`, `endSharedReservedBorrow`,
   `endSharedLoan`, `activateReserved`, `expandPair`, `expandSymPair`, `expandSymRefMut`,
   `expandSymRef`, `endAbstraction`), plus `seq`, `none`, and `congr`,
-- parameterized cleanly over the two nested-only reorganization hooks `EndAbsNestedSoundProp`
-  (`.endAbstractionNested`) and `SplitPendingSoundProp` (`.splitPendingMutBorrow`).
+- parameterized cleanly over the four nested-only / Stage 2b reorganization hooks
+  `EndAbsNestedSoundProp` (`.endAbstractionNested`),
+  `SplitPendingSoundProp` (`.splitPendingMutBorrow`),
+  `ExpandSymRefMutNestedSoundProp` (`.expandSymRefMutNested`), and
+  `SplitPendingMultiSoundProp` (`.splitPendingMutBorrowMulti`).
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
@@ -115,6 +118,106 @@ def SplitPendingSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
             (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ' S_sym_ext ∗
         LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ') Φ)
 
+/-- Hook signature for `ReorgITreeM.expandSymRefMutNested` over `OwnStateNestedBaseFrameAt`
+    and `NestedReorgBaseWF`. -/
+def ExpandSymRefMutNestedSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
+    (Eff : LeanDev.ITree.Effect) [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    (CtxWF : NestedResCtx GF → Prop) : Prop :=
+  ∀ {R : Type} {γt : LLBC.ThreadId} {E : CoPset}
+    {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    (_hsub : ↑LLBC.Iris.syncN ⊆ E)
+    {m : SymMode} {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId} {A_owner : RegionAbs}
+    {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty} {R_reg : List RegionVar}
+    {pre suf : List AbsProj} {k : ContITree Eff R}
+    {ctx : NestedResCtx GF} {ρ : SemEnv Eff}
+    {Φ_panic : IProp GF} {Φ : R → IProp GF},
+    (m = .llbcPlus ∨ m = .llbcSharp) →
+    Ω.lookup h = some (.symB σ (.refMut r τ₀)) →
+    τ₀.hasBorrows = Bool.true →
+    τ₀.nestedMutShapeOk = Bool.true →
+    τ₀.containsRegion r = Bool.false →
+    τ₀.noRefInRef = Bool.true →
+    (τ₀.hasShrBorrows = Bool.false ∨ τ₀.containsAnyRegion R_reg = Bool.false) →
+    Ω.FreshLoan ℓ →
+    Ω.FreshSym σ₀ →
+    Ω.update h (.borrowMut ℓ (.symB σ₀ τ₀)) = some Ω₁ →
+    h.UniqueAbsIn Ω →
+    Ω₁.findAbs? ownerId = some A_owner →
+    Ω₁.UniqueAbsAt ownerId →
+    A_owner.projs = pre ++ [.projLoans σ (.refMut r τ₀) R_reg] ++ suf →
+    r ∈ R_reg →
+    (∀ p ∈ pre ++ suf, ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ)) →
+    (∀ B ∈ Ω₁.abs, B.absId ≠ ownerId → ∀ p ∈ B.projs,
+      p.isProjLoans = Bool.true → p.symId = σ →
+      r ∉ p.regions ∧ (∀ r' τ₀', p.ty = .refMut r' τ₀' → r' ∉ p.regions)) →
+    h.insideAbs = Bool.false →
+    NestedReorgBaseWF Ω ρ → CtxWF ctx →
+    ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
+      LeanDev.ITree.Iris.wpMWith E Φ_panic
+        (applyReorgExpandSymRefMutNestedITree Ω h ownerId ℓ σ σ₀ r τ₀ k ρ) Φ -∗
+      LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
+        ⌜NestedReorgBaseWF (Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀) ρ' ∧ CtxWF ctx'⌝ ∗
+        OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx'
+          (Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀) ρ' S_sym_ext ∗
+        LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ') Φ)
+
+/-- Hook signature for `ReorgITreeM.splitPendingMutBorrowMulti` over `OwnStateNestedBaseFrameAt`
+    and `NestedReorgBaseWF`. -/
+def SplitPendingMultiSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
+    (Eff : LeanDev.ITree.Effect) [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    (CtxWF : NestedResCtx GF → Prop) : Prop :=
+  ∀ {R : Type} {γt : LLBC.ThreadId} {E : CoPset}
+    {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    (_hsub : ↑LLBC.Iris.syncN ⊆ E)
+    {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
+    {ℓ : Loan} {τ_in : Ty} {v_gb : Val}
+    {targets : List SplitPendingTarget} {k : ContITree Eff R}
+    {ctx : NestedResCtx GF} {ρ : SemEnv Eff}
+    {Φ_panic : IProp GF} {Φ : R → IProp GF},
+    targets ≠ [] →
+    (targets.map SplitPendingTarget.pipeId).Nodup →
+    targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg) →
+    Ω.lookup h_loan = some (.loanMut ℓ τ_in) →
+    h_loan.insideAbs = Bool.true →
+    Ω.lookup h_borrow = some (.borrowMut ℓ v_gb) →
+    h_borrow.insideBorrowedValue = Bool.false →
+    h_borrow.insideAbs = Bool.false →
+    (τ_in.hasBorrows = Bool.true ∧ τ_in.nestedMutShapeOk = Bool.true) →
+    v_gb.canSplitPendingMut = Bool.true →
+    Ω.update h_borrow (.bot (.refMut 0 v_gb.ty)) = some Ω₁ →
+    Ω₁.update h_loan (splitPendingByTyDag (targets.flatMap SplitPendingTarget.R_reg) v_gb τ_in).1 = some Ω₂ →
+    (∀ t ∈ targets, ∃ A_pipe,
+      Ω₂.findAbs? t.pipeId = some A_pipe ∧
+      Ω₂.UniqueAbsAt t.pipeId ∧
+      A_pipe.projs = t.pre_p ++ [.pendingProjBorrows ℓ τ_in t.R_reg] ++ t.suf_p ∧
+      (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true) →
+    h_loan.UniqueAbsIn Ω →
+    SplitPendingArgOKDag (targets.flatMap SplitPendingTarget.R_reg) v_gb τ_in = Bool.true →
+    (∀ B ∈ Ω₂.abs,
+      ∀ p ∈ (match targets.find? (fun t => t.pipeId == B.absId) with
+        | some t => t.pre_p ++ t.suf_p
+        | none => B.projs),
+        ¬ (p.isPendingProjBorrows = Bool.true ∧
+          (p.containsLoan ℓ = Bool.true ∨
+            ∃ t ∈ targets, ∃ ℓ' τ' R',
+              AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
+              p.containsLoan ℓ' = Bool.true))) →
+    noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true →
+    (∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true) →
+    (∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
+      ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) →
+    NestedReorgBaseWF Ω ρ → CtxWF ctx →
+    ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
+      LeanDev.ITree.Iris.wpMWith E Φ_panic
+        (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k ρ) Φ -∗
+      LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
+        ⌜NestedReorgBaseWF (updateAbsListMulti Ω₂ targets v_gb τ_in) ρ' ∧ CtxWF ctx'⌝ ∗
+        OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx'
+          (updateAbsListMulti Ω₂ targets v_gb τ_in) ρ' S_sym_ext ∗
+        LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ') Φ)
+
 end ReorgNestedHooks
 
 /-! ## Section 2: Unified `ReorgITreeM` Soundness Router -/
@@ -200,10 +303,12 @@ private theorem reorg_lift_LUpd_sameCtx {γt : LLBC.ThreadId} {E : CoPset} {R : 
 
 /-- Unified Stage 1b `ReorgITreeM` soundness theorem over `NestedReorgBaseWF`,
     `OwnStateNestedBaseFrameAt`, and `NestedCtxWF` (`UniversalNestedCtxWF`), discharging all
-    9 lifted Stage 1a rules + `seq`/`none`/`congr`, given the two nested-only reorganization hooks. -/
+    9 lifted Stage 1a rules + `seq`/`none`/`congr`, given the four nested/Stage-2b hooks. -/
 theorem reorgITreeM_nested_sound_of_nestedHooks
     (hendAbsNested : EndAbsNestedSoundProp (hlc := hlc) GF Eff NestedCtxWF)
     (hsplitPending : SplitPendingSoundProp (hlc := hlc) GF Eff NestedCtxWF)
+    (hexpandNested : ExpandSymRefMutNestedSoundProp (hlc := hlc) GF Eff NestedCtxWF)
+    (hsplitMulti : SplitPendingMultiSoundProp (hlc := hlc) GF Eff NestedCtxWF)
     {R : Type} {γt : LLBC.ThreadId} {E : CoPset}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
@@ -250,6 +355,11 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
     exact reorg_lift_fupd_sameCtx hctx
       (reorg_expandSymRefMut_nested_sound hwf hm hlook hnoBor hfreshLoan hfreshSym₀ hupd huniq
         howner huniqOwner hprojs hmemReg hnoOther hnotAbs hctx)
+  | expandSymRefMutNested =>
+    rename_i hm hlook hbor hshape hnoSelf hnoRefInRef hnoOwnerRef hfreshLoan hfreshSym₀ hupd
+      huniq howner huniqOwner hprojs hmemReg hnoOtherOwner hnoOtherR hnotAbs
+    exact hexpandNested hsub hm hlook hbor hshape hnoSelf hnoRefInRef hnoOwnerRef hfreshLoan
+      hfreshSym₀ hupd huniq howner huniqOwner hprojs hmemReg hnoOtherOwner hnoOtherR hnotAbs hwf hctx
   | expandSymRef =>
     rename_i hm hlook hflat hnoMut hfreshLoan hfreshSym₀ hupd huniq howner huniqOwner hhasOwn habsShr
     exact reorg_lift_fupd_sameCtx hctx
@@ -268,6 +378,13 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
       hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe
     exact hsplitPending hsub hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
       hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe hwf hctx
+  | splitPendingMutBorrowMulti =>
+    rename_i htargets_ne htargets_nd htargets_disj hloan hloanAbs hbor hnotInBor hnotInAbs
+      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hnoShrPipe
+      htargetNoOverlap hnoPendNestedBor
+    exact hsplitMulti hsub htargets_ne htargets_nd htargets_disj hloan hloanAbs hbor hnotInBor hnotInAbs
+      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hnoShrPipe
+      htargetNoOverlap hnoPendNestedBor hwf hctx
   | seq _ _ ih₁ ih₂ =>
     iintro Hfr Hwp
     ihave Hstep₁ := ih₁ hwf hctx $$ Hfr Hwp
@@ -285,13 +402,16 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
 
 /-- Adapter turning `reorgITreeM_nested_sound_of_nestedHooks` into
     `StmtSoundNestedDriver.ReorgNestedSoundProp (CtxWF := NestedCtxWF)` given
-    the two nested-only hooks. -/
+    the four nested / Stage 2b hooks. -/
 theorem reorgNestedSoundProp_of_nestedHooks
     (hendAbsNested : EndAbsNestedSoundProp (hlc := hlc) GF Eff NestedCtxWF)
-    (hsplitPending : SplitPendingSoundProp (hlc := hlc) GF Eff NestedCtxWF) :
+    (hsplitPending : SplitPendingSoundProp (hlc := hlc) GF Eff NestedCtxWF)
+    (hexpandNested : ExpandSymRefMutNestedSoundProp (hlc := hlc) GF Eff NestedCtxWF)
+    (hsplitMulti : SplitPendingMultiSoundProp (hlc := hlc) GF Eff NestedCtxWF) :
     ReorgNestedSoundProp (hlc := hlc) GF Eff NestedCtxWF :=
   fun {_ _ _ _ _ _ _ _} hsub {_ _ _ _ _ _ _ _} hreorg hwf hctx =>
-    reorgITreeM_nested_sound_of_nestedHooks hendAbsNested hsplitPending hsub hreorg hwf hctx
+    reorgITreeM_nested_sound_of_nestedHooks hendAbsNested hsplitPending hexpandNested hsplitMulti
+      hsub hreorg hwf hctx
 
 end ReorgNestedRouter
 

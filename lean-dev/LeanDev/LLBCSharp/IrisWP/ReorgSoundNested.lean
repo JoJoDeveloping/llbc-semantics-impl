@@ -97,9 +97,9 @@ structure NestedReorgWF {Eff : LeanDev.ITree.Effect} (Ω : State) (ρ : SemEnv E
   waitsTargetsExist : ∀ C ∈ Ω.abs, ∀ w ∈ C.waitsOn, ∃ B ∈ Ω.abs, B.absId = w
   waitsAcyclic : ∃ rank : AbsId → Nat, ∀ C ∈ Ω.abs, ∀ w ∈ C.waitsOn, rank w < rank C.absId
   pendingLoanTy : ∀ A ∈ Ω.abs, ∀ ℓ τ R, AbsProj.pendingProjLoans ℓ τ R ∈ A.projs →
-    τ.hasBorrows = Bool.true ∧ τ.flatMut = Bool.true
+    τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true
   pendingBorrowTy : ∀ A ∈ Ω.abs, ∀ ℓ τ R, AbsProj.pendingProjBorrows ℓ τ R ∈ A.projs →
-    τ.hasBorrows = Bool.true ∧ τ.flatMut = Bool.true
+    τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true
   pendingInSlotNodup : ∀ A ∈ Ω.abs, A.pendingProjLoansData.Nodup
   pendingOutSlotNodup : ∀ A ∈ Ω.abs, A.pendingProjBorrowsData.Nodup
   pendingProjWF : Ω.PendingProjWF

@@ -2036,11 +2036,14 @@ private theorem llbc_giveBackDataTy_eq_of_maskMatch (R R' : List LLBCSharp.Regio
         have hsp := list_map_append_eq' hmap (llbc_ty_allRegions_length_of_eq h₀)
         simp [giveBackDataTyLLBC?, ih₀ _ h₀ hsp.1, ih₁ _ h₁ hsp.2])
     (fun _ _ _ _ h _ => by cases h; rfl)
-    (fun _ _ _ _ h hmap => by
+    (fun _ _ ih _ h hmap => by
       cases h with
       | refMut _ _ h₀ =>
         simp only [LLBC.Ty.allRegions, List.map_cons, List.cons.injEq] at hmap
-        simp only [giveBackDataTyLLBC?, hmap.1, llbc_eraseTyData_eq_of_eqUpToRegions _ _ h₀])
+        simp only [giveBackDataTyLLBC?, hmap.1, llbc_eraseTyData_eq_of_eqUpToRegions _ _ h₀]
+        split
+        · rfl
+        · exact ih _ h₀ hmap.2)
     (fun _ _ _ h _ => by cases h; rfl)
     (fun _ _ _ h _ => by cases h; rfl)
     (fun _ ih _ h hmap => by cases h with | adt hadt => exact ih _ hadt hmap)
@@ -2310,6 +2313,293 @@ private theorem sharp_hasBorrows_eq_of_eqUpToRegions :
     simp only [LLBCSharp.Ty.hasBorrows]
     exact llbc_hasBorrows_eq_of_eqUpToRegions (.adt ha)
 
+private theorem sharp_sizeof_eq_of_eqUpToRegions :
+    ∀ {τ₁ τ₂ : LLBCSharp.Ty}, LLBCSharp.EqUpToRegions τ₁ τ₂ → τ₁.sizeof = τ₂.sizeof
+  | .bool, .bool, _ | .int, .int, _ | .unit, .unit, _
+  | .rawPtr _, .rawPtr _, _ | .ref _ _, .ref _ _, _ | .refMut _ _, .refMut _ _, _ => rfl
+  | .pair _ _, .pair _ _, .pair h₀ h₁ => by
+    simp [LLBCSharp.Ty.sizeof, sharp_sizeof_eq_of_eqUpToRegions h₀,
+      sharp_sizeof_eq_of_eqUpToRegions h₁]
+  | .sum _ _, .sum _ _, .sum h₀ h₁ => by
+    simp [LLBCSharp.Ty.sizeof, sharp_sizeof_eq_of_eqUpToRegions h₀,
+      sharp_sizeof_eq_of_eqUpToRegions h₁]
+  | .unsafeCell _, .unsafeCell _, .unsafeCell h₀ => by
+    simp [LLBCSharp.Ty.sizeof, sharp_sizeof_eq_of_eqUpToRegions h₀]
+  | .adt _, .adt _, .adt ha => ha.sizeof_eq
+
+private theorem llbc_tyNoRawPtrRegions_of_eqUpToRegions :
+    ∀ τ₁ : LLBC.Ty, llbc_tyNoRawPtrRegions τ₁ = Bool.true →
+      ∀ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ → llbc_tyNoRawPtrRegions τ₂ = Bool.true :=
+  @LLBC.Ty.rec
+    (motive_1 := fun τs₁ => llbc_tyListNoRawPtrRegions τs₁ = Bool.true →
+      ∀ τs₂ : LLBC.TyList, LLBC.TyList.EqUpToRegions τs₁ τs₂ → llbc_tyListNoRawPtrRegions τs₂ = Bool.true)
+    (motive_2 := fun s₁ => adtSpecNoRawPtrRegions s₁ = Bool.true →
+      ∀ s₂ : LLBC.AdtSpec, LLBC.AdtSpec.EqUpToRegions s₁ s₂ → adtSpecNoRawPtrRegions s₂ = Bool.true)
+    (motive_3 := fun τ₁ => llbc_tyNoRawPtrRegions τ₁ = Bool.true →
+      ∀ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ → llbc_tyNoRawPtrRegions τ₂ = Bool.true)
+    (fun _ _ h => by cases h; rfl)
+    (fun _ _ ihhd ihtl hnr _ h => by
+      cases h with | cons hhd htl =>
+      simp only [llbc_tyListNoRawPtrRegions, LLBCSharp.llbcTyListNoRawPtrRegions, Bool.and_eq_true] at hnr ⊢
+      exact ⟨ihhd hnr.1 _ hhd, ihtl hnr.2 _ htl⟩)
+    (fun _ _ _ _ _ _ _ iha hnr _ h => by
+      cases h with | @mk _ _ _ _ _ _ _ _ _ _ hargs =>
+      simp only [adtSpecNoRawPtrRegions, LLBCSharp.adtSpecNoRawPtrRegions] at hnr ⊢
+      exact iha hnr _ hargs)
+    (fun _ _ h => by cases h; rfl)
+    (fun _ _ h => by cases h; rfl)
+    (fun _ _ h => by cases h; rfl)
+    (fun _ _ ih₀ ih₁ hnr _ h => by
+      cases h with | pair h₀ h₁ =>
+      simp only [llbc_tyNoRawPtrRegions, LLBCSharp.llbcTyNoRawPtrRegions, Bool.and_eq_true] at hnr ⊢
+      exact ⟨ih₀ hnr.1 _ h₀, ih₁ hnr.2 _ h₁⟩)
+    (fun _ _ ih₀ ih₁ hnr _ h => by
+      cases h with | sum h₀ h₁ =>
+      simp only [llbc_tyNoRawPtrRegions, LLBCSharp.llbcTyNoRawPtrRegions, Bool.and_eq_true] at hnr ⊢
+      exact ⟨ih₀ hnr.1 _ h₀, ih₁ hnr.2 _ h₁⟩)
+    (fun _ _ ih hnr _ h => by
+      cases h with | ref _ _ h₀ =>
+      simp only [llbc_tyNoRawPtrRegions, LLBCSharp.llbcTyNoRawPtrRegions] at hnr ⊢
+      exact ih hnr _ h₀)
+    (fun _ _ ih hnr _ h => by
+      cases h with | refMut _ _ h₀ =>
+      simp only [llbc_tyNoRawPtrRegions, LLBCSharp.llbcTyNoRawPtrRegions] at hnr ⊢
+      exact ih hnr _ h₀)
+    (fun _ _ hnr _ h => by
+      cases h with | rawPtr h₀ =>
+      simp only [llbc_tyNoRawPtrRegions, LLBCSharp.llbcTyNoRawPtrRegions] at hnr ⊢
+      have heq := llbc_eq_of_eqUpToRegions_of_hasNoRegions _ hnr _ h₀
+      subst heq; exact hnr)
+    (fun _ ih hnr _ h => by cases h with | @unsafeCell _ τ₂' h₀ => exact ih hnr τ₂' h₀)
+    (fun _ ih hnr _ h => by cases h with | adt ha => exact ih hnr _ ha)
+
+private theorem sharp_tyNoRawPtrRegions_of_eqUpToRegions :
+    ∀ {τ₁ τ₂ : LLBCSharp.Ty}, tyNoRawPtrRegions τ₁ = Bool.true →
+      LLBCSharp.EqUpToRegions τ₁ τ₂ → tyNoRawPtrRegions τ₂ = Bool.true
+  | .bool, .bool, _, _ | .int, .int, _, _ | .unit, .unit, _, _ => rfl
+  | .pair _ _, .pair _ _, hnr, .pair h₀ h₁ => by
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr ⊢
+    exact ⟨sharp_tyNoRawPtrRegions_of_eqUpToRegions hnr.1 h₀,
+      sharp_tyNoRawPtrRegions_of_eqUpToRegions hnr.2 h₁⟩
+  | .sum _ _, .sum _ _, hnr, .sum h₀ h₁ => by
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr ⊢
+    exact ⟨sharp_tyNoRawPtrRegions_of_eqUpToRegions hnr.1 h₀,
+      sharp_tyNoRawPtrRegions_of_eqUpToRegions hnr.2 h₁⟩
+  | .ref _ τ₁, .ref _ τ₂, hnr, .ref _ _ h₀ =>
+    sharp_tyNoRawPtrRegions_of_eqUpToRegions (τ₁ := τ₁) (τ₂ := τ₂) hnr h₀
+  | .refMut _ τ₁, .refMut _ τ₂, hnr, .refMut _ _ h₀ =>
+    sharp_tyNoRawPtrRegions_of_eqUpToRegions (τ₁ := τ₁) (τ₂ := τ₂) hnr h₀
+  | .rawPtr _, .rawPtr _, hnr, .rawPtr h₀ => by
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions] at hnr ⊢
+    have heq := sharp_eq_of_eqUpToRegions_of_hasNoRegions hnr h₀
+    subst heq; exact hnr
+  | .unsafeCell τ₁, .unsafeCell τ₂, hnr, .unsafeCell h₀ =>
+    sharp_tyNoRawPtrRegions_of_eqUpToRegions (τ₁ := τ₁) (τ₂ := τ₂) hnr h₀
+  | .adt _, .adt _, hnr, .adt ha =>
+    llbc_tyNoRawPtrRegions_of_eqUpToRegions (.adt _) hnr (.adt _) (.adt ha)
+
+private theorem symTyMatchesOwn_of_eqUpToRegions {τ₁ τ₂ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
+    (heq : LLBCSharp.EqUpToRegions τ₁ τ₂) (hnr : tyNoRawPtrRegions τ₁ = Bool.true)
+    (hm : SymTyMatchesOwn τ₁ v hv) : SymTyMatchesOwn τ₂ v hv := by
+  induction hm generalizing τ₂ with
+  | bool b => cases heq; exact .bool b
+  | int n => cases heq; exact .int n
+  | unit => cases heq; exact .unit
+  | rawPtr bi off _ =>
+    cases heq with | rawPtr => exact .rawPtr bi off _
+  | unsafeCell hsz hlen fnb =>
+    cases heq with | unsafeCell h₀ =>
+    exact .unsafeCell (hsz.trans (sharp_sizeof_eq_of_eqUpToRegions h₀))
+      (hlen.trans (sharp_sizeof_eq_of_eqUpToRegions h₀)) fun hnb => by
+      have hnb₁ : _ := (sharp_hasBorrows_eq_of_eqUpToRegions h₀).trans hnb
+      have hteq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb₁ hnr h₀
+      subst hteq; exact fnb hnb₁
+  | adt heq_s hmv hlen fnb =>
+    cases heq with | adt ha =>
+    rw [ha.name_eq]
+    exact .adt (heq_s.trans ha) hmv hlen fun hnb => by
+      have hnb₁ : _ := (llbc_hasBorrows_eq_of_eqUpToRegions (.adt ha)).trans hnb
+      have hseq := llbc_adt_eq_of_eqUpToRegions_of_hasBorrows_false _ hnb₁ hnr _ ha
+      subst hseq; exact fnb hnb₁
+  | ref ht =>
+    cases heq with | ref _ _ h₀ =>
+    exact .ref (LLBCSharp.eraseTyData_eq_of_eqUpToRegions h₀ ▸ ht)
+  | refMut his ho hns hsz ht fplain _ ih_bor =>
+    cases heq with | refMut _ _ h₀ =>
+    exact .refMut his ho hns (hsz.trans (sharp_sizeof_eq_of_eqUpToRegions h₀))
+      (LLBCSharp.eraseTyData_eq_of_eqUpToRegions h₀ ▸ ht)
+      (fun hnb => by
+        have hnb₁ := (sharp_hasBorrows_eq_of_eqUpToRegions h₀).trans hnb
+        have hteq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb₁ hnr h₀
+        subst hteq; exact fplain hnb₁)
+      (fun hbor => ih_bor ((sharp_hasBorrows_eq_of_eqUpToRegions h₀).trans hbor) h₀ hnr)
+  | pair _ _ ih₀ ih₁ =>
+    cases heq with | pair h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact .pair (ih₀ h₀ hnr.1) (ih₁ h₁ hnr.2)
+  | left _ hsz₁ ih =>
+    cases heq with | sum h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact .left (ih h₀ hnr.1) (hsz₁.trans (sharp_sizeof_eq_of_eqUpToRegions h₁))
+  | right _ hsz₀ ih =>
+    cases heq with | sum h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact .right (ih h₁ hnr.2) (hsz₀.trans (sharp_sizeof_eq_of_eqUpToRegions h₀))
+
+private theorem symTyMatchesShr_of_eqUpToRegions {τ₁ τ₂ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
+    (heq : LLBCSharp.EqUpToRegions τ₁ τ₂) (hnr : tyNoRawPtrRegions τ₁ = Bool.true)
+    (hm : SymTyMatchesShr τ₁ v hv) : SymTyMatchesShr τ₂ v hv := by
+  induction hm generalizing τ₂ with
+  | bool b => cases heq; exact .bool b
+  | int n => cases heq; exact .int n
+  | unit => cases heq; exact .unit
+  | rawPtr bi off _ =>
+    cases heq with | rawPtr => exact .rawPtr bi off _
+  | unsafeCell hsz fnb =>
+    cases heq with | unsafeCell h₀ =>
+    exact .unsafeCell (hsz.trans (sharp_sizeof_eq_of_eqUpToRegions h₀)) fun hnb => by
+      have hnb₁ : _ := (sharp_hasBorrows_eq_of_eqUpToRegions h₀).trans hnb
+      have hteq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb₁ hnr h₀
+      subst hteq; exact fnb hnb₁
+  | adt heq_s hmv fnb =>
+    cases heq with | adt ha =>
+    rw [ha.name_eq]
+    exact .adt (heq_s.trans ha) hmv fun hnb => by
+      have hnb₁ : _ := (llbc_hasBorrows_eq_of_eqUpToRegions (.adt ha)).trans hnb
+      have hseq := llbc_adt_eq_of_eqUpToRegions_of_hasBorrows_false _ hnb₁ hnr _ ha
+      subst hseq; exact fnb hnb₁
+  | ref ht =>
+    cases heq with | ref _ _ h₀ =>
+    exact .ref (LLBCSharp.eraseTyData_eq_of_eqUpToRegions h₀ ▸ ht)
+  | refMut his ho hns hsz ht fplain _ ih_bor =>
+    cases heq with | refMut _ _ h₀ =>
+    exact .refMut his ho hns (hsz.trans (sharp_sizeof_eq_of_eqUpToRegions h₀))
+      (LLBCSharp.eraseTyData_eq_of_eqUpToRegions h₀ ▸ ht)
+      (fun hnb => by
+        have hnb₁ := (sharp_hasBorrows_eq_of_eqUpToRegions h₀).trans hnb
+        have hteq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb₁ hnr h₀
+        subst hteq; exact fplain hnb₁)
+      (fun hbor => ih_bor ((sharp_hasBorrows_eq_of_eqUpToRegions h₀).trans hbor) h₀ hnr)
+  | pair _ _ ih₀ ih₁ =>
+    cases heq with | pair h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact .pair (ih₀ h₀ hnr.1) (ih₁ h₁ hnr.2)
+  | left _ hsz₁ ih =>
+    cases heq with | sum h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact .left (ih h₀ hnr.1) (hsz₁.trans (sharp_sizeof_eq_of_eqUpToRegions h₁))
+  | right _ hsz₀ ih =>
+    cases heq with | sum h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact .right (ih h₁ hnr.2) (hsz₀.trans (sharp_sizeof_eq_of_eqUpToRegions h₀))
+
+private theorem symShrTokMatch_symShrLeaves_of_eqUpToRegions_shr
+    {τ₁ τ₂ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal} {shr : ShrList}
+    (heq : LLBCSharp.EqUpToRegions τ₁ τ₂) (hnr : tyNoRawPtrRegions τ₁ = Bool.true)
+    (hm : SymTyMatchesShr τ₁ v hv)
+    (hsm : SymShrTokMatch shr (symShrLeaves τ₁ v hv)) :
+    SymShrTokMatch shr (symShrLeaves τ₂ v hv) := by
+  suffices hgen : ∀ (n : Nat) (τ₁ τ₂ : LLBCSharp.Ty) (v : LLBC.Val) (hv : DataVal) (shr : ShrList),
+      shr.length ≤ n →
+      LLBCSharp.EqUpToRegions τ₁ τ₂ → tyNoRawPtrRegions τ₁ = Bool.true →
+      SymTyMatchesShr τ₁ v hv →
+      SymShrTokMatch shr (symShrLeaves τ₁ v hv) →
+      SymShrTokMatch shr (symShrLeaves τ₂ v hv) from
+    hgen shr.length τ₁ τ₂ v hv shr (Nat.le_refl _) heq hnr hm hsm
+  intro n
+  refine Nat.strongRecOn n (fun n ih_n => ?_)
+  intro τ₁ τ₂ v hv shr hlen heq hnr hm hsm
+  induction hm generalizing τ₂ shr hlen with
+  | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ | adt _ _ _ =>
+    cases heq; exact hsm
+  | @ref _ τ_in₁ ℓ hv' ht =>
+    cases heq with | @ref _ _ _ τ_in₂ h₀ =>
+    dsimp only [symShrLeaves] at hsm ⊢
+    cases shr with
+    | nil => simp at hsm
+    | cons x rest =>
+      rw [SymShrTokMatch_cons_cons] at hsm ⊢
+      rcases hsm with ⟨rfl, hshr_eq, hsz, htail⟩
+      refine ⟨rfl, symTyMatchesShr_of_eqUpToRegions h₀ hnr hshr_eq,
+        hsz.trans (sharp_sizeof_eq_of_eqUpToRegions h₀), ?_⟩
+      have hhr_eq := LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions h₀
+      cases hhr : τ_in₁.hasRef
+      · simp only [hhr, ← hhr_eq, Bool.false_eq_true, ↓reduceIte] at htail ⊢; exact htail
+      · simp only [hhr, ← hhr_eq, ↓reduceIte] at htail ⊢
+        cases hsp : splitShrFor τ_in₁ x.2.2 rest with
+        | none => rw [hsp] at htail; cases htail
+        | some p =>
+          rcases p with ⟨shr_sub, shr_after⟩
+          rw [hsp] at htail; dsimp only at htail
+          rcases htail with ⟨hsub, hafter⟩
+          have hsp₂ : splitShrFor τ_in₂ x.2.2 rest = some (shr_sub, shr_after) := by
+            dsimp only [splitShrFor] at hsp ⊢
+            rw [← splitShrListFor_eq_of_eqUpToRegions _ h₀]; exact hsp
+          rw [hsp₂]; dsimp only
+          have hsub_len : shr_sub.length < n := by
+            have happ := (splitShrListFor_eq_some_append _ hsp).1
+            have hle : shr_sub.length ≤ rest.length := by rw [← happ]; simp
+            simp only [List.length_cons] at hlen; omega
+          exact ⟨ih_n shr_sub.length hsub_len τ_in₁ τ_in₂ x.2.2 hv' shr_sub (Nat.le_refl _)
+            h₀ hnr hshr_eq hsub, hafter⟩
+  | @refMut _ τ_in₁ _ u_in hv' _ _ _ _ _ _ _ ih_bor =>
+    cases heq with | @refMut _ _ _ τ_in₂ h₀ =>
+    dsimp only [symShrLeaves] at hsm ⊢
+    have hhr_eq := LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions h₀
+    cases hhr : τ_in₁.hasRef
+    · simp only [hhr, ← hhr_eq, Bool.false_eq_true, ↓reduceIte] at hsm ⊢; exact hsm
+    · simp only [hhr, ← hhr_eq, ↓reduceIte] at hsm ⊢
+      exact ih_bor (LLBCSharp.Ty.hasBorrows_of_hasRef hhr) _ shr hlen h₀ hnr hsm
+  | pair _ _ ih₀ ih₁ =>
+    cases heq with | pair h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    dsimp only [symShrLeaves] at hsm ⊢
+    obtain ⟨s₀, s₁, rfl, hs₀, hs₁⟩ := symShrTokMatch_append_iff.mp hsm
+    exact (ih₀ _ s₀ (by simp at hlen; omega) h₀ hnr.1 hs₀).append
+      (ih₁ _ s₁ (by simp at hlen; omega) h₁ hnr.2 hs₁)
+  | left _ _ ih =>
+    cases heq with | sum h₀ _ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact ih _ shr hlen h₀ hnr.1 hsm
+  | right _ _ ih =>
+    cases heq with | sum _ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact ih _ shr hlen h₁ hnr.2 hsm
+
+private theorem symShrTokMatch_symShrLeaves_of_eqUpToRegions_own
+    {τ₁ τ₂ : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal} {shr : ShrList}
+    (heq : LLBCSharp.EqUpToRegions τ₁ τ₂) (hnr : tyNoRawPtrRegions τ₁ = Bool.true)
+    (hm : SymTyMatchesOwn τ₁ v hv)
+    (hsm : SymShrTokMatch shr (symShrLeaves τ₁ v hv)) :
+    SymShrTokMatch shr (symShrLeaves τ₂ v hv) := by
+  induction hm generalizing τ₂ shr with
+  | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ _ | adt _ _ _ _ =>
+    cases heq; exact hsm
+  | @ref ρ τ_in₁ ℓ hv' ht =>
+    exact symShrTokMatch_symShrLeaves_of_eqUpToRegions_shr heq hnr (.ref ht) hsm
+  | @refMut _ τ_in₁ _ v_in hv' _ _ _ _ _ _ _ ih_bor =>
+    cases heq with | @refMut _ _ _ τ_in₂ h₀ =>
+    dsimp only [symShrLeaves] at hsm ⊢
+    have hhr_eq := LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions h₀
+    cases hhr : τ_in₁.hasRef
+    · simp only [hhr, ← hhr_eq, Bool.false_eq_true, ↓reduceIte] at hsm ⊢; exact hsm
+    · simp only [hhr, ← hhr_eq, ↓reduceIte] at hsm ⊢
+      exact ih_bor (LLBCSharp.Ty.hasBorrows_of_hasRef hhr) h₀ hnr hsm
+  | pair _ _ ih₀ ih₁ =>
+    cases heq with | pair h₀ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    dsimp only [symShrLeaves] at hsm ⊢
+    obtain ⟨s₀, s₁, rfl, hs₀, hs₁⟩ := symShrTokMatch_append_iff.mp hsm
+    exact (ih₀ h₀ hnr.1 hs₀).append (ih₁ h₁ hnr.2 hs₁)
+  | left _ _ ih =>
+    cases heq with | sum h₀ _ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact ih h₀ hnr.1 hsm
+  | right _ _ ih =>
+    cases heq with | sum _ h₁ =>
+    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+    exact ih h₁ hnr.2 hsm
+
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 /-- Equivalence of `ProjResMut` across `projMaskMatch τ R τ' R' = Bool.true`
     (assuming raw-pointer targets carry no region variables, needed for `UnsafeCell`). -/
@@ -2337,26 +2627,52 @@ theorem ProjResMut_eq_of_projMaskMatch {γt : LLBC.ThreadId} {R R' : List LLBCSh
   | ref _ _ =>
     simp only [LLBCSharp.projMaskMatch, Bool.and_eq_true, decide_eq_true_eq] at h
     cases h.1; exact .rfl
-  | refMut ρ τ_in =>
+  | refMut ρ τ_in ih =>
     simp only [LLBCSharp.projMaskMatch, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-    cases h.1 with | refMut _ ρ' hτ =>
+    cases h.1 with | @refMut _ ρ' _ τ_in' hτ =>
     simp only [LLBCSharp.Ty.allRegions, List.map_cons, List.cons.injEq] at h
     simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions] at hnr
+    have h_in : LLBCSharp.projMaskMatch τ_in R τ_in' R' = Bool.true := by
+      simp only [LLBCSharp.projMaskMatch, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+      exact ⟨hτ, h.2.2⟩
+    have hg_in := giveBackDataTy?_eq_of_projMaskMatch h_in
     dsimp only [ProjResMut]
     rw [h.2.1]
     cases R'.contains ρ' with
-    | false => exact .rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hgb : giveBackDataTy? R τ_in with
+      | none => rw [hgb] at hg_in; rw [← hg_in]; exact .rfl
+      | some _ =>
+        rw [hgb] at hg_in; rw [← hg_in]
+        cases v_llbc with
+        | borrowMut _ v_snap => exact ih h_in hnr
+        | _ => exact .rfl
     | true =>
       simp only [↓reduceIte]
+      have hbor_eq := sharp_hasBorrows_eq_of_eqUpToRegions hτ
       cases v_llbc with
       | borrowMut ℓ_pl _ =>
-        constructor <;> iintro ⟨%v_in, ⟨%hnb, %hp⟩, Hpt⟩
-        · have heq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb hnr hτ
-          subst heq; iexists v_in; iframe Hpt; ipureintro; exact ⟨hnb, hp⟩
-        · have hnb_in : τ_in.hasBorrows = Bool.false :=
-            (sharp_hasBorrows_eq_of_eqUpToRegions hτ).trans hnb
-          have heq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb_in hnr hτ
-          subst heq; iexists v_in; iframe Hpt; ipureintro; exact ⟨hnb, hp⟩
+        cases hhb : τ_in.hasBorrows with
+        | false =>
+          have hhb' : τ_in'.hasBorrows = Bool.false := hbor_eq.symm.trans hhb
+          simp only [hhb', Bool.false_eq_true, ↓reduceIte]
+          constructor <;> iintro ⟨%v_in, ⟨%_, %hp⟩, Hpt⟩
+          · have heq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hhb hnr hτ
+            subst heq; iexists v_in; iframe Hpt; ipureintro; exact ⟨trivial, hp⟩
+          · have heq := sharp_eq_of_eqUpToRegions_of_hasBorrows_false hhb hnr hτ
+            subst heq; iexists v_in; iframe Hpt; ipureintro; exact ⟨trivial, hp⟩
+        | true =>
+          have hhb' : τ_in'.hasBorrows = Bool.true := hbor_eq.symm.trans hhb
+          simp only [hhb', ↓reduceIte]
+          have hnr' := sharp_tyNoRawPtrRegions_of_eqUpToRegions hnr hτ
+          constructor <;> iintro ⟨%v_in, %shr_in, Hpt, Hbag, %hm, %htok⟩
+          · iexists v_in, shr_in; iframe Hpt Hbag; ipureintro
+            exact ⟨symTyMatchesOwn_of_eqUpToRegions hτ hnr hm,
+              symShrTokMatch_symShrLeaves_of_eqUpToRegions_own hτ hnr hm htok⟩
+          · iexists v_in, shr_in; iframe Hpt Hbag; ipureintro
+            exact ⟨symTyMatchesOwn_of_eqUpToRegions hτ.symm hnr' hm,
+              symShrTokMatch_symShrLeaves_of_eqUpToRegions_own hτ.symm hnr' hm htok⟩
       | _ => exact .rfl
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr

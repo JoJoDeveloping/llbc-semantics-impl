@@ -226,10 +226,9 @@ private theorem boxLeakMut_pair_eq {Eff : LeanDev.ITree.Effect} (b1 b2 b3 : Back
 private theorem boxLeakMut_shrLeaves_nil (ℓ_y : LLBC.Loan) (n : Int) :
     ((boxLeakMutSig.toSymbolicStub.params.zip
         ([.borrowMut ℓ_y (.lit (.int n))].zip [.lit (.int n)])).flatMap fun q =>
-      (if !(nestedInnerRegionsOf boxLeakMutSig.toSymbolicStub.regions
-            (boxLeakMutSig.toSymbolicStub.params.map Prod.snd)
-            boxLeakMutSig.toSymbolicStub.retTy).isEmpty
-       then llbcShrLeavesNested else llbcShrLeaves) q.1.2 q.2.1 q.2.2) = [] :=
+      (if boxLeakMutSig.toSymbolicStub.isStage1aFlatSig then llbcShrLeaves
+       else if boxLeakMutSig.toSymbolicStub.isStage1bNested2Sig then llbcShrLeavesNested
+       else llbcShrLeavesDag) q.1.2 q.2.1 q.2.2) = [] :=
   rfl
 
 private theorem boxLeakMut_loans_rB (ℓ_b ℓ_y : LLBC.Loan) (n : Int) :
@@ -357,8 +356,9 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
           List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
             i.fd.params (i.arg_llbcs.zip i.arg_hvs) ∧
           ShrTokMatch i.shrArgs ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap fun q =>
-            (if !(nestedInnerRegionsOf i.fd.regions (i.fd.params.map Prod.snd) i.fd.retTy).isEmpty
-             then llbcShrLeavesNested else llbcShrLeaves) q.1.2 q.2.1 q.2.2)⌝ ∗
+            (if i.fd.isStage1aFlatSig then llbcShrLeaves
+             else if i.fd.isStage1bNested2Sig then llbcShrLeavesNested
+             else llbcShrLeavesDag) q.1.2 q.2.1 q.2.2)⌝ ∗
         ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
           ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) ∗
         rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
@@ -439,12 +439,10 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   imodintro
   unfold funSpecPostNested
   dsimp only
-  have hne_inner :
-      (nestedInnerRegionsOf boxLeakMutSig.toSymbolicStub.regions
-        (boxLeakMutSig.toSymbolicStub.params.map Prod.snd)
-        boxLeakMutSig.toSymbolicStub.retTy).isEmpty = Bool.false := by decide
+  have hflat : boxLeakMutSig.toSymbolicStub.isStage1aFlatSig = Bool.false := by decide
+  have hnest2 : boxLeakMutSig.toSymbolicStub.isStage1bNested2Sig = Bool.true := by decide
   have hhas_mut : boxLeakMutSig.toSymbolicStub.hasMutSignature = Bool.true := by decide
-  rw [hne_inner, hhas_mut]
+  rw [hflat, hnest2, hhas_mut]
   simp only [Bool.false_eq_true, ↓reduceIte]
   let b_b_main : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure x)
   let b_a_pipe : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure x)
@@ -453,22 +451,24 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   let hv_ret : DataVal := .lit (.int n_y)
   let resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF := fun _ _ _ => iprop(False)
   let resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF :=
-    fun ℓ v_gb _ _ => iprop((ℓ ↦mut[γt] v_gb) ∗ ∃ n : Int,
-      ⌜SymTyMatchesOwn (.refMut rA .int) v_gb (.lit (.int n))⌝ ∗
+    fun ℓ v_gb _ _ => iprop(⌜ℓ = ℓ_b⌝ ∗
       Iris.ghost_map_elem (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
-        γ_sync DFrac.discard (.block 0) (.lit (.int n)))
+        γ_sync DFrac.discard (.block 1) v_gb)
   let remAbs : RegionVar → List DataVal → IProp GF := fun _ _ => iprop(emp)
   let outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF :=
-    fun _ _ childVals => iprop(∃ n : Int, ⌜childVals = [.lit (.int n)]⌝ ∗
+    fun _ _ childVals => iprop(∃ (n : Int) (v_gb : LLBC.Val),
+      ⌜childVals = [.lit (.int n)] ∧ SymTyMatchesOwn (.refMut rA .int) v_gb (.lit (.int n))⌝ ∗
+      (ℓ_b ↦mut[γt] v_gb) ∗
       Iris.ghost_map_elem (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
-        γ_sync DFrac.discard (.block 0) (.lit (.int n)))
+        γ_sync DFrac.discard (.block 1) v_gb)
   let remAbsShr : RegionVar → IProp GF := fun _ => iprop(emp)
   let outerChildEdgeShr : RegionVar → RegionVar → IProp GF := fun _ _ => iprop(emp)
   iexists v_ret_llbc, hv_ret, [b_b_main, b_a_pipe, b_a_main], [],
     resBor, resLoan, remAbs, outerChildEdge, remAbsShr, outerChildEdgeShr
   isplitl []
   · ipureintro
-    refine ⟨rfl, rfl, rfl, rfl, ?_, rfl, .nil, (fun _ _ _ _ _ => .rfl), (fun _ _ _ => BI.false_elim)⟩
+    refine ⟨rfl, rfl, rfl, rfl, ?_, rfl, .nil, (fun _ _ _ _ _ => .rfl), (fun _ _ _ => BI.false_elim),
+      (fun _ _ _ _ => by iintro #H; isplitl [] <;> iexact H)⟩
     exact .mutProj rfl rfl (.refMut rfl rfl rfl rfl (.litInt n_y) (fun _ => .int n_y) (fun _ => .int n_y))
   isplitl [Hbi_sl Hcell_y]
   · iapply (ownVal_borrowMut_intro' γt ℓ_b ⟨bi, 0⟩ (.borrowMut ℓ_y (.lit (.int n_y)))) $$ Haddr_b
@@ -505,15 +505,14 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
         rcases loanHVs with _ | ⟨hv_gb, _ | _⟩ <;> try (simp at hlen_lhv; done)
         irevert Hmut_in
         dsimp only [List.length, List.take, absMutLoanInputsNested]
-        simp only [isNestedMutSlot, LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.flatMut,
-          Bool.not_false, Bool.and_true, ↓reduceIte]
+        simp only [show isNestedMutSlot (.refMut rA .int) = Bool.true by decide, ↓reduceIte]
         iintro Hmut_in
         rcases nestedIns with _ | ⟨⟨v_gb, shr_gb⟩, _ | _⟩
         · iexfalso; iexact Hmut_in
         · irevert Hmut_in
           dsimp only [absMutLoanInputsNested]
           iintro ⟨⟨Hmut_b, _Hbag_b, %hsym_b, _⟩, _⟩
-          obtain ⟨ℓ_arb, v_in_gb, n_gb, rfl, houter_gb, rfl, hplain_gb⟩ :=
+          obtain ⟨ℓ_arb, v_in_gb, n_gb, hveq, houter_gb, rfl, hplain_gb⟩ :=
             symTyMatchesOwn_refMut_int_inv hsym_b
           have hb_ret : b_b_main [.lit (.int n_gb)] = ITree.ret [.lit (.int n_gb)] := by
             dsimp only [b_b_main]
@@ -527,8 +526,8 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
           imod HΨ_b with HΨ_b'
           imod (Iris.ghost_map_insert_persist
             (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
-            (.block 0) (.lit (.int n_gb))
-            (Iris.Std.LawfulPartialMap.get?_empty (M := LLBC.Iris.RtStateF) (.block 0))) $$
+            (.block 1) v_gb
+            (Iris.Std.LawfulPartialMap.get?_empty (M := LLBC.Iris.RtStateF) (.block 1))) $$
             Hsync_auth with ⟨_Hsync_auth', #Hsync_elem⟩
           imodintro
           iexists [.lit (.int n_gb)]
@@ -538,23 +537,20 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
           · dsimp only [concreteAbsMutOutputsNested]; ipureintro; trivial
           isplitl []
           · simp only [List.drop]; dsimp only [concreteProjMut]; ipureintro; trivial
-          isplitl [Hmut_b]
+          isplitl []
           · dsimp only [absNestedLoanResiduals, mkConcreteResCtx, resLoan]
-            simp only [isNestedMutSlot, LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.flatMut,
-              Bool.not_false, Bool.and_true, ↓reduceIte]
-            isplitl [Hmut_b]
-            · irevert Hmut_b; dsimp only [id]; iintro Hmut_b
-              iframe Hmut_b
-              iexists n_gb
-              isplitl []; · ipureintro; exact hsym_b
+            simp only [show isNestedMutSlot (.refMut rA .int) = Bool.true by decide, ↓reduceIte]
+            isplitl []
+            · isplitl []; · ipureintro; trivial
               · iexact Hsync_elem
             · ipureintro; trivial
-          · isplitl []
-            · isplitl []
+          · isplitl [Hmut_b]
+            · isplitl [Hmut_b]
               · simp only [List.drop]; dsimp only [outerChildEdge]
-                iexists n_gb
-                isplitl []; · ipureintro; rfl
-                · iexact Hsync_elem
+                irevert Hmut_b; dsimp only [id]; iintro Hmut_b
+                iexists n_gb, v_gb
+                isplitl []; · ipureintro; exact ⟨rfl, hsym_b⟩
+                iframe Hmut_b; iexact Hsync_elem
               · iapply bigSepL_nil.2; ipureintro; trivial
             · isplitl []
               · dsimp only [outerChildEdgeShr]
@@ -594,7 +590,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             irevert Hchild
             dsimp only [List.filterMap, List.length, List.drop, concreteChildEdgesIn, outerChildEdge]
             simp only [Nat.reduceAdd, Nat.le_refl, ↓reduceIte, List.take]
-            iintro ⟨⟨%n_gb, %hpipe_eq, #Hsync_child⟩, _⟩
+            iintro ⟨⟨%n_gb, %v_gb₀, %⟨hpipe_eq, hsym_gb₀⟩, Hmut_b, #Hsync_child⟩, _⟩
             cases hpipe_eq
             have hp_ret : b_a_pipe [.lit (.int n_gb)] = ITree.ret [.lit (.int n_gb)] := by
               dsimp only [b_a_pipe]
@@ -610,22 +606,21 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             iexists [.lit (.int n_gb)]
             isplitl []; · ipureintro; rfl
             iframe HΨ_p'
-            isplitl []
+            isplitl [Hmut_b]
             · dsimp only [concretePendingProjOutputs, giveBackDataTy?, pendingProjBorrowAtom,
                 mkConcreteResCtx, resLoan]
               simp only [show ([rA].contains rA) = Bool.true from rfl, ↓reduceIte,
                 eraseTyData, List.length, List.take]
-              isplitl []
-              · iintro %v_gb %shr_gb ⟨Hmut_b, %n_gb', %hsym_gb, #Hsync_res⟩
+              isplitl [Hmut_b]
+              · iintro %v_gb %shr_gb ⟨_, #Hsync_res⟩
                 icases (Iris.ghost_map_elem_agree
                   (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
-                  γ_sync (.block 0) DFrac.discard DFrac.discard
-                  (.lit (.int n_gb)) (.lit (.int n_gb'))) $$ [Hsync_child Hsync_res] with %hval_eq
+                  γ_sync (.block 1) DFrac.discard DFrac.discard
+                  v_gb₀ v_gb) $$ [Hsync_child Hsync_res] with %hval_eq
                 · iframe Hsync_child Hsync_res
-                have hn_eq : n_gb' = n_gb := by cases hval_eq; rfl
-                subst n_gb'
+                subst v_gb
                 obtain ⟨ℓ_arb, v_in_gb, n_gb'', hveq, houter_gb, hveq', hplain_gb⟩ :=
-                  symTyMatchesOwn_refMut_int_inv hsym_gb
+                  symTyMatchesOwn_refMut_int_inv hsym_gb₀
                 cases hveq
                 have hn_eq' : n_gb'' = n_gb := by cases hveq'; rfl
                 subst n_gb''
@@ -639,11 +634,12 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
                   unfold LLBC.Iris.ownVal
                   iintro ⟨_Hconcr_b, Hno_b⟩
                   dsimp only [ProjResMut]
-                  simp only [show ([rA].contains rA) = Bool.true from rfl, ↓reduceIte]
+                  simp only [show ([rA].contains rA) = Bool.true from rfl,
+                    LLBCSharp.Ty.hasBorrows, Bool.false_eq_true, ↓reduceIte]
                   irevert Hno_b; rw [ownValCells_eq_mutLoanTok]; iintro Hno_b
                   iexists v_in_gb
                   iframe Hno_b
-                  ipureintro; exact ⟨rfl, hplain_gb⟩
+                  ipureintro; exact ⟨trivial, hplain_gb⟩
               · dsimp only [concretePendingProjOutputs]; ipureintro; trivial
             · isplitl []
               · dsimp only [remAbs]; ipureintro; trivial
@@ -665,7 +661,8 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             rcases mainIns with _ | ⟨hv_m, _ | _⟩ <;> try (simp at hlen_m; done)
             irevert Hproj
             dsimp only [List.length, List.take, List.drop, concreteProjMut, ProjResMut]
-            simp only [show ([rA].contains rA) = Bool.true from rfl, ↓reduceIte]
+            simp only [show ([rA].contains rA) = Bool.true from rfl,
+              LLBCSharp.Ty.hasBorrows, Bool.false_eq_true, ↓reduceIte]
             iintro ⟨⟨%v_in_m, %hp_m, Hmut_y⟩, _⟩
             obtain ⟨_, hplain_m⟩ := hp_m
             have hmv : ∃ n_m : Int, hv_m = .lit (.int n_m) := by
@@ -735,7 +732,11 @@ theorem boxLeakMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bundl
     retBlock hlen_p hlen_l hcallerEnv) $$ [Hargs Hshr Hwp] Hret_sz Hret_sl Hblocks
   iexists f_sem
   iframe Hargs Hshr Hwp
-  ipureintro; exact ⟨hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2.2.1, hmeta.2.2.2.2.2⟩
+  ipureintro
+  have htm := hmeta.2.2.2.2.1
+  rw [hi_fd, show boxLeakMutSig.toSymbolicStub.isStage1aFlatSig = Bool.false by decide,
+    show boxLeakMutSig.toSymbolicStub.isStage1bNested2Sig = Bool.true by decide] at htm
+  exact ⟨hmeta.1, hmeta.2.1, hmeta.2.2.1, by rw [hi_fd]; exact htm, hmeta.2.2.2.2.2⟩
 
 /-- Stage 1b body-level nested soundness proof for `box_leak_mut` matching
     `FnSoundNested.funSpecPreBodyNested` and `StmtSoundNested.funSpecPostNested`. -/
@@ -771,7 +772,12 @@ theorem boxLeakMut_funSpecBodyNested {hlc : HasLC} (st : Iris.Stuckness) {GF : B
     retBlock hlen_p hlen_l hcallerEnv) $$ [Hargs Hshr Hwp] Hret_sz Hret_sl Hblocks
   iexists f_sem
   iframe Hargs Hshr
-  isplitl []; · ipureintro; exact ⟨hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2.2.1, hmeta.2.2.2.2.2⟩
+  isplitl []
+  · ipureintro
+    have htm := hmeta.2.2.2.2.1
+    rw [hi_fd, show boxLeakMutSig.toSymbolicStub.isStage1aFlatSig = Bool.false by decide,
+      show boxLeakMutSig.toSymbolicStub.isStage1bNested2Sig = Bool.true by decide] at htm
+    exact ⟨hmeta.1, hmeta.2.1, hmeta.2.2.1, by rw [hi_fd]; exact htm, hmeta.2.2.2.2.2⟩
   · iintro !>; iexact Hwp
 
 end NestedSoundness

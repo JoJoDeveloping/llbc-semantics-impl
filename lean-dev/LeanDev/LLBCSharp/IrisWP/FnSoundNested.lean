@@ -29,21 +29,32 @@ open LeanDev.LLBCSharp
 
 section Stage1bContracts
 
-/-- Body-level Stage 1a/1b function precondition matching `StmtSoundNested.funSpecPreNested`
+/-- Body-level Stage 1a/1b/2b function precondition matching `StmtSoundNested.funSpecPreNested`
     without the outer `▷` on the semantic `wpMWith` (stripped by `lwp_call_invoke`). -/
 def funSpecPreBodyNested {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {prog : Prog} (fnEnv : FnEnv Eff)
     (i : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog) : IProp GF :=
   let paramTys := i.fd.params.map Prod.snd
-  let isNested := !(nestedInnerRegionsOf i.fd.regions paramTys i.fd.retTy).isEmpty
-  let leavesFn := if isNested then llbcShrLeavesNested else llbcShrLeaves
+  let leavesFn :=
+    if i.fd.isStage1aFlatSig then llbcShrLeaves
+    else if i.fd.isStage1bNested2Sig then llbcShrLeavesNested
+    else llbcShrLeavesDag
+  let wfCond : Prop :=
+    if i.fd.isStage1aFlatSig then True
+    else if i.fd.isStage1bNested2Sig then
+      wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy = Bool.true
+    else
+      wellShapedDagSig i.fd.regions paramTys i.fd.retTy i.fd.outlives = Bool.true
+  let tmFn : LLBCSharp.Ty → LLBC.Val → DataVal → Prop :=
+    if i.fd.isStage1aFlatSig then TyMatchesLLBC
+    else if i.fd.isStage1bNested2Sig then TyMatchesLLBC
+    else TyMatchesLLBCDag
   iprop(∃ (f_sem : FnSem Eff),
     ⌜fnEnv i.fnName = some f_sem ∧
       i.arg_llbcs.length = i.fd.params.length ∧ i.arg_hvs.length = i.fd.params.length ∧
-      (isNested = Bool.true →
-        wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy = Bool.true) ∧
-      List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+      wfCond ∧
+      List.Forall₂ (fun p v_hv => tmFn p.2 v_hv.1 v_hv.2)
         i.fd.params (i.arg_llbcs.zip i.arg_hvs) ∧
       ShrTokMatch i.shrArgs ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
         fun q => leavesFn q.1.2 q.2.1 q.2.2)⌝ ∗
@@ -2590,15 +2601,86 @@ theorem initSym_mk_entry_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
       .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself hout
     iintro Hpre Hret_sz Hret_sl Hblocks
     dsimp only [funSpecPreBodyNested]
-    have hisN : (!(nestedInnerRegionsOf i.fd.regions (i.fd.params.map Prod.snd) i.fd.retTy).isEmpty) = Bool.false := by
+    have hisN2 : i.fd.isStage1bNested2Sig = Bool.false := by
+      simp only [FunDecl.isStage1bNested2Sig, Bool.and_eq_false_iff, Bool.not_eq_false']
+      left; left; left
       rw [hi_fd, nestedInnerRegionsOf_eq]
-      change (!fd_sym.nestedInnerRegions.isEmpty) = Bool.false
+      change fd_sym.nestedInnerRegions.isEmpty = Bool.true
       rw [hnested]; rfl
-    irevert Hpre; rw [hisN]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro Hpre
-    icases Hpre with ⟨%f_sem', ⟨%hfind_sem', %hl_len, %hh_len, _, %htm, %hsm⟩, Hargs, Hraw, Hwp⟩
+    icases Hpre with ⟨%f_sem', ⟨%hfind_sem', %hl_len, %hh_len, _, %htm_raw, %hsm_raw⟩, Hargs, Hraw, Hwp⟩
+    have htm : List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+        fd_sym.params (i.arg_llbcs.zip i.arg_hvs) := by
+      dsimp only [fd_sym]; rw [← hi_fd]
+      by_cases hflat_sig : i.fd.isStage1aFlatSig = Bool.true
+      · simpa [hflat_sig] using htm_raw
+      · have hfl_f : i.fd.isStage1aFlatSig = Bool.false := Bool.eq_false_iff.mpr hflat_sig
+        simp only [hfl_f, hisN2, Bool.false_eq_true, ↓reduceIte] at htm_raw
+        have hflat_params : ∀ {τ : Ty} {A : RegionVar → List Val × List AbsProj},
+            InitExtern State.empty τ A → τ.flatMut = Bool.true := by
+          intro τ A h_e
+          induction h_e with
+          | symbolic hnb => exact Ty.flatMut_of_hasBorrows_false hnb
+          | pair _ _ _ _ ih₀ ih₁ => simp [Ty.flatMut, ih₀, ih₁]
+          | shared hnb _ => simpa [Ty.flatMut] using Ty.flatMut_of_hasBorrows_false hnb
+          | sharedOpaque _ hfl _ _ _ => exact hfl
+          | sharedUnfold _ hunf _ _ _ _ => exact Ty.canUnfoldShared_flatMut hunf
+          | «mut» hnb _ => simpa [Ty.flatMut] using hnb
+          | symProj _ hfl _ _ _ => exact hfl
+        have dag_to_llbc : ∀ {τ : Ty} {v : LLBC.Val} {hv : DataVal},
+            τ.flatMut = Bool.true → TyMatchesLLBCDag τ v hv → TyMatchesLLBC τ v hv := by
+          intro τ v hv hfl hd
+          induction hd with
+          | plain hnb hp => exact .plain hnb hp
+          | pair _ _ ih₀ ih₁ =>
+            simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+            exact .pair (ih₀ hfl.1) (ih₁ hfl.2)
+          | «mut» hnb hp => exact .mut hnb hp
+          | shr hnb => exact .shr hnb
+          | left _ hsz ih =>
+            simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+            exact .left (ih hfl.1) hsz
+          | right _ hsz ih =>
+            simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+            exact .right (ih hfl.2) hsz
+          | adt hbor heq hmv hlen => exact .adt hbor heq hmv hlen
+          | mutProj hbor _ _ => simp [Ty.flatMut, hbor] at hfl
+          | shrProj hbor hfl' ht => exact .shrProj hbor hfl' ht
+        let rec list_flat : ∀ {τs : List Ty} {A : RegionVar → List Val × List AbsProj},
+            InitExternList State.empty τs A → ∀ τ ∈ τs, τ.flatMut = Bool.true
+          | [], _, .nil, _, hτ => by cases hτ
+          | _ :: _, _, .cons hh ht _ _, τ, hτ => by
+            rcases List.mem_cons.mp hτ with rfl | htl
+            · exact hflat_params hh
+            · exact list_flat ht τ htl
+        have hfl_ps : ∀ p ∈ i.fd.params, p.2.flatMut = Bool.true := fun p hp => by
+          rw [hi_fd] at hp
+          exact list_flat hext p.2 (List.mem_map_of_mem hp)
+        have go : ∀ {ps : List (Var × Ty)} {qs : List (LLBC.Val × DataVal)},
+            (∀ p ∈ ps, p.2.flatMut = Bool.true) →
+            List.Forall₂ (fun p v_hv => TyMatchesLLBCDag p.2 v_hv.1 v_hv.2) ps qs →
+            List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2) ps qs := by
+          intro ps qs hfp hf
+          induction hf with
+          | nil => exact .nil
+          | cons hh _ ih =>
+            exact .cons (dag_to_llbc (hfp _ (.head _)) hh) (ih fun q hq => hfp q (.tail _ hq))
+        exact go hfl_ps htm_raw
+    have hsm : ShrTokMatch i.shrArgs ((fd_sym.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
+        fun q => llbcShrLeaves q.1.2 q.2.1 q.2.2) := by
+      dsimp only [fd_sym]; rw [← hi_fd]
+      by_cases hflat_sig : i.fd.isStage1aFlatSig = Bool.true
+      · simpa [hflat_sig] using hsm_raw
+      · have hfl_f : i.fd.isStage1aFlatSig = Bool.false := Bool.eq_false_iff.mpr hflat_sig
+        simp only [hfl_f, hisN2, Bool.false_eq_true, ↓reduceIte] at hsm_raw
+        have hleq : ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
+              fun q => llbcShrLeavesDag q.1.2 q.2.1 q.2.2) =
+            ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
+              fun q => llbcShrLeaves q.1.2 q.2.1 q.2.2) := by
+          congr 1; funext q; exact llbcShrLeavesDag_eq_llbcShrLeaves q.1.2 q.2.1 q.2.2
+        rwa [hleq] at hsm_raw
     have hfsem_eq : f_sem' = f_sem := Option.some.inj (hfind_sem'.symm.trans hfind_sem)
     irevert Hwp; rw [hfsem_eq]; iintro Hwp
-    rw [hi_fd] at hl_len hh_len htm hsm
+    rw [hi_fd] at hl_len hh_len
     obtain ⟨muts, paramShrs, syms, symBs, hb, hpmut_ext, hpshr_ext, halloc⟩ :=
       InitParamsBundle.exists_of_projOutputList (GF := GF) (γt := γt) hext hparams hl_len hh_len htm hsm
     have hpin₀ := InitSym.extSymCtxPin_of_mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym

@@ -97,7 +97,7 @@ private theorem releaseAbsValsNested_resolved_aux {projs : List AbsProj} {Ω₀ 
     {shrPairs : List (Unnamed × Loan × Ty)}
     (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs)
     (hpend_ty : ∀ ℓ τ R, (∃ C ∈ Ω₀.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
-      τ.hasBorrows = Bool.true ∧ τ.flatMut = Bool.true) :
+      τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true) :
     ∀ ℓ τ R, (∃ C ∈ Ω₀.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
       Val.borrowMut ℓ (.ignored τ) ∈ vs →
       ∃ u σ_new τ', (u, ℓ, σ_new, τ') ∈ nestedPairs := by
@@ -132,7 +132,7 @@ private theorem releaseAbsValsNested_resolved_aux {projs : List AbsProj} {Ω₀ 
         have hpend_ty' : ∀ ℓ' τ' R',
             (∃ C' ∈ ((Ω_s.set (.unnamed u₀) (.borrowMut ℓ₀ (.symB σ_new τ_in))).resolvePendingLoanProjs ℓ₀ σ_new).abs,
               AbsProj.pendingProjLoans ℓ' τ' R' ∈ C'.projs) →
-            τ'.hasBorrows = Bool.true ∧ τ'.flatMut = Bool.true := by
+            τ'.hasBorrows = Bool.true ∧ τ'.nestedMutShapeOk = Bool.true := by
           intro ℓ' τ' R' ⟨C', hC', hp'⟩
           simp only [State.resolvePendingLoanProjs, State.set, List.mem_map] at hC'
           obtain ⟨C₀, hC₀, rfl⟩ := hC'

@@ -898,9 +898,16 @@ private theorem RefRegionEquiv.flatMut_eq {τ₁ τ₂ : Ty} (h : RefRegionEquiv
   | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ => simp [Ty.flatMut, ih₀, ih₁]
   | refMut _ h ih => simp [Ty.flatMut, h.hasBorrows_eq]
 
+private theorem RefRegionEquiv.nestedMutShapeOk_eq {τ₁ τ₂ : Ty} (h : RefRegionEquiv τ₁ τ₂) :
+    τ₁.nestedMutShapeOk = τ₂.nestedMutShapeOk := by
+  induction h with
+  | self _ | ref _ _ _ => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ => simp [Ty.nestedMutShapeOk, ih₀, ih₁]
+  | refMut _ _ ih => simp [Ty.nestedMutShapeOk, ih]
+
 private theorem RefRegionEquiv.isNestedMutSlot_eq {τ₁ τ₂ : Ty} (h : RefRegionEquiv τ₁ τ₂) :
     isNestedMutSlot τ₁ = isNestedMutSlot τ₂ := by
-  simp [isNestedMutSlot, h.hasBorrows_eq, h.flatMut_eq]
+  simp [isNestedMutSlot, h.hasBorrows_eq, h.nestedMutShapeOk_eq]
 
 private theorem RefRegionEquiv.symShrLeaves_eq {τ₁ τ₂ : Ty} (h : RefRegionEquiv τ₁ τ₂) :
     ∀ (v : LLBC.Val) (hv : DataVal), symShrLeaves τ₁ v hv = symShrLeaves τ₂ v hv := by
@@ -950,7 +957,7 @@ private theorem RefRegionEquiv.symTyMatchesOwn_mp {τ₁ τ₂ : Ty} (h : RefReg
     | refMut his houter hnoshr hsz ht hplain hshr =>
       exact .refMut his houter hnoshr (hsz.trans h'.sizeof_eq) (h'.eraseTyData_eq ▸ ht)
         (fun hnb => h'.ownPlainValTy_mp (hplain (h'.hasBorrows_eq.trans hnb)))
-        (fun hhs => ih (hshr (h'.hasRef_eq.trans hhs)))
+        (fun hhs => ih (hshr (h'.hasBorrows_eq.trans hhs)))
 
 private theorem absMutBorrowOutputsNested_congr_refChange {γt : LLBC.ThreadId}
     {L : Loan → LLBC.Loan} {ctx : NestedResCtx GF} :

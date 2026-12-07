@@ -2590,7 +2590,7 @@ private def endAbsStepFor (Ω : State) (A : RegionAbs) : ReorgStep :=
   let needsNested :=
     (Ω.abs.any fun C => C.waitsOn.contains A.absId) ||
     A.vals.any (fun v => match v with
-      | .borrowMut _ (.ignored τ_in) => τ_in.hasBorrows && τ_in.flatMut
+      | .borrowMut _ (.ignored τ_in) => τ_in.hasBorrows && τ_in.nestedMutShapeOk
       | _ => Bool.false)
   if needsNested then .endAbsNested A.absId else .endAbs A.absId
 
@@ -2622,8 +2622,10 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State) : Na
               else none).orElse fun _ =>
               (Ω.allHoles.findSome? fun h =>
                 match Ω.lookup h with
-                | some (.symB σ' (.refMut _ _)) =>
-                  if σ' == σ && !h.insideAbs then some (.expandSymRefMut h) else none
+                | some (.symB σ' (.refMut _ τ₀)) =>
+                  if σ' == σ && !h.insideAbs then
+                    some (if τ₀.hasBorrows then .expandSymRefMutNested h else .expandSymRefMut h)
+                  else none
                 | some (.symB σ' (.ref _ _)) =>
                   if σ' == σ && (!h.insideAbs || h.insideSharedValue) then some (.expandSymRef h) else none
                 | some (.symB σ' (.pair _ _)) =>
@@ -2870,7 +2872,8 @@ def findExpandSymStepForPlace? (Ω : State) (k : Cap) : Place → Option ReorgSt
       | some h₀ =>
         let h := match Ω.lookup h₀ with | some v₀ => stripSharedLoans Ω k h₀ v₀ | none => h₀
         match Ω.lookup h with
-        | some (.symB _ (.refMut _ _)) => some (.expandSymRefMut h)
+        | some (.symB _ (.refMut _ τ₀)) =>
+          some (if τ₀.hasBorrows then .expandSymRefMutNested h else .expandSymRefMut h)
         | some (.symB _ (.ref _ _)) => some (.expandSymRef h)
         | _ => none
       | none => none
@@ -2896,7 +2899,8 @@ def findExpandSymStepForOp? (Ω : State) : Operand → Option ReorgStep
         let h := match Ω.lookup h₀ with | some v₀ => stripSharedLoans Ω k_imm h₀ v₀ | none => h₀
         match Ω.lookup h with
         | some (.symB _ (.pair _ _)) => some (.expandSymPair h)
-        | some (.symB _ (.refMut _ _)) => some (.expandSymRefMut h)
+        | some (.symB _ (.refMut _ τ₀)) =>
+          some (if τ₀.hasBorrows then .expandSymRefMutNested h else .expandSymRefMut h)
         | some (.symB _ (.ref _ _)) => some (.expandSymRef h)
         | _ => none
       | none => none

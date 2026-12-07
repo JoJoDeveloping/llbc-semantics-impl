@@ -2779,10 +2779,10 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
   imod (Iris.ghost_map_alloc_empty (K := Nat) (V := PL.Addr) (H := NatMapF)) with ⟨%γ_slots, Hmap⟩
   imodintro
   unfold funSpecPostNested
-  have hnested_empty : (nestedInnerRegionsOf vecMutRefNewStub.regions (vecMutRefNewStub.params.map Prod.snd) vecMutRefNewStub.retTy).isEmpty = Bool.true := rfl
+  have hflat : vecMutRefNewStub.isStage1aFlatSig = Bool.true := by decide
   have hhas_mut : vecMutRefNewStub.hasMutSignature = Bool.true := rfl
   have hhas_proj : vecMutRefNewStub.hasProjSig = Bool.true := rfl
-  dsimp only; rw [hnested_empty, hhas_mut, hhas_proj]
+  dsimp only; rw [hflat, hhas_mut, hhas_proj]
   simp only [↓reduceIte]
   let ownAux := mkVecMutRefOwnAux γ_slots []
   let v_ret_llbc : LLBC.Val :=
@@ -2900,10 +2900,10 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
   iintro Hmap Hcells HΨ
   imodintro
   unfold funSpecPostNested
-  have hnested_empty : (nestedInnerRegionsOf vecMutRefFreeStub.regions (vecMutRefFreeStub.params.map Prod.snd) vecMutRefFreeStub.retTy).isEmpty = Bool.true := rfl
+  have hflat : vecMutRefFreeStub.isStage1aFlatSig = Bool.true := by decide
   have hhas_mut : vecMutRefFreeStub.hasMutSignature = Bool.true := rfl
   have hhas_proj : vecMutRefFreeStub.hasProjSig = Bool.true := rfl
-  dsimp only; rw [hnested_empty, hhas_mut, hhas_proj]
+  dsimp only; rw [hflat, hhas_mut, hhas_proj]
   simp only [↓reduceIte]
   iexists .lit .unit, .lit .unit, [b_0], []
   isplitl []
@@ -3415,9 +3415,10 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         imod (LLBC.Iris.loanAddrTok_alloc a_elem) with ⟨%ℓ_ret, #Haddr_ret⟩
         imodintro
         unfold funSpecPostNested
-        have hnested_ne : (nestedInnerRegionsOf vecMutRefGetMutStub.regions (vecMutRefGetMutStub.params.map Prod.snd) vecMutRefGetMutStub.retTy).isEmpty = Bool.false := rfl
+        have hflat : vecMutRefGetMutStub.isStage1aFlatSig = Bool.false := by decide
+        have hnest2 : vecMutRefGetMutStub.isStage1bNested2Sig = Bool.true := by decide
         have hhas_mut : vecMutRefGetMutStub.hasMutSignature = Bool.true := rfl
-        dsimp only; rw [hnested_ne, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
+        dsimp only; rw [hflat, hnest2, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
         let v_ret_llbc : LLBC.Val := .borrowMut ℓ_ret (.lit (.int x_cur))
         let hv_ret : DataVal := .lit (.int x_cur)
         iexists v_ret_llbc, hv_ret, [b_1_main, vecMutRefPipe0Back, b_0_main], [],
@@ -3425,11 +3426,12 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
           (fun _ => iprop(emp)), (fun _ _ => iprop(emp))
         isplitl []
         · ipureintro
-          refine ⟨rfl, rfl, rfl, rfl, .mut rfl (.int x_cur), rfl, ?_, ?_, ?_⟩
+          refine ⟨rfl, rfl, rfl, rfl, .mut rfl (.int x_cur), rfl, ?_, ?_, ?_, ?_⟩
           · dsimp only [v_ret_llbc, hv_ret]
             simp [llbcShrLeavesNested, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]
           · intro _ _ _ _ _; exact .rfl
           · intro ℓ v shr; iintro %h; isplitl [] <;> ipureintro <;> exact h
+          · intro _ _ _ _; dsimp only [vecMutRefResLoan]; iintro _; isplitl [] <;> ipureintro <;> trivial
         isplitl [Ha_elem]
         · iapply (ownVal_borrowMut_intro' γt ℓ_ret a_elem (.lit (.int x_cur))) $$ Haddr_ret
           unfold LLBC.Iris.ownValCells
@@ -3685,18 +3687,20 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
   iintro #Haddr_v #Haddr_r Ha_sl' Hmap' Hheap' Hcells' Hfrag HΨ
   imodintro
   unfold funSpecPostNested
-  have hnested_ne : (nestedInnerRegionsOf vecMutRefPushStub.regions (vecMutRefPushStub.params.map Prod.snd) vecMutRefPushStub.retTy).isEmpty = Bool.false := rfl
+  have hflat : vecMutRefPushStub.isStage1aFlatSig = Bool.false := by decide
+  have hnest2 : vecMutRefPushStub.isStage1bNested2Sig = Bool.true := by decide
   have hhas_mut : vecMutRefPushStub.hasMutSignature = Bool.true := rfl
-  dsimp only; rw [hnested_ne, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
+  dsimp only; rw [hflat, hnest2, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
   iexists .lit .unit, .lit .unit, [b_1_main, vecMutRefPipe0Back, b_0_main], [],
     vecMutRefResBor γ_slots (xs.length + 1), vecMutRefResLoan, vecMutRefRemAbs γt γ_slots (xs.length + 1), vecMutRefOuterEdge,
     (fun _ => iprop(emp)), (fun _ _ => iprop(emp))
   isplitl []
   · ipureintro
-    refine ⟨rfl, rfl, rfl, rfl, .plain rfl .unit, rfl, ?_, ?_, ?_⟩
+    refine ⟨rfl, rfl, rfl, rfl, .plain rfl .unit, rfl, ?_, ?_, ?_, ?_⟩
     · simp [llbcShrLeavesNested, vecMutRefPushSig]
     · intro _ _ _ _ _; exact .rfl
     · intro ℓ v shr; iintro %h; isplitl [] <;> ipureintro <;> exact h
+    · intro _ _ _ _; dsimp only [vecMutRefResLoan]; iintro _; isplitl [] <;> ipureintro <;> trivial
   isplitl []
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplitl [] <;> ipureintro <;> trivial

@@ -3754,7 +3754,8 @@ private theorem projResMut_unit_of_giveBackDataTy?_none {γt : LLBC.ThreadId}
   | refMut ρ τ₀ =>
     dsimp only [giveBackDataTy?] at h
     have hR : ([r].contains ρ) = Bool.false := by cases hc : [r].contains ρ <;> simp_all
-    dsimp only [ProjResMut]; simp only [hR, Bool.false_eq_true, ↓reduceIte]; iintro _; ipureintro; trivial
+    simp only [hR, Bool.false_eq_true, ↓reduceIte] at h
+    dsimp only [ProjResMut]; simp only [hR, Bool.false_eq_true, ↓reduceIte, h]; iintro _; ipureintro; trivial
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [Ty.isFlatSymForget, Bool.and_eq_true] at hfor
     dsimp only [giveBackDataTy?] at h
@@ -3779,6 +3780,44 @@ private theorem projResMut_unit_of_giveBackDataTy?_none {γt : LLBC.ThreadId}
         cases h1
     dsimp only [ProjResMut]; simp only [hmut_empty, hargs, Option.isNone_none, Bool.and_self, ↓reduceIte]
     iintro _; ipureintro; trivial
+
+private theorem symGiveBackData?_eq_none_of_hasBorrows_false (R : List RegionVar) :
+    ∀ {τ : Ty} {dv : DataVal}, τ.hasBorrows = Bool.false → symGiveBackData? R τ dv = none
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _ => rfl
+  | .ref _ _, _, h | .refMut _ _, _, h => by simp [Ty.hasBorrows] at h
+  | .pair τ₀ τ₁, dv, h => by
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    cases dv with
+    | pair dv₀ dv₁ =>
+      simp [symGiveBackData?, symGiveBackData?_eq_none_of_hasBorrows_false R h.1,
+        symGiveBackData?_eq_none_of_hasBorrows_false R h.2, combinePairBackVal]
+    | _ =>
+      have hg : giveBackDataTy? R (.pair τ₀ τ₁) = none := by
+        have h0 := symGiveBackData?_isSome R τ₀ (.lit .unit)
+        have h1 := symGiveBackData?_isSome R τ₁ (.lit .unit)
+        rw [symGiveBackData?_eq_none_of_hasBorrows_false R h.1] at h0
+        rw [symGiveBackData?_eq_none_of_hasBorrows_false R h.2] at h1
+        cases g₀ : giveBackDataTy? R τ₀ <;> cases g₁ : giveBackDataTy? R τ₁ <;>
+          simp_all [giveBackDataTy?, combinePairBackTy]
+      simp [symGiveBackData?, hg]
+  | .sum τ₀ τ₁, dv, h => by
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    have h0 := symGiveBackData?_isSome R τ₀ (.lit .unit)
+    have h1 := symGiveBackData?_isSome R τ₁ (.lit .unit)
+    rw [symGiveBackData?_eq_none_of_hasBorrows_false R h.1] at h0
+    rw [symGiveBackData?_eq_none_of_hasBorrows_false R h.2] at h1
+    cases g₀ : giveBackDataTy? R τ₀ <;> cases g₁ : giveBackDataTy? R τ₁ <;>
+      simp_all [symGiveBackData?, giveBackDataTy?]
+  | .adt s, dv, h => by
+    simp only [Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq, Bool.or_eq_false_iff,
+      Bool.not_eq_false', List.isEmpty_iff] at h
+    have hcomb := (giveBackDataTyList?_none_of_noBorrows R).2.1 s (by
+      simp [LLBC.AdtSpec.hasBorrows_eq, h.1, h.2])
+    have his := symAdtBackVal?_isSome R s dv
+    rw [hcomb] at his
+    cases hs : symAdtBackVal? R s dv with
+    | none => simpa [symGiveBackData?] using hs
+    | some _ => rw [hs] at his; cases his
 
 private theorem symBForget_to_projOutputs {γt : LLBC.ThreadId}
     {rs : List RegionVar} (hrs : rs.Nodup)
@@ -3902,21 +3941,21 @@ private theorem symBForget_to_projOutputs {γt : LLBC.ThreadId}
           isplitl [Hmut]
           · rw [ProjResShr_refMut]; simp only [hhref0, Bool.false_eq_true, ↓reduceIte]
             dsimp only [symGiveBackData?, ProjResMut]
-            simp only [List.contains_cons, beq_self_eq_true, ↓reduceIte]
+            simp only [List.contains_cons, beq_self_eq_true, hnb0, Bool.false_eq_true, ↓reduceIte]
             isplitl []; · ipureintro; trivial
-            · iexists v_in; isplitl []; · ipureintro; exact ⟨hnb0, hpl⟩
+            · iexists v_in; isplitl []; · ipureintro; exact ⟨trivial, hpl⟩
               · iexact Hmut
           · iapply (BI.BigSepL.bigSepL_mono (Φ := fun _ _ => emp) fun {_ r'} hr' => ?_)
             · have hne : r' ≠ r := fun he => hrs.1 (he ▸ List.mem_of_getElem? hr')
               rw [ProjResShr_refMut]; simp only [hhref0, Bool.false_eq_true, ↓reduceIte]
               dsimp only [symGiveBackData?]
-              simp [hne.symm]
+              simp [hne.symm, symGiveBackData?_eq_none_of_hasBorrows_false [r'] hnb0]
               iintro _; isplitl [] <;> (ipureintro; trivial)
             · iapply (bigSepL_emp_intro rs); ipureintro; trivial
         · isplitl []
           · rw [ProjResShr_refMut]; simp only [hhref0, Bool.false_eq_true, ↓reduceIte]
             dsimp only [symGiveBackData?]
-            simp [Ne.symm hrr]
+            simp [Ne.symm hrr, symGiveBackData?_eq_none_of_hasBorrows_false [r] hnb0]
             isplitl [] <;> (ipureintro; trivial)
           · iapply (ih hrs.2); iexact Hmut
     iintro ⟨_, Hmut⟩

@@ -706,7 +706,7 @@ private theorem releaseAbsValsNested_nestedPairs_props {projs : List AbsProj} {�
     {shrPairs : List (Unnamed × Loan × Ty)}
     (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs) :
     (∀ p ∈ nestedPairs, Val.borrowMut p.2.1 (.ignored p.2.2.2) ∈ vs ∧
-      p.2.2.2.hasBorrows = Bool.true ∧ p.2.2.2.flatMut = Bool.true ∧ Ω₀.FreshSym p.2.2.1) ∧
+      p.2.2.2.hasBorrows = Bool.true ∧ p.2.2.2.nestedMutShapeOk = Bool.true ∧ Ω₀.FreshSym p.2.2.1) ∧
     (nestedPairs.map (fun q => q.2.2.1)).Nodup := by
   have hfs_mono : ∀ {Ω : State} {u : Unnamed} {w : Val} {s : SymId},
       Ω (.unnamed u) = none → (Ω.set (.unnamed u) w).FreshSym s → Ω.FreshSym s := by

@@ -49,7 +49,7 @@ private theorem borrowChecksSafe_of_symbolic_nested {Eff : Effect} {prog : LLBCS
       BorrowChecksSafeNested prog.toSymbolicProg fnEnv d.toSymbolicFunDecl f_sem := by
   intro d hd
   obtain ⟨f_sem, hfind, hbc⟩ := h d.toSymbolicFunDecl (List.mem_map_of_mem hd)
-  exact ⟨f_sem, hfind, .inr hbc⟩
+  exact ⟨f_sem, hfind, .inr (.inl hbc)⟩
 
 private theorem find?_of_mem_nodup {prog : LLBCSharp.SafeProg}
     (hnodup : (prog.map fun s => s.decl.name).Nodup) {fd : LLBCSharp.SafeFunDecl} (hmem : fd ∈ prog) :
@@ -87,6 +87,7 @@ private theorem pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp
     (hreg : fd.decl.regions = [] := by rfl)
     (hparams : fd.decl.params = [("c", .bool)] := by rfl)
     (hret : fd.decl.retTy = .int := by rfl)
+    (hout : fd.decl.outlives = [] := by rfl)
     {f_sem : FnSem EmptyE} (hfind_sem : fnEnv fd.decl.name = some f_sem)
     (hsem_eq : f_sem [.lit (.bool c)] =
       ITree.bind (f_main c) (fun m => .ret (.lit (.int m), [])))
@@ -154,14 +155,19 @@ private theorem pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp
   have hreg_sym : idx.fd.regions = [] := by simp [idx, SafeFunDecl.toSymbolicFunDecl, hreg]
   have hret_sym : idx.fd.retTy = .int := by simp [idx, SafeFunDecl.toSymbolicFunDecl, hret, toSymbolicTy]
   have heb_sym : idx.fd.emitBack = Bool.false := rfl
+  have hout_sym : idx.fd.outlives = [] := by simp [idx, SafeFunDecl.toSymbolicFunDecl, hout]
+  have hflat_sym : idx.fd.isStage1aFlatSig = Bool.true := by
+    simp [LLBCSharp.FunDecl.isStage1aFlatSig, hreg_sym, hout_sym, nestedInnerRegionsDagOf]
   ihave Hpre : @funSpecPreNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤
       lp.toSymbolicProg lp.fnEnv idx $$ []
   · unfold funSpecPreNested
+    rw [hflat_sym]
+    simp only [↓reduceIte]
     iexists f_sem
     isplitl []
     · ipureintro
-      rw [hparam_sym, hreg_sym, hret_sym]
-      refine ⟨hfind_sem, rfl, rfl, fun h => by simp [nestedInnerRegionsOf] at h, ?_, .nil⟩
+      rw [hparam_sym]
+      refine ⟨hfind_sem, rfl, rfl, trivial, ?_, .nil⟩
       exact .cons (.plain rfl (.bool c)) .nil
     isplitl []
     · dsimp only [idx]; simp only [List.zip_cons_cons, List.zip_nil_left]
@@ -193,10 +199,10 @@ private theorem pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp
     · intro w; cases w with
       | val vs_ret =>
         unfold funSpecPostNested LLBCSharp.FunDecl.hasMutSignature
+        rw [hflat_sym]
         dsimp only [idx]
         rw [hparam_sym, hreg_sym, hret_sym, heb_sym]
-        simp only [List.map_cons, List.map_nil, nestedInnerRegionsOf,
-          List.filter_nil, List.isEmpty_nil, ↓reduceIte]
+        simp only [List.map_nil, ↓reduceIte]
         iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %_, ⟨%_, %_, %_, %_, %htm, %_, %_⟩,
           Hown, _, Hfupd, _⟩
         unfold LLBC.Iris.ownVal; icases Hown with ⟨Hvc, _⟩
@@ -364,7 +370,7 @@ theorem main_join_nested_mut_adequate (c : Bool) :
   pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp (fd := SafeFunDecl.ofDecl mainJoinNestedMutDecl) c 20
     main_join_nested_mut (by decide)
     (borrowChecksSafe_of_symbolic_sem joinNestedMutProg_borrow_checks)
-    joinNestedMutLinkedProg_safeFnBodySound (by simp [joinNestedMutProg]) rfl rfl rfl
+    joinNestedMutLinkedProg_safeFnBodySound (by simp [joinNestedMutProg]) rfl rfl rfl rfl
     joinNestedMutProg_fnEnv_main_join_nested_mut
     (by cases c <;> rfl) (fun [_] => wp_main_join_nested_mut c)
 

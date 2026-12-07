@@ -1,4 +1,5 @@
 import LeanDev.Examples.Utils.BorrowCheck
+import LeanDev.Examples.Utils.BorrowCheckDag
 import LeanDev.Elab.StateRelITree
 
 namespace LeanDev.LLBCSharp
@@ -93,6 +94,20 @@ def callNestedChildTys (fd : FunDecl) (absIds pipeIds : List AbsId)
         if nestedInner.contains ρ_out then []
         else (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ_out)).flatMap
           (fun ρ_in => Ty.nestedMutInnerDataTysForOuter ρ_out ρ_in fd.retTy)
+      | none => prev id
+
+/-- Update `childTys` map upon instantiating a Stage 2b general DAG callee `fd`. -/
+def callDagChildTys (fd : FunDecl) (absIds pipeIds : List AbsId)
+    (prev : AbsId → List DataTy) : AbsId → List DataTy :=
+  let nestedInner := fd.nestedInnerRegionsDag
+  let pipePairs := pipeIds.zip nestedInner
+  let mainPairs := absIds.zip fd.regions
+  fun id =>
+    match pipePairs.find? (fun p => p.1 == id) with
+    | some (_, ρ) => fd.remSlotTysFor ρ
+    | none =>
+      match mainPairs.find? (fun p => p.1 == id) with
+      | some (_, ρ_out) => fd.outerChildDataTysDagAt ρ_out
       | none => prev id
 
 /-- Update `childTys` map across `.merge*Waits` and `.mergeParentChild` steps. -/
@@ -204,6 +219,164 @@ private theorem nestedCallExpectedChildTys_eq {fd : FunDecl}
       FunDecl.outerEdgeDataTysAt, hni]
     exact filterMap_edge_flatMap_eq hlenPipe _ (fun ρ_in => Ty.nestedMutInnerDataTysForOuter ρ ρ_in fd.retTy)
 
+private theorem outerRegionsOfInnerDagTys_eq_funDecl (fd : FunDecl) :
+    outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy = fd.outerRegionsOfInnerDag := by
+  funext ρ
+  simp [outerRegionsOfInnerDagTys, FunDecl.outerRegionsOfInnerDag, outerRegionsOfInnerDag,
+    List.flatMap_map]
+
+private theorem lookupDagAbsId?_isSome_of_mem {ids : List AbsId} {rs : List RegionVar}
+    (hlen : ids.length = rs.length) {r : RegionVar} (hr : r ∈ rs) :
+    ∃ id, lookupDagAbsId? (ids.zip rs) r = some id := by
+  induction rs generalizing ids with
+  | nil => cases hr
+  | cons hd tl ih =>
+    cases ids with
+    | nil => simp at hlen
+    | cons a as =>
+      simp only [List.length_cons, Nat.succ.injEq] at hlen
+      simp only [List.zip_cons_cons, lookupDagAbsId?, List.findSome?_cons]
+      by_cases heq : hd = r
+      · subst heq; exact ⟨a, by simp⟩
+      · have hmem : r ∈ tl := (List.mem_cons.mp hr).resolve_left (fun h => heq h.symm)
+        obtain ⟨id, hid⟩ := ih hlen hmem
+        exact ⟨id, by simpa [lookupDagAbsId?, heq] using hid⟩
+
+private theorem filterMap_dagEdge_flatMap_eq {ids : List AbsId} {rs : List RegionVar}
+    (hlen : ids.length = rs.length) (P : RegionVar → Bool) (f : RegionVar → List DataTy) :
+    ((rs.filter P).filterMap fun r =>
+      (lookupDagAbsId? (ids.zip rs) r).map fun id => (id, f r)).flatMap Prod.snd =
+    (rs.filter P).flatMap f := by
+  have aux : ∀ l : List RegionVar, (∀ r ∈ l, r ∈ rs) →
+      (l.filterMap fun r => (lookupDagAbsId? (ids.zip rs) r).map fun id => (id, f r)).flatMap Prod.snd =
+      l.flatMap f := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons r l' ih =>
+      obtain ⟨id, hid⟩ := lookupDagAbsId?_isSome_of_mem hlen (hl r List.mem_cons_self)
+      simp only [List.filterMap_cons, hid, Option.map_some, List.flatMap_cons,
+        ih (fun r' hr' => hl r' (List.mem_cons_of_mem _ hr'))]
+  exact aux (rs.filter P) (fun r hr => (List.mem_filter.mp hr).1)
+
+private theorem dagCallExpectedChildTys_eq {fd : FunDecl}
+    {absIds pipeIds : List AbsId}
+    (hlenAbs : absIds.length = fd.regions.length)
+    (hlenPipe : pipeIds.length = (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    {outerOf : RegionVar → List RegionVar}
+    (houter : outerOf = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy)
+    {pipeVals mainVals : RegionVar → List Val}
+    {pipeProjs mainProjs : RegionVar → List AbsProj}
+    {noPureShr : Bool} :
+    (buildDagAbsList fd.regions
+      (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds outerOf fd.outlives
+      pipeVals pipeProjs mainVals mainProjs
+      fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt noPureShr).map
+        RegionAbs.childOutTys = fd.callExpectedChildTysDag := by
+  have hni : nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy =
+      fd.nestedInnerRegionsDag := rfl
+  have houter' : outerOf = fd.outerRegionsOfInnerDag :=
+    houter.trans (outerRegionsOfInnerDagTys_eq_funDecl fd)
+  subst houter'
+  rw [hni] at hlenPipe
+  change (buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
+      fd.outerRegionsOfInnerDag fd.outlives pipeVals pipeProjs mainVals mainProjs
+      fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt noPureShr).map
+      RegionAbs.childOutTys = fd.callExpectedChildTysDag
+  simp only [buildDagAbsList, FunDecl.callExpectedChildTysDag, List.map_flatMap,
+    List.contains_iff_mem]
+  congr 1; funext ρ
+  have hEdge :
+      ((fd.nestedInnerRegionsDag.filter (fun r_in => (fd.outerRegionsOfInnerDag r_in).contains ρ)).filterMap
+        (fun r_in => (lookupDagAbsId? (pipeIds.zip fd.nestedInnerRegionsDag) r_in).map
+          (fun id_pipe => (id_pipe, fd.dagOuterEdgeDataTysAt ρ r_in))) ++
+       (fd.regions.filter (fun r_long =>
+         (outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long).contains ρ)).filterMap
+        (fun r_long => (lookupDagAbsId? (absIds.zip fd.regions) r_long).map
+          (fun id_long => (id_long, fd.dagOutlivesEdgeDataTysAt ρ r_long)))).flatMap Prod.snd =
+      fd.outerChildDataTysDagAt ρ := by
+    rw [List.flatMap_append]
+    rw [filterMap_dagEdge_flatMap_eq hlenPipe _ (fun r_in => fd.dagOuterEdgeDataTysAt ρ r_in)]
+    rw [filterMap_dagEdge_flatMap_eq hlenAbs _ (fun r_long => fd.dagOutlivesEdgeDataTysAt ρ r_long)]
+    simp [FunDecl.outerChildDataTysDagAt, FunDecl.dagOuterEdgeDataTysAt,
+      FunDecl.dagOutlivesEdgeDataTysAt, hni, ← outerRegionsOfInnerDagTys_eq_funDecl fd]
+  by_cases hρ : ρ ∈ fd.nestedInnerRegionsDag
+  · simp only [hρ, ↓reduceIte, List.map_cons, List.map_nil, List.cons.injEq, and_true,
+      true_and, RegionAbs.childOutTys, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    exact hEdge
+  · simp only [hρ, ↓reduceIte, List.map_cons, List.map_nil, List.cons.injEq, and_true,
+      RegionAbs.childOutTys]
+    exact hEdge
+
+private theorem filterMap_dagEdge_map_eq {ids : List AbsId} {rs : List RegionVar}
+    (hlen : ids.length = rs.length) (P : RegionVar → Bool) (f : RegionVar → List DataTy) :
+    ((rs.filter P).filterMap fun r =>
+      (lookupDagAbsId? (ids.zip rs) r).map fun id => (id, f r)).map Prod.snd =
+    (rs.filter P).map f := by
+  have aux : ∀ l : List RegionVar, (∀ r ∈ l, r ∈ rs) →
+      (l.filterMap fun r => (lookupDagAbsId? (ids.zip rs) r).map fun id => (id, f r)).map Prod.snd =
+      l.map f := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons r l' ih =>
+      obtain ⟨id, hid⟩ := lookupDagAbsId?_isSome_of_mem hlen (hl r List.mem_cons_self)
+      simp only [List.filterMap_cons, hid, Option.map_some, List.map_cons,
+        ih (fun r' hr' => hl r' (List.mem_cons_of_mem _ hr'))]
+  exact aux (rs.filter P) (fun r hr => (List.mem_filter.mp hr).1)
+
+private theorem dagCallExpectedEdgeTys_eq {fd : FunDecl}
+    {absIds pipeIds : List AbsId}
+    (hlenAbs : absIds.length = fd.regions.length)
+    (hlenPipe : pipeIds.length = (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    {outerOf : RegionVar → List RegionVar}
+    (houter : outerOf = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy)
+    {pipeVals mainVals : RegionVar → List Val}
+    {pipeProjs mainProjs : RegionVar → List AbsProj}
+    {noPureShr : Bool} :
+    (buildDagAbsList fd.regions
+      (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds outerOf fd.outlives
+      pipeVals pipeProjs mainVals mainProjs
+      fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt noPureShr).map
+        (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag := by
+  have hni : nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy =
+      fd.nestedInnerRegionsDag := rfl
+  have houter' : outerOf = fd.outerRegionsOfInnerDag :=
+    houter.trans (outerRegionsOfInnerDagTys_eq_funDecl fd)
+  subst houter'
+  rw [hni] at hlenPipe
+  change (buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
+      fd.outerRegionsOfInnerDag fd.outlives pipeVals pipeProjs mainVals mainProjs
+      fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt noPureShr).map
+      (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag
+  simp only [buildDagAbsList, FunDecl.callExpectedEdgeTysDag, List.map_flatMap,
+    List.contains_iff_mem, hni, outerRegionsOfInnerDagTys_eq_funDecl fd]
+  congr 1; funext ρ
+  have hEdge :
+      (((fd.nestedInnerRegionsDag.filter (fun r_in => (fd.outerRegionsOfInnerDag r_in).contains ρ)).filterMap
+        (fun r_in => (lookupDagAbsId? (pipeIds.zip fd.nestedInnerRegionsDag) r_in).map
+          (fun id_pipe => (id_pipe, fd.dagOuterEdgeDataTysAt ρ r_in))) ++
+       (fd.regions.filter (fun r_long =>
+         (outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long).contains ρ)).filterMap
+        (fun r_long => (lookupDagAbsId? (absIds.zip fd.regions) r_long).map
+          (fun id_long => (id_long, fd.dagOutlivesEdgeDataTysAt ρ r_long)))).map Prod.snd) =
+      (fd.nestedInnerRegionsDag.filter (fun r_in => (fd.outerRegionsOfInnerDag r_in).contains ρ)).map
+        (fun r_in => fd.dagOuterEdgeDataTysAt ρ r_in) ++
+      (fd.regions.filter (fun r_long =>
+        (outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long).contains ρ)).map
+        (fun r_long => fd.remEdgeSlotTysFor ρ r_long) := by
+    rw [List.map_append]
+    rw [filterMap_dagEdge_map_eq hlenPipe _ (fun r_in => fd.dagOuterEdgeDataTysAt ρ r_in)]
+    rw [filterMap_dagEdge_map_eq hlenAbs _ (fun r_long => fd.dagOutlivesEdgeDataTysAt ρ r_long)]
+    simp [FunDecl.dagOutlivesEdgeDataTysAt]
+  by_cases hρ : ρ ∈ fd.nestedInnerRegionsDag
+  · simp only [hρ, ↓reduceIte, List.map_cons, List.map_nil, List.cons.injEq, and_true, true_and]
+    exact hEdge
+  · simp only [hρ, ↓reduceIte, List.map_cons, List.map_nil, List.cons.injEq, and_true]
+    exact hEdge
+
 def projStateIfNeeded (paramTys : List Ty) (Ω : State) : State :=
   if paramTys.any Ty.hasUnfoldableRef then Ω else State.empty
 
@@ -226,12 +399,13 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
     | some (argVals, Ω_n) =>
       let paramTys := fd.params.map Prod.snd
       let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+      let nestedInnerDag := nestedInnerRegionsDagOf fd.regions paramTys fd.retTy
       withNat Ω_n.nextAbsId fun baseAbsId =>
       withNat Ω_n.nextSym fun σ₀ =>
       withNat (argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan) fun ℓ₀ =>
       let absIds := List.range' baseAbsId fd.regions.length
       withStateIf (paramTys.any Ty.hasUnfoldableRef) Ω_n fun Ω_proj =>
-      if nestedInner.isEmpty then
+      if nestedInner.isEmpty && nestedInnerDag.isEmpty && fd.outlives.isEmpty then
         match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
           let A_in := projInputsMap Ω_proj argVals paramTys
@@ -270,7 +444,9 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
             | none => none
           else none
         | none => none
-      else
+      else if !nestedInner.isEmpty && fd.outlives.isEmpty &&
+              wellShapedNested2Sig fd.regions paramTys fd.retTy &&
+              nestedInnerDag == nestedInner then
         let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInner.length
         match projOutputNestedVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
@@ -310,6 +486,52 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
                   some (Ω'.set (.unnamed u) v_p,
                     fun k => applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k,
                     callNestedChildTys fd absIds pipeIds childTys)
+                else none
+              | _, _ => none
+            | none => none
+          else none
+        | none => none
+      else
+        let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInnerDag.length
+        match projOutputDagVal? Ω_n σ₀ ℓ₀ fd.retTy with
+        | some v_out =>
+          let A_in := projInputsDagMain Ω_proj argVals paramTys
+          let P_in := projInputsDagPipe Ω_proj argVals paramTys
+          let A_out := projOutputDagAbs σ₀ ℓ₀ fd.retTy
+          let P_out := projOutputDagPipe ℓ₀ fd.retTy
+          let As : List RegionAbs := buildDagAbsList fd.regions nestedInnerDag absIds pipeIds
+            (outerRegionsOfInnerDagTys paramTys fd.retTy) fd.outlives
+            (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
+            (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+            fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (!fd.isPureShrCallee)
+          let Ω_abs := Ω_n.pushAbsList As
+          if !(nestedInnerDag.isEmpty && fd.outlives.isEmpty) &&
+             !hasSelfNestedMutTys paramTys fd.retTy &&
+             decide fd.regions.Nodup &&
+             decide ((absIds ++ pipeIds).Nodup) &&
+             (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
+             wellTypedArgsDag? Ω_n fd.regions argVals paramTys &&
+             fd.regions.all (fun ρ => (projInputsDag? Ω_proj ρ argVals paramTys).isSome) &&
+             argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
+             argVals.all (fun v => v_out.disjointLoans v) &&
+             Ω₀.envTypesPreserved Ω_n &&
+             fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
+             InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
+             opaqueSharedRetOk argVals paramTys fd.retTy &&
+             wellShapedDagSig fd.regions paramTys fd.retTy fd.outlives &&
+             nestedArgMutOrderOkDag fd.regions argVals paramTys then
+            match resolvePlace? Ω_abs .mut dest with
+            | some h =>
+              match Ω_abs.lookup h, Ω_abs.update h v_out with
+              | some v_p, some Ω' =>
+                withNat Ω'.nextUnnamed fun u =>
+                if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
+                   decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
+                   decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
+                   checkAssignTyP Ω_abs v_p h dest.ty && checkAssignTyBor h v_out v_p then
+                  some (Ω'.set (.unnamed u) v_p,
+                    fun k => applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k,
+                    callDagChildTys fd absIds pipeIds childTys)
                 else none
               | _, _ => none
             | none => none
@@ -365,6 +587,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
   rename_i argVals Ω_n hargs
   split at hstep
   · rename_i hEmpty
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hEmpty
     split at hstep <;> try contradiction
     rename_i v_out hout
     split at hstep <;> try contradiction
@@ -386,8 +609,9 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       (fun ρ hρ => of_decide_eq_true (hret_regs ρ hρ)) hty_out
       (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
       (eqUpToRegions_of_checkAssignTyBor hty_bor)
-      (flatCallExpectedChildTys_eq (List.isEmpty_iff.mp hEmpty) List.length_range' (fun _ => rfl))
+      (flatCallExpectedChildTys_eq hEmpty.1.1 List.length_range' (fun _ => rfl))
       (fun A hA => by rcases List.mem_map.mp hA with ⟨_, _, rfl⟩; rfl)
+      hEmpty.2
     refine .mk List.length_range' List.nodup_range'
       (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
       (wellTypedArgs_of_wellTypedArgs? htyped) (fun ρ hρ => ?_)
@@ -401,7 +625,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
           have hle_ℓ₀ := le_foldr_nextLoanBound (init := Ω_n.nextLoan) hv
           have hge := ((projOutputVal?_spec hout).2.2 ℓ hdisj).1
           exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
-      hprojPart hopaqueRet (List.isEmpty_iff.mp hEmpty) hself (!fd.isPureShrCallee)
+      hprojPart hopaqueRet hEmpty.1.1 hself (!fd.isPureShrCallee)
     obtain ⟨⟨vals', projs'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
     have hvs_n : projInputs? Ω_n ρ argVals (fd.params.map Prod.snd) = some (vals', projs') := by
       by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
@@ -419,79 +643,160 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       ((projInputs? _ ρ argVals (fd.params.map Prod.snd)).getD ([], [])).2
     rw [hvs']
     exact projInputs_of_projInputs? hvs_n
-  · rename_i hnotEmpty
-    have hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
-      intro hnil; simp [hnil] at hnotEmpty
-    split at hstep <;> try contradiction
-    rename_i v_out hout
-    split at hstep <;> try contradiction
-    rename_i hcond₁
-    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
-      decide_eq_true_eq] at hcond₁
-    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hws2⟩, hord⟩
-    split at hstep <;> try contradiction
-    rename_i h_hole hres
-    split at hstep <;> try contradiction
-    rename_i v_p Ω' hlook hupd
-    split at hstep <;> try contradiction
-    rename_i hcond₂
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
-    rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
-    injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
-    refine .callSymbolic hfd (evalArgs_of_evalArgs? hargs) ?_ rfl
-      (resolvePlace_of_resolvePlace? hres) hlook hover hupd
-      (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args
-      hret_regs hty_out
-      (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
-      (eqUpToRegions_of_checkAssignTyBor hty_bor)
-      (nestedCallExpectedChildTys_eq List.length_range' rfl)
-      (mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ (!fd.isPureShrCallee))
-    refine .mkNested
-      (A_in_dir := projInputsNestedDir
-        (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
-        argVals (fd.params.map Prod.snd))
-      (A_in_nest := projInputsNestedNest
-        (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
-        argVals (fd.params.map Prod.snd))
-      hnested hself hnodupReg List.length_range' List.length_range' hnodupAll
-      (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
-      (wellTypedArgsNested_of_wellTypedArgsNested? htyped) (fun ρ hρ => ?_)
-      (fun ρ _ => by
-        unfold projInputsNestedMain projInputsNestedDir projInputsNestedNest
-        cases projInputsNested? _ ρ argVals (fd.params.map Prod.snd) <;> rfl)
-      (projOutputNestedVal?_spec hout).1
-      (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
-      (fun v hv ℓ hdisj => by
-        cases hc : v.containsLoan ℓ with
-        | false => rfl
-        | true =>
-          have hlt := val_lt_nextLoanBound_of_containsLoan hc
-          have hle_ℓ₀ := le_foldr_nextLoanBound (init := Ω_n.nextLoan) hv
-          have hge := ((projOutputNestedVal?_spec hout).2.2 ℓ
-            (hdisj.elim Or.inl (fun h => Or.inr (Or.inl h)))).1
-          exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
-      hprojPart hopaqueRet hws2 hord
-      fd.remSlotTysFor fd.outerEdgeDataTysAt (!fd.isPureShrCallee)
-    obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-    have hvs_n : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
-        some (dir', nest', projs', pipe') := by
-      by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
-      · simpa [projStateIfNeeded, hu] using hvs'
-      · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
-          Bool.eq_false_iff.mpr hu
-        have hproj_eq : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
-            projInputsNested? (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
-              ρ argVals (fd.params.map Prod.snd) := by
-          simp only [projStateIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
-          exact projInputsNested?_eq_of_any_hasUnfoldableRef_false huf
-        exact hproj_eq.trans hvs'
-    change ProjInputsNested Ω_n ρ argVals (fd.params.map Prod.snd)
-      (projInputsNestedDir _ argVals (fd.params.map Prod.snd) ρ)
-      (projInputsNestedNest _ argVals (fd.params.map Prod.snd) ρ)
-      (projInputsNestedMain _ argVals (fd.params.map Prod.snd) ρ).2
-      (projInputsNestedPipe _ argVals (fd.params.map Prod.snd) ρ)
-    simp only [projInputsNestedDir, projInputsNestedNest, projInputsNestedMain, projInputsNestedPipe, hvs']
-    exact projInputsNested_of_projInputsNested? hvs_n
+  · split at hstep
+    · rename_i hnestedCond
+      have hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
+        intro hnil
+        simp [hnil] at hnestedCond
+      have houtlives : fd.outlives = [] := by
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at hnestedCond
+        exact hnestedCond.1.1.2
+      split at hstep <;> try contradiction
+      rename_i v_out hout
+      split at hstep <;> try contradiction
+      rename_i hcond₁
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
+        decide_eq_true_eq] at hcond₁
+      rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hws2⟩, hord⟩
+      split at hstep <;> try contradiction
+      rename_i h_hole hres
+      split at hstep <;> try contradiction
+      rename_i v_p Ω' hlook hupd
+      split at hstep <;> try contradiction
+      rename_i hcond₂
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
+      rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
+      injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+      refine .callSymbolic hfd (evalArgs_of_evalArgs? hargs) ?_ rfl
+        (resolvePlace_of_resolvePlace? hres) hlook hover hupd
+        (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args
+        hret_regs hty_out
+        (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
+        (eqUpToRegions_of_checkAssignTyBor hty_bor)
+        (nestedCallExpectedChildTys_eq List.length_range' rfl)
+        (mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ (!fd.isPureShrCallee))
+        houtlives
+      refine .mkNested
+        (A_in_dir := projInputsNestedDir
+          (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+          argVals (fd.params.map Prod.snd))
+        (A_in_nest := projInputsNestedNest
+          (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+          argVals (fd.params.map Prod.snd))
+        hnested hself hnodupReg List.length_range' List.length_range' hnodupAll
+        (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
+        (wellTypedArgsNested_of_wellTypedArgsNested? htyped) (fun ρ hρ => ?_)
+        (fun ρ _ => by
+          unfold projInputsNestedMain projInputsNestedDir projInputsNestedNest
+          cases projInputsNested? _ ρ argVals (fd.params.map Prod.snd) <;> rfl)
+        (projOutputNestedVal?_spec hout).1
+        (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+        (fun v hv ℓ hdisj => by
+          cases hc : v.containsLoan ℓ with
+          | false => rfl
+          | true =>
+            have hlt := val_lt_nextLoanBound_of_containsLoan hc
+            have hle_ℓ₀ := le_foldr_nextLoanBound (init := Ω_n.nextLoan) hv
+            have hge := ((projOutputNestedVal?_spec hout).2.2 ℓ
+              (hdisj.elim Or.inl (fun h => Or.inr (Or.inl h)))).1
+            exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
+        hprojPart hopaqueRet hws2 hord
+        fd.remSlotTysFor fd.outerEdgeDataTysAt (!fd.isPureShrCallee)
+      obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
+      have hvs_n : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
+          some (dir', nest', projs', pipe') := by
+        by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
+        · simpa [projStateIfNeeded, hu] using hvs'
+        · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
+            Bool.eq_false_iff.mpr hu
+          have hproj_eq : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
+              projInputsNested? (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+                ρ argVals (fd.params.map Prod.snd) := by
+            simp only [projStateIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
+            exact projInputsNested?_eq_of_any_hasUnfoldableRef_false huf
+          exact hproj_eq.trans hvs'
+      change ProjInputsNested Ω_n ρ argVals (fd.params.map Prod.snd)
+        (projInputsNestedDir _ argVals (fd.params.map Prod.snd) ρ)
+        (projInputsNestedNest _ argVals (fd.params.map Prod.snd) ρ)
+        (projInputsNestedMain _ argVals (fd.params.map Prod.snd) ρ).2
+        (projInputsNestedPipe _ argVals (fd.params.map Prod.snd) ρ)
+      simp only [projInputsNestedDir, projInputsNestedNest, projInputsNestedMain, projInputsNestedPipe, hvs']
+      exact projInputsNested_of_projInputsNested? hvs_n
+    · rename_i hnotNestedCond
+      split at hstep <;> try contradiction
+      rename_i v_out hout
+      split at hstep <;> try contradiction
+      rename_i hcond₁
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
+        decide_eq_true_eq] at hcond₁
+      rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hdag, hself⟩, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hwsDag⟩, hord⟩
+      split at hstep <;> try contradiction
+      rename_i h_hole hres
+      split at hstep <;> try contradiction
+      rename_i v_p Ω' hlook hupd
+      split at hstep <;> try contradiction
+      rename_i hcond₂
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
+      rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
+      injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+      have hdag' : ¬ (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] ∧
+          fd.outlives = []) := by
+        rintro ⟨h1, h2⟩
+        simp [h1, h2] at hdag
+      refine .callSymbolicDag hfd (evalArgs_of_evalArgs? hargs) ?_ rfl
+        (resolvePlace_of_resolvePlace? hres) hlook hover hupd
+        (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args
+        hret_regs hty_out
+        (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
+        (eqUpToRegions_of_checkAssignTyBor hty_bor)
+        (dagCallExpectedChildTys_eq List.length_range' List.length_range' rfl)
+        (dagCallExpectedEdgeTys_eq List.length_range' List.length_range' rfl)
+        (mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ (!fd.isPureShrCallee))
+      refine .mk
+        (A_in_dir := projInputsDagDir
+          (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+          argVals (fd.params.map Prod.snd))
+        (A_in_nest := projInputsDagNest
+          (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+          argVals (fd.params.map Prod.snd))
+        hdag' hself hnodupReg List.length_range' List.length_range' hnodupAll
+        (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
+        (wellTypedArgsDag_of_wellTypedArgsDag? htyped) (fun ρ hρ => ?_)
+        (fun ρ _ => by
+          unfold projInputsDagMain projInputsDagDir projInputsDagNest
+          cases projInputsDag? _ ρ argVals (fd.params.map Prod.snd) <;> rfl)
+        (projOutputDagVal?_spec hout).1
+        (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+        (fun v hv ℓ hdisj => by
+          cases hc : v.containsLoan ℓ with
+          | false => rfl
+          | true =>
+            have hlt := val_lt_nextLoanBound_of_containsLoan hc
+            have hle_ℓ₀ := le_foldr_nextLoanBound (init := Ω_n.nextLoan) hv
+            have hge := ((projOutputDagVal?_spec hout).2.2 ℓ hdisj).1
+            exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
+        hprojPart hopaqueRet hwsDag hord
+        fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (!fd.isPureShrCallee)
+      obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
+      have hvs_n : projInputsDag? Ω_n ρ argVals (fd.params.map Prod.snd) =
+          some (dir', nest', projs', pipe') := by
+        by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
+        · simpa [projStateIfNeeded, hu] using hvs'
+        · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
+            Bool.eq_false_iff.mpr hu
+          have hproj_eq : projInputsDag? Ω_n ρ argVals (fd.params.map Prod.snd) =
+              projInputsDag? (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
+                ρ argVals (fd.params.map Prod.snd) := by
+            simp only [projStateIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
+            exact projInputsDag?_eq_of_any_hasUnfoldableRef_false huf
+          exact hproj_eq.trans hvs'
+      change ProjInputsDag Ω_n ρ argVals (fd.params.map Prod.snd)
+        (projInputsDagDir _ argVals (fd.params.map Prod.snd) ρ)
+        (projInputsDagNest _ argVals (fd.params.map Prod.snd) ρ)
+        (projInputsDagMain _ argVals (fd.params.map Prod.snd) ρ).2
+        (projInputsDagPipe _ argVals (fd.params.map Prod.snd) ρ)
+      simp only [projInputsDagDir, projInputsDagNest, projInputsDagMain, projInputsDagPipe, hvs']
+      exact projInputsDag_of_projInputsDag? hvs_n
 
 theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}

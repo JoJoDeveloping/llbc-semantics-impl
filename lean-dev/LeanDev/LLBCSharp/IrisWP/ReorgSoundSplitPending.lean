@@ -802,7 +802,7 @@ private theorem plug_outerLoans_aux {R : List RegionVar} {S_sym : SymCtx}
             rw [(SymTyMatchesOwn.of_ownPlainValTy hp).sizeof_eq, ← hsz]; rfl
           iframe Hc' Hshr
         · have hnest : isNestedMutSlot (.refMut ρ' τ') = Bool.true := by
-            simp only [isNestedMutSlot]; rw [hb_true, hflat]
+            simp only [isNestedMutSlot]; rw [hb_true, Ty.flatMut_imp_nestedMutShapeOk hflat]
           simp only [activeLoanMutTys, absMutLoanInputsNested, hnest, ↓reduceIte,
             valSymShrLeaves, outerMergeLoansVal]
           cases nestedIns with
@@ -1154,7 +1154,7 @@ private theorem emp_to_projResShrCore_false_of_noShrRefIn_shr {R : List RegionVa
       · simp only [ProjResShrCore_refMut, hhs, Bool.false_eq_true, ↓reduceIte]; exact .rfl
       · simp only [symShrLeaves, hhs, ↓reduceIte] at htok
         simp only [ProjResShrCore_refMut, hhs, ↓reduceIte]
-        exact ih hno (hshr hhs) htok
+        exact ih hno (hshr (Ty.hasBorrows_of_hasRef hhs)) htok
   | pair τ₀ τ₁ ih₀ ih₁ =>
     intro v_llbc dv shr hno hm htok
     cases hm with
@@ -1226,7 +1226,7 @@ private theorem emp_to_projResShrCore_false_of_noShrRefIn_own {R : List RegionVa
       · simp only [ProjResShrCore_refMut, hhs, Bool.false_eq_true, ↓reduceIte]; exact .rfl
       · simp only [symShrLeaves, hhs, ↓reduceIte] at htok
         simp only [ProjResShrCore_refMut, hhs, ↓reduceIte]
-        exact ih hno (hshr hhs) htok
+        exact ih hno (hshr (Ty.hasBorrows_of_hasRef hhs)) htok
   | pair τ₀ τ₁ ih₀ ih₁ =>
     intro v_llbc dv shr hno hm htok
     cases hm with
@@ -1311,7 +1311,7 @@ private theorem emp_to_projResShr_of_noShrProjIn {R : List RegionVar} :
       · simp only [ProjResShrCore_refMut, hhs, Bool.false_eq_true, ↓reduceIte]; exact .rfl
       · simp only [symShrLeaves, hhs, ↓reduceIte] at htok
         simp only [ProjResShrCore_refMut, hhs, ↓reduceIte]
-        exact emp_to_projResShrCore_false_of_noShrRefIn_own hno (hshr hhs) htok
+        exact emp_to_projResShrCore_false_of_noShrRefIn_own hno (hshr (Ty.hasBorrows_of_hasRef hhs)) htok
   | pair τ₀ τ₁ ih₀ ih₁ =>
     intro v_llbc dv shr hno hm htok
     cases hm with
@@ -2379,6 +2379,7 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
     (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v_gb))
     (hnotInBor : h_borrow.insideBorrowedValue = Bool.false)
     (hnotInAbs : h_borrow.insideAbs = Bool.false)
+    (hborTy : τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true)
     (hvalid : v_gb.canSplitPendingMut = Bool.true)
     (hupd₁ : Ω.update h_borrow (.bot (.refMut 0 v_gb.ty)) = some Ω₁)
     (hupd₂ : Ω₁.update h_loan (splitPendingByTy R_reg v_gb τ_in).1 = some Ω₂)
@@ -2468,12 +2469,6 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
       (hwf.uniqueBorrowMut ℓ')
   have hAp_pending_mem : AbsProj.pendingProjBorrows ℓ τ_in R_reg ∈ A_pipe.projs := by
     rw [hpending]; simp
-  have hborTy : τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true := by
-    have hmem2 : A_pipe ∈ Ω₂.abs := hAp_mem
-    rw [hΩ₂, hΩ₁] at hmem2
-    obtain ⟨B, hB, hBeq⟩ := List.mem_map.mp hmem2
-    rw [← hBeq] at hAp_pending_mem
-    split at hAp_pending_mem <;> exact hwf.pendingBorrowTy B hB ℓ τ_in R_reg hAp_pending_mem
   have hreorg_core : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω_out (fun _ => .panic)
       (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p (fun _ => .panic)) :=
     .splitPendingMutBorrow hloan hia_loan hbor hnotInBor hnotInAbs hborTy
@@ -3768,7 +3763,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, List.filterMap_nil, activeBorrowMutTys,
       Val.activeBorrowsMutData, List.map_cons, List.map_nil, lookupSlotDataVal, List.findSome?_cons,
       beq_self_eq_true, ↓reduceIte, absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs,
-      hmem, Val.ty, hn, Bool.false_eq_true]
+      hmem, Val.ty, hn, hbt, Bool.false_eq_true, ↓reduceIte]
     iintro _ ⟨%v_in_llbc, ⟨_, %hp⟩, Hmut⟩
     isplitl [Hmut]
     · isplitl [Hmut]

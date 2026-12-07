@@ -1,21 +1,25 @@
 import LeanDev.LLBCSharp.IrisWP.ReorgCompleteNestedBase
 import LeanDev.LLBCSharp.IrisWP.ReorgSoundEndAbsFinal
 import LeanDev.LLBCSharp.IrisWP.ReorgSoundSplitPendingFinal
+import LeanDev.LLBCSharp.IrisWP.ReorgSoundExpandNested
+import LeanDev.LLBCSharp.IrisWP.ReorgSoundSplitPendingMultiFinal
 import LeanDev.LLBCSharp.IrisWP.ReorgNestedWFBridge
 import LeanDev.LLBCSharp.IrisWP.ReorgNestedWFBridge2
 
 /-!
-# Complete Stage 1b `ReorgITreeM` Soundness (`ReorgCompleteNested`)
+# Complete Stage 1b & Stage 2b `ReorgITreeM` Soundness (`ReorgCompleteNested`)
 
-Assembles the unconditional Stage 1b `ReorgITreeM` soundness dispatcher
+Assembles the unconditional `ReorgITreeM` soundness dispatcher
 (`reorgITreeM_full_nested_sound` and `reorgNestedSoundProp`) over `NestedReorgBaseWF`,
 `OwnStateNestedBaseFrameAt`, and `StateRelCompleteNested.NestedCtxWF` (`UniversalNestedCtxWF`),
-covering **all 11** `ReorgITreeM` constructors + `seq`/`none`/`congr`:
+covering **all 13** `ReorgITreeM` constructors + `seq`/`none`/`congr`:
 - 9 lifted Stage 1a rules + `seq`/`none`/`congr` via `ReorgCompleteNestedBase`
 - `.endAbstractionNested` via `ReorgSoundEndAbsFinal.reorg_endAbstractionNested_sound` +
   `ReorgNestedWFBridge` + `ReorgNestedWFBridge2`
 - `.splitPendingMutBorrow` via `ReorgSoundSplitPendingFinal.reorg_splitPendingMutBorrow_sound` +
   `ReorgNestedWFBridge` + `ReorgNestedWFBridge2`
+- `.expandSymRefMutNested` via `ReorgSoundExpandNested.reorg_expandSymRefMutNested_sound`
+- `.splitPendingMutBorrowMulti` via `ReorgSoundSplitPendingMultiFinal.reorg_splitPendingMutBorrowMulti_sound`
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
@@ -348,7 +352,7 @@ theorem splitPendingMutBorrow_nested_sound {R : Type} {γt : LLBC.ThreadId} {E :
       hnotInAbs hborTy hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hnoOtherPend hsplitOK
       hnoShrPipe hwaitsPipe' hnoDupPipeProj hctx)
 
-/-- Unconditional Stage 1b `ReorgITreeM` soundness theorem covering all 11 constructors
+/-- Unconditional Stage 1b & Stage 2b `ReorgITreeM` soundness theorem covering all 13 constructors
     plus `seq`/`none`/`congr`. -/
 theorem reorgITreeM_full_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : CoPset}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
@@ -367,6 +371,8 @@ theorem reorgITreeM_full_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : CoPs
   reorgITreeM_nested_sound_of_nestedHooks
     (fun _ => endAbstractionNested_nested_sound)
     (fun _ => splitPendingMutBorrow_nested_sound)
+    reorg_expandSymRefMutNested_sound
+    (fun _ => reorg_splitPendingMutBorrowMulti_sound)
     hsub hreorg hwf hctx
 
 /-- Unconditional `StmtSoundNestedDriver.ReorgNestedSoundProp (CtxWF := NestedCtxWF)`. -/

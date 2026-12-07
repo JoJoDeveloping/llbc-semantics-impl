@@ -492,7 +492,7 @@ theorem ProjResShrCore_of_not_containsAnyRegion_shr {γt : LLBC.ThreadId}
       | @refMut _ _ ℓ u_in _ _ _ _ _ _ _ fshr =>
         simp only [symShrLeaves, hhs_b, ↓reduceIte] at htok
         simp only [↓reduceIte]
-        exact ih Bool.false (fshr hhs_b) hnc_in shr htok
+        exact ih Bool.false (fshr (LLBCSharp.Ty.hasBorrows_of_hasRef hhs_b)) hnc_in shr htok
   | adt _ =>
     rw [ProjResShrCore_adt]
     simp only [adtShrBackIdxs_isEmpty_of_not_containsAnyRegion hnc, Bool.or_true, ↓reduceIte]
@@ -614,7 +614,7 @@ theorem ProjResShrCore_of_not_containsAnyRegion_own {γt : LLBC.ThreadId}
       | @refMut _ _ ℓ v_in _ _ _ _ _ _ _ fshr =>
         simp only [symShrLeaves, hhs_b, ↓reduceIte] at htok
         simp only [↓reduceIte]
-        exact ih Bool.false (fshr hhs_b) hnc_in shr htok
+        exact ih Bool.false (fshr (LLBCSharp.Ty.hasBorrows_of_hasRef hhs_b)) hnc_in shr htok
   | adt _ =>
     rw [ProjResShrCore_adt]
     simp only [adtShrBackIdxs_isEmpty_of_not_containsAnyRegion hnc, Bool.or_true, ↓reduceIte]
@@ -944,12 +944,13 @@ private theorem containsRegion_of_giveBackDataTyLLBC?_some (s : LLBC.AdtSpec)
         exact ⟨ρ, hρ, by simp [LLBC.Ty.containsRegion, hc]⟩
   case ref => intro _ _ _ d' h'; cases h'
   case refMut =>
-    intro ρ τ _ d' h'
+    intro ρ τ ih d' h'
     simp only [LLBCSharp.giveBackDataTyLLBC?] at h'
     split at h'
     · rename_i hR
       exact ⟨ρ, List.contains_iff_mem.mp hR, by simp [LLBC.Ty.containsRegion]⟩
-    · cases h'
+    · obtain ⟨ρ', hρ', hc⟩ := ih d' h'
+      exact ⟨ρ', hρ', by simp [LLBC.Ty.containsRegion, hc]⟩
   case rawPtr => intro _ _ d' h'; cases h'
   case unsafeCell => intro _ _ d' h'; cases h'
   case adt => intro s ih d' h'; exact ih d' h'
@@ -963,12 +964,13 @@ theorem containsAnyRegion_of_giveBackDataTy?_some {R : List LLBCSharp.RegionVar}
     exact hex
   induction τ generalizing d with
   | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => cases h
-  | refMut ρ τ _ =>
+  | refMut ρ τ ih =>
     simp only [giveBackDataTy?] at h
     split at h
     · rename_i hR
       exact ⟨ρ, List.contains_iff_mem.mp hR, by simp [LLBCSharp.Ty.containsRegion]⟩
-    · cases h
+    · obtain ⟨ρ', hρ', hc⟩ := ih h
+      exact ⟨ρ', hρ', by simp [LLBCSharp.Ty.containsRegion, hc]⟩
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [giveBackDataTy?] at h
     cases h0 : giveBackDataTy? R τ₀ with

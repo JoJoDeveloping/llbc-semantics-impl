@@ -2389,13 +2389,13 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
         LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
   have hrel_nonNested : ∀ u σ τ, (u, σ, τ) ∈ pairs →
       (∀ ℓ, (u, ℓ, σ, τ) ∉ nestedPairs) →
-      (τ.hasBorrows && τ.flatMut) = Bool.false := by
+      (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by
     have hgo : ∀ {ps : List AbsProj} {Ω₀ Ω₁ : State} {vs : List Val}
         {ps_r nps_r sps_r},
         ReleaseAbsValsNestedI ps Ω₀ vs Ω₁ ps_r nps_r sps_r →
         ∀ u σ τ, (u, σ, τ) ∈ ps_r →
           (∀ ℓ, (u, ℓ, σ, τ) ∉ nps_r) →
-          (τ.hasBorrows && τ.flatMut) = Bool.false := by
+          (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by
       intro ps Ω₀ Ω₁ vs ps_r nps_r sps_r hr
       induction hr with
       | nil => intro _ _ _ hm; cases hm

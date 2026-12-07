@@ -593,9 +593,11 @@ private theorem InitParamBundleNested.of_refMutNested {Ω_e : State} {ρ' : Regi
           out_projs_eq := fun r => by cases hcr : τ_in.containsRegion r <;> simp [hcr]
           ext_projs_eq := fun r => by cases hcr : τ_in.containsRegion r <;> simp [hcr]
           pipe_ext_eq := fun r => by
-            cases hcr : τ_in.containsRegion r <;> simp [isNestedMutSlot, hbor, hflat, hcr]
+            cases hcr : τ_in.containsRegion r <;>
+              simp [isNestedMutSlot, hbor, Ty.flatMut_imp_nestedMutShapeOk hflat, hcr]
           pipe_out_eq := fun r => by
-            cases hcr : τ_in.containsRegion r <;> simp [isNestedMutSlot, hbor, hflat, hcr]
+            cases hcr : τ_in.containsRegion r <;>
+              simp [isNestedMutSlot, hbor, Ty.flatMut_imp_nestedMutShapeOk hflat, hcr]
           val_syms := fun σ' τ' h => by
             simp only [valAllSymTys, List.mem_singleton] at h; cases h; exact ⟨_, .head _, rfl, rfl⟩
           sym_occurs := fun s hs => by
@@ -2560,41 +2562,88 @@ private theorem zip_nodup_cnt_le_ns {cnt : Val → Nat} {xs : List Var} {vs : Li
       · have hle₁ := (ih hnd.2 h₁ h₁).1; exact ⟨by omega, fun _ => by omega⟩
       · have := ih hnd.2 h₁ h₂; exact ⟨by omega, fun hne => by have := this.2 hne; omega⟩
 
-private theorem amo_and_zero_helpers_ns {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
-    (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
+private theorem initSymState_env_lookup_cases_ns {fd : FunDecl} {paramVals : List Val} {A_in : List RegionAbs}
+    (_hnd : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
+    {id : Ident} {v : Val} (hg : (fd.initSymState paramVals A_in) id = some v) :
+    (∃ τ, v = .bot τ) ∨ ∃ x, id = .var x ∧ (x, v) ∈ (fd.params.map Prod.fst).zip paramVals := by
+  have hget : ∀ (Ω : State) (ps : List (Var × Val)),
+      (∀ id' w', Ω id' = some w' → (∃ τ, w' = .bot τ) ∨ ∃ x, id' = .var x ∧ (x, w') ∈ ps) →
+      ∀ (qs : List (Var × Val)), (∀ q ∈ qs, q ∈ ps) →
+      ∀ id' w', (Ω.bindVars qs) id' = some w' →
+        (∃ τ, w' = .bot τ) ∨ ∃ x, id' = .var x ∧ (x, w') ∈ ps := by
+    intro Ω ps hΩ qs; induction qs generalizing Ω with
+    | nil => exact fun _ => hΩ
+    | cons q qs ih =>
+      intro hqs id' w' hg'
+      refine ih (Ω.set (.var q.1) q.2) (fun id'' w'' hg'' => ?_) (fun r hr => hqs r (.tail _ hr)) id' w' hg'
+      by_cases he : id'' = .var q.1
+      · subst he; rw [State.set_self] at hg''; cases hg''; exact .inr ⟨q.1, rfl, hqs q (.head _)⟩
+      · rw [State.set_ne _ _ he] at hg''; exact hΩ id'' w'' hg''
+  have hget_bot : ∀ (Ω : State) (ls : List (Var × Ty)),
+      (∀ id' w', Ω id' = some w' → (∃ τ, w' = .bot τ) ∨ ∃ x, id' = .var x ∧ (x, w') ∈ (fd.params.map Prod.fst).zip paramVals) →
+      ∀ id' w', (Ω.bindBotVars ls) id' = some w' →
+        (∃ τ, w' = .bot τ) ∨ ∃ x, id' = .var x ∧ (x, w') ∈ (fd.params.map Prod.fst).zip paramVals := by
+    intro Ω ls; induction ls generalizing Ω with
+    | nil => exact fun h => h
+    | cons l ls ih =>
+      intro hΩ id' w' hg'
+      refine ih (Ω.set (.var l.1) (.bot l.2)) (fun id'' w'' hg'' => ?_) id' w' hg'
+      by_cases he : id'' = .var l.1
+      · subst he; rw [State.set_self] at hg''; cases hg''; exact .inl ⟨l.2, rfl⟩
+      · rw [State.set_ne _ _ he] at hg''; exact hΩ id'' w'' hg''
+  dsimp only [FunDecl.initSymState] at hg
+  rw [State.pushAbsList_apply] at hg
+  by_cases he : id = .var fd.retVar
+  · subst he; rw [State.set_self] at hg; cases hg; exact .inl ⟨fd.retTy, rfl⟩
+  · rw [State.set_ne _ _ he] at hg
+    refine hget_bot _ fd.locals (fun id' w' hg' => ?_) id v hg
+    exact hget _ ((fd.params.map Prod.fst).zip paramVals) (fun id'' w'' hg'' => by
+      simp [State.empty_apply] at hg'')
+      ((fd.params.map Prod.fst).zip paramVals) (fun _ h => h) id' w' hg'
+
+private theorem amo_and_zero_helpers_ns {fd : FunDecl} {paramVals : List Val} {A_in : List RegionAbs}
+    (hnd_vars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) :
     (∀ cnt : Val → Nat, (∀ τ, cnt (.bot τ) = 0) →
-      listSumCnt cnt paramVals + absSumCnt cnt Ω₀.abs ≤ 1 → AtMostOneOf cnt Ω₀) ∧
+      listSumCnt cnt paramVals + absSumCnt cnt (fd.initSymState paramVals A_in).abs ≤ 1 →
+      AtMostOneOf cnt (fd.initSymState paramVals A_in)) ∧
     (∀ cnt : Val → Nat, (∀ τ, cnt (.bot τ) = 0) →
-      listSumCnt cnt paramVals = 0 → absSumCnt cnt Ω₀.abs = 0 → IsZeroOf cnt Ω₀) := by
+      listSumCnt cnt paramVals = 0 → absSumCnt cnt (fd.initSymState paramVals A_in).abs = 0 →
+      IsZeroOf cnt (fd.initSymState paramVals A_in)) := by
   have hnd_p : (fd.params.map Prod.fst).Nodup := by
-    have hnd := InitSym.nodup_vars hinit
-    simp only [List.nodup_cons, List.nodup_append] at hnd; exact hnd.2.1
+    simp only [List.nodup_cons, List.nodup_append] at hnd_vars; exact hnd_vars.2.1
   refine ⟨fun cnt hbot hsum => ⟨?_, ?_, by omega, ?_⟩, fun cnt hbot hvp habs => ⟨?_, habs⟩⟩
   · intro id v hg
-    rcases InitSym.env_lookup_cases hinit hg with ⟨τ, rfl⟩ | ⟨x, _, hm⟩
+    rcases initSymState_env_lookup_cases_ns hnd_vars hg with ⟨τ, rfl⟩ | ⟨x, _, hm⟩
     · rw [hbot]; omega
     · have := (zip_nodup_cnt_le_ns (cnt := cnt) hnd_p hm hm).1; omega
   · intro id₁ id₂ v₁ v₂ hne h₁ h₂ hp₁
-    rcases InitSym.env_lookup_cases hinit h₁ with ⟨τ, rfl⟩ | ⟨x₁, rfl, hm₁⟩
+    rcases initSymState_env_lookup_cases_ns hnd_vars h₁ with ⟨τ, rfl⟩ | ⟨x₁, rfl, hm₁⟩
     · rw [hbot] at hp₁; omega
-    · rcases InitSym.env_lookup_cases hinit h₂ with ⟨τ, rfl⟩ | ⟨x₂, rfl, hm₂⟩
+    · rcases initSymState_env_lookup_cases_ns hnd_vars h₂ with ⟨τ, rfl⟩ | ⟨x₂, rfl, hm₂⟩
       · exact hbot τ
       · have := (zip_nodup_cnt_le_ns (cnt := cnt) hnd_p hm₁ hm₂).2 (fun h => hne (congrArg Ident.var h)); omega
   · rintro ⟨⟨id, v, hg, hp⟩, ha⟩
-    rcases InitSym.env_lookup_cases hinit hg with ⟨τ, rfl⟩ | ⟨x, _, hm⟩
+    rcases initSymState_env_lookup_cases_ns hnd_vars hg with ⟨τ, rfl⟩ | ⟨x, _, hm⟩
     · rw [hbot] at hp; omega
     · have := (zip_nodup_cnt_le_ns (cnt := cnt) hnd_p hm hm).1; omega
   · intro id v hg
-    rcases InitSym.env_lookup_cases hinit hg with ⟨τ, rfl⟩ | ⟨x, _, hm⟩
+    rcases initSymState_env_lookup_cases_ns hnd_vars hg with ⟨τ, rfl⟩ | ⟨x, _, hm⟩
     · exact hbot τ
     · have := (zip_nodup_cnt_le_ns (cnt := cnt) hnd_p hm hm).1; omega
+
+theorem InitSym.outlives_eq_nil {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSym fd absIds A_ext paramVals Ω₀) :
+    fd.outlives = [] := by
+  cases h with
+  | mk _ _ _ _ _ _ _ _ _ _ _ hout => exact hout
+  | mkNested _ _ _ _ _ _ _ _ _ _ _ _ _ hout => exact hout
 
 theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds : List AbsId}
     {A_ext A_out_params : RegionVar → List Val × List AbsProj}
     {P_ext P_out_params : RegionVar → List AbsProj}
     {paramVals : List Val} {A_in : List RegionAbs}
-    (hne : fd.nestedInnerRegions ≠ []) (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false)
+    (_hne : fd.nestedInnerRegions ≠ []) (_hself : hasSelfNestedMut fd.params fd.retTy = Bool.false)
     (hlenAbs : absIds.length = fd.regions.length) (hlenPipe : pipeIds.length = fd.nestedInnerRegions.length)
     (hnodupAbs : (absIds ++ pipeIds).Nodup)
     (hext : InitExternNestedList State.empty (fd.params.map Prod.snd) A_ext P_ext)
@@ -2602,7 +2651,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
     (hdisjExtParams : ∀ ℓ, (AbsMap.containsLoan A_ext ℓ ∨ PipeProjMap.containsLoan P_ext ℓ) →
       (paramVals.any (fun v => v.containsLoan ℓ)) = Bool.false ∧
         ¬ AbsMap.containsLoan A_out_params ℓ ∧ ¬ PipeProjMap.containsLoan P_out_params ℓ)
-    (hdisjExtParamsSym : ∀ σ, (AbsMap.containsSym A_ext σ ∨ PipeProjMap.containsSym P_ext σ) →
+    (_hdisjExtParamsSym : ∀ σ, (AbsMap.containsSym A_ext σ ∨ PipeProjMap.containsSym P_ext σ) →
       (paramVals.any (fun v => v.containsSym σ)) = Bool.false ∧
         ¬ AbsMap.containsSym A_out_params σ ∧ ¬ PipeProjMap.containsSym P_out_params σ)
     (hA_in : A_in = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
@@ -2611,14 +2660,11 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
       (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
-    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) :
+    (_hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) :
     PartialStateWF (fd.initSymState paramVals A_in) ∧
       (fd.initSymState paramVals A_in).UniqueLoanShr ∧
       (fd.initSymState paramVals A_in).LoanShrClean := by
-  have h_init : InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in) :=
-    .mkNested hne hself hlenAbs hlenPipe hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym
-      hA_in hnodupVars hnodupRegions hws2
-  obtain ⟨amo, zero⟩ := amo_and_zero_helpers_ns h_init
+  obtain ⟨amo, zero⟩ := amo_and_zero_helpers_ns (A_in := A_in) hnodupVars
   obtain ⟨⟨hv_all, hAp_w, hz_p⟩, hsym_p, hl_p⟩ := projOutputNestedList_wf_counts hparams hnodupRegions
   obtain ⟨hAe_w, hsym_e, hl_e⟩ := initExternNestedList_wf_counts hext hnodupRegions
   have habs_cnt : ∀ cnt : Val → Nat,
@@ -2668,10 +2714,10 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
       have h1 : 1 ≤ listSumCnt (Val.countLoanShr ℓ) paramVals +
           absSumCnt (Val.countLoanShr ℓ) (fd.initSymState paramVals A_in).abs := by
         rcases hshr with ⟨id, v, hg, hc⟩ | ⟨A, hA, hc⟩
-        · rcases InitSym.env_lookup_cases h_init hg with ⟨_, rfl⟩ | ⟨_, _, hm⟩
+        · rcases initSymState_env_lookup_cases_ns hnodupVars hg with ⟨_, rfl⟩ | ⟨_, _, hm⟩
           · simp [Val.containsLoanShr] at hc
           · have hle := (zip_nodup_cnt_le_ns (cnt := Val.countLoanShr ℓ) (by
-              have h := InitSym.nodup_vars h_init; simp only [List.nodup_cons, List.nodup_append] at h; exact h.2.1) hm hm).1
+              have h := hnodupVars; simp only [List.nodup_cons, List.nodup_append] at h; exact h.2.1) hm hm).1
             have := ls_pos v hc; omega
         · obtain ⟨w, hw, hwc⟩ := List.any_eq_true.mp hc
           have := ls_pos w hwc
@@ -2712,7 +2758,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
     · rw [hz_abs hc_e _ (fun _ hw => (val_counts_zero_of_containsLoan_false hw).2.2.1), Nat.add_zero]
       exact (hl_p ℓ).2.2.1
   · refine ⟨fun id v hg => ?_, fun A hA w hw => ?_⟩
-    · rcases InitSym.env_lookup_cases h_init hg with ⟨_, rfl⟩ | ⟨_, _, hm⟩
+    · rcases initSymState_env_lookup_cases_ns hnodupVars hg with ⟨_, rfl⟩ | ⟨_, _, hm⟩
       · rfl
       · exact (hv_all v (List.of_mem_zip hm).2).1
     · rw [FunDecl.initSymState_abs, hA_in] at hA
@@ -2720,7 +2766,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
       · rw [he] at hw; cases hw
       · rw [hv] at hw; exact (List.mem_append.mp hw).elim (fun h => (hAe_w r w h).1) (fun h => (hAp_w r w h).1)
   · intro id v hg
-    rcases InitSym.env_lookup_cases h_init hg with ⟨_, rfl⟩ | ⟨_, _, hm⟩
+    rcases initSymState_env_lookup_cases_ns hnodupVars hg with ⟨_, rfl⟩ | ⟨_, _, hm⟩
     · rfl
     · exact (hv_all v (List.of_mem_zip hm).2).2.1
   · intro ℓ

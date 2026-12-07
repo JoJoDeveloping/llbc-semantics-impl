@@ -368,7 +368,8 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
     loan_ty := fun A hA ℓ τ R hp => by
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact hwf.loan_ty A hΩ ℓ τ R hp
-      · exact (hmem A hAs ℓ τ R).1 hp |>.1
+      · let h := ((hmem A hAs ℓ τ R).1 hp).1
+        exact ⟨h.1, Ty.flatMut_imp_nestedMutShapeOk h.2⟩
     loan_borrow := fun A hA ℓ τ R hp => by
       rcases List.mem_append.mp hA with hΩ | hAs
       · obtain ⟨B, hB, hv, hw⟩ := hwf.loan_borrow A hΩ ℓ τ R hp
@@ -378,7 +379,8 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
     borrow_ty := fun A hA ℓ τ R hp => by
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact hwf.borrow_ty A hΩ ℓ τ R hp
-      · exact (hmem A hAs ℓ τ R).2 hp |>.1
+      · let h := ((hmem A hAs ℓ τ R).2 hp).1
+        exact ⟨h.1, Ty.flatMut_imp_nestedMutShapeOk h.2⟩
     borrow_loan := fun A hA ℓ τ R hp => by
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact hkeep_lm (hwf.borrow_loan A hΩ ℓ τ R hp)

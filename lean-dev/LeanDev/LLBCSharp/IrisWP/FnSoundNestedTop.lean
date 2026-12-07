@@ -1435,7 +1435,7 @@ private theorem funSpecPost_proj_finish_ns {hlc : HasLC} {GF : BundledGFunctors}
     {i : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog}
     (hi_fd : i.fd = toSymbolicFunDecl fd)
     (hlen_p_sym : (toSymbolicFunDecl fd).params.length = i.arg_llbcs.length)
-    (hnested : (toSymbolicFunDecl fd).nestedInnerRegions = [])
+    (hflat : (toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true)
     {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
     (htm_ret : TyMatchesLLBC (toSymbolicFunDecl fd).retTy v_ret_llbc hv_ret)
     {vs_ret : PL.PLVal} (hsz_vs : vs_ret.length = fd.retTy.sizeof)
@@ -1458,15 +1458,8 @@ private theorem funSpecPost_proj_finish_ns {hlc : HasLC} {GF : BundledGFunctors}
           (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
           (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 Bool.true) -∗
       funSpecPostNested γt E i (.val vs_ret) := by
-  have hnest_empty : (nestedInnerRegionsOf i.fd.regions (i.fd.params.map Prod.snd) i.fd.retTy).isEmpty = Bool.true := by
-    rw [hi_fd]
-    have heq_nest : nestedInnerRegionsOf (toSymbolicFunDecl fd).regions
-        ((toSymbolicFunDecl fd).params.map Prod.snd) (toSymbolicFunDecl fd).retTy =
-        (toSymbolicFunDecl fd).nestedInnerRegions := by
-      simp [nestedInnerRegionsOf, FunDecl.nestedInnerRegions, isNestedInnerRegion,
-        outerRegionsOfInner, List.flatMap_map, Function.comp_def]
-    rw [heq_nest, hnested]; rfl
-  rw [funSpecPostNested_eq_funSpecPost γt E i hnest_empty]
+  have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by rw [hi_fd]; exact hflat
+  rw [funSpecPostNested_eq_funSpecPost γt E i hflat_i]
   have hpost_eq :
       funSpecPost γt E ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
         i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩ (.val vs_ret) =
@@ -2160,6 +2153,15 @@ theorem finalSym_mk_exit_to_funSpecPostNested_extract {hlc : HasLC} {γt : LLBC.
       exact hs
     iframe Hbvs Hret_pt Hraw_ret Hconcs
 
+private theorem projOutputList_hasNoNestedMut_ns {Ω : State} :
+    ∀ {τs : List Ty} {vs : List Val} {A : RegionVar → List Val × List AbsProj},
+      ProjOutputList Ω τs vs A → ∀ τ ∈ τs, τ.hasNestedMut = Bool.false
+  | [], _, _, .nil, _, h => by cases h
+  | _ :: _, _, _, .cons h₀ h₁ _, τ, h => by
+    rcases List.mem_cons.mp h with rfl | htl
+    · exact projOutput_hasNoNestedMut_ns h₀
+    · exact projOutputList_hasNoNestedMut_ns h₁ τ htl
+
 theorem finalSym_mk_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId}
     {st : Iris.Stuckness} {E : CoPset} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -2313,7 +2315,21 @@ theorem finalSym_mk_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
       iapply (LLBC.Iris.lwp_callWrap_llbc_ret bvs hbvs_fst htm_ret.hasOuterLoan_false
         (htm_ret.sizeof_eq.trans hret_sz_eq)) $$ Hbvs Hret_pt
       iintro !> %vs_ret %hlen_vs_ret Hown_ret
-      iapply (funSpecPost_proj_finish_ns hi_fd hlen_llbcs hnested htm_ret hlen_vs_ret hblen hsm_ret hshr_pure)
+      have hflat_fd : (toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true := by
+        have hp_out :
+            (∀ τ ∈ (toSymbolicFunDecl fd).params.map Prod.snd, τ.hasNestedMut = Bool.false) ∧
+            (toSymbolicFunDecl fd).outlives = [] := by
+          cases hinit with
+          | mkNested hne => exact absurd hnested hne
+          | @mk _ _ _ _ _ _ _ hparams _ _ _ _ _ _ _ hout =>
+            exact ⟨projOutputList_hasNoNestedMut_ns hparams, hout⟩
+        have hr : (toSymbolicFunDecl fd).retTy.hasNestedMut = Bool.false := by
+          cases hfinal with
+          | mkNested hne => exact absurd hnested hne
+          | @mk _ _ _ _ hret' _ _ => exact projOutput_hasNoNestedMut_ns hret'
+        obtain ⟨hp, hout⟩ := hp_out
+        exact isStage1aFlatSig_of_hasNestedMut_false_outlives_empty (toSymbolicFunDecl fd) hp hr hout
+      iapply (funSpecPost_proj_finish_ns hi_fd hlen_llbcs hflat_fd htm_ret hlen_vs_ret hblen hsm_ret hshr_pure)
         $$ Hown_ret HΨ Hraw_ret Hconcs'
 
 end Stage1aExitNested
@@ -2405,7 +2421,7 @@ theorem projOutputNested_activeLoanMut_nested_count {Ω : State} :
               fun p => isNestedMutSlot p.2)) = [] :=
           List.flatMap_eq_nil_iff.mpr hzero
         rw [hnil_rs, List.length_nil]
-        simp [activeLoanMutTys, isNestedMutSlot, hbor, hflat]
+        simp [activeLoanMutTys, isNestedMutSlot, hbor, Ty.flatMut_imp_nestedMutShapeOk hflat]
       · simp only [hrr, Bool.false_eq_true, ↓reduceIte, List.flatMap_nil, List.filter_nil,
           List.length_nil, Nat.zero_add]
         exact ihr hnd_tl
@@ -2997,7 +3013,7 @@ private theorem llbcNestedPendingLoansAt_eq_of_outer {r ρ_out : RegionVar} (hne
     ∀ {τ : Ty} {v : LLBC.Val},
       (∀ ρ' ∈ τ.collectNestedOuterRegions r, ρ' = ρ_out) →
       llbcNestedPendingLoansAt r τ v =
-        (llbcLoansAt ρ_out τ v).filter fun x => isNestedMutSlot x.2 && x.2.containsRegion r
+        (llbcLoansAt ρ_out τ v).filter fun x => x.2.hasBorrows && x.2.flatMut && x.2.containsRegion r
   | .pair τ₀ τ₁, v, h => by
     have h0 : ∀ ρ' ∈ τ₀.collectNestedOuterRegions r, ρ' = ρ_out := fun ρ' hm =>
       h ρ' (by simp only [Ty.collectNestedOuterRegions, List.mem_eraseDups, List.mem_append]; exact .inl hm)
@@ -3015,22 +3031,20 @@ private theorem llbcNestedPendingLoansAt_eq_of_outer {r ρ_out : RegionVar} (hne
         have hρ'_eq : ρ' = ρ_out := h ρ' hρ'_mem
         subst hρ'_eq
         simp only [Bool.and_eq_true] at hc
-        simp [llbcNestedPendingLoansAt, llbcLoansAt, isNestedMutSlot,
+        simp [llbcNestedPendingLoansAt, llbcLoansAt,
           hc.1.1.1, hc.1.1.2, hc.1.2, hc.2]
       · simp only [llbcNestedPendingLoansAt, hc, Bool.false_eq_true, ↓reduceIte]
         by_cases hro : ρ' == ρ_out
         · have heq : ρ' = ρ_out := beq_iff_eq.mp hro
           rw [heq] at hc
           have hne' : (ρ_out != r) = Bool.true := bne_iff_ne.mpr hne
-          have hfalse : (isNestedMutSlot τ_in && τ_in.containsRegion r) = Bool.false := by
+          have hfalse : (τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.false := by
             by_cases hcc : (τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.true
             · simp only [Bool.and_eq_true] at hcc
               have htrue : (ρ_out != r && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.true := by
                 simp [hne', hcc.1.1, hcc.1.2, hcc.2]
               exact absurd htrue hc
-            · simp only [isNestedMutSlot]
-              rw [Bool.and_assoc]
-              exact Bool.eq_false_iff.mpr (by simpa [Bool.and_assoc] using hcc)
+            · exact Bool.eq_false_iff.mpr hcc
           simp [llbcLoansAt, heq, hfalse]
         · simp [llbcLoansAt, hro]
     | _ => simp [llbcNestedPendingLoansAt, llbcLoansAt]
@@ -3061,17 +3075,18 @@ theorem collectNestedOuter_mem_of_llbcLoansAt {r ρ' : RegionVar} (hne : ρ' ≠
     ∀ {τ : Ty} {v : LLBC.Val} {ℓ : LLBC.Loan} {τ_in : Ty},
       (ℓ, τ_in) ∈ llbcLoansAt ρ' τ v →
       isNestedMutSlot τ_in = Bool.true → τ_in.containsRegion r = Bool.true →
+      τ_in.flatMut = Bool.true →
       ρ' ∈ τ.collectNestedOuterRegions r
-  | .pair τ₀ τ₁, v, ℓ, τ_in, hm, hn, hcr => by
+  | .pair τ₀ τ₁, v, ℓ, τ_in, hm, hn, hcr, hflat => by
     cases v with
     | pair v₀ v₁ =>
       simp only [llbcLoansAt, List.mem_append] at hm
       simp only [Ty.collectNestedOuterRegions, List.mem_eraseDups, List.mem_append]
       rcases hm with h0 | h1
-      · exact .inl (collectNestedOuter_mem_of_llbcLoansAt hne h0 hn hcr)
-      · exact .inr (collectNestedOuter_mem_of_llbcLoansAt hne h1 hn hcr)
+      · exact .inl (collectNestedOuter_mem_of_llbcLoansAt hne h0 hn hcr hflat)
+      · exact .inr (collectNestedOuter_mem_of_llbcLoansAt hne h1 hn hcr hflat)
     | _ => simp [llbcLoansAt] at hm
-  | .refMut ρ'' τ', v, ℓ, τ_in, hm, hn, hcr => by
+  | .refMut ρ'' τ', v, ℓ, τ_in, hm, hn, hcr, hflat => by
     cases v with
     | borrowMut ℓ' _ =>
       simp only [llbcLoansAt] at hm
@@ -3082,14 +3097,14 @@ theorem collectNestedOuter_mem_of_llbcLoansAt {r ρ' : RegionVar} (hne : ρ' ≠
         rw [heq]
         simp only [isNestedMutSlot, Bool.and_eq_true] at hn
         have hcond : (ρ' != r && τ'.hasBorrows && τ'.flatMut && τ'.containsRegion r) = Bool.true := by
-          simp [hne, hn.1, hn.2, hcr]
+          simp [hne, hn.1, hflat, hcr]
         simp only [Ty.collectNestedOuterRegions, hcond, ↓reduceIte, List.mem_eraseDups]
         exact List.mem_cons_self
       · simp [hrr] at hm
     | _ => simp [llbcLoansAt] at hm
-  | .bool, v, _, _, hm, _, _ | .int, v, _, _, hm, _, _ | .unit, v, _, _, hm, _, _
-  | .rawPtr _, v, _, _, hm, _, _ | .adt _, v, _, _, hm, _, _ | .ref _ _, v, _, _, hm, _, _
-  | .unsafeCell _, v, _, _, hm, _, _ | .sum _ _, v, _, _, hm, _, _ => by
+  | .bool, v, _, _, hm, _, _, _ | .int, v, _, _, hm, _, _, _ | .unit, v, _, _, hm, _, _, _
+  | .rawPtr _, v, _, _, hm, _, _, _ | .adt _, v, _, _, hm, _, _, _ | .ref _ _, v, _, _, hm, _, _, _
+  | .unsafeCell _, v, _, _, hm, _, _, _ | .sum _ _, v, _, _, hm, _, _, _ => by
     cases v <;> simp [llbcLoansAt] at hm
 
 theorem llbcNestedPendingLoansListAt_eq_of_outer_subsingleton
@@ -3116,7 +3131,11 @@ theorem llbcNestedPendingLoansListAt_eq_of_outer_subsingleton
       rw [hmut_llbc m.ρ]
       exact List.mem_map.mpr ⟨m, List.mem_filter.mpr ⟨hm, by simp⟩, rfl⟩
     obtain ⟨q, hq, hqm⟩ := List.mem_flatMap.mp hmem_ll
-    have hmem_col := collectNestedOuter_mem_of_llbcLoansAt hne hqm hn hcr
+    have hflat_m : m.τ.flatMut = Bool.true := by
+      rcases hmut_nested m hm with hnb | ⟨_, hfl, _, _⟩
+      · simp [isNestedMutSlot, hnb] at hn
+      · exact hfl
+    have hmem_col := collectNestedOuter_mem_of_llbcLoansAt hne hqm hn hcr hflat_m
     have hq1 := (List.of_mem_zip hq).1
     simp only [outerRegionsOfInner, List.mem_eraseDups, List.mem_append, List.mem_flatMap]
     exact .inl ⟨q.1, hq1, hmem_col⟩
@@ -3163,7 +3182,7 @@ theorem llbcNestedPendingLoansListAt_eq_of_outer_subsingleton
         rw [ho, List.mem_singleton] at hmem_o; exact hmem_o
       have hl_eq : llbcNestedPendingLoansListAt r ps arg_llbcs =
           ((ps.zip arg_llbcs).flatMap fun q => llbcLoansAt ρ_out q.1.2 q.2).filter
-            fun x => isNestedMutSlot x.2 && x.2.containsRegion r := by
+            fun x => x.2.hasBorrows && x.2.flatMut && x.2.containsRegion r := by
         clear hmut_llbc hmut_nested hnot_inner hle ho hmut_mem_outer
         induction ps generalizing arg_llbcs with
         | nil => cases arg_llbcs <;> rfl
@@ -3177,17 +3196,21 @@ theorem llbcNestedPendingLoansListAt_eq_of_outer_subsingleton
               ih (Nat.succ.inj hlen) fun q hq => hsub_p q (by simp [hq])]
       rw [hl_eq, hmut_llbc ρ_out, List.filter_map]
       have hfilt_eq : (muts.filter fun m => m.ρ == ρ_out).filter
-            (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r) =
+            (fun m => m.τ.hasBorrows && m.τ.flatMut && m.τ.containsRegion r) =
           muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r) := by
         rw [List.filter_filter]
         apply List.filter_congr
         intro m hm
+        have heq_nest : (m.τ.hasBorrows && m.τ.flatMut) = isNestedMutSlot m.τ := by
+          rcases hmut_nested m hm with hnb | ⟨_, hfl, _, _⟩
+          · simp [isNestedMutSlot, hnb]
+          · rw [isNestedMutSlot_eq_of_flatMut hfl, hfl, Bool.and_true]
         cases hpred : isNestedMutSlot m.τ && m.τ.containsRegion r
-        · simp
+        · rw [heq_nest]; simp [hpred]
         · simp only [Bool.and_eq_true] at hpred
           have hmem_o := hmut_mem_outer m hm hpred.1 hpred.2
           rw [ho, List.mem_singleton] at hmem_o
-          simp [hmem_o]
+          simp [heq_nest, hpred.1, hpred.2, hmem_o]
       dsimp only [Function.comp_def]
       rw [hfilt_eq]
 

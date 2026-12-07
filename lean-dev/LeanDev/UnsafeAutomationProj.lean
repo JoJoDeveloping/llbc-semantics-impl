@@ -1166,7 +1166,10 @@ theorem symEvalStmtITree_congr_noCalls {E : LeanDev.ITree.Effect} {prog₀ prog�
     .loop
       (symEvalStmtITree_congr_noCalls (fun fn => by simpa [LLBCSharp.Stmt.callsFun?] using hno fn) hbody)
       (symEvalLoopContITree_congr_noCalls (fun fn => by simpa [LLBCSharp.Stmt.callsFun?] using hno fn) hcont)
-  | .callSymbolic (fnName := fnName) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => by
+  | .callSymbolic (fnName := fnName) .. => by
+    have h := hno fnName
+    simp [LLBCSharp.Stmt.callsFun?] at h
+  | .callSymbolicDag (fnName := fnName) .. => by
     have h := hno fnName
     simp [LLBCSharp.Stmt.callsFun?] at h
   | .expandSymSum hlook hfresh₀ hfresh₁ hupd₀ hupd₁ huniq heval₀ heval₁ habsShr =>

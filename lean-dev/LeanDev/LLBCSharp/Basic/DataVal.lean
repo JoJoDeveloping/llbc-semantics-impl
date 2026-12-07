@@ -421,7 +421,7 @@ def combineAdtBackTys (R : List RegionVar) : LLBC.AdtSpec → Option DataTy
 def giveBackDataTyLLBC? (R : List RegionVar) : LLBC.Ty → Option DataTy
   | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => none
   | .ref _ _ => none
-  | .refMut ρ τ => if R.contains ρ then some (LLBC.eraseTyDataLLBC τ) else none
+  | .refMut ρ τ => if R.contains ρ then some (LLBC.eraseTyDataLLBC τ) else giveBackDataTyLLBC? R τ
   | .pair τ₀ τ₁ => combinePairBackTy (giveBackDataTyLLBC? R τ₀) (giveBackDataTyLLBC? R τ₁)
   | .sum τ₀ τ₁ =>
     match giveBackDataTyLLBC? R τ₀, giveBackDataTyLLBC? R τ₁ with
@@ -434,7 +434,7 @@ end
 def giveBackDataTy? (R : List RegionVar) : Ty → Option DataTy
   | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => none
   | .ref _ _ => none
-  | .refMut ρ τ => if R.contains ρ then some (eraseTyData τ) else none
+  | .refMut ρ τ => if R.contains ρ then some (eraseTyData τ) else giveBackDataTy? R τ
   | .pair τ₀ τ₁ => combinePairBackTy (giveBackDataTy? R τ₀) (giveBackDataTy? R τ₁)
   | .sum τ₀ τ₁ =>
     match giveBackDataTy? R τ₀, giveBackDataTy? R τ₁ with

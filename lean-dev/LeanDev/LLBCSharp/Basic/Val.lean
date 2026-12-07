@@ -212,14 +212,34 @@ theorem sizeof_ty (v : Val) : v.ty.sizeof = v.sizeof := by
   | loanShr _ _ ih => exact ih
 
 /-- Whether every `.loanMut _ τ` and `.borrowMut _ w` leaf in `v` is non-nested
-    (`!(τ.hasBorrows && τ.flatMut)` / `!(w.ty.hasBorrows && w.ty.flatMut)`). -/
+    (`!(τ.hasBorrows && τ.nestedMutShapeOk)` / `!(w.ty.hasBorrows && w.ty.nestedMutShapeOk)`). -/
 def noNestedMutSlots : Val → Bool
   | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _
   | .sym _ _ | .symB _ _ | .ignored _ => Bool.true
   | .left v _ | .right v _ | .loanShr _ v => v.noNestedMutSlots
   | .pair v₀ v₁ => v₀.noNestedMutSlots && v₁.noNestedMutSlots
-  | .loanMut _ τ => !(τ.hasBorrows && τ.flatMut)
-  | .borrowMut _ v => !(v.ty.hasBorrows && v.ty.flatMut) && v.noNestedMutSlots
+  | .loanMut _ τ => !(τ.hasBorrows && τ.nestedMutShapeOk)
+  | .borrowMut _ v => !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && v.noNestedMutSlots
+
+theorem not_nestedMutShapeOk_imp_not_flatMut {τ : Ty}
+    (h : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false) :
+    (τ.hasBorrows && τ.flatMut) = Bool.false := by
+  cases hb : τ.hasBorrows
+  · rfl
+  · simp only [hb, Bool.true_and] at h ⊢
+    cases hf : τ.flatMut
+    · rfl
+    · rw [Ty.flatMut_imp_nestedMutShapeOk hf] at h
+      cases h
+
+theorem noNestedMutSlots_eq_true_of_not_hasBorrows {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) :
+    !(τ.hasBorrows && τ.nestedMutShapeOk) = Bool.true := by
+  simp [h]
+
+theorem noNestedMutSlots_eq_true_of_hasNoLoansOrBorrows {v : Val}
+    (h : v.hasNoLoansOrBorrows = Bool.true) : v.noNestedMutSlots = Bool.true := by
+  induction v <;> simp_all [hasNoLoansOrBorrows, noNestedMutSlots]
 
 /-- Whether `v` is a plain value (`borrow^{s,m,r}, loan^{s,m}, ⊥ ∉ v`) of type `τ` (`v : τ` in
     `Le-ToSymbolic`, `Le-Reborrow-SharedLoan`, `Le-Reborrow-SharedBorrow`, Figures 8 & 37). -/

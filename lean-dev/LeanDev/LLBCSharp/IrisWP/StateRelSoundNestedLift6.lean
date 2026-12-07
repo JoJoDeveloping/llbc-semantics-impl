@@ -333,7 +333,7 @@ private theorem symTyMatchesShr_of_eqUpToRegions_tsb {τ₁ τ₂ : Ty} {v : LLB
         have hnb₁ : _ := eqUpToRegions_hasBorrows_tsb heq₀ ▸ hnb₂
         have heq' := eq_of_eqUpToRegions_of_hasBorrows_false_tsb hnb₁ hnr heq₀
         subst heq'; exact hplain hnb₁)
-      (fun hhref₂ => hshr_ih ((Ty.hasRef_eq_of_eqUpToRegions heq₀).trans hhref₂) heq₀ hnr)
+      (fun hhref₂ => hshr_ih ((eqUpToRegions_hasBorrows_tsb heq₀).trans hhref₂) heq₀ hnr)
   | pair _ _ ih₀ ih₁ =>
     cases heq with | pair heq₀ heq₁ =>
     simp only [Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
@@ -460,7 +460,7 @@ private theorem symTyMatchesShr_of_valMatchesLLBCShr_tsb {L : Loan → LLBC.Loan
     have hsp := SymTyMatchesShr.to_shrPlainValTy hs_in hflat
     obtain ⟨his, houter⟩ := shrPlainValTy_llbc_props_tsb hsp
     exact ⟨.refMut his houter hns_in hsz_in hs_in.valHasType (fun _ => hsp)
-      (fun hhref => by rw [Ty.hasRef_eq_false_of_hasBorrows_false hflat] at hhref; cases hhref), rfl⟩
+      (fun hhref => by rw [hflat] at hhref; cases hhref), rfl⟩
 
 /-! ### `canMove`, `ToAbs`, and `State` Helpers -/
 
@@ -1139,7 +1139,7 @@ private theorem toSymbolicWithBorrows_prep_tsb {γt : LLBC.ThreadId} {L : Loan �
     isplitl []
     · ipureintro
       refine ⟨.refMut his houter hnoshr hsz_in hm_in.valHasType (fun _ => hplain_in)
-          (fun hhref => by rw [Ty.hasRef_eq_false_of_hasBorrows_false hflat] at hhref; cases hhref),
+          (fun hhref => by rw [hflat] at hhref; cases hhref),
         by
           have hhref : τ_in.hasRef = Bool.false := Ty.hasRef_eq_false_of_hasBorrows_false hflat
           simp [shrOfEntries_tsb, symShrLeaves, hhref],
@@ -1267,7 +1267,7 @@ private theorem projResShrCore_distinctRegions_to_symRawShrTokBag_tsb_aux {γt :
             ([∗list] r ∈ rs, ProjResShrCore Bool.false γt [r] shr τ_in u_in) :=
           BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_refMut]; simp [hhs])
         ihave H'' := H' $$ H
-        iapply (ih_shr hhs hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
+        iapply (ih_shr (Ty.hasBorrows_of_hasRef hhs) hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
     | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
       intro htok
       simp only [symShrLeaves, symShrTokMatch_append_iff] at htok
@@ -1364,7 +1364,7 @@ private theorem projResShrCore_distinctRegions_to_symRawShrTokBag_tsb_aux {γt :
           ([∗list] r ∈ rs, ProjResShrCore Bool.false γt [r] shr τ_in v_in) :=
         BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_refMut]; simp [hhs])
       ihave H'' := H' $$ H
-      iapply (ih_own hhs hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
+      iapply (ih_own (Ty.hasBorrows_of_hasRef hhs) hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
   | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
     intro htok
     simp only [symShrLeaves, symShrTokMatch_append_iff] at htok
@@ -1941,7 +1941,7 @@ private theorem projResMut_collectHelperOutTable_tsb {γt : LLBC.ThreadId} {L : 
         exact List.nodup_cons.mpr ⟨fun hm => hnd.1 (List.mem_map_of_mem hm), ihp hnd.2⟩
     iintro H
     icases bigSepL_extract_mem_tsb hnd_pairs hmem $$ H with ⟨Hhd, _⟩
-    icases (ProjResMut.expandSymRefMut (r := r) (R := [r]) (by simp)).mp $$ Hhd with
+    icases (ProjResMut.expandSymRefMut (r := r) (R := [r]) (by simp) hflat).mp $$ Hhd with
       ⟨%v_out_llbc, %⟨_, hplain⟩, Hpt⟩
     rw [← hw_eq] at hplain
     iexists [((.loan ℓ, eraseTyData w.ty), gb)]

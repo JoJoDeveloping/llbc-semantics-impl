@@ -1295,6 +1295,10 @@ private theorem universalNestedCtxWF_splitLoanCtx {ctx : NestedResCtx GF}
     dsimp only [splitLoanCtx]; split
     · exact .rfl
     · exact h.hresLoan_indep ℓ v shr hv₁ hv₂
+  hresLoan_dup := fun ℓ v shr hv => by
+    dsimp only [splitLoanCtx]; split
+    · iintro #H; isplitl [] <;> iexact H
+    · exact h.hresLoan_dup ℓ v shr hv
   hresBor_dup := h.hresBor_dup
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -1659,7 +1663,7 @@ private theorem outerNestedLoanIds_length_eq_filter_nested {R : List RegionVar} 
         cases τ_r <;> simp [Ty.hasBorrows] at hb0 <;> simp [outerNestedLoanIds]
       simp [hnf, hni, activeLoanMutTys]
     · have hnest : isNestedMutSlot (.refMut ρ' τ') = Bool.true := by
-        simp only [isNestedMutSlot]; rw [hb_true, hflat]
+        simp only [isNestedMutSlot]; rw [hb_true, Ty.flatMut_imp_nestedMutShapeOk hflat]
       have hmemR_in : ρ' ∈ R := List.contains_iff_mem.mp hmemR
       have hreg : (Ty.refMut ρ' τ').containsAnyRegion R = Bool.true := by
         simp only [Ty.containsAnyRegion, List.any_eq_true]
@@ -1798,7 +1802,7 @@ private theorem splitPendingOuter_alloc_residuals {L : Loan → LLBC.Loan} {S_sy
       · ipureintro; trivial
       · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
     · have hnest : isNestedMutSlot (.refMut ρ' τ') = Bool.true := by
-        simp only [isNestedMutSlot]; rw [hb_true, hflat]
+        simp only [isNestedMutSlot]; rw [hb_true, Ty.flatMut_imp_nestedMutShapeOk hflat]
       have hmemR_in : ρ' ∈ R := List.contains_iff_mem.mp hmemR
       have hreg : (Ty.refMut ρ' τ').containsAnyRegion R = Bool.true := by
         simp only [Ty.containsAnyRegion, List.any_eq_true]
@@ -1943,7 +1947,8 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     dsimp only [regionAbsLoanMutTys, M₁, M_out, M₂, v_outer]
     change (A_outer'.vals.flatMap activeLoanMutTys) = _
     rw [hset_vals]; simp [List.flatMap_append, hlo_v', List.append_assoc]
-  have hnest_ℓ : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hborTy.1, hborTy.2]
+  have hnest_ℓ : isNestedMutSlot τ_in = Bool.true := by
+    simp [isNestedMutSlot, hborTy.1, Ty.flatMut_imp_nestedMutShapeOk hborTy.2]
   iintro HA Hpt_ℓ Hshr_ℓ Hauths
   irevert HA; dsimp only [OwnAbsEntryNested]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
@@ -3919,7 +3924,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     have hvars_ρ : ∀ x, ρ'.vars.lookup? x = ρ.vars.lookup? x := fun _ => rfl
     have hwaits_bool : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by
       rw [hroot]; exact List.contains_iff_mem.mpr hwaitsPipe
-    have hwf' := nestedReorgWF_preserves_splitPendingMutBorrow hwf hloan hia_loan hbor hnotInBor hnotInAbs hvalid
+    have hwf' := nestedReorgWF_preserves_splitPendingMutBorrow hwf hloan hia_loan hbor hnotInBor hnotInAbs hborTy hvalid
       hupd₁ hupd₂ hroot hfind_outer hpipe habs_ne_pipe hpending huniqLoan huniqPipe hnoOtherPend hsplitOK
       hnoShrPipe hwaits_bool hnoDupPipeProj hvars_ρ
     have hchild_outer_waits : ∀ c ∈ A_outer.waitsOn, Ω.edgeChildTysOf c A_outer.absId = ctx.edgeChildTys c A_outer.absId := by

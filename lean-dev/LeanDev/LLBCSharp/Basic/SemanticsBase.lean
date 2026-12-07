@@ -6,6 +6,7 @@
 -/
 import LeanDev.LLBCSharp.Basic.RefinementBase
 import LeanDev.LLBCSharp.Basic.DataVal
+import LeanDev.LLBCSharp.Basic.SemanticsDagBase
 
 namespace LeanDev.LLBCSharp
 
@@ -1153,7 +1154,7 @@ def Ty.nestedChildEraseOk (r : RegionVar) : Ty → Bool
 /-- Whether `τ` has no nested mutable borrow directly under `&^r mut _`. -/
 def Ty.noNestedMutUnderRegion (r : RegionVar) : Ty → Bool
   | .pair τ₀ τ₁ => τ₀.noNestedMutUnderRegion r && τ₁.noNestedMutUnderRegion r
-  | .refMut ρ' τ_in => if ρ' == r then !(τ_in.hasBorrows && τ_in.flatMut) else Bool.true
+  | .refMut ρ' τ_in => if ρ' == r then !(τ_in.hasBorrows && τ_in.nestedMutShapeOk) else Bool.true
   | _ => Bool.true
 
 /-- Ordered `(outerRegion, eraseTyData τ_in)` pairs for nested slots targeting inner `r`. -/
@@ -1570,6 +1571,53 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
           (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
           (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
           pipeChildTys outerEdgeTys noPureShr)
+        v_out
+
+/-- Stage 2b General DAG `InstSigDag`: standalone 1-constructor judgment supporting
+    depth ≥ 3 `.refMut` chains (`nestedMutShapeOk`), multi-outer, multi-inner, and sibling
+    `outlives` edges (`buildDagAbsList`), kept disjoint from Stage 1a/1b `InstSig`. -/
+inductive InstSigDag (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
+    (argVals : List Val) (retTy : Ty) (outlives : List (RegionVar × RegionVar)) :
+    List RegionAbs → Val → Prop where
+  | mk {A_in A_out : RegionVar → List Val × List AbsProj}
+      {A_in_dir A_in_nest : RegionVar → List Val}
+      {P_in P_out : RegionVar → List AbsProj}
+      {absIds pipeIds : List AbsId} {v_out : Val}
+      (hdag : ¬ (nestedInnerRegionsDagOf regions paramTys retTy = [] ∧ outlives = []))
+      (hself : hasSelfNestedMutTys paramTys retTy = Bool.false := by decide)
+      (hnodupReg : regions.Nodup := by decide)
+      (hlen : absIds.length = regions.length)
+      (hlenPipe : pipeIds.length = (nestedInnerRegionsDagOf regions paramTys retTy).length)
+      (hnodupAbs : (absIds ++ pipeIds).Nodup)
+      (hfreshAbs : ∀ id ∈ absIds ++ pipeIds, Ω.FreshAbsId id)
+      (htyped : WellTypedArgsDag Ω regions argVals paramTys)
+      (hin : ∀ ρ ∈ regions, ProjInputsDag Ω ρ argVals paramTys
+        (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ))
+      (hA_in_vals : ∀ ρ ∈ regions, (A_in ρ).1 = A_in_dir ρ ++ A_in_nest ρ := by intro _ _; rfl)
+      (hout : ProjOutputDag Ω retTy v_out A_out P_out)
+      (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
+        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr))
+      (hdisjOut : ∀ v ∈ argVals, ∀ ℓ,
+        (v_out.containsLoan ℓ = Bool.true ∨ AbsMapDag.containsLoan A_out ℓ ∨
+          PipeProjMapDag.containsLoan P_out ℓ) →
+        v.containsLoan ℓ = Bool.false := by
+        intro v _ ℓ hdisj
+        rcases hdisj with hv | ⟨_, ⟨_, hw, _⟩ | ⟨_, hp, _⟩⟩ | ⟨_, _, hp, _⟩ <;> simp_all [Val.containsLoan])
+      (hprojPart : InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true := by
+        decide)
+      (hopaqueRet : opaqueSharedRetOk argVals paramTys retTy = Bool.true := by decide)
+      (hwsDag : wellShapedDagSig regions paramTys retTy outlives = Bool.true := by decide)
+      (hord : nestedArgMutOrderOkDag regions argVals paramTys = Bool.true := by decide)
+      (pipeChildTys : RegionVar → List DataTy := fun _ => [])
+      (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+      (outlEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
+      (noPureShr : Bool := Bool.false) :
+      InstSigDag Ω regions paramTys argVals retTy outlives
+        (buildDagAbsList regions (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
+          (outerRegionsOfInnerDagTys paramTys retTy) outlives
+          (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
+          (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+          pipeChildTys outerEdgeTys outlEdgeTys noPureShr)
         v_out
 
 /-- Evaluate call argument operands left-to-right into values (`Ω₀ ⊢ \vec{op} ⇓ (\vec{v}, Ω_n)`). -/
@@ -2020,6 +2068,16 @@ def mutBeforeSymProj : List InternalLink → Bool
     !τ.hasShrBorrows &&
     rest.all (fun | .symProj _ τ' => !τ'.hasShrBorrows | _ => Bool.false)
 
+/-- DAG generalization of `mutBeforeSymProj`: allows nested mutable links (`τ.nestedMutShapeOk && !τ.hasShrBorrows`,
+    e.g. `pipe_'b → main_'b` in depth-3 `set_mut3`) before `.symProj` links. -/
+def mutBeforeSymProjDag : List InternalLink → Bool
+  | [] => Bool.true
+  | .mutLoan _ τ :: rest =>
+      (!τ.hasBorrows || (τ.nestedMutShapeOk && !τ.hasShrBorrows)) && mutBeforeSymProjDag rest
+  | .symProj _ τ :: rest =>
+      !τ.hasShrBorrows &&
+      rest.all (fun | .symProj _ τ' => !τ'.hasShrBorrows | _ => Bool.false)
+
 end InternalLink
 
 /-- `Init` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680 + Stage 1b `(pipe_ρ, main_ρ)`):
@@ -2074,11 +2132,41 @@ inductive InitSym (fd : FunDecl) :
         (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
-      (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by decide) :
+      (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by decide)
+      (houtlives : fd.outlives = [] := by decide) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
 
-/-- `Final` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680 + Stage 1b `(pipe_ρ, main_ρ, Rem_ρ)`):
-    constructs the target post-state `Ω₁` for a returning branch `Ω'` of `fd`. -/
+/-- Stage 2b General DAG `Init` judgment (`buildDagAbsList`), kept separate from `InitSym`. -/
+inductive InitSymDag (fd : FunDecl) (absIds : List AbsId)
+    (A_ext : RegionVar → List Val × List AbsProj) : List Val → State → Prop where
+  | mk {pipeIds : List AbsId}
+      {A_out_params : RegionVar → List Val × List AbsProj}
+      {P_ext P_out_params : RegionVar → List AbsProj}
+      {paramVals : List Val} {A_in : List RegionAbs}
+      (hdag : ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []))
+      (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
+      (hlenAbs : absIds.length = fd.regions.length)
+      (hlenPipe : pipeIds.length = fd.nestedInnerRegionsDag.length)
+      (hnodupAbs : (absIds ++ pipeIds).Nodup)
+      (hext : InitExternDagList State.empty (fd.params.map Prod.snd) A_ext P_ext)
+      (hparams : ProjOutputDagList State.empty (fd.params.map Prod.snd) paramVals A_out_params P_out_params)
+      (hdisjExtParams : ∀ ℓ, (AbsMapDag.containsLoan A_ext ℓ ∨ PipeProjMapDag.containsLoan P_ext ℓ) →
+        (paramVals.any (fun v => v.containsLoan ℓ)) = Bool.false ∧
+          ¬ AbsMapDag.containsLoan A_out_params ℓ ∧ ¬ PipeProjMapDag.containsLoan P_out_params ℓ)
+      (hdisjExtParamsSym : ∀ σ, (AbsMapDag.containsSym A_ext σ ∨ PipeProjMapDag.containsSym P_ext σ) →
+        (paramVals.any (fun v => v.containsSym σ)) = Bool.false ∧
+          ¬ AbsMapDag.containsSym A_out_params σ ∧ ¬ PipeProjMapDag.containsSym P_out_params σ)
+      (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
+        fd.outerRegionsOfInnerDag fd.outlives
+        (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
+        (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
+      (hnodupRegions : fd.regions.Nodup := by decide)
+      (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true := by decide) :
+      InitSymDag fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
+
+/-- `Final` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680 + Stage 1b `(pipe_ρ, main_ρ, Rem_ρ)`). -/
 inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
     (A_ext : RegionVar → List Val × List AbsProj) (Ω₀ Ω' : State) : State → Prop where
   | mk {v_out : Val} {A_out_ret : RegionVar → List Val × List AbsProj} {A_sig : List RegionAbs}
@@ -2123,6 +2211,78 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
         (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
+/-- Stage 2b General DAG `Final` judgment (`buildDagAbsList`), kept separate from `FinalSym`. -/
+inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
+    (A_ext : RegionVar → List Val × List AbsProj) (Ω₀ Ω' : State) : State → Prop where
+  | mk {pipeIds : List AbsId}
+      {A_ext_pipe : RegionVar → List AbsProj}
+      {v_out : Val}
+      {A_out_ret_main : RegionVar → List Val × List AbsProj}
+      {A_out_ret_pipe : RegionVar → List AbsProj}
+      {pipeLinks : RegionVar → List InternalLink}
+      {outlLinks : RegionVar × RegionVar → List InternalLink}
+      {A_sig : List RegionAbs}
+      (hdag : ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []))
+      (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
+      (hlenPipe : pipeIds.length = fd.nestedInnerRegionsDag.length)
+      (hnodupAll : (absIds ++ pipeIds).Nodup)
+      (hpipe₀ : ∀ p ∈ pipeIds.zip fd.nestedInnerRegionsDag,
+        ∃ A ∈ Ω₀.abs, A.absId = p.1 ∧ A.regions = [p.2] ∧
+          A.projs.filter AbsProj.isPendingProjLoans = A_ext_pipe p.2)
+      (hret₀ : ProjOutputDag Ω₀ fd.retTy v_out A_out_ret_main A_out_ret_pipe)
+      (hret' : ProjOutputDag Ω' fd.retTy v_out A_out_ret_main A_out_ret_pipe)
+      (hlinksValid : ∀ ρ ∈ fd.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ, (l.dataTy ρ).isSome = Bool.true)
+      (hlinkTys : ∀ ρ ∈ fd.nestedInnerRegionsDag,
+        (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd.remSlotTysFor ρ)
+      (houter_links : ∀ ρ, ρ ∉ fd.nestedInnerRegionsDag → pipeLinks ρ = [])
+      (hlinksOrder : ∀ ρ ∈ fd.nestedInnerRegionsDag, InternalLink.mutBeforeSymProjDag (pipeLinks ρ) = Bool.true := by decide)
+      (houtlLinksValid : ∀ r_long ∈ fd.regions,
+        ∀ r_short ∈ outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long,
+          ∀ l ∈ outlLinks (r_short, r_long), (l.dataTy r_short).isSome = Bool.true)
+      (houtlLinkTys : ∀ r_long ∈ fd.regions,
+        ∀ r_short ∈ outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long,
+          (outlLinks (r_short, r_long)).filterMap (InternalLink.dataTy r_short) =
+            fd.remEdgeSlotTysFor r_short r_long)
+      (houtlLinksOther : ∀ r_short r_long,
+        ¬ (r_long ∈ fd.regions ∧
+          r_short ∈ outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long) →
+        outlLinks (r_short, r_long) = [])
+      (houtlLinksOrder : ∀ r_long ∈ fd.regions,
+        ∀ r_short ∈ outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long,
+          InternalLink.mutBeforeSymProjDag (outlLinks (r_short, r_long)) = Bool.true := by decide)
+      (houtlOutLinksOrder : ∀ r_short ∈ fd.regions,
+        let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
+          fd.outerRegionsOfInnerDag fd.outlives
+        InternalLink.mutBeforeSymProjDag
+          ((fd.regions.filter (fun rl => (outlChildren rl).contains r_short)).flatMap
+            (fun rl => outlLinks (r_short, rl))) = Bool.true := by decide)
+      (houtlInLinksOrder : ∀ r_long ∈ fd.regions,
+        let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
+          fd.outerRegionsOfInnerDag fd.outlives
+        InternalLink.mutBeforeSymProjDag
+          ((outlChildren r_long).flatMap (fun rs => outlLinks (rs, r_long))) = Bool.true := by decide)
+      (hnoMutRemEmpty : fd.hasMutSignature = Bool.false →
+        fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = [] := by decide)
+      (hA_sig : A_sig =
+        let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
+          fd.outerRegionsOfInnerDag fd.outlives
+        buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
+          fd.outerRegionsOfInnerDag fd.outlives
+          (fun ρ => (pipeLinks ρ).flatMap InternalLink.pipeVals)
+          (fun ρ => A_out_ret_pipe ρ ++ A_ext_pipe ρ ++ (pipeLinks ρ).flatMap (InternalLink.pipeProjs ρ))
+          (fun ρ => (A_out_ret_main ρ).1 ++ (A_ext ρ).1 ++
+            (pipeLinks ρ).flatMap InternalLink.mainVals ++
+            (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap InternalLink.mainVals) ++
+            (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
+              (fun rl => (outlLinks (ρ, rl)).flatMap InternalLink.pipeVals))
+          (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++
+            (pipeLinks ρ).flatMap (InternalLink.mainProjs ρ) ++
+            (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
+            (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
+              (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
+          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
+      FinalSymDag fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
+
 /-! ## Stage 1b Compatibility & Disjointness Lemmas -/
 
 theorem ProjOutputList.length_eq {Ω : State} {τs : List Ty} {vs : List Val}
@@ -2135,6 +2295,13 @@ theorem ProjOutputList.length_eq {Ω : State} {τs : List Ty} {vs : List Val}
 theorem ProjOutputNestedList.length_eq {Ω : State} {τs : List Ty} {vs : List Val}
     {A : RegionVar → List Val × List AbsProj} {P : RegionVar → List AbsProj}
     (h : ProjOutputNestedList Ω τs vs A P) : vs.length = τs.length := by
+  induction h with
+  | nil => rfl
+  | cons _ _ _ ih => simp [ih]
+
+theorem ProjOutputDagList.length_eq {Ω : State} {τs : List Ty} {vs : List Val}
+    {A : RegionVar → List Val × List AbsProj} {P : RegionVar → List AbsProj}
+    (h : ProjOutputDagList Ω τs vs A P) : vs.length = τs.length := by
   induction h with
   | nil => rfl
   | cons _ _ _ ih => simp [ih]
@@ -2266,7 +2433,7 @@ theorem InitSym.absIds_length {fd : FunDecl} {absIds : List AbsId}
     absIds.length = fd.regions.length := by
   cases h with
   | mk hlenAbs _ _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
-  | mkNested _ _ hlenAbs _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
+  | mkNested _ _ hlenAbs _ _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
 
 theorem InitSym.absIds_nodup {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
@@ -2274,7 +2441,7 @@ theorem InitSym.absIds_nodup {fd : FunDecl} {absIds : List AbsId}
     absIds.Nodup := by
   cases h with
   | mk _ hnodup _ _ _ _ _ _ _ _ _ _ => exact hnodup
-  | mkNested _ _ _ _ hnodupAll _ _ _ _ _ _ _ _ => exact (List.nodup_append.mp hnodupAll).1
+  | mkNested _ _ _ _ hnodupAll _ _ _ _ _ _ _ _ _ => exact (List.nodup_append.mp hnodupAll).1
 
 theorem InitSym.params_length {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
@@ -2283,7 +2450,7 @@ theorem InitSym.params_length {fd : FunDecl} {absIds : List AbsId}
   cases h with
   | mk _ _ _ hparams _ _ _ _ _ _ _ _ =>
     simpa [List.length_map] using ProjOutputList.length_eq hparams
-  | mkNested _ _ _ _ _ _ hparams _ _ _ _ _ _ =>
+  | mkNested _ _ _ _ _ _ hparams _ _ _ _ _ _ _ =>
     simpa [List.length_map] using ProjOutputNestedList.length_eq hparams
 
 theorem InitSym.nodup_vars {fd : FunDecl} {absIds : List AbsId}
@@ -2292,7 +2459,7 @@ theorem InitSym.nodup_vars {fd : FunDecl} {absIds : List AbsId}
     (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by
   cases h with
   | mk _ _ _ _ _ _ _ hnd _ _ _ _ => exact hnd
-  | mkNested _ _ _ _ _ _ _ _ _ _ hnd _ _ => exact hnd
+  | mkNested _ _ _ _ _ _ _ _ _ _ hnd _ _ _ => exact hnd
 
 theorem InitSym.nodup_regions {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
@@ -2300,7 +2467,7 @@ theorem InitSym.nodup_regions {fd : FunDecl} {absIds : List AbsId}
     fd.regions.Nodup := by
   cases h with
   | mk _ _ _ _ _ _ _ _ hnd _ _ _ => exact hnd
-  | mkNested _ _ _ _ _ _ _ _ _ _ _ hnd _ => exact hnd
+  | mkNested _ _ _ _ _ _ _ _ _ _ _ hnd _ _ => exact hnd
 
 theorem InitSym.hasSelfNestedMut_false {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
@@ -2308,7 +2475,7 @@ theorem InitSym.hasSelfNestedMut_false {fd : FunDecl} {absIds : List AbsId}
     hasSelfNestedMut fd.params fd.retTy = Bool.false := by
   cases h with
   | mk _ _ _ _ _ _ _ _ _ _ hs _ => exact hs
-  | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ => exact hs
+  | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ _ => exact hs
 
 theorem InstSig.hasSelfNestedMut_false {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
@@ -2318,5 +2485,51 @@ theorem InstSig.hasSelfNestedMut_false {Ω : State} {regions : List RegionVar}
   cases h with
   | mk _ _ _ _ _ _ _ _ _ _ _ hs _ => exact hs
   | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact hs
+
+theorem InitSymDag.absIds_length {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
+    absIds.length = fd.regions.length := by
+  cases h with | mk _ _ hlenAbs _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
+
+theorem InitSymDag.absIds_nodup {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
+    absIds.Nodup := by
+  cases h with | mk _ _ _ _ hnodupAll _ _ _ _ _ _ _ _ => exact (List.nodup_append.mp hnodupAll).1
+
+theorem InitSymDag.params_length {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
+    paramVals.length = fd.params.length := by
+  cases h with
+  | mk _ _ _ _ _ _ hparams _ _ _ _ _ _ =>
+    simpa [List.length_map] using ProjOutputDagList.length_eq hparams
+
+theorem InitSymDag.nodup_vars {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
+    (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by
+  cases h with | mk _ _ _ _ _ _ _ _ _ _ hnd _ _ => exact hnd
+
+theorem InitSymDag.nodup_regions {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
+    fd.regions.Nodup := by
+  cases h with | mk _ _ _ _ _ _ _ _ _ _ _ hnd _ => exact hnd
+
+theorem InitSymDag.hasSelfNestedMut_false {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
+    (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
+    hasSelfNestedMut fd.params fd.retTy = Bool.false := by
+  cases h with | mk _ hs _ _ _ _ _ _ _ _ _ _ _ => exact hs
+
+theorem InstSigDag.hasSelfNestedMut_false {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {outlives : List (RegionVar × RegionVar)}
+    {As : List RegionAbs} {v_out : Val}
+    (h : InstSigDag Ω regions paramTys argVals retTy outlives As v_out) :
+    hasSelfNestedMutTys paramTys retTy = Bool.false := by
+  cases h with | mk => assumption
 
 end LeanDev.LLBCSharp

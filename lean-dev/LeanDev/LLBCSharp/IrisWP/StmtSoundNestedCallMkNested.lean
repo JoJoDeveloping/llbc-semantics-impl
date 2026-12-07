@@ -5039,6 +5039,7 @@ private theorem mkCallNestedPure2
       CtxWF ctx →
       (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
       (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ, (∀ v shr hv, resLoan' ℓ v shr hv ⊢ resLoan' ℓ v shr hv ∗ resLoan' ℓ v shr hv) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
       (∀ ℓ k, loanChildSlot' ℓ = some k →
         (∃ p c i, k = LLBCSharp.SlotKey.childOut p c i) ∨ ctx.loanChildSlot? ℓ = some k) →
       CtxWF ⟨resBor', resLoan', consumers', edgeChildTys', remAbs', remAbsShr', loanChildSlot'⟩)
@@ -5053,6 +5054,7 @@ private theorem mkCallNestedPure2
     (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂)
     (hresBor_dup : ∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr)
+    (hresLoan_dup : ∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)
     (hback_len : backHVs.length = fd.regions.length +
       (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
     (hbind_backs : bindCallBacksNestedAux fd fd.regions As backHVs ρ_n = some ρ_backs)
@@ -5127,7 +5129,7 @@ private theorem mkCallNestedPure2
       L' fd absIds pipeIds inBorLoans childSlotPairs muts
   have hCtxWF' : CtxWF ctx' := by
     refine hCtx_pres ctx ctx'.resBor ctx'.resLoan ctx'.consumers ctx'.edgeChildTys
-      ctx'.remAbs ctx'.remAbsShr ctx'.loanChildSlot? hCtxWF ?_ ?_ ?_
+      ctx'.remAbs ctx'.remAbsShr ctx'.loanChildSlot? hCtxWF ?_ ?_ ?_ ?_
     · intro ℓ
       dsimp only [ctx', callNestedCtxExt]
       split
@@ -5138,6 +5140,11 @@ private theorem mkCallNestedPure2
       cases hmut : muts.find? (fun m => m.ℓ_out == ℓ) with
       | none => right; rfl
       | some m => left; intro v shr hv₁ hv₂; exact hresLoan_indep m.ℓ_pl v shr hv₁ hv₂
+    · intro ℓ
+      dsimp only [ctx', callNestedCtxExt]
+      cases hmut : muts.find? (fun m => m.ℓ_out == ℓ) with
+      | none => right; rfl
+      | some m => left; intro v shr hv; exact hresLoan_dup m.ℓ_pl v shr hv
     · intro ℓ k hk
       dsimp only [ctx', callNestedCtxExt] at hk
       cases hf : childSlotPairs.find? (fun p => p.1 == ℓ) with
@@ -6092,6 +6099,7 @@ private theorem mkCallNestedW2
       CtxWF ctx →
       (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
       (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ, (∀ v shr hv, resLoan' ℓ v shr hv ⊢ resLoan' ℓ v shr hv ∗ resLoan' ℓ v shr hv) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
       (∀ ℓ k, loanChildSlot' ℓ = some k →
         (∃ p c i, k = LLBCSharp.SlotKey.childOut p c i) ∨ ctx.loanChildSlot? ℓ = some k) →
       CtxWF ⟨resBor', resLoan', consumers', edgeChildTys', remAbs', remAbsShr', loanChildSlot'⟩)
@@ -6106,6 +6114,7 @@ private theorem mkCallNestedW2
     (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂)
     (hresBor_dup : ∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr)
+    (hresLoan_dup : ∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)
     (hback_len : backHVs.length = fd.regions.length +
       (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
     (hbind_backs : bindCallBacksNestedAux fd fd.regions As backHVs ρ_n = some ρ_backs)
@@ -6156,7 +6165,7 @@ private theorem mkCallNestedW2
     mkCallNestedPure2 (hlc := hlc) (GF := GF) (γt := γt) (L_ext := L_ext) (S_sym_ext := S_sym_ext)
       (remAbsShr := remAbsShr) (outerChildEdgeShr := outerChildEdgeShr)
       (u := u) (v_p := v_p) (ρ_n := ρ_n) CtxWF hCtx_pres hCtxWF hΩ₀ hwaits₀ hpend₀
-      hΩ_n_abs_eq hndR hret_regs _hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup
+      hΩ_n_abs_eq hndR hret_regs _hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup hresLoan_dup
       hback_len hbind_backs hperm_all hin_shr_info h_in_bsr h_arg_slots p1
   exact ⟨⟨ctx', fracsReq', fracsOut', newEdges⟩, p2⟩
 
@@ -6384,6 +6393,7 @@ private theorem call_nested_prepare_w2
       c.CtxWF ctx →
       (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
       (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ, (∀ v shr hv, resLoan' ℓ v shr hv ⊢ resLoan' ℓ v shr hv ∗ resLoan' ℓ v shr hv) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
       (∀ ℓ k, loanChildSlot' ℓ = some k →
         (∃ p c i, k = LLBCSharp.SlotKey.childOut p c i) ∨ ctx.loanChildSlot? ℓ = some k) →
       c.CtxWF ⟨resBor', resLoan', consumers', edgeChildTys', remAbs', remAbsShr', loanChildSlot'⟩)
@@ -6399,6 +6409,7 @@ private theorem call_nested_prepare_w2
     (hchild_call : c.As.map RegionAbs.childOutTys = c.fd.callExpectedChildTys)
     (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, c.resLoan ℓ v shr hv₁ ⊢ c.resLoan ℓ v shr hv₂)
     (hresBor_dup : ∀ ℓ v shr, c.resBor ℓ v shr ⊢ c.resBor ℓ v shr ∗ c.resBor ℓ v shr)
+    (hresLoan_dup : ∀ ℓ v shr hv, c.resLoan ℓ v shr hv ⊢ c.resLoan ℓ v shr hv ∗ c.resLoan ℓ v shr hv)
     (hback_len : c.backHVs.length = c.fd.regions.length +
       (nestedInnerRegionsOf c.fd.regions (c.fd.params.map Prod.snd) c.fd.retTy).length)
     (hbind_backs : bindCallBacksNestedAux c.fd c.fd.regions c.As c.backHVs ρ_n = some c.ρ_backs)
@@ -6449,7 +6460,7 @@ private theorem call_nested_prepare_w2
         w1.outerEdgeTys w1.noPureShr w1.muts w1.shrs w1.syms w1.symBs w1.ρ_abs w2.ctx' w2.fracsReq' w2.fracsOut' w2.newEdges :=
   mkCallNestedW2 (hlc := hlc) (GF := GF) (γt := c.γt) (L_ext := c.L_ext) (S_sym_ext := c.S_sym_ext)
     (u := c.u) (v_p := c.v_p) (ρ_n := ρ_n) c.CtxWF hCtx_pres hCtxWF hΩ₀ hwaits₀ hpend₀
-    hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup
+    hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup hresLoan_dup
     hback_len hbind_backs hperm_all hin_shr_info h_in_bsr h_arg_slots w1 p1
 
 private theorem call_nested_prepare_as_ent
@@ -6560,7 +6571,7 @@ theorem call_nested_post_assign_hook
     hCtx_pres hCtxWF henv hstep_n hL_ext_dom0 hpin₀ hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀
     hproj₀ hwaits₀ hpend₀ hslot₀ habs_nr₀ hparams_noRef hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hpure
     hargs hinst hchild_call habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
-    hret_llbc_wf htm_ret hshr_ret hresLoan_indep hresBor_dup hback_len hρ_backs_prog hρ_backs_sym hρ_backs_anon
+    hret_llbc_wf htm_ret hshr_ret hresLoan_indep hresBor_dup hresLoan_dup hback_len hρ_backs_prog hρ_backs_sym hρ_backs_anon
     hρ_backs_back_old hbind_backs hρ_peek_dest habs_n_wf hlen_p hperm_all
     hin_shr_info _hsym_shr_info hinSymBs_cov hin_projs_spine h_in_bsr h_arg_slots h_ext_pm_nest
     h_ext_pm_out h_ext_ps_out
@@ -6586,7 +6597,7 @@ theorem call_nested_post_assign_hook
   obtain ⟨w2, p2⟩ :=
     call_nested_prepare_w2 (hlc := hlc) (GF := GF) c
       hCtx_pres hCtxWF hΩ₀ hwaits₀ hpend₀
-      hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup
+      hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup hresLoan_dup
       hback_len hbind_backs hperm_all hin_shr_info h_in_bsr h_arg_slots w1 p1
   have hpure_w1 : ITree.Iris.pureShrM GF Eff = Bool.true → w1.noPureShr = Bool.false → (!c.fd.emitBack) = Bool.true := by
     intro hm hnps

@@ -31,7 +31,8 @@ theorem fn_body_sound_sym {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckne
       fd_s.nestedInnerRegions = [] ∧
       (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
       (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
-      hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false) :
+      hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
+      fd_s.outlives = []) :
     ⊢@{IProp GF}
       □ ProgFnSpecs γt st E prog_sym fnEnv -∗
       funSpecPreBody γt E fnEnv i -∗
@@ -66,7 +67,8 @@ theorem fn_body_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckness} 
       fd_s.nestedInnerRegions = [] ∧
       (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
       (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
-      hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false) :
+      hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
+      fd_s.outlives = []) :
     ⊢@{IProp GF}
       LLBC.Iris.ownLLBCProg prog -∗
       □ ProgFnSpecs γt st E (toSymbolicProg prog) fnEnv -∗
@@ -124,12 +126,13 @@ theorem prog_fnSpecs_quant_sound {hlc : HasLC} {st : Iris.Stuckness}
       fd_s.nestedInnerRegions = [] ∧
       (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
       (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
-      hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false := by
+      hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
+      fd_s.outlives = [] := by
     intro fn fd_s hf
     obtain ⟨f_sem, _, absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body,
       hinit, _, _, hregs_p, hregs_r, _, _, hflat⟩ :=
       hbc fd_s (List.mem_of_find?_eq_some hf)
-    exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false⟩
+    exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false, InitSym.outlives_eq_nil hinit⟩
   iintro #Hprog
   iloeb as IH
   iintro !> %γt %E %hsub

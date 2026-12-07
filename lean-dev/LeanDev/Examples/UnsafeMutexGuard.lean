@@ -5131,6 +5131,160 @@ private theorem tyMatches_guardDerefMut_arg {τ : LLBC.Ty} {v : LLBC.Val} {hv : 
         cases hn1; cases hn2
         exact ⟨(_, _), rfl⟩
 
+private theorem hasSelfNestedMut_false_of_hasBorrows_false {τ : LLBCSharp.Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.hasSelfNestedMut = Bool.false := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair _ _ ih0 ih1 | sum _ _ ih0 ih1 =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.hasSelfNestedMut, ih0 h.1, ih1 h.2]
+  | unsafeCell _ ih =>
+    simp only [LLBCSharp.Ty.hasBorrows] at h
+    exact ih h
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at h
+
+private theorem hasNestedMut_false_of_hasBorrows_false {τ : LLBCSharp.Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.hasNestedMut = Bool.false := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair _ _ ih0 ih1 | sum _ _ ih0 ih1 =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.hasNestedMut, ih0 h.1, ih1 h.2]
+  | unsafeCell _ ih =>
+    simp only [LLBCSharp.Ty.hasBorrows] at h
+    exact ih h
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at h
+
+private theorem noNestedMutInSum_of_hasBorrows_false {τ : LLBCSharp.Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.noNestedMutInSum = Bool.true := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair _ _ ih0 ih1 =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.noNestedMutInSum, ih0 h.1, ih1 h.2]
+  | sum _ _ =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.noNestedMutInSum,
+      hasNestedMut_false_of_hasBorrows_false h.1,
+      hasNestedMut_false_of_hasBorrows_false h.2,
+      hasMutBorrows_eq_false_of_hasBorrows_false h.1,
+      hasMutBorrows_eq_false_of_hasBorrows_false h.2]
+  | unsafeCell _ =>
+    simp only [LLBCSharp.Ty.hasBorrows] at h
+    simp [LLBCSharp.Ty.noNestedMutInSum, hasNestedMut_false_of_hasBorrows_false h]
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at h
+
+private theorem guardDerefMut_sigFlags (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (ht_hb : τ.hasBorrows = Bool.false)
+    (ht_cr : ∀ ρ, τ.containsRegion ρ = Bool.false)
+    (name : String) :
+    (guardDerefMutSigOf τ name).toSymbolicStub.isStage1aFlatSig = Bool.false ∧
+    (guardDerefMutSigOf τ name).toSymbolicStub.isStage1bNested2Sig = Bool.true := by
+  have hni := nestedInnerRegionsOf_guardDerefMut τ hnb ht_hb ht_cr name
+  have hnoSum_p : ∀ τ' ∈ (guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd,
+      τ'.noNestedMutInSum = Bool.true := by
+    intro τ' hτ'
+    simp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+      List.map_cons, List.map_nil, List.mem_singleton] at hτ'
+    subst hτ'
+    simp [LLBCSharp.Ty.noNestedMutInSum, LLBCSharp.Ty.hasNestedMut]
+  have hnoSum_r : (guardDerefMutSigOf τ name).toSymbolicStub.retTy.noNestedMutInSum = Bool.true := by
+    simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+      LLBCSharp.Ty.noNestedMutInSum, hasNestedMut_false_of_hasBorrows_false hnb,
+      noNestedMutInSum_of_hasBorrows_false hnb]
+  have hflat : (guardDerefMutSigOf τ name).toSymbolicStub.isStage1aFlatSig = Bool.false := by
+    dsimp only [LLBCSharp.FunDecl.isStage1aFlatSig, LLBCSharp.FunDecl.nestedInnerRegionsDag]
+    rw [LLBCSharp.IrisWP.nestedInnerRegionsDagOf_eq_nestedInnerRegionsOf_of_noNestedMutInSum
+      _ _ _ hnoSum_p hnoSum_r]
+    dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map] at hni ⊢
+    rw [hni]; rfl
+  have hadt_hb := mutexGuardSpec_hasBorrows 0 τ
+  have hadt_fm := mutexGuardSpec_flatMut 0 ht_hb
+  have hadt_cr1 := mutexGuardSpec_containsRegion_ne (by decide : ((1 : RegionVar) == 0) = Bool.false) (ht_cr 1)
+  have hgb0 := giveBackDataTy?_mutexGuard [0] 0 ht_hb
+  have houter0 : LLBCSharp.outerRegionsOfInnerTys
+      ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
+      (guardDerefMutSigOf τ name).toSymbolicStub.retTy 0 = [1] := by
+    obtain ⟨hc, _⟩ := hasBorrows_false_sym_helpers hnb
+    have hc_ret : LLBCSharp.Ty.collectNestedOuterRegions 0 (.refMut 1 (toSymbolicTy τ)) = [] := by
+      simp [LLBCSharp.Ty.collectNestedOuterRegions, hnb, hc]
+    have hc_par := collectNestedOuterRegions_refMut_mutexGuard 0 ht_hb ht_cr
+    simp only [LLBCSharp.outerRegionsOfInnerTys, LLBCSharp.outerRegionsOfInner,
+      guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+      List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
+      List.append_nil, hc_par, hc_ret]
+    rfl
+  have hws2 : LLBCSharp.wellShapedNested2Sig (guardDerefMutSigOf τ name).toSymbolicStub.regions
+      ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
+      (guardDerefMutSigOf τ name).toSymbolicStub.retTy = Bool.true := by
+    dsimp only [LLBCSharp.wellShapedNested2Sig]
+    have hni' : LLBCSharp.nestedInnerRegionsOf (guardDerefMutSigOf τ name).toSymbolicStub.regions
+        ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
+        (guardDerefMutSigOf τ name).toSymbolicStub.retTy = [0] := by
+      simpa [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy] using hni
+    rw [hni']
+    have hself_p : (LLBCSharp.Ty.refMut 1 (.adt (mutexGuardSpec 0 τ))).hasSelfNestedMut = Bool.false := by
+      simp only [LLBCSharp.Ty.hasSelfNestedMut, LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.containsRegion,
+        hadt_hb, hadt_cr1, Bool.and_false, Bool.or_self]
+    have hself_r : (LLBCSharp.Ty.refMut 1 (toSymbolicTy τ)).hasSelfNestedMut = Bool.false := by
+      simp only [LLBCSharp.Ty.hasSelfNestedMut, hnb, hasSelfNestedMut_false_of_hasBorrows_false hnb,
+        Bool.false_and, Bool.or_self]
+    have hself_tys : LLBCSharp.hasSelfNestedMutTys
+        ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
+        (guardDerefMutSigOf τ name).toSymbolicStub.retTy = Bool.false := by
+      simp [LLBCSharp.hasSelfNestedMutTys, LLBCSharp.hasSelfNestedMut, guardDerefMutSigOf,
+        LLBC.FunSig.toSymbolicStub, toSymbolicTy, hself_p, hself_r]
+    have hret_inner0 : (guardDerefMutSigOf τ name).toSymbolicStub.retTy.nestedMutInnerDataTysAt 0 = [] := by
+      simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+        LLBCSharp.Ty.nestedMutInnerDataTysAt, hnb]
+    have hret_for10 : (guardDerefMutSigOf τ name).toSymbolicStub.retTy.nestedMutInnerDataTysForOuter 1 0 = [] := by
+      simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+        LLBCSharp.Ty.nestedMutInnerDataTysForOuter, hnb]
+    have houter_child1 : LLBCSharp.outerChildDataTysSig
+        (guardDerefMutSigOf τ name).toSymbolicStub.regions
+        ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
+        (guardDerefMutSigOf τ name).toSymbolicStub.retTy 1 = [] := by
+      dsimp only [LLBCSharp.outerChildDataTysSig]
+      rw [hni']
+      simp only [houter0, List.filter_cons, List.filter_nil, List.contains_cons,
+        List.contains_nil, beq_self_eq_true, Bool.or_false, ↓reduceIte,
+        List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      exact hret_for10
+    have hp_inner0 : LLBCSharp.Ty.nestedMutInnerDataTysAt 0 (.refMut 1 (.adt (mutexGuardSpec 0 τ))) = [] := by
+      simp [LLBCSharp.Ty.nestedMutInnerDataTysAt, hgb0]
+    have hret_match : LLBCSharp.retNestedChildMatchesErase
+        (guardDerefMutSigOf τ name).toSymbolicStub.regions
+        ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd)
+        (guardDerefMutSigOf τ name).toSymbolicStub.retTy = Bool.true := by
+      dsimp only [LLBCSharp.retNestedChildMatchesErase]
+      rw [hni']
+      simp only [houter0, List.all_cons, List.all_nil, Bool.and_true, List.filter_cons,
+        List.filter_nil, Bool.and_eq_true, beq_iff_eq]
+      dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
+      simp only [List.contains_cons, List.contains_nil, beq_self_eq_true, Bool.or_false,
+        List.map_cons, List.map_nil, List.all_cons, List.all_nil, Bool.and_true,
+        toSymbolicTy, LLBCSharp.Ty.noNestedMutUnderRegion, LLBCSharp.Ty.nestedChildEraseOk,
+        LLBCSharp.Ty.nestedRetChildPairs, hnb, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        decide_eq_true_eq]
+      dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy] at hret_for10
+      simp [hret_for10]
+    have hnoSum_p_all :
+        ((guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd).all
+          LLBCSharp.Ty.noNestedMutInSum = Bool.true := by
+      simp only [List.all_eq_true]
+      exact hnoSum_p
+    simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, beq_iff_eq]
+    refine ⟨⟨⟨⟨⟨by simp [guardDerefMutSigOf], hself_tys⟩, hnoSum_p_all⟩, hnoSum_r⟩, ?_⟩, hret_match⟩
+    dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map] at houter0 houter_child1 hret_inner0 ⊢
+    simp [houter0, houter_child1, hret_inner0, LLBCSharp.Ty.nestedParamInnerClean,
+      LLBCSharp.Ty.nestedPairCleanAt, hp_inner0]
+  have hn2 : (guardDerefMutSigOf τ name).toSymbolicStub.isStage1bNested2Sig = Bool.true := by
+    refine LLBCSharp.IrisWP.isStage1bNested2Sig_of_ws2_outlives_empty _ ?_ hws2 rfl
+    dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map] at hni ⊢
+    rw [hni]; rfl
+  exact ⟨hflat, hn2⟩
+
 theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] [MutexGuardGpreS GF]
     {lp : LinkedProgNested SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
@@ -5159,6 +5313,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   iclear Hprog HAll
   unfold LLBCSharp.IrisWP.funSpecPreBodyNested
   icases Hpre with ⟨%f_sem, %⟨hfn_eq, hlen_llbc, hlen_hvs, _hws2, htm, hshr⟩, Hargs, _Hshr_in, Hwp⟩
+  have ⟨hflat_sig, hn2_sig⟩ := guardDerefMut_sigFlags τ hnb ht_hb ht_cr name
   have hsig_name : (guardDerefMutExternOf τ hnb name ht_hb ht_cr).sig.name = name := rfl
   rw [hi_fn, hsig_name, hfind_sem] at hfn_eq
   cases hfn_eq
@@ -5174,9 +5329,11 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     simpa [hi_fd, guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutSigOf,
       LLBC.FunSig.toSymbolicStub] using hlen_hvs)
   rw [hi_fd, hv_in_llbc, hhv_in] at htm hshr
-  simp only [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, ExternFunNested.toSymbolicStub,
-    guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map, List.zip_cons_cons,
-    List.zip_nil_left, List.flatMap_cons, List.flatMap_nil, List.append_nil] at htm hshr
+  rw [show (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
+      (guardDerefMutSigOf τ name).toSymbolicStub from rfl, hflat_sig, hn2_sig] at htm hshr
+  simp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map, List.zip_cons_cons,
+    List.zip_nil_left, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    Bool.false_eq_true, ↓reduceIte] at htm hshr
   have htm₀ : TyMatchesLLBC (.refMut 1 (.adt (mutexGuardSpec 0 τ))) v_in_llbc hv_in := by
     cases htm with | cons h1 _ => exact h1
   obtain ⟨x, hx_eq⟩ := tyMatches_guardDerefMut_arg htm₀
@@ -5184,20 +5341,6 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   obtain ⟨ℓ_g, ρ', ownAux_g, vs_g', hv_in_eq, _⟩ := tyMatches_mutProj_guard_inv ht_nr htm₀
   subst hv_in_eq
   have hshr_nil : i.shrArgs = [] := by
-    have hne : !(nestedInnerRegionsOf [1, 0] [.refMut 1 (.adt (mutexGuardSpec 0 τ))]
-        (.refMut 1 (toSymbolicTy τ))).isEmpty = Bool.true := by
-      have hni := nestedInnerRegionsOf_guardDerefMut τ hnb ht_hb ht_cr name
-      dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map] at hni
-      rw [hni]; rfl
-    have hne' := hne
-    dsimp only [mutexGuardSpec] at hne'
-    have h_if : (if (!(nestedInnerRegionsOf [1, 0]
-          [LLBCSharp.Ty.refMut 1 (LLBCSharp.Ty.adt (AdtSpec.mk "MutexGuard" (TyList.cons τ TyList.nil) 0 (ModelTy.nat.prod ModelTy.nat) { isFreeze := false, isSend := false, isSync := τ.isSync } [0] [none]))]
-          (LLBCSharp.Ty.refMut 1 (toSymbolicTy τ))).isEmpty) = Bool.true then
-        LLBCSharp.IrisWP.llbcShrLeavesNested
-      else LLBCSharp.IrisWP.llbcShrLeaves) = LLBCSharp.IrisWP.llbcShrLeavesNested := by
-      rw [ite_eq_left_iff]; intro h; exact absurd hne' h
-    rw [h_if] at hshr
     simp only [LLBCSharp.IrisWP.llbcShrLeavesNested,
       LLBCSharp.Ty.hasBorrows, hadt_hb, LLBCSharp.Ty.flatMut, hadt_fm,
       Bool.and_self, ↓reduceIte, LLBCSharp.IrisWP.llbcShrLeaves,
@@ -5394,7 +5537,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   rw [hi_fd]
   rw [show (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
     (guardDerefMutSigOf τ name).toSymbolicStub from rfl]
-  simp only [hne_inner, hmut_sig, Bool.false_eq_true, ↓reduceIte]
+  simp only [hflat_sig, hn2_sig, hmut_sig, Bool.false_eq_true, ↓reduceIte]
   iexists (.borrowMut ℓ_ret v_v), hv_cur, [v_back1, v_back0_pipe, v_back0_main], [],
     resBor, resLoan, remAbs, outerChildEdge, remAbsShr, outerChildEdgeShr
   have hleaves_ret : LLBCSharp.IrisWP.llbcShrLeavesNested
@@ -5404,7 +5547,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   isplitl []
   · ipureintro
     refine ⟨rfl, htm_ret.isLLBC, htm_ret.hasOuterLoan_false, ?_, htm_ret, ?_, ?_,
-      (fun _ _ _ _ _ => .rfl), ?_⟩
+      (fun _ _ _ _ _ => .rfl), ?_, ?_⟩
     · simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         LLBC.Val.sizeof, LLBCSharp.Ty.sizeof]
     · have hni := nestedInnerRegionsOf_guardDerefMut τ hnb ht_hb ht_cr name
@@ -5414,6 +5557,8 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     · intro _ v shr
       iintro ⟨%hv_eq, %hs_eq⟩
       isplitl [] <;> (ipureintro; exact ⟨hv_eq, hs_eq⟩)
+    · intro _ _ _ _
+      iintro Hfalse; icases Hfalse with ⟨⟩
   isplitl [Hsl_v HI_v]
   · iapply (UnsafeAutomation.ownVal_borrowMut_intro γt ℓ_ret (a_m.shift 1) v_v) $$ Haddr_ret
     iapply (LLBC.Iris.ownValCells_iff_ownVal hplain_sym.to_ownPlainVal.hasOuterLoan_false).mpr
@@ -5548,7 +5693,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           · simp only [LLBCSharp.IrisWP.concreteAbsMutOutputsNested,
               Nat.zero_add, List.take_succ_cons, List.take_zero,
               LLBCSharp.IrisWP.isNestedMutSlot, LLBCSharp.Ty.hasBorrows,
-              LLBCSharp.Ty.flatMut, hadt_hb, hadt_fm,
+              LLBCSharp.Ty.nestedMutShapeOk, hadt_hb, hadt_fm,
               Bool.and_self, ↓reduceIte]
             isplitl [Hsl_v_new Hown_v_new Ho_lk_h Ho_m_h Hmod_g Hmg_g' Hrd_g Hpk_g Hag_c]
             · iexists v_g_in, []

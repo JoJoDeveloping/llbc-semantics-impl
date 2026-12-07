@@ -32,7 +32,7 @@ open LeanDev.LLBCSharp
 section NestedCtx
 
 /-- Alias for the shared `OwnStateNested.UniversalNestedCtxWF` (`loanChildSlot_isChildOut`,
-    `hresLoan_indep`, `hresBor_dup`). -/
+    `hresLoan_indep`, `hresLoan_dup`, `hresBor_dup`). -/
 abbrev NestedCtxWF {GF : BundledGFunctors} := @UniversalNestedCtxWF GF
 
 theorem NestedCtxWF.empty {GF : BundledGFunctors} :
@@ -44,6 +44,7 @@ theorem NestedCtxWF.rbFreshCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF}
     NestedCtxWF (rbFreshCtx ctx _absId) where
   loanChildSlot_isChildOut := hctx.loanChildSlot_isChildOut
   hresLoan_indep := hctx.hresLoan_indep
+  hresLoan_dup := hctx.hresLoan_dup
   hresBor_dup := hctx.hresBor_dup
 
 theorem NestedCtxWF.mergeWaitsCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF}
@@ -58,6 +59,7 @@ theorem NestedCtxWF.mergeWaitsCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF
       simp only [IrisWP.mergeWaitsCtx, h0, Option.map_some, Option.some.injEq] at hk
       rw [← hk]; exact ⟨_, _, _, rfl⟩
   hresLoan_indep := hctx.hresLoan_indep
+  hresLoan_dup := hctx.hresLoan_dup
   hresBor_dup := hctx.hresBor_dup
 
 theorem NestedCtxWF.mergeParentChildCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF}
@@ -72,6 +74,7 @@ theorem NestedCtxWF.mergeParentChildCtx {GF : BundledGFunctors} {ctx : NestedRes
       simp only [IrisWP.mergeParentChildCtx, h0, Option.map_some, Option.some.injEq] at hk
       rw [← hk]; exact ⟨_, _, _, rfl⟩
   hresLoan_indep := hctx.hresLoan_indep
+  hresLoan_dup := hctx.hresLoan_dup
   hresBor_dup := hctx.hresBor_dup
 
 private def rbFreshCtxList {GF : BundledGFunctors} (ctx : NestedResCtx GF) :

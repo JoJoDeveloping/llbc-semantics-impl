@@ -535,7 +535,7 @@ def reorgEndMutHole? (Ω : State) (h_loan h_borrow : Hole) : Option State :=
        v.canEndMutBor && decide (v.sizeof = τ.sizeof) &&
        (!h_loan.insideAbs || v.hasPlainTy τ) && decide (h_loan.UniqueAbsIn Ω) &&
        decide (EqUpToRegions (stateValTy Ω v) τ) &&
-       (!h_loan.insideAbs || !(τ.hasBorrows && τ.flatMut)) &&
+       (!h_loan.insideAbs || !(τ.hasBorrows && τ.nestedMutShapeOk)) &&
        Ω.abs.all (fun B => B.projs.all (fun p => !(p.isPendingProjBorrows && p.containsLoan ℓ))) then
       match Ω.update h_borrow (.bot (.refMut 0 v.ty)) with
       | some Ω₁ => Ω₁.update h_loan v
@@ -763,6 +763,52 @@ def reorgExpandSymRefMutInfo? (Ω : State) (h : Hole) :
 def reorgExpandSymRefMut? (Ω : State) (h : Hole) : Option State :=
   (reorgExpandSymRefMutInfo? Ω h).map Prod.fst
 
+/-- Computable `expandSymRefMutNested` reorganization step returning
+    `(Ω', ownerId, ℓ, σ, σ₀, r, τ₀)`. -/
+def reorgExpandSymRefMutNestedInfo? (Ω : State) (h : Hole) :
+    Option (State × AbsId × Loan × SymId × SymId × RegionVar × Ty) :=
+  match Ω.lookup h with
+  | some (.symB σ (.refMut r τ₀)) =>
+    if τ₀.hasBorrows && τ₀.nestedMutShapeOk && !τ₀.containsRegion r && τ₀.noRefInRef then
+      withNat Ω.nextLoan fun ℓ =>
+      withNat Ω.nextSym fun σ₀ =>
+      if !Ω.hasLoan ℓ && !Ω.hasSym σ₀ && decide (h.UniqueAbsIn Ω) &&
+          !h.insideAbs then
+        match Ω.update h (.borrowMut ℓ (.symB σ₀ τ₀)) with
+        | some Ω₁ =>
+          Ω₁.abs.findSome? fun A_owner =>
+            (List.range A_owner.projs.length).findSome? fun idx =>
+              match (A_owner.projs[idx]? : Option AbsProj) with
+              | some (.projLoans σ' (.refMut r' τ₀') R_reg) =>
+                if σ' == σ && r' == r && τ₀' == τ₀ && R_reg.contains r &&
+                   (!τ₀.hasShrBorrows || !τ₀.containsAnyRegion R_reg) then
+                  let pre := A_owner.projs.take idx
+                  let suf := A_owner.projs.drop (idx + 1)
+                  if Ω₁.findAbs? A_owner.absId == some A_owner &&
+                     decide (Ω₁.UniqueAbsAt A_owner.absId) &&
+                     A_owner.projs == pre ++ [.projLoans σ (.refMut r τ₀) R_reg] ++ suf &&
+                     (pre ++ suf).all (fun p => !(p.isProjLoans && (p.symId == σ))) &&
+                     Ω₁.abs.all (fun B => B.absId == A_owner.absId ||
+                       B.projs.all (fun p =>
+                         !(p.isProjLoans && (p.symId == σ) &&
+                           (p.regions.contains r ||
+                             match p with
+                             | .projLoans _ (.refMut r_p _) R_p => R_p.contains r_p
+                             | _ => Bool.false)))) then
+                    some (Ω₁.expandSymRefMutNestedProjs A_owner.absId ℓ σ σ₀ r τ₀,
+                      A_owner.absId, ℓ, σ, σ₀, r, τ₀)
+                  else none
+                else none
+              | _ => none
+        | none => none
+      else none
+    else none
+  | _ => none
+
+/-- Computable `expandSymRefMutNested` reorganization step given explicit hole `h`. -/
+def reorgExpandSymRefMutNested? (Ω : State) (h : Hole) : Option State :=
+  (reorgExpandSymRefMutNestedInfo? Ω h).map Prod.fst
+
 /-- Computable `expandSymRef` reorganization step returning `(Ω', ownerId, ℓ, σ, σ₀, r, τ₀)`. -/
 def reorgExpandSymRefInfo? (Ω : State) (h : Hole) :
     Option (State × AbsId × Loan × SymId × SymId × RegionVar × Ty) :=
@@ -805,7 +851,7 @@ def releaseAbsVals? (Ω : State) (nextU : Unnamed) (nextS : SymId) :
           fun (Ω', pairs, shrPairs) => (Ω', pairs, (nextU, ℓ, τ) :: shrPairs)
       else none
     | .borrowMut ℓ v' =>
-      if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
+      if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.nestedMutShapeOk) &&
          (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
         (releaseAbsVals? (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
           (nextU + 1) (nextS + 1) vs).map
@@ -873,7 +919,7 @@ def releaseAbsValsNested? (projs : List AbsProj) (Ω : State) (nextU : Unnamed) 
     | .borrowMut ℓ v' =>
       match v' with
       | .ignored τ_in =>
-        if τ_in.hasBorrows && τ_in.flatMut then
+        if τ_in.hasBorrows && τ_in.nestedMutShapeOk then
           if (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS &&
              !(projs.any fun p => p.symId == nextS) && τ_in.noRefInRef then
             let Ω₁ := (Ω.set (.unnamed nextU) (.borrowMut ℓ (.symB nextS τ_in))).resolvePendingLoanProjs ℓ nextS
@@ -882,7 +928,7 @@ def releaseAbsValsNested? (projs : List AbsProj) (Ω : State) (nextU : Unnamed) 
                 (Ω', (nextU, nextS, τ_in) :: pairs, (nextU, ℓ, nextS, τ_in) :: nPairs, shrPairs)
           else none
         else
-          if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
+          if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.nestedMutShapeOk) &&
              (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
             (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
               (nextU + 1) (nextS + 1) vs).map
@@ -890,7 +936,7 @@ def releaseAbsValsNested? (projs : List AbsProj) (Ω : State) (nextU : Unnamed) 
                 (Ω', (nextU, nextS, v'.ty) :: pairs, nPairs, shrPairs)
           else none
       | _ =>
-        if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
+        if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.nestedMutShapeOk) &&
            (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
           (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
             (nextU + 1) (nextS + 1) vs).map
@@ -1007,6 +1053,162 @@ def reorgSplitPendingMutHole? (Ω : State) (h_loan h_bor : Hole) (pipeId : AbsId
     else none
   | _, _ => none
 
+def targetsDisjointBool : List SplitPendingTarget → Bool
+  | [] => Bool.true
+  | t₁ :: ts =>
+    ts.all (fun t₂ => t₁.R_reg.all (fun r => !t₂.R_reg.contains r)) &&
+    targetsDisjointBool ts
+
+theorem targetsDisjoint_of_bool {targets : List SplitPendingTarget}
+    (h : targetsDisjointBool targets = Bool.true) :
+    targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg) := by
+  induction targets with
+  | nil => exact .nil
+  | cons t₁ ts ih =>
+    simp only [targetsDisjointBool, Bool.and_eq_true, List.all_eq_true,
+      Bool.not_eq_true'] at h
+    refine List.pairwise_cons.mpr ⟨fun t₂ ht₂ => ?_, ih h.2⟩
+    intro r hr₁ hr₂
+    have hf := h.1 t₂ ht₂ r hr₁
+    rw [List.contains_iff_mem.mpr hr₂] at hf
+    exact Bool.noConfusion hf
+
+def splitPendingPipesBool (Ω₂ : State) (h_loan : Hole) (ℓ : Loan) (τ_in : Ty)
+    (targets : List SplitPendingTarget) : Bool :=
+  targets.all (fun t =>
+    match Ω₂.findAbs? t.pipeId with
+    | some A_pipe =>
+      decide (Ω₂.UniqueAbsAt t.pipeId) &&
+      (A_pipe.projs == t.pre_p ++ [.pendingProjBorrows ℓ τ_in t.R_reg] ++ t.suf_p) &&
+      (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true)
+    | none => Bool.false)
+
+theorem splitPendingPipes_of_bool {Ω₂ : State} {h_loan : Hole} {ℓ : Loan} {τ_in : Ty}
+    {targets : List SplitPendingTarget}
+    (h : splitPendingPipesBool Ω₂ h_loan ℓ τ_in targets = Bool.true) :
+    ∀ t ∈ targets, ∃ A_pipe,
+      Ω₂.findAbs? t.pipeId = some A_pipe ∧
+      Ω₂.UniqueAbsAt t.pipeId ∧
+      A_pipe.projs = t.pre_p ++ [.pendingProjBorrows ℓ τ_in t.R_reg] ++ t.suf_p ∧
+      (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by
+  intro t ht
+  have ht' := List.all_eq_true.mp h t ht
+  cases hfind : Ω₂.findAbs? t.pipeId with
+  | none => simp [hfind] at ht'
+  | some A_pipe =>
+    simp only [hfind, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at ht'
+    exact ⟨A_pipe, rfl, ht'.1.1, ht'.1.2, ht'.2⟩
+
+def splitPendingNoOtherPendMultiBool (Ω₂ : State) (targets : List SplitPendingTarget)
+    (ℓ : Loan) (v_gb : Val) (τ_in : Ty) : Bool :=
+  Ω₂.abs.all (fun B =>
+    (match targets.find? (fun (t : SplitPendingTarget) => t.pipeId == B.absId) with
+      | some t => t.pre_p ++ t.suf_p
+      | none => B.projs).all (fun p =>
+      !(p.isPendingProjBorrows &&
+        (p.containsLoan ℓ ||
+          targets.any (fun t =>
+            (splitPendingByTyDag t.R_reg v_gb τ_in).2.2.any (fun q =>
+              match q with
+              | .pendingProjBorrows ℓ' _ _ => p.containsLoan ℓ'
+              | _ => Bool.false))))))
+
+theorem splitPendingNoOtherPendMulti_of_bool {Ω₂ : State} {targets : List SplitPendingTarget}
+    {ℓ : Loan} {v_gb : Val} {τ_in : Ty}
+    (h : splitPendingNoOtherPendMultiBool Ω₂ targets ℓ v_gb τ_in = Bool.true) :
+    ∀ B ∈ Ω₂.abs,
+      ∀ p ∈ (match targets.find? (fun (t : SplitPendingTarget) => t.pipeId == B.absId) with
+        | some t => t.pre_p ++ t.suf_p
+        | none => B.projs),
+        ¬ (p.isPendingProjBorrows = Bool.true ∧
+          (p.containsLoan ℓ = Bool.true ∨
+            ∃ t ∈ targets, ∃ ℓ' τ' R',
+              AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
+              p.containsLoan ℓ' = Bool.true)) := by
+  intro B hB p hp ⟨hpb, hcl⟩
+  have hB' := List.all_eq_true.mp h B hB
+  have hp' := List.all_eq_true.mp hB' p hp
+  simp only [hpb, Bool.true_and, Bool.not_eq_true', Bool.or_eq_false_iff] at hp'
+  rcases hcl with hcl₀ | ⟨t, ht, ℓ', τ', R', hmem, hcl'⟩
+  · exact absurd hcl₀ (by rw [hp'.1]; decide)
+  · have ht' := List.any_eq_false.mp hp'.2 t ht
+    have hq := List.any_eq_false.mp (Bool.eq_false_iff.mpr ht')
+      (AbsProj.pendingProjBorrows ℓ' τ' R') hmem
+    simp [hcl'] at hq
+
+def noPendNestedBorBool (Ω : State) (v_gb : Val) (τ_in : Ty) : Bool :=
+  (nestedBorrowMutIds v_gb τ_in).all (fun ℓ_m =>
+    Ω.abs.all (fun B => B.projs.all (fun p => !(p.isPendingProjLoans && p.containsLoan ℓ_m))))
+
+theorem noPendNestedBor_of_bool {Ω : State} {v_gb : Val} {τ_in : Ty}
+    (h : noPendNestedBorBool Ω v_gb τ_in = Bool.true) :
+    ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
+      ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true) := by
+  intro ℓ_m hℓ B hB p hp ⟨hpl, hcl⟩
+  have h1 := List.all_eq_true.mp h ℓ_m hℓ
+  have h2 := List.all_eq_true.mp h1 B hB
+  have h3 := List.all_eq_true.mp h2 p hp
+  simp [hpl, hcl] at h3
+
+/-- Computable `splitPendingMutBorrowMulti` reorganization step collecting all `pipe_ρ`
+    abstractions holding `.pendingProjBorrows ℓ τ_in _` into `targets`. -/
+def reorgSplitPendingMutMultiInfo? (Ω : State) (ℓ : Loan) :
+    Option (State × Hole × Hole × Ty × List SplitPendingTarget) :=
+  match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ with
+  | some h_loan, some h_bor =>
+    match Ω.lookup h_loan, Ω.lookup h_bor with
+    | some (.loanMut ℓ₁ τ_in), some (.borrowMut ℓ' v_gb) =>
+      if ℓ == ℓ₁ && ℓ == ℓ' && h_loan.insideAbs && !h_bor.insideBorrowedValue && !h_bor.insideAbs &&
+         τ_in.hasBorrows && τ_in.nestedMutShapeOk && v_gb.canSplitPendingMut &&
+         decide (h_loan.UniqueAbsIn Ω) then
+        match Ω.update h_bor (.bot (.refMut 0 v_gb.ty)) with
+        | some Ω₁ =>
+          let targets : List SplitPendingTarget :=
+            Ω₁.abs.filterMap fun A_pipe =>
+              match A_pipe.projs.findSome? (fun p => match p with
+                  | .pendingProjBorrows ℓp τp R_reg => if ℓp == ℓ && τp == τ_in then some R_reg else none
+                  | _ => none) with
+              | some R_reg =>
+                let (pre_p, suf_p) := splitAtAbsProj (.pendingProjBorrows ℓ τ_in R_reg) A_pipe.projs
+                some { pipeId := A_pipe.absId, R_reg := R_reg, pre_p := pre_p, suf_p := suf_p }
+              | none => none
+          let R_all := targets.flatMap SplitPendingTarget.R_reg
+          if !targets.isEmpty && decide ((targets.map SplitPendingTarget.pipeId).Nodup) &&
+             targetsDisjointBool targets && SplitPendingArgOKDag R_all v_gb τ_in &&
+             noShrPipeSymB R_all v_gb then
+            match Ω₁.update h_loan (splitPendingByTyDag R_all v_gb τ_in).1 with
+            | some Ω₂ =>
+              if splitPendingPipesBool Ω₂ h_loan ℓ τ_in targets &&
+                 splitPendingNoOtherPendMultiBool Ω₂ targets ℓ v_gb τ_in &&
+                 targets.all (fun t => SplitPendingTargetNoOverlap t.R_reg v_gb τ_in) &&
+                 noPendNestedBorBool Ω₂ v_gb τ_in then
+                some (updateAbsListMulti Ω₂ targets v_gb τ_in, h_loan, h_bor, τ_in, targets)
+              else none
+            | none => none
+          else none
+        | none => none
+      else none
+    | _, _ => none
+  | _, _ => none
+
+/-- Computable `splitPendingMutBorrowMulti` reorganization step for loan `ℓ`. -/
+def reorgSplitPendingMutMulti? (Ω : State) (ℓ : Loan) : Option State :=
+  (reorgSplitPendingMutMultiInfo? Ω ℓ).map Prod.fst
+
+/-- Whether `.splitPendingMut ℓ` requires `splitPendingMutBorrowMulti` (`≥ 2` targets or
+    non-flat inner type `!τ_in.flatMut`) rather than single-target `splitPendingMutBorrow`. -/
+def shouldUseSplitPendingMulti (Ω : State) (ℓ : Loan) : Bool :=
+  let targetCount :=
+    Ω.abs.countP (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ))
+  let nonFlat :=
+    match Ω.findMutLoanHole? ℓ with
+    | some h_loan =>
+      match Ω.lookup h_loan with
+      | some (.loanMut _ τ_in) => !τ_in.flatMut
+      | _ => Bool.false
+    | none => Bool.false
+  (targetCount ≥ 2) || nonFlat
+
 /-- High-level reorganization step descriptor (automatically locates holes by loan ID). -/
 inductive ReorgStep where
   | endMut (ℓ : Loan)
@@ -1018,10 +1220,12 @@ inductive ReorgStep where
   | endAbs (absId : AbsId)
   | endAbsNested (absId : AbsId)
   | splitPendingMut (ℓ : Loan)
+  | splitPendingMutMulti (ℓ : Loan)
   | splitPendingMutHole (h_loan h_bor : Hole) (pipeId : AbsId)
   | expandPair (h : Hole)
   | expandSymPair (h : Hole)
   | expandSymRefMut (h : Hole)
+  | expandSymRefMutNested (h : Hole)
   | expandSymRef (h : Hole)
   deriving DecidableEq, Repr
 
@@ -1048,15 +1252,20 @@ def runReorgStep? (Ω : State) : ReorgStep → Option State
   | .endAbs absId => reorgEndAbs? Ω absId
   | .endAbsNested absId => reorgEndAbsNested? Ω absId
   | .splitPendingMut ℓ =>
-    match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ,
-          Ω.abs.findSome? (fun B =>
-            if B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ) then some B.absId else none) with
-    | some h_loan, some h_bor, some pipeId => reorgSplitPendingMutHole? Ω h_loan h_bor pipeId
-    | _, _, _ => none
+    if shouldUseSplitPendingMulti Ω ℓ then
+      reorgSplitPendingMutMulti? Ω ℓ
+    else
+      match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ,
+            Ω.abs.findSome? (fun B =>
+              if B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ) then some B.absId else none) with
+      | some h_loan, some h_bor, some pipeId => reorgSplitPendingMutHole? Ω h_loan h_bor pipeId
+      | _, _, _ => none
+  | .splitPendingMutMulti ℓ => reorgSplitPendingMutMulti? Ω ℓ
   | .splitPendingMutHole h_loan h_bor pipeId => reorgSplitPendingMutHole? Ω h_loan h_bor pipeId
   | .expandPair h => reorgExpandPair? Ω h
   | .expandSymPair h => reorgExpandSymPair? Ω h
   | .expandSymRefMut h => reorgExpandSymRefMut? Ω h
+  | .expandSymRefMutNested h => reorgExpandSymRefMutNested? Ω h
   | .expandSymRef h => reorgExpandSymRef? Ω h
 
 /-! ## Computable `StateRelStep` Helpers (`runStateRelSteps?`) -/
@@ -1694,7 +1903,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ v) =>
       if v.hasNoBorrowsOrBot && v.hasNoLoansOrBorrows && !Ω.hasAbsId absId &&
-         !(v.ty.hasBorrows && v.ty.flatMut) then
+         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored v.ty)] }])
       else none
@@ -1702,7 +1911,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .anonMutBorMutLoanToAbs u absId regions =>
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)) =>
-      if !Ω.hasAbsId absId && !(τ.hasBorrows && τ.flatMut) then
+      if !Ω.hasAbsId absId && !(τ.hasBorrows && τ.nestedMutShapeOk) then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }])
       else none
@@ -1711,7 +1920,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ₀ (.loanShr ℓ₁ v)) =>
       if v.hasNoBorrowsOrBot && !Ω.hasAbsId absId &&
-         !(v.ty.hasBorrows && v.ty.flatMut) && v.noNestedMutSlots then
+         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && v.noNestedMutSlots then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanShr ℓ₁ v] }])
       else none
@@ -1732,7 +1941,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            decide (h.UniqueAbsIn Ω) && !h.insideSharedValue && !h.insideAbs &&
-           !(v.ty.hasBorrows && v.ty.flatMut) then
+           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanMut ℓ_new v.ty] })
         else none
@@ -1746,7 +1955,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr &&
-           !(τ.hasBorrows && τ.flatMut) then
+           !(τ.hasBorrows && τ.nestedMutShapeOk) then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored τ), .loanMut ℓ₀ τ] })
         else none
@@ -1761,7 +1970,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot && !Ω.hasLoan ℓ_new &&
            (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr &&
-           !(v.ty.hasBorrows && v.ty.flatMut) then
+           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored v.ty)] })
         else none

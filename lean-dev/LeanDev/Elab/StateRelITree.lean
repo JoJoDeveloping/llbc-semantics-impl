@@ -389,7 +389,7 @@ def reborrowAbsContITree {E : Effect} {R : Type} (u : Unnamed) (ℓ_loan : Loan)
 private theorem toAbs_mutBorrow_mutLoan {E : Effect} {R : Type} {Ω₁ : State} {u : Unnamed}
     {ℓ_outer ℓ_inner : Loan} {τ : Ty} {absId : AbsId} {regions : List RegionVar}
     (hfreshAnon : Ω₁ (.unnamed u) = none) (hfreshAbs : Ω₁.FreshAbsId absId)
-    (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by decide)
+    (hnonNested : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide)
     (k : ContITree E R) :
     StateRelITree (Ω₁.set (.unnamed u) (.borrowMut ℓ_outer (.loanMut ℓ_inner τ)))
       (Ω₁.pushAbs { absId := absId, regions := regions,
@@ -429,7 +429,7 @@ theorem StateRelITree.le_reborrow_mutBorrow_abs {E : Effect} {R : Type}
     (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption)
     (hnotInShr : h.insideSharedValue = Bool.false := by decide)
     (hnotInAbs : h.insideAbs = Bool.false := by decide)
-    (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by decide) :
+    (hnonNested : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
     StateRelITree Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions,
                      vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ_new τ] })
@@ -449,7 +449,7 @@ theorem StateRelITree.le_reborrow_mutLoan_abs {E : Effect} {R : Type}
     (hnotInShr : h.insideSharedValue = Bool.false := by decide)
     (hnotInAbs : h.insideAbs = Bool.false := by decide)
     (hhasAddr : h.hasLLBCAddr = Bool.true := by decide)
-    (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by decide) :
+    (hnonNested : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
     StateRelITree Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions,
                      vals := [.borrowMut ℓ_new (.ignored τ), .loanMut ℓ₀ τ] })
@@ -482,7 +482,7 @@ theorem StateRelITree.le_fresh_mutLoan_abs {E : Effect} {R : Type}
     (hnotInShr : h.insideSharedValue = Bool.false := by decide)
     (hnotInAbs : h.insideAbs = Bool.false := by decide)
     (hhasAddr : h.hasLLBCAddr = Bool.true := by decide)
-    (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by decide) :
+    (hnonNested : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
     StateRelITree Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored τ)] })
       k (fun ρ => ITree.bind (f_v ρ) fun dv =>
@@ -921,7 +921,7 @@ private def runStateRelStepPart1ITree? {E : Effect} {R : Type} (Ω : State) :
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ v) =>
       if v.hasNoBorrowsOrBot && v.hasNoLoansOrBorrows && !Ω.hasAbsId absId &&
-         !(v.ty.hasBorrows && v.ty.flatMut) then
+         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored v.ty)] }],
           fun k => synthesizeToAbsMutBorrowITree (anonReaderITree u) v [] absId k)
@@ -930,7 +930,7 @@ private def runStateRelStepPart1ITree? {E : Effect} {R : Type} (Ω : State) :
   | .anonMutBorMutLoanToAbs u absId regions =>
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)) =>
-      if !Ω.hasAbsId absId && !(τ.hasBorrows && τ.flatMut) then
+      if !Ω.hasAbsId absId && !(τ.hasBorrows && τ.nestedMutShapeOk) then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }],
           fun k => synthesizeToAbsMutBorrowITree (anonReaderITree u) (.loanMut ℓ₁ τ)
@@ -941,7 +941,7 @@ private def runStateRelStepPart1ITree? {E : Effect} {R : Type} (Ω : State) :
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ₀ (.loanShr ℓ₁ v)) =>
       if v.hasNoBorrowsOrBot && !Ω.hasAbsId absId &&
-         !(v.ty.hasBorrows && v.ty.flatMut) && v.noNestedMutSlots then
+         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && v.noNestedMutSlots then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanShr ℓ₁ v] }],
           fun k => synthesizeToAbsMutBorrowITree (anonReaderITree u) (.loanShr ℓ₁ v)
@@ -969,7 +969,7 @@ private def runStateRelStepPart2ITree? {E : Effect} {R : Type} (Ω : State) :
         withNat Ω₁.nextUnnamed fun u =>
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            decide (h.UniqueAbsIn Ω) && !h.insideSharedValue && !h.insideAbs &&
-           !(v.ty.hasBorrows && v.ty.flatMut) then
+           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
           (holeOrValITree? Ω h v).map fun f_v =>
             (Ω₁.pushAbs { absId := absId, regions := regions,
                            vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanMut ℓ_new v.ty] },
@@ -985,7 +985,7 @@ private def runStateRelStepPart2ITree? {E : Effect} {R : Type} (Ω : State) :
         withNat Ω₁.nextUnnamed fun u =>
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr &&
-           !(τ.hasBorrows && τ.flatMut) then
+           !(τ.hasBorrows && τ.nestedMutShapeOk) then
           (holeOrValITree? Ω h (.loanMut ℓ₀ τ)).map fun f_v =>
             (Ω₁.pushAbs { absId := absId, regions := regions,
                            vals := [.borrowMut ℓ_new (.ignored τ), .loanMut ℓ₀ τ] },
@@ -1002,7 +1002,7 @@ private def runStateRelStepPart2ITree? {E : Effect} {R : Type} (Ω : State) :
         if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot && !Ω.hasLoan ℓ_new &&
            (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr &&
-           !(v.ty.hasBorrows && v.ty.flatMut) then
+           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
           (holeOrValITree? Ω h v).map fun f_v =>
             (Ω₁.pushAbs { absId := absId, regions := regions,
                            vals := [.borrowMut ℓ_new (.ignored v.ty)] },
@@ -2841,6 +2841,75 @@ theorem reorgITree_of_reorgExpandSymRefMutITree? {E : Effect} {R_eff : Type} {Ω
     hupd hcond.1.2 howner huniqOwner hprojs (List.contains_iff_mem.mp hmemReg) hnoOther'
     hcond.2
 
+def reorgExpandSymRefMutNestedITree? {E : Effect} {R_eff : Type} (Ω : State) (h : Hole) :
+    Option (State × ContITreeT E R_eff) :=
+  (reorgExpandSymRefMutNestedInfo? Ω h).map fun (Ω', ownerId, ℓ, σ, σ₀, r, τ₀) =>
+    (Ω', fun k => applyReorgExpandSymRefMutNestedITree Ω h ownerId ℓ σ σ₀ r τ₀ k)
+
+theorem reorgITree_of_reorgExpandSymRefMutNestedITree? {E : Effect} {R_eff : Type} {Ω Ω' : State}
+    {h_hole : Hole} {K : ContITreeT E R_eff}
+    (h : reorgExpandSymRefMutNestedITree? Ω h_hole = some (Ω', K)) (k : ContITree E R_eff) :
+    ReorgITree Ω Ω' k (K k) := by
+  simp only [reorgExpandSymRefMutNestedITree?, Option.map_eq_some_iff] at h
+  obtain ⟨⟨Ω₁, ownerId, ℓ, σ, σ₀, r, τ₀⟩, hinfo, hEq⟩ := h
+  injection hEq with hΩ hK; subst hΩ; subst hK
+  simp only [reorgExpandSymRefMutNestedInfo?, withNat_eq] at hinfo
+  split at hinfo <;> try contradiction
+  rename_i σ' r' τ₀' hlook
+  split at hinfo <;> try contradiction
+  rename_i hshape
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hshape
+  split at hinfo <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
+  split at hinfo <;> try contradiction
+  rename_i Ω_mid hupd
+  obtain ⟨A_owner, hA_mem, hA_res⟩ := exists_of_findSome?_eq_some hinfo
+  obtain ⟨idx, _, hidx_res⟩ := exists_of_findSome?_eq_some hA_res
+  split at hidx_res <;> try contradiction
+  rename_i σ'' r'' τ₀'' R_reg' helem
+  split at hidx_res <;> try contradiction
+  rename_i hmatch
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmatch
+  rcases hmatch with ⟨⟨⟨⟨hσ, hr⟩, hτ⟩, hmemReg⟩, hnoOwnerRef⟩
+  subst hσ hr hτ
+  split at hidx_res <;> try contradiction
+  rename_i hcond2
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond2
+  rcases hcond2 with ⟨⟨⟨⟨howner, huniqOwner⟩, hprojs⟩, hnoOtherOwner⟩, hnoOtherR⟩
+  simp only [Option.some.injEq, Prod.mk.injEq] at hidx_res
+  rcases hidx_res with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hnoOtherOwner' : ∀ p ∈ A_owner.projs.take idx ++ A_owner.projs.drop (idx + 1),
+      ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ'') := by
+    intro p hp ⟨hpl, hsym⟩
+    have hp' := List.all_eq_true.mp hnoOtherOwner p hp
+    simp [hpl, hsym] at hp'
+  have hnoOtherR' : ∀ B ∈ Ω_mid.abs, B.absId ≠ A_owner.absId → ∀ p ∈ B.projs,
+      p.isProjLoans = Bool.true → p.symId = σ'' →
+      r'' ∉ p.regions ∧ (∀ r_p τ₀_p, p.ty = .refMut r_p τ₀_p → r_p ∉ p.regions) := by
+    intro B hB hne p hp hpl hsym
+    have hB' := List.all_eq_true.mp hnoOtherR B hB
+    simp only [Bool.or_eq_true, beq_iff_eq, hne, false_or] at hB'
+    have hp' := List.all_eq_true.mp hB' p hp
+    simp only [hpl, hsym, Bool.true_and, beq_self_eq_true, Bool.not_eq_true',
+      Bool.or_eq_false_iff] at hp'
+    constructor
+    · intro hmem; have h1 := hp'.1; rw [List.contains_iff_mem.mpr hmem] at h1; cases h1
+    · intro r_p τ₀_p hpty hmem
+      have h2 := hp'.2
+      cases p with
+      | projLoans _ τ_p R_p =>
+        simp only [AbsProj.ty] at hpty; subst hpty
+        dsimp only at h2; dsimp only [AbsProj.regions] at hmem
+        rw [List.contains_iff_mem.mpr hmem] at h2; cases h2
+      | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+        simp [AbsProj.isProjLoans] at hpl
+  exact .expandSymRefMutNested (Or.inr rfl) hlook hshape.1.1.1 hshape.1.1.2 hshape.1.2 hshape.2
+    hnoOwnerRef
+    (State.freshLoan_of_hasLoan_false hcond.1.1.1) (State.freshSym_of_hasSym_false hcond.1.1.2)
+    hupd hcond.1.2 howner huniqOwner hprojs (List.contains_iff_mem.mp hmemReg) hnoOtherOwner'
+    hnoOtherR' hcond.2
+
 def reorgExpandSymRefITree? {E : Effect} {R : Type} (Ω : State) (h : Hole) :
     Option (State × ContITreeT E R) :=
   (reorgExpandSymRefInfo? Ω h).map fun (Ω', _ownerId, _ℓ, σ, σ₀, r, τ₀) =>
@@ -3078,6 +3147,55 @@ theorem reorgITree_of_reorgSplitPendingMutHoleITree? {E : Effect} {R : Type}
       hpipe₂ hprojs hul huniq₂ hsplitOK (splitPendingNoOtherPend_of_bool hnoOther)
       hnoShrPipe (by simpa [hroot, List.contains_eq_mem] using hwaits)
 
+def reorgSplitPendingMutMultiITree? {E : Effect} {R : Type} (Ω : State)
+    (ℓ : Loan) (_childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  (reorgSplitPendingMutMultiInfo? Ω ℓ).map fun (Ω', h_loan, h_bor, τ_in, targets) =>
+    (Ω', fun k => applyReorgSplitPendingMultiITree Ω h_loan h_bor ℓ τ_in targets k)
+
+theorem reorgITree_of_reorgSplitPendingMutMultiITree? {E : Effect} {R : Type}
+    {Ω Ω' : State} {ℓ : Loan} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : reorgSplitPendingMutMultiITree? Ω ℓ childTys = some (Ω', K))
+    (k : ContITree E R) :
+    ReorgITree Ω Ω' k (K k) := by
+  simp only [reorgSplitPendingMutMultiITree?, Option.map_eq_some_iff] at h
+  obtain ⟨⟨Ω₁_res, h_loan, h_bor, τ_in, targets⟩, hinfo, hEq⟩ := h
+  injection hEq with hΩ hK; subst hΩ; subst hK
+  simp only [reorgSplitPendingMutMultiInfo?] at hinfo
+  split at hinfo <;> try contradiction
+  rename_i h_loan' h_bor' _ _
+  split at hinfo <;> try contradiction
+  rename_i ℓ₁ τ_in' ℓ' v_gb hloan hbor
+  split at hinfo <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
+  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hla⟩, hnb⟩, hna⟩, hbt⟩, hnm⟩, hv⟩, hul⟩
+  split at hinfo <;> try contradiction
+  rename_i Ω₁ hupd₁
+  split at hinfo <;> try contradiction
+  rename_i hsplitCond
+  rcases (Bool.and_eq_true _ _).mp hsplitCond with ⟨hsplit3, hnoShrPipe⟩
+  rcases (Bool.and_eq_true _ _).mp hsplit3 with ⟨hsplit2, hsplitOK⟩
+  rcases (Bool.and_eq_true _ _).mp hsplit2 with ⟨hsplit1, hdisj⟩
+  rcases (Bool.and_eq_true _ _).mp hsplit1 with ⟨hne, hnd⟩
+  split at hinfo <;> try contradiction
+  rename_i Ω₂ hupd₂
+  split at hinfo <;> try contradiction
+  rename_i hcond₂
+  rcases (Bool.and_eq_true _ _).mp hcond₂ with ⟨hcond₂', hnpb⟩
+  rcases (Bool.and_eq_true _ _).mp hcond₂' with ⟨hcond₂'', htno⟩
+  rcases (Bool.and_eq_true _ _).mp hcond₂'' with ⟨hpipes, hnoOther⟩
+  simp only [Option.some.injEq, Prod.mk.injEq] at hinfo
+  rcases hinfo with ⟨rfl, rfl, rfl, rfl, rfl⟩
+  dsimp only
+  exact .splitPendingMutBorrowMulti (fun hnil => by rw [hnil] at hne; cases hne)
+    (of_decide_eq_true hnd) (targetsDisjoint_of_bool hdisj)
+    hloan hla hbor hnb hna ⟨hbt, hnm⟩ hv hupd₁ hupd₂
+    (splitPendingPipes_of_bool hpipes) hul hsplitOK
+    (splitPendingNoOtherPendMulti_of_bool hnoOther) hnoShrPipe
+    (fun t ht => List.all_eq_true.mp htno t ht)
+    (noPendNestedBor_of_bool hnpb)
+
 def runReorgStepITree? {E : Effect} {R : Type} (Ω : State) (step : ReorgStep)
     (childTys : AbsId → List DataTy := fun _ => []) :
     Option (State × ContITreeT E R) :=
@@ -3112,16 +3230,21 @@ def runReorgStepITree? {E : Effect} {R : Type} (Ω : State) (step : ReorgStep)
   | .endAbs absId => reorgEndAbsITree? Ω absId
   | .endAbsNested absId => reorgEndAbsNestedITree? Ω absId childTys
   | .splitPendingMut ℓ =>
-    match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ,
-          Ω.abs.findSome? (fun B =>
-            if B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ) then some B.absId else none) with
-    | some h_loan, some h_bor, some pipeId => reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId childTys
-    | _, _, _ => none
+    if shouldUseSplitPendingMulti Ω ℓ then
+      reorgSplitPendingMutMultiITree? Ω ℓ childTys
+    else
+      match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ,
+            Ω.abs.findSome? (fun B =>
+              if B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ) then some B.absId else none) with
+      | some h_loan, some h_bor, some pipeId => reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId childTys
+      | _, _, _ => none
+  | .splitPendingMutMulti ℓ => reorgSplitPendingMutMultiITree? Ω ℓ childTys
   | .splitPendingMutHole h_loan h_bor pipeId =>
     reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId childTys
   | .expandPair h => reorgExpandPairITree? Ω h
   | .expandSymPair h => reorgExpandSymPairITree? Ω h
   | .expandSymRefMut h => reorgExpandSymRefMutITree? Ω h
+  | .expandSymRefMutNested h => reorgExpandSymRefMutNestedITree? Ω h
   | .expandSymRef h => reorgExpandSymRefITree? Ω h
 
 theorem reorgITree_of_runReorgStepITree? {E : Effect} {R : Type}
@@ -3161,8 +3284,12 @@ theorem reorgITree_of_runReorgStepITree? {E : Effect} {R : Type}
     simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgEndAbsNestedITree? h k
   | splitPendingMut ℓ =>
     simp only [runReorgStepITree?] at h
-    split at h <;> try contradiction
-    exact reorgITree_of_reorgSplitPendingMutHoleITree? h k
+    split at h
+    · exact reorgITree_of_reorgSplitPendingMutMultiITree? h k
+    · split at h <;> try contradiction
+      exact reorgITree_of_reorgSplitPendingMutHoleITree? h k
+  | splitPendingMutMulti ℓ =>
+    simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgSplitPendingMutMultiITree? h k
   | splitPendingMutHole h_loan h_bor pipeId =>
     simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgSplitPendingMutHoleITree? h k
   | expandPair h_hole =>
@@ -3171,6 +3298,8 @@ theorem reorgITree_of_runReorgStepITree? {E : Effect} {R : Type}
     simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgExpandSymPairITree? h k
   | expandSymRefMut h_hole =>
     simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgExpandSymRefMutITree? h k
+  | expandSymRefMutNested h_hole =>
+    simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgExpandSymRefMutNestedITree? h k
   | expandSymRef h_hole =>
     simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgExpandSymRefITree? h k
 

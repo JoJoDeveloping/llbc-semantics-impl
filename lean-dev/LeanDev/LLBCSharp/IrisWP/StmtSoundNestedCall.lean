@@ -2710,7 +2710,7 @@ private theorem RetOutBundleNested.of_refMutNested {ρ' : RegionVar} {τ_in : Ty
   · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact hsym_in.valHasType
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; exact .inl (by simp)
   · intro m hm; simp only [List.mem_singleton] at hm; subst hm
-    have hn : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hbor, hflat]
+    have hn : isNestedMutSlot τ_in = Bool.true := isNestedMutSlot_of_flatMut hbor hflat
     simp only [hn, ↓reduceIte]
     exact ⟨hbor, hflat, hnoRefInRef, hnoSelf, σ, v_in_llbc, hv, shrOrig, rfl, rfl, rfl,
       b, .head _, rfl, rfl, rfl, rfl, rfl⟩
@@ -2721,12 +2721,11 @@ private theorem RetOutBundleNested.of_refMutNested {ρ' : RegionVar} {τ_in : Ty
       simp [hr, hr']
   · by_cases hr : ρ' == r <;> simp [llbcLoansAt, hr]
   · simp only [List.filter_cons, List.filter_nil]
-    have hm : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hbor, hflat]
+    have hm : isNestedMutSlot τ_in = Bool.true := isNestedMutSlot_of_flatMut hbor hflat
     cases τ_in.containsRegion r <;> simp [hm]
   · by_cases hcr : τ_in.containsRegion r = Bool.true
     · have hne : (ρ' != r) = Bool.true := bne_iff_ne.mpr fun h => by subst h; rw [hnoSelf] at hcr; cases hcr
-      have hm : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hbor, hflat]
-      simp [llbcNestedPendingBorrowsAt, llbcNestedPendingLoansAt, hne, hbor, hflat, hcr, hm]
+      simp [llbcNestedPendingBorrowsAt, llbcNestedPendingLoansAt, hne, hbor, hflat, hcr]
     · have hcf : τ_in.containsRegion r = Bool.false := Bool.eq_false_iff.mpr hcr
       simp [llbcNestedPendingBorrowsAt, llbcNestedPendingLoansAt, hcf]
   · dsimp only [Ty.nestedMutInnerDataTysForOuter]
@@ -2736,15 +2735,14 @@ private theorem RetOutBundleNested.of_refMutNested {ρ' : RegionVar} {τ_in : Ty
       have hro : (ρ' == ρ_out) = Bool.true := hcond.1.1.1.1
       have hrr : (ρ' != r) = Bool.true := hcond.1.1.1.2
       have hcr : τ_in.containsRegion r = Bool.true := hcond.2
-      have hm : isNestedMutSlot τ_in = Bool.true := by simp [isNestedMutSlot, hbor, hflat]
+      have hm : isNestedMutSlot τ_in = Bool.true := isNestedMutSlot_of_flatMut hbor hflat
       simp only [hro, hrr, hm, hcr, Bool.and_self, ↓reduceIte, List.filterMap_cons, List.filterMap_nil]
       cases giveBackDataTy? [r] τ_in <;> rfl
     · have hcf : (ρ' == ρ_out && ρ' != r && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.false :=
         Bool.eq_false_iff.mpr hcond
       simp only [hcf, Bool.false_eq_true, ↓reduceIte]
-      have hf' : (ρ' == ρ_out && ρ' != r && (τ_in.hasBorrows && τ_in.flatMut) && τ_in.containsRegion r) = Bool.false := by
-        simpa [Bool.and_assoc] using hcf
-      simp [isNestedMutSlot, hf']
+      simp only [hbor, hflat, Bool.and_true] at hcf
+      simp [isNestedMutSlot, hbor, Ty.flatMut_imp_nestedMutShapeOk hflat, hcf]
   · by_cases hr : r == ρ'
     · have h_eq : r = ρ' := beq_iff_eq.mp hr; subst h_eq; simp
     · have h_ne : ρ' ≠ r := fun h => hr (beq_iff_eq.mpr h.symm); simp [hr, h_ne]

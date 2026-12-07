@@ -51,6 +51,7 @@ import LeanDev.Examples.NestedMutSwapAdequacy
 import LeanDev.Examples.UnsafeVecMutRef
 import LeanDev.Examples.OutlivesAndSharedRebor
 import LeanDev.Examples.MutexIncr
+import LeanDev.Examples.DagBorrows
 
 namespace LeanDev.LLBC
 
@@ -151,7 +152,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 73 active example entry points (57 Stage 1a + 16 unconditional Stage 1b/2a/2b). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 78 active example entry points (57 Stage 1a + 21 unconditional Stage 1b/2a/2b). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -332,7 +333,27 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_incr" [])
       (initPLProgRtState MutexIncr.mutexIncrLinkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 12)]) :=
+      (fun v _ => v = .val [.lit (.int 12)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_outlives_true" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.chooseOutlivesProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 119)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_outlives_false" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.chooseOutlivesProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 109)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_second_outlives" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.outlivesOkProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 110)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.fMut2Prog.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 33)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_rebor_multi_inner" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.idPairMutProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 30)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -405,7 +426,12 @@ theorem all_examples_main_adequate :
    LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_adequate,
    LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr3_adequate,
    LeanDev.Examples.OutlivesAndSharedRebor.main_rebor_shr_pair_adequate,
-   MutexIncr.main_incr_adequate⟩
+   MutexIncr.main_incr_adequate,
+   DagBorrows.main_choose_outlives_true_adequate,
+   DagBorrows.main_choose_outlives_false_adequate,
+   DagBorrows.main_id_second_outlives_adequate,
+   DagBorrows.main_f_mut2_adequate,
+   DagBorrows.main_rebor_multi_inner_adequate⟩
 
 #print axioms all_examples_main_adequate
 

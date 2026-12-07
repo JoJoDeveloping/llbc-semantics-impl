@@ -448,6 +448,153 @@ def wrapFnToSem {E : Effect} (fd : FunDecl) (f_lean : FnLean E fd) : FnSem E :=
     | some argTup => ITree.bind (f_lean argTup) (fun res => .ret (wrapReturnData fd res))
     | none => ITree.panic
 
+/-! ### Stage 2b General DAG `(pipe_ρ, main_ρ, Rem_ρ)` Tuple & Signature Adapters -/
+
+/-- Input `DataTy`s for `pipe_ρ`'s backward closure in general DAG mode:
+    param-side `pendingProjLoans` followed by `childOut` inputs forwarded along
+    `fd.outerRegionsOfInnerDag ρ` (depth ≥ 3 and multi-outer). -/
+@[reducible] def FunDecl.pipeInDataTysDagAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ) ++
+  ((fd.outerRegionsOfInnerDag ρ).filter (fun ρ' => fd.regions.contains ρ')).flatMap
+    (fun ρ' => fd.dagOuterEdgeDataTysAt ρ' ρ)
+
+/-- Number of param-side `pendingProjLoans` input slots on `pipe_ρ` in general DAG mode. -/
+@[reducible] def FunDecl.pipeInPendLenDagAt (fd : FunDecl) (ρ : RegionVar) : Nat :=
+  ((fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ)).length
+
+/-- Output `DataTy`s for `pipe_ρ`'s backward closure in general DAG mode
+    (`pendingProjBorrows` from nested returns followed by `Rem_ρ`). -/
+@[reducible] def FunDecl.pipeOutDataTysDagAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.retTy.nestedMutInnerDataTysAtDag ρ ++ fd.remSlotTysFor ρ
+
+/-- `childOut` residual `DataTy`s received by `main_ρ` from non-redundant `outlivesChildrenFor` edges. -/
+@[reducible] def FunDecl.outlInDataTysAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  (outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives ρ).flatMap
+    (fun r_short => fd.remEdgeSlotTysFor r_short ρ)
+
+/-- Total `childOutTys` exported by `main_{ρ_out}` in general DAG mode (`nestEdgesOut ++ outlEdgesOut`). -/
+@[reducible] def FunDecl.outerChildDataTysDagAt (fd : FunDecl) (ρ_out : RegionVar) : List DataTy :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsDagOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerDagTys paramTys fd.retTy
+  let outlChildren := outlivesChildrenFor fd.regions nestedInner outerOf fd.outlives
+  (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ_out)).flatMap
+    (fun ρ_in => Ty.nestedMutInnerDataTysForOuterDag ρ_out ρ_in fd.retTy) ++
+  (fd.regions.filter (fun r_long => (outlChildren r_long).contains ρ_out)).flatMap
+    (fun r_long => fd.remEdgeSlotTysFor ρ_out r_long)
+
+/-- Input `DataTy`s for `main_ρ`'s backward closure in general DAG mode. -/
+@[reducible] def FunDecl.mainInDataTysDagAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.retTy.mutBorrowDataTysAt ρ ++
+  (if fd.nestedInnerRegionsDag.contains ρ then
+     fd.retTy.nestedMutInnerDataTysAtDag ρ ++ fd.remSlotTysFor ρ
+   else []) ++
+  fd.outlInDataTysAt ρ
+
+/-- Output `DataTy`s for `main_ρ`'s backward closure in general DAG mode
+    (`backOutDataTysAt ++ nestedParamInner (if inner) ++ outerChildDataTysDagAt`). -/
+@[reducible] def FunDecl.mainOutDataTysDagAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.backOutDataTysAt ρ ++
+  (if fd.nestedInnerRegionsDag.contains ρ then
+     (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ)
+   else []) ++
+  fd.outerChildDataTysDagAt ρ
+
+/-- Expected `childOutTys` list aligned 1-to-1 with `buildDagAbsList` / `InstSig.mkDag`. -/
+@[reducible] def FunDecl.callExpectedChildTysDag (fd : FunDecl) : List (List DataTy) :=
+  fd.regions.flatMap fun ρ =>
+    if fd.nestedInnerRegionsDag.contains ρ then [fd.remSlotTysFor ρ, fd.outerChildDataTysDagAt ρ]
+    else [fd.outerChildDataTysDagAt ρ]
+
+/-- Expected per-edge `edgeOutTys.map Prod.snd` lists aligned 1-to-1 with `buildDagAbsList` / `InstSig.mkDag`. -/
+@[reducible] def FunDecl.callExpectedEdgeTysDag (fd : FunDecl) : List (List (List DataTy)) :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsDagOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerDagTys paramTys fd.retTy
+  let outlChildren := outlivesChildrenFor fd.regions nestedInner outerOf fd.outlives
+  fd.regions.flatMap fun ρ =>
+    let nestEdgeTys := (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).map
+      (fun r_in => fd.dagOuterEdgeDataTysAt ρ r_in)
+    let outlEdgeTys := (fd.regions.filter (fun r_long => (outlChildren r_long).contains ρ)).map
+      (fun r_long => fd.remEdgeSlotTysFor ρ r_long)
+    if nestedInner.contains ρ then [[fd.remSlotTysFor ρ], nestEdgeTys ++ outlEdgeTys]
+    else [nestEdgeTys ++ outlEdgeTys]
+
+/-- Native Lean backward-closure type for region `ρ` in Stage 2b general DAG mode. -/
+@[reducible] def EraseBackRegionDag (E : Effect) (fd : FunDecl) (ρ : RegionVar) : Type :=
+  if fd.nestedInnerRegionsDag.contains ρ then
+    EraseBackClosure E (fd.pipeInDataTysDagAt ρ) (fd.pipeOutDataTysDagAt ρ) ×
+    EraseBackClosure E (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ)
+  else
+    EraseBackClosure E (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ)
+
+/-- Native Lean tuple of backward closures across `fd.regions` in Stage 2b general DAG mode. -/
+@[reducible] def EraseBackTupleDag (E : Effect) (fd : FunDecl) : List RegionVar → Type
+  | [] => Unit
+  | [ρ] => EraseBackRegionDag E fd ρ
+  | ρ :: ρ₁ :: ρs => EraseBackRegionDag E fd ρ × EraseBackTupleDag E fd (ρ₁ :: ρs)
+
+/-- Stage 2b native Lean return type supporting general DAG backward closures. -/
+@[reducible] def EraseReturnDag (E : Effect) (fd : FunDecl) : Type :=
+  if fd.hasMutSignature && !fd.regions.isEmpty then
+    eraseTy fd.retTy × EraseBackTupleDag E fd fd.regions
+  else
+    eraseTy fd.retTy
+
+/-- Stage 2b native Lean function signature supporting general DAG backward closures. -/
+@[reducible] def FnLeanDag (E : Effect) (fd : FunDecl) : Type :=
+  EraseTuple (fd.params.map Prod.snd) → ITree (BaseE ⊕ₑ E) (EraseReturnDag E fd)
+
+/-- Wrap an `EraseBackTupleDag` into a flat `List (BackClosure E)` aligned with
+    `buildDagAbsList`'s `[pipe_ρ, main_ρ]` / `[main_ρ]` ordering. -/
+def wrapBackTupleDag {E : Effect} (fd : FunDecl) :
+    (rs : List RegionVar) → EraseBackTupleDag E fd rs → List (BackClosure E)
+  | [], _ => []
+  | [ρ], b =>
+    if h : fd.nestedInnerRegionsDag.contains ρ then
+      let bp : EraseBackClosure E (fd.pipeInDataTysDagAt ρ) (fd.pipeOutDataTysDagAt ρ) ×
+               EraseBackClosure E (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) :=
+        cast (by simp only [EraseBackTupleDag, EraseBackRegionDag, h, ↓reduceIte]) b
+      [wrapBackClosure (fd.pipeInDataTysDagAt ρ) (fd.pipeOutDataTysDagAt ρ) bp.1,
+       wrapBackClosure (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) bp.2]
+    else
+      let bm : EraseBackClosure E (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) :=
+        cast (by simp only [EraseBackTupleDag, EraseBackRegionDag, h, Bool.false_eq_true, ↓reduceIte]) b
+      [wrapBackClosure (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) bm]
+  | ρ :: ρ₁ :: ρs, bs =>
+    let head : List (BackClosure E) :=
+      if h : fd.nestedInnerRegionsDag.contains ρ then
+        let bp : EraseBackClosure E (fd.pipeInDataTysDagAt ρ) (fd.pipeOutDataTysDagAt ρ) ×
+                 EraseBackClosure E (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) :=
+          cast (by simp only [EraseBackRegionDag, h, ↓reduceIte]) bs.1
+        [wrapBackClosure (fd.pipeInDataTysDagAt ρ) (fd.pipeOutDataTysDagAt ρ) bp.1,
+         wrapBackClosure (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) bp.2]
+      else
+        let bm : EraseBackClosure E (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) :=
+          cast (by simp only [EraseBackRegionDag, h, Bool.false_eq_true, ↓reduceIte]) bs.1
+        [wrapBackClosure (fd.mainInDataTysDagAt ρ) (fd.mainOutDataTysDagAt ρ) bm]
+    head ++ wrapBackTupleDag fd (ρ₁ :: ρs) bs.2
+
+/-- Encode a native `EraseReturnDag E fd` value as `FnRetData E`. -/
+def wrapReturnDataDag {E : Effect} (fd : FunDecl) : EraseReturnDag E fd → FnRetData E :=
+  if h : fd.hasMutSignature && !fd.regions.isEmpty then
+    fun res =>
+      let res' : eraseTy fd.retTy × EraseBackTupleDag E fd fd.regions :=
+        cast (by simp [EraseReturnDag, h]) res
+      (toDataVal fd.retTy res'.1, wrapBackTupleDag fd fd.regions res'.2)
+  else
+    fun res =>
+      let res' : eraseTy fd.retTy :=
+        cast (by simp [EraseReturnDag, h]) res
+      (toDataVal fd.retTy res', [])
+
+/-- Wrap a native `FnLeanDag E fd` into an internal semantic `FnSem E`. -/
+def wrapFnToSemDag {E : Effect} (fd : FunDecl) (f_lean : FnLeanDag E fd) : FnSem E :=
+  fun argVals =>
+    match ofDataTuple (fd.params.map Prod.snd) argVals with
+    | some argTup => ITree.bind (f_lean argTup) (fun res => .ret (wrapReturnDataDag fd res))
+    | none => ITree.panic
+
 @[simp]
 theorem wrapBackClosure_toDataTupleD {E : Effect} (inTys outTys : List DataTy)
     (b : EraseBackClosure E inTys outTys) (inTup : EraseTupleD inTys) :
@@ -719,7 +866,7 @@ inductive ReleaseAbsValsI :
       (hsize : v'.sizeof = τ.sizeof := by rfl)
       (hty : v'.ty = τ := by first | rfl | assumption)
       (hv' : v'.isPlainOrIgnored = Bool.true := by rfl)
-      (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by rfl) :
+      (hnonNested : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by rfl) :
       ReleaseAbsValsI Ω (.borrowMut ℓ v' :: vs) Ω' ((u, σ, τ) :: pairs) shrPairs
 
 theorem ReleaseAbsValsI.abs_eq {Ω Ω' : State} {vs : List Val}
@@ -1272,7 +1419,7 @@ def State.resolvePendingLoanProjs (Ω : State) (ℓ : Loan) (σ_new : SymId) : S
   { Ω with abs := Ω.abs.map fun B => { B with projs := B.projs.map (AbsProj.resolvePendingLoan ℓ σ_new) } }
 
 /-- Releasing abstraction values including Stage 1b nested borrows `.borrowMut ℓ (.ignored τ_in)`
-    (`τ_in.hasBorrows ∧ τ_in.flatMut`): emits `.borrowMut ℓ (.symB σ_new τ_in)` into `.unnamed u`
+    (`τ_in.hasBorrows ∧ τ_in.nestedMutShapeOk`): emits `.borrowMut ℓ (.symB σ_new τ_in)` into `.unnamed u`
     and resolves matching `.pendingProjLoans ℓ τ_in R` to `.projLoans σ_new τ_in R` in `Ω`. -/
 inductive ReleaseAbsValsNestedI (projs : List AbsProj) :
     State → List Val → State →
@@ -1303,14 +1450,14 @@ inductive ReleaseAbsValsNestedI (projs : List AbsProj) :
         pairs nestedPairs shrPairs)
       (hsize : v'.sizeof = τ.sizeof := by rfl) (hty : v'.ty = τ := by first | rfl | assumption)
       (hv' : v'.isPlainOrIgnored = Bool.true := by rfl)
-      (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by rfl) :
+      (hnonNested : (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by rfl) :
       ReleaseAbsValsNestedI projs Ω (.borrowMut ℓ v' :: vs) Ω'
         ((u, σ, τ) :: pairs) nestedPairs shrPairs
   | mutBorrowPending {Ω Ω' : State} {ℓ : Loan} {u : Unnamed} {σ_new : SymId} {τ_in : Ty}
       {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
       {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
       {shrPairs : List (Unnamed × Loan × Ty)}
-      (hbor : τ_in.hasBorrows = Bool.true) (hflat : τ_in.flatMut = Bool.true)
+      (hbor : τ_in.hasBorrows = Bool.true) (hshape : τ_in.nestedMutShapeOk = Bool.true)
       (hfreshAnon : Ω (.unnamed u) = none) (hfreshSym : Ω.FreshSym σ_new)
       (hrest : ReleaseAbsValsNestedI projs
         ((Ω.set (.unnamed u) (.borrowMut ℓ (.symB σ_new τ_in))).resolvePendingLoanProjs ℓ σ_new)
@@ -1615,6 +1762,217 @@ def applyReorgSplitPendingMutITree {E : Effect} {R_eff : Type}
     | _, _ => k
   | _, _, _, _ => k
 
+/-- Target `pipe_ρ` entry for multi-inner `splitPendingMutBorrowMulti`. -/
+structure SplitPendingTarget where
+  pipeId : AbsId
+  R_reg : List RegionVar
+  pre_p : List AbsProj
+  suf_p : List AbsProj
+  deriving DecidableEq, Repr
+
+/-- Stage 2b DAG structural well-formedness predicate for `v_gb` at type `τ` under split
+    region set `R`: relaxes `flatMut → nestedMutShapeOk` for depth ≥ 3 nested mutable borrows. -/
+def SplitPendingArgOKDag (R : List RegionVar) : Val → Ty → Bool
+  | .lit (.bool _), .bool => Bool.true
+  | .lit (.int _), .int => Bool.true
+  | .lit .unit, .unit => Bool.true
+  | .rawPtr _ _ _, .rawPtr _ => Bool.true
+  | .sym _ τ_s, τ' => (τ_s == τ') && (τ_s.hasBorrows == Bool.false)
+  | .loanMut _ τ_r, τ' =>
+      (τ_r == τ') &&
+      (τ_r.hasBorrows == Bool.false ||
+        match τ' with
+        | .refMut ρ' _ => R.contains ρ' && τ_r.hasBorrows && τ_r.nestedMutShapeOk && !τ_r.hasShrBorrows
+        | _ => Bool.false)
+  | .borrowMut _ w, .refMut ρ' τ' =>
+      R.contains ρ' && τ'.nestedMutShapeOk && SplitPendingArgOKDag R w τ'
+  | .symB _ τ_s, τ' =>
+      (τ_s == τ') && (τ_s.containsAnyRegion R || !τ_s.hasShrBorrows)
+  | .left w τ₁_v, .sum τ₀ τ₁ =>
+      (τ₁_v.sizeof == τ₁.sizeof) && SplitPendingArgOKDag R w τ₀
+  | .right w τ₀_v, .sum τ₀ τ₁ =>
+      (τ₀_v.sizeof == τ₀.sizeof) && SplitPendingArgOKDag R w τ₁
+  | .pair v₀ v₁, .pair τ₀ τ₁ =>
+      SplitPendingArgOKDag R v₀ τ₀ && SplitPendingArgOKDag R v₁ τ₁
+  | _, _ => Bool.false
+
+/-- Ensures `t.R_reg` contains no nested inner region of an outer mutable borrow inside `v_gb`. -/
+def SplitPendingTargetNoOverlap (R : List RegionVar) : Val → Ty → Bool
+  | .borrowMut _ w, .refMut ρ' τ' =>
+      !(R.contains ρ' && τ'.containsAnyRegion R) && SplitPendingTargetNoOverlap R w τ'
+  | .pair v₀ v₁, .pair τ₀ τ₁ =>
+      SplitPendingTargetNoOverlap R v₀ τ₀ && SplitPendingTargetNoOverlap R v₁ τ₁
+  | .left w _, .sum τ₀ _ => SplitPendingTargetNoOverlap R w τ₀
+  | .right w _, .sum _ τ₁ => SplitPendingTargetNoOverlap R w τ₁
+  | _, _ => Bool.true
+
+/-- Collects borrow IDs of nested `.borrowMut ℓ w` nodes (`τ'.hasBorrows = true`) inside `v_gb`. -/
+def nestedBorrowMutIds : Val → Ty → List Loan
+  | .borrowMut ℓ w, .refMut _ τ' =>
+      (if τ'.hasBorrows then [ℓ] else []) ++ nestedBorrowMutIds w τ'
+  | .pair v₀ v₁, .pair τ₀ τ₁ => nestedBorrowMutIds v₀ τ₀ ++ nestedBorrowMutIds v₁ τ₁
+  | .left w _, .sum τ₀ _ => nestedBorrowMutIds w τ₀
+  | .right w _, .sum _ τ₁ => nestedBorrowMutIds w τ₁
+  | _, _ => []
+
+/-- Depth-unbounded DAG generalization of `splitPendingByTy`: recurses across `.borrowMut`
+    and inspects `τ'.containsAnyRegion R` on nested `.loanMut` for depth ≥ 3 chains. -/
+def splitPendingByTyDag (R : List RegionVar) : Val → Ty → Val × List Val × List AbsProj
+  | .pair v₀ v₁, .pair τ₀ τ₁ =>
+    let (o₀, vs₀, ps₀) := splitPendingByTyDag R v₀ τ₀
+    let (o₁, vs₁, ps₁) := splitPendingByTyDag R v₁ τ₁
+    (.pair o₀ o₁, vs₀ ++ vs₁, ps₀ ++ ps₁)
+  | .left v₀ _, .sum τ₀ τ₁ =>
+    let (o₀, vs₀, ps₀) := splitPendingByTyDag R v₀ τ₀
+    (.left o₀ τ₁, vs₀, ps₀)
+  | .right v₁ _, .sum τ₀ τ₁ =>
+    let (o₁, vs₁, ps₁) := splitPendingByTyDag R v₁ τ₁
+    (.right o₁ τ₀, vs₁, ps₁)
+  | .borrowMut ℓ w, .refMut ρ' τ' =>
+    if R.contains ρ' then
+      let (wo, ws, ps) := splitPendingByTyDag R w τ'
+      (wo, [.borrowMut ℓ (.ignored τ')] ++ ws, ps)
+    else
+      let (wo, ws, ps) := splitPendingByTyDag R w τ'
+      (.borrowMut ℓ wo, ws, ps)
+  | .loanMut ℓ τ', .refMut _ _ =>
+    if τ'.containsAnyRegion R then
+      (.loanMut ℓ τ', [], [.pendingProjBorrows ℓ τ' R])
+    else (.loanMut ℓ τ', [], [])
+  | .symB σ _, τ =>
+    if τ.containsAnyRegion R then (.ignored τ, [], [.projBorrows σ τ R])
+    else (.symB σ τ, [], [])
+  | v, _ => (v, [], [])
+
+/-- DAG pair/sum `DataVal` give-back splitters using `giveBackDataTyDag?`. -/
+def splitRegGBsPairDag (R : List RegionVar) (τ₀ τ₁ : Ty) (dv : DataVal) :
+    Option DataVal × Option DataVal :=
+  match giveBackDataTyDag? R τ₀, giveBackDataTyDag? R τ₁ with
+  | some _, some _ =>
+    match dv with
+    | .pair dv₀ dv₁ => (some dv₀, some dv₁)
+    | _ => (none, none)
+  | some _, none => (some dv, none)
+  | none, some _ => (none, some dv)
+  | none, none => (none, none)
+
+def splitRegGBsLeftDag (R : List RegionVar) (τ₀ _τ₁ : Ty) (dv : DataVal) : Option DataVal :=
+  match giveBackDataTyDag? R τ₀ with
+  | some _ =>
+    match dv with
+    | .inl dv₀ => some dv₀
+    | _ => none
+  | none => none
+
+def splitRegGBsRightDag (R : List RegionVar) (_τ₀ τ₁ : Ty) (dv : DataVal) : Option DataVal :=
+  match giveBackDataTyDag? R τ₁ with
+  | some _ =>
+    match dv with
+    | .inr dv₁ => some dv₁
+    | _ => none
+  | none => none
+
+/-- DAG generalization of `pipeResolvedOutTable` using `giveBackDataTyDag?` and
+    recursing across non-matching outer `.borrowMut` for depth ≥ 3 chains. -/
+def pipeResolvedOutTableDag (R : List RegionVar) (dv : DataVal) :
+    Val → Ty → List ((SlotKey × DataTy) × DataVal)
+  | .pair v₀ v₁, .pair τ₀ τ₁ =>
+    match splitRegGBsPairDag R τ₀ τ₁ dv with
+    | (some dv₀, some dv₁) =>
+      pipeResolvedOutTableDag R dv₀ v₀ τ₀ ++ pipeResolvedOutTableDag R dv₁ v₁ τ₁
+    | (some dv₀, none) => pipeResolvedOutTableDag R dv₀ v₀ τ₀
+    | (none, some dv₁) => pipeResolvedOutTableDag R dv₁ v₁ τ₁
+    | (none, none) => []
+  | .left v₀ _, .sum τ₀ τ₁ =>
+    match splitRegGBsLeftDag R τ₀ τ₁ dv with
+    | some dv₀ => pipeResolvedOutTableDag R dv₀ v₀ τ₀
+    | none => []
+  | .right v₁ _, .sum τ₀ τ₁ =>
+    match splitRegGBsRightDag R τ₀ τ₁ dv with
+    | some dv₁ => pipeResolvedOutTableDag R dv₁ v₁ τ₁
+    | none => []
+  | .borrowMut ℓ w, .refMut ρ' τ' =>
+    if R.contains ρ' then [((.loan ℓ, eraseTyData τ'), dv)]
+    else pipeResolvedOutTableDag R dv w τ'
+  | .loanMut ℓ τ', .refMut _ _ =>
+    if τ'.containsAnyRegion R then
+      match giveBackDataTyDag? R τ' with
+      | some dty => [((.pending ℓ R, dty), dv)]
+      | none => []
+    else []
+  | .symB σ _, τ =>
+    if τ.containsAnyRegion R then
+      match giveBackDataTyDag? R τ with
+      | some dty => [((.symProj σ R, dty), dv)]
+      | none => []
+    else []
+  | _, _ => []
+
+/-- Update every target `pipe_ρ` abstraction in `targets` simultaneously when resolving
+    a multi-inner or depth-≥-3 `pendingProjBorrows ℓ τ_in`. -/
+def updateAbsListMulti (Ω : State) (targets : List SplitPendingTarget)
+    (v_gb : Val) (τ_in : Ty) : State :=
+  { Ω with
+    abs := Ω.abs.map fun A =>
+      match targets.find? (fun t => t.pipeId == A.absId) with
+      | some t =>
+        let (_, pipe_vals, pipe_projs) := splitPendingByTyDag t.R_reg v_gb τ_in
+        { A with
+          vals := A.vals ++ pipe_vals
+          projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+      | none => A }
+
+/-- Continuation transformer for `ReorgITreeM.splitPendingMutBorrowMulti` (0 `.later`s). -/
+def applyReorgSplitPendingMultiITree {E : Effect} {R_eff : Type}
+    (Ω : State) (h_loan h_borrow : Hole)
+    (ℓ : Loan) (τ_in : Ty) (targets : List SplitPendingTarget)
+    (k : ContITree E R_eff) : ContITree E R_eff :=
+  let edgeChildTys := Ω.edgeChildTysOf
+  let R_all := targets.flatMap SplitPendingTarget.R_reg
+  match holeToITreeState Ω h_borrow, h_loan.root, Ω.lookup h_borrow with
+  | some m_v, .abs absId _, some (.borrowMut _ v_gb) =>
+    let v_outer := (splitPendingByTyDag R_all v_gb τ_in).1
+    match Ω.findAbs? absId, Ω.update h_borrow (.bot (.refMut 0 v_gb.ty)) with
+    | some A_outer, some Ω₁ =>
+      match Ω₁.update h_loan v_outer with
+      | some Ω₂ =>
+        match Ω₂.findAbs? absId with
+        | some A_outer' =>
+          fun ρ =>
+            let updatePipeBacks (ρ₀ : SemEnv E) : Option (SemEnv E) :=
+              targets.foldlM (fun ρ_acc t =>
+                match Ω₂.findAbs? t.pipeId, ρ_acc.getBack t.pipeId with
+                | some A_pipe, some backPipe =>
+                  let (_, pipe_vals, pipe_projs) := splitPendingByTyDag t.R_reg v_gb τ_in
+                  let A_pipe' : RegionAbs :=
+                    { A_pipe with vals := A_pipe.vals ++ pipe_vals, projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+                  let backPipe' : BackClosure E := fun pipeInVals =>
+                    ITree.bind (backPipe pipeInVals) fun pipeOutVals =>
+                      let oldOutTable := A_pipe.allOutSlotData.zip pipeOutVals
+                      let dv_pending := match giveBackDataTyDag? t.R_reg τ_in with
+                        | some dty => lookupSlotDataVal oldOutTable (.pending ℓ t.R_reg, dty)
+                        | none => .lit .unit
+                      let extraOut := pipeResolvedOutTableDag t.R_reg dv_pending v_gb τ_in
+                      .ret (A_pipe'.allOutSlotData.map (lookupSlotDataVal (extraOut ++ oldOutTable)) ++
+                        pipeOutVals.drop A_pipe.allOutSlotData.length)
+                  some (ρ_acc.setBack t.pipeId backPipe')
+                | _, _ => none) ρ₀
+            match ρ.getBack absId, updatePipeBacks ρ with
+            | some backOuter, some ρ_pipes =>
+              ITree.bind (m_v ρ) fun dv_v =>
+                let backOuter' : BackClosure E := fun remVals =>
+                  let remTable := (A_outer'.allInSlotData edgeChildTys).zip remVals
+                  let dv_loan := outerMergeLoansVal remTable v_outer dv_v
+                  let fullTable := ((SlotKey.loan ℓ, eraseTyData τ_in), dv_loan) :: remTable
+                  let fullArgs := (A_outer.allInSlotData edgeChildTys).map (lookupSlotDataVal fullTable)
+                  backOuter (fullArgs ++ remVals.drop (A_outer'.allInSlotData edgeChildTys).length)
+                k (ρ_pipes.setBack absId backOuter')
+            | _, _ => ITree.panic
+        | none => k
+      | none => k
+    | _, _ => k
+  | _, _, _ => k
+
 /-- Rewrite `projLoans σ` across `AbsProj` when expanding `.symB σ (.pair τ₀ τ₁)` into `(σ₀, σ₁)`. -/
 def AbsProj.expandSymPair (σ σ₀ σ₁ : SymId) (_τ₀ _τ₁ : Ty) : AbsProj → List AbsProj
   | .projLoans σ' (.pair τ₀' τ₁') R =>
@@ -1632,6 +1990,18 @@ def AbsProj.expandSymRef (σ σ₀ : SymId) (_ρ : RegionVar) (_τ₀ : Ty) : Ab
       let R' := R.filter (· != ρ')
       if Ty.containsAnyRegion R' τ₀' then [.projLoans σ₀ τ₀' R'] else []
     else [.projLoans σ' (.ref ρ' τ₀') R]
+  | p => [p]
+
+/-- Rewrite `projLoans σ` across `AbsProj` when expanding `.symB σ (.refMut r τ₀)` with nested
+    borrows (`τ₀.hasBorrows = true`) into `.borrowMut ℓ (.symB σ₀ τ₀)`:
+    entries whose `R` contains `r'` are consumed into `ownerId`'s `.loanMut ℓ τ₀`, while inner
+    regions (`r' ∉ R`) retain `[.projLoans σ₀ τ₀' R]` when `τ₀'.containsAnyRegion R`. -/
+def AbsProj.expandSymRefMutNested (σ σ₀ : SymId) (_r : RegionVar) : AbsProj → List AbsProj
+  | .projLoans σ' (.refMut r' τ₀') R =>
+    if σ' == σ then
+      if R.contains r' then []
+      else if τ₀'.containsAnyRegion R || (giveBackDataTy? R τ₀').isSome then [.projLoans σ₀ τ₀' R] else []
+    else [.projLoans σ' (.refMut r' τ₀') R]
   | p => [p]
 
 /-- Rewrite `projLoans σ` across `AbsProj` on the left branch of `.symB σ (.sum τ₀ τ₁)`. -/
@@ -1656,6 +2026,9 @@ def RegionAbs.expandSymPair (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (A : Reg
 def RegionAbs.expandSymRef (σ σ₀ : SymId) (ρ : RegionVar) (τ₀ : Ty) (A : RegionAbs) : RegionAbs :=
   { A with projs := A.projs.flatMap (AbsProj.expandSymRef σ σ₀ ρ τ₀) }
 
+def RegionAbs.expandSymRefMutNested (σ σ₀ : SymId) (r : RegionVar) (A : RegionAbs) : RegionAbs :=
+  { A with projs := A.projs.flatMap (AbsProj.expandSymRefMutNested σ σ₀ r) }
+
 def RegionAbs.expandSymSumLeft (σ σ₀ : SymId) (τ₀ : Ty) (A : RegionAbs) : RegionAbs :=
   { A with projs := A.projs.flatMap (AbsProj.expandSymSumLeft σ σ₀ τ₀) }
 
@@ -1672,6 +2045,18 @@ def State.expandSymRefProjs (Ω : State) (ownerId : AbsId) (ℓ : Loan)
       let A' := A.expandSymRef σ σ₀ ρ τ₀
       if A.absId == ownerId then { A' with vals := A'.vals ++ [.loanShr ℓ (Val.mkSym σ₀ τ₀)] }
       else A' }
+
+def State.expandSymRefMutNestedProjs (Ω : State) (ownerId : AbsId) (ℓ : Loan)
+    (σ σ₀ : SymId) (r : RegionVar) (τ₀ : Ty) : State :=
+  { Ω with
+    abs := Ω.abs.map fun A =>
+      if A.absId == ownerId then
+        { A with
+          vals := A.vals ++ [.loanMut ℓ τ₀]
+          projs := A.projs.flatMap (AbsProj.expandSymRefMutNested σ σ₀ r) }
+      else
+        { A with
+          projs := A.projs.flatMap (AbsProj.expandSymRefMutNested σ σ₀ r) } }
 
 def State.expandSymSumLeftProjs (Ω : State) (σ σ₀ : SymId) (τ₀ : Ty) : State :=
   { Ω with abs := Ω.abs.map (RegionAbs.expandSymSumLeft σ σ₀ τ₀) }
@@ -1727,6 +2112,34 @@ def wrapBackExpandRefMut {E : Effect} (σ : SymId) (R : List RegionVar) (ℓ : L
     let fullTable := ((SlotKey.symProj σ R, eraseTyData τ₀), dv) :: remTable
     let fullArgs := A.inSlotData.map (lookupSlotDataVal fullTable)
     backA (fullArgs ++ remVals.drop A'.inSlotData.length)
+
+def expandSymRefMutNestedEntry (σ σ₀ : SymId) (_r : RegionVar) (ℓ : Loan)
+    (isOwner : Bool) (remTable : List ((SlotKey × DataTy) × DataVal)) :
+    AbsProj → List ((SlotKey × DataTy) × DataVal)
+  | .projLoans σ' (.refMut r' τ₀') R' =>
+    if σ' == σ then
+      if isOwner && R'.contains r' then
+        let dv := lookupSlotDataVal remTable (.loan ℓ, eraseTyData τ₀')
+        [((.symProj σ R', eraseTyData τ₀'), dv)]
+      else if !R'.contains r' then
+        match giveBackDataTy? R' τ₀' with
+        | some dty =>
+          let dv := lookupSlotDataVal remTable (.symProj σ₀ R', dty)
+          [((.symProj σ R', dty), dv)]
+        | none => []
+      else []
+    else []
+  | _ => []
+
+def wrapBackExpandRefMutNested {E : Effect} (edgeChildTys : AbsId → AbsId → List DataTy)
+    (ownerId : AbsId) (ℓ : Loan) (σ σ₀ : SymId) (r : RegionVar)
+    (A A' : RegionAbs) (backA : BackClosure E) : BackClosure E :=
+  let isOwner := A.absId == ownerId
+  fun remVals =>
+    let remTable := (A'.allInSlotData edgeChildTys).zip remVals
+    let extraTable := A.projs.flatMap (expandSymRefMutNestedEntry σ σ₀ r ℓ isOwner remTable)
+    let fullArgs := (A.allInSlotData edgeChildTys).map (lookupSlotDataVal (extraTable ++ remTable))
+    backA (fullArgs ++ remVals.drop (A'.allInSlotData edgeChildTys).length)
 
 def wrapBackExpandRef {E : Effect} (σ σ₀ : SymId) (ρ : RegionVar) (τ₀ : Ty)
     (A : RegionAbs) (backA : BackClosure E) : BackClosure E :=
@@ -1816,6 +2229,24 @@ def applyReorgExpandSymRefMutITree {E : Effect} {R_eff : Type} (Ω : State) (h :
         k (ρ₁.setBack ownerId (wrapBackExpandRefMut σ R_reg ℓ τ₀ A_owner A_owner' backA))
       | _, _ => ITree.panic
 
+/-- Continuation transformer for `ReorgITreeM.expandSymRefMutNested`. -/
+def applyReorgExpandSymRefMutNestedITree {E : Effect} {R_eff : Type} (Ω : State) (h : Hole)
+    (ownerId : AbsId) (ℓ : Loan) (σ σ₀ : SymId) (r : RegionVar) (τ₀ : Ty)
+    (k : ContITree E R_eff) : ContITree E R_eff :=
+  let edgeChildTys := Ω.edgeChildTysOf
+  let m_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal :=
+    (holeToITreeState Ω h).getD (fun _ => .ret (.lit .unit))
+  fun ρ =>
+    ITree.bind (m_h ρ) fun dv =>
+      let ρ₁ := ρ.setVar (.sym σ₀) dv
+      let wrapA (A : RegionAbs) (backA : BackClosure E) : BackClosure E :=
+        let A_projs := A.expandSymRefMutNested σ σ₀ r
+        let A' := if A.absId == ownerId then { A_projs with vals := A_projs.vals ++ [.loanMut ℓ τ₀] } else A_projs
+        wrapBackExpandRefMutNested edgeChildTys ownerId ℓ σ σ₀ r A A' backA
+      match applyAbsBackWrap? σ wrapA Ω.abs ρ₁ with
+      | some ρ₂ => k ρ₂
+      | none => ITree.panic
+
 /-- Continuation transformer for `ReorgITreeM.expandSymRef`. -/
 def applyReorgExpandSymRefITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
     (σ σ₀ : SymId) (r : RegionVar) (τ₀ : Ty) (k : ContITree E R) : ContITree E R :=
@@ -1863,7 +2294,7 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hty : EqUpToRegions (stateValTy Ω v) τ := by first | exact .refl _ | decide | assumption)
       (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true) := by decide)
-      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.flatMut) = Bool.false := by decide) :
+      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
       ReorgCoreI m Ω Ω'
   | endSharedReservedBorrow {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
       (hlook : Ω.lookup h = some v)
@@ -1932,6 +2363,29 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
         ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ))
       (hnotAbs : h.insideAbs = Bool.false) :
       ReorgCoreI m Ω (Ω₁.updateAbs ownerId (A_owner.vals ++ [.loanMut ℓ τ₀]) (pre ++ suf))
+  | expandSymRefMutNested {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId} {A_owner : RegionAbs}
+      {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty} {R : List RegionVar}
+      {pre suf : List AbsProj}
+      (hm : m = .llbcPlus ∨ m = .llbcSharp)
+      (hlook : Ω.lookup h = some (.symB σ (.refMut r τ₀)))
+      (hbor : τ₀.hasBorrows = Bool.true)
+      (hshape : τ₀.nestedMutShapeOk = Bool.true := by decide)
+      (hnoSelf : τ₀.containsRegion r = Bool.false := by decide)
+      (hnoRefInRef : τ₀.noRefInRef = Bool.true := by decide)
+      (hnoOwnerRef : τ₀.hasShrBorrows = Bool.false ∨ τ₀.containsAnyRegion R = Bool.false := by decide)
+      (hfreshLoan : Ω.FreshLoan ℓ) (hfreshSym₀ : Ω.FreshSym σ₀)
+      (hupd : Ω.update h (.borrowMut ℓ (.symB σ₀ τ₀)) = some Ω₁)
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide)
+      (howner : Ω₁.findAbs? ownerId = some A_owner)
+      (huniqOwner : Ω₁.UniqueAbsAt ownerId := by first | trivial | decide)
+      (hprojs : A_owner.projs = pre ++ [.projLoans σ (.refMut r τ₀) R] ++ suf)
+      (hmemReg : r ∈ R)
+      (hnoOtherOwner : ∀ p ∈ pre ++ suf, ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ))
+      (hnoOtherR : ∀ B ∈ Ω₁.abs, B.absId ≠ ownerId → ∀ p ∈ B.projs,
+        p.isProjLoans = Bool.true → p.symId = σ →
+        r ∉ p.regions ∧ (∀ r' τ₀', p.ty = .refMut r' τ₀' → r' ∉ p.regions))
+      (hnotAbs : h.insideAbs = Bool.false) :
+      ReorgCoreI m Ω (Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀)
   | expandSymRef {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId} {A_owner : RegionAbs}
       {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
@@ -2001,6 +2455,42 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
         (Ω₂.updateAbs pipeId
           (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
           (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2))
+  | splitPendingMutBorrowMulti {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
+      {ℓ : Loan} {τ_in : Ty} {v_gb : Val}
+      {targets : List SplitPendingTarget}
+      (htargets_ne : targets ≠ [])
+      (htargets_nd : (targets.map SplitPendingTarget.pipeId).Nodup)
+      (htargets_disj : targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg))
+      (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ_in))
+      (hloanAbs : h_loan.insideAbs = Bool.true)
+      (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v_gb))
+      (hnotInBor : h_borrow.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_borrow.insideAbs = Bool.false)
+      (hborTy : τ_in.hasBorrows = Bool.true ∧ τ_in.nestedMutShapeOk = Bool.true)
+      (hvalid : v_gb.canSplitPendingMut = Bool.true)
+      (hupd₁ : Ω.update h_borrow (.bot (.refMut 0 v_gb.ty)) = some Ω₁)
+      (hupd₂ : Ω₁.update h_loan (splitPendingByTyDag (targets.flatMap SplitPendingTarget.R_reg) v_gb τ_in).1 = some Ω₂)
+      (hpipes : ∀ t ∈ targets, ∃ A_pipe,
+        Ω₂.findAbs? t.pipeId = some A_pipe ∧
+        Ω₂.UniqueAbsAt t.pipeId ∧
+        A_pipe.projs = t.pre_p ++ [.pendingProjBorrows ℓ τ_in t.R_reg] ++ t.suf_p ∧
+        (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
+      (huniqLoan : h_loan.UniqueAbsIn Ω := by first | trivial | decide)
+      (hsplitOK : SplitPendingArgOKDag (targets.flatMap SplitPendingTarget.R_reg) v_gb τ_in = Bool.true := by decide)
+      (hnoOtherPend : ∀ B ∈ Ω₂.abs,
+        ∀ p ∈ (match targets.find? (fun t => t.pipeId == B.absId) with
+          | some t => t.pre_p ++ t.suf_p
+          | none => B.projs),
+          ¬ (p.isPendingProjBorrows = Bool.true ∧
+            (p.containsLoan ℓ = Bool.true ∨
+              ∃ t ∈ targets, ∃ ℓ' τ' R',
+                AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
+                p.containsLoan ℓ' = Bool.true)))
+      (hnoShrPipe : noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true := by decide)
+      (htargetNoOverlap : ∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true)
+      (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
+        ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
+      ReorgCoreI m Ω (updateAbsListMulti Ω₂ targets v_gb τ_in)
   | seq {Ω₀ Ω₁ Ω₂ : State}
       (h₁ : ReorgCoreI m Ω₀ Ω₁) (h₂ : ReorgCoreI m Ω₁ Ω₂) :
       ReorgCoreI m Ω₀ Ω₂
@@ -2025,7 +2515,7 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       (hty : EqUpToRegions (stateValTy Ω v) τ := by first | exact .refl _ | decide | assumption)
       (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true) := by decide)
-      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.flatMut) = Bool.false := by decide) :
+      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
       ReorgITreeM m Ω Ω' k (applyReorgEndMutITree Ω h_loan h_borrow k)
   | endSharedReservedBorrow {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
       {k : ContITree E R}
@@ -2088,6 +2578,30 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       (hnotAbs : h.insideAbs = Bool.false) :
       ReorgITreeM m Ω (Ω₁.updateAbs ownerId (A_owner.vals ++ [.loanMut ℓ τ₀]) (pre ++ suf)) k
         (applyReorgExpandSymRefMutITree Ω h ownerId ℓ σ σ₀ R_reg τ₀ k)
+  | expandSymRefMutNested {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId} {A_owner : RegionAbs}
+      {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty} {R_reg : List RegionVar}
+      {pre suf : List AbsProj} {k : ContITree E R}
+      (hm : m = .llbcPlus ∨ m = .llbcSharp)
+      (hlook : Ω.lookup h = some (.symB σ (.refMut r τ₀)))
+      (hbor : τ₀.hasBorrows = Bool.true)
+      (hshape : τ₀.nestedMutShapeOk = Bool.true := by decide)
+      (hnoSelf : τ₀.containsRegion r = Bool.false := by decide)
+      (hnoRefInRef : τ₀.noRefInRef = Bool.true := by decide)
+      (hnoOwnerRef : τ₀.hasShrBorrows = Bool.false ∨ τ₀.containsAnyRegion R_reg = Bool.false := by decide)
+      (hfreshLoan : Ω.FreshLoan ℓ) (hfreshSym₀ : Ω.FreshSym σ₀)
+      (hupd : Ω.update h (.borrowMut ℓ (.symB σ₀ τ₀)) = some Ω₁)
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide)
+      (howner : Ω₁.findAbs? ownerId = some A_owner)
+      (huniqOwner : Ω₁.UniqueAbsAt ownerId := by first | trivial | decide)
+      (hprojs : A_owner.projs = pre ++ [.projLoans σ (.refMut r τ₀) R_reg] ++ suf)
+      (hmemReg : r ∈ R_reg)
+      (hnoOtherOwner : ∀ p ∈ pre ++ suf, ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ))
+      (hnoOtherR : ∀ B ∈ Ω₁.abs, B.absId ≠ ownerId → ∀ p ∈ B.projs,
+        p.isProjLoans = Bool.true → p.symId = σ →
+        r ∉ p.regions ∧ (∀ r' τ₀', p.ty = .refMut r' τ₀' → r' ∉ p.regions))
+      (hnotAbs : h.insideAbs = Bool.false) :
+      ReorgITreeM m Ω (Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀) k
+        (applyReorgExpandSymRefMutNestedITree Ω h ownerId ℓ σ σ₀ r τ₀ k)
   | expandSymRef {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId} {A_owner : RegionAbs}
       {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty} {k : ContITree E R}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
@@ -2162,6 +2676,43 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
           (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
           (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2))
         k (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k)
+  | splitPendingMutBorrowMulti {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
+      {ℓ : Loan} {τ_in : Ty} {v_gb : Val}
+      {targets : List SplitPendingTarget} {k : ContITree E R}
+      (htargets_ne : targets ≠ [])
+      (htargets_nd : (targets.map SplitPendingTarget.pipeId).Nodup)
+      (htargets_disj : targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg))
+      (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ_in))
+      (hloanAbs : h_loan.insideAbs = Bool.true)
+      (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v_gb))
+      (hnotInBor : h_borrow.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_borrow.insideAbs = Bool.false)
+      (hborTy : τ_in.hasBorrows = Bool.true ∧ τ_in.nestedMutShapeOk = Bool.true)
+      (hvalid : v_gb.canSplitPendingMut = Bool.true)
+      (hupd₁ : Ω.update h_borrow (.bot (.refMut 0 v_gb.ty)) = some Ω₁)
+      (hupd₂ : Ω₁.update h_loan (splitPendingByTyDag (targets.flatMap SplitPendingTarget.R_reg) v_gb τ_in).1 = some Ω₂)
+      (hpipes : ∀ t ∈ targets, ∃ A_pipe,
+        Ω₂.findAbs? t.pipeId = some A_pipe ∧
+        Ω₂.UniqueAbsAt t.pipeId ∧
+        A_pipe.projs = t.pre_p ++ [.pendingProjBorrows ℓ τ_in t.R_reg] ++ t.suf_p ∧
+        (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
+      (huniqLoan : h_loan.UniqueAbsIn Ω := by first | trivial | decide)
+      (hsplitOK : SplitPendingArgOKDag (targets.flatMap SplitPendingTarget.R_reg) v_gb τ_in = Bool.true := by decide)
+      (hnoOtherPend : ∀ B ∈ Ω₂.abs,
+        ∀ p ∈ (match targets.find? (fun t => t.pipeId == B.absId) with
+          | some t => t.pre_p ++ t.suf_p
+          | none => B.projs),
+          ¬ (p.isPendingProjBorrows = Bool.true ∧
+            (p.containsLoan ℓ = Bool.true ∨
+              ∃ t ∈ targets, ∃ ℓ' τ' R',
+                AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
+                p.containsLoan ℓ' = Bool.true)))
+      (hnoShrPipe : noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true := by decide)
+      (htargetNoOverlap : ∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true)
+      (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
+        ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
+      ReorgITreeM m Ω (updateAbsListMulti Ω₂ targets v_gb τ_in)
+        k (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k)
   | seq {Ω₀ Ω₁ Ω₂ : State} {k k₁ k₂ : ContITree E R}
       (h₁ : ReorgITreeM m Ω₀ Ω₁ k₁ k₂) (h₂ : ReorgITreeM m Ω₁ Ω₂ k k₁) :
       ReorgITreeM m Ω₀ Ω₂ k k₂
@@ -2193,6 +2744,8 @@ theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : Stat
     exact .expandSymPair hm hlook hf₀ hf₁ hne hupd huniq habsShr
   | expandSymRefMut hm hlook hnb hfl hf₀ hupd huniq hown huo hprojs hmr hno hnotAbs =>
     exact .expandSymRefMut hm hlook hnb hfl hf₀ hupd huniq hown huo hprojs hmr hno hnotAbs
+  | expandSymRefMutNested hm hlook hbor hshape hnoSelf hnoRefInRef hnoOwnerRef hfl hf₀ hupd huniq hown huo hprojs hmr hnoO hnoR hnotAbs =>
+    exact .expandSymRefMutNested hm hlook hbor hshape hnoSelf hnoRefInRef hnoOwnerRef hfl hf₀ hupd huniq hown huo hprojs hmr hnoO hnoR hnotAbs
   | expandSymRef hm hlook hflat hnoMut hfl hf₀ hupd huniq hown huo hho habsShr =>
     exact .expandSymRef hm hlook hflat hnoMut hfl hf₀ hupd huniq hown huo hho habsShr
   | endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP _ huniq =>
@@ -2201,6 +2754,8 @@ theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : Stat
     exact .endAbstractionNested hm hA hnl hwaits hrel hrelP huniq
   | splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hwp =>
     exact .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hwp
+  | splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hns hnoov hnpb =>
+    exact .splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hns hnoov hnpb
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none => exact .none
   | congr _ _ ih => exact ih
@@ -2610,6 +3165,58 @@ def applyCallSymbolicITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State
   if v_p.isBot then k_call
   else fun ρ => ITree.bind (translatePlaceITree Ω dest ρ) fun dv_p => k_call (ρ.setVar (.anon u) dv_p)
 
+/-- Region-directed binder for Stage 2b DAG backward closures (`InstSig.mkDag`), adapting
+    each `main_r` closure when `fd.mainOutDataTysDagAt r ≠ A_main.allOutSlotData.map Prod.snd ++ A_main.childOutTys`. -/
+def bindCallBacksDagAux {E : Effect} (fd : FunDecl) :
+    List RegionVar → List RegionAbs → List (BackClosure E) → SemEnv E → Option (SemEnv E)
+  | [], [], [], ρ => some ρ
+  | r :: rs, As, bs, ρ =>
+    if fd.nestedInnerRegionsDag.contains r then
+      match As, bs with
+      | A_pipe :: A_main :: As', b_pipe :: b_main :: bs' =>
+        let srcTys := fd.mainOutDataTysDagAt r
+        let tgtTys := A_main.allOutSlotData.map Prod.snd ++ A_main.childOutTys
+        let b_main' :=
+          if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main
+        bindCallBacksDagAux fd rs As' bs'
+          ((ρ.setBack A_pipe.absId b_pipe).setBack A_main.absId b_main')
+      | _, _ => none
+    else
+      match As, bs with
+      | A :: As', b :: bs' =>
+        let srcTys := fd.mainOutDataTysDagAt r
+        let tgtTys := A.allOutSlotData.map Prod.snd ++ A.childOutTys
+        let b' := if srcTys == tgtTys then b else wrapNestedMainBack srcTys tgtTys b
+        bindCallBacksDagAux fd rs As' bs' (ρ.setBack A.absId b')
+      | _, _ => none
+  | _, _, _, _ => none
+
+/-- Continuation transformer for `SymEvalStmtITree.callSymbolicDag` (Stage 2b general DAG calls). -/
+def applyCallSymbolicDagITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
+    (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
+    (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R) :
+    ContITree E R :=
+  let k_call : ContITree E R := fun ρ =>
+    ITree.bind (EvalArgsListITree Ω args ρ) fun argVals =>
+      match fnEnv fnName with
+      | none => ITree.ub
+      | some fnSem =>
+        ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
+          let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+            bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+              (fun ρ_sym =>
+                ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+                  fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+              ρ_backs
+          if fd.hasMutSignature then
+            match bindCallBacksDagAux fd fd.regions As backs ρ with
+            | some ρ_backs => runCont ρ_backs
+            | none => ITree.panic
+          else
+            runCont (bindDefaultCallBacks As ρ)
+  if v_p.isBot then k_call
+  else fun ρ => ITree.bind (translatePlaceITree Ω dest ρ) fun dv_p => k_call (ρ.setVar (.anon u) dv_p)
+
 mutual
 
 /-- Symbolic multi-path statement evaluation `prog; fnEnv ⊢ Ω ⊢ s ⇝ (S, K) ⇓ k`. -/
@@ -2693,9 +3300,30 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
       (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
         intro _; first | exact .refl _ | decide | assumption)
       (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
-      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee := by decide) :
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee := by decide)
+      (houtlives : fd.outlives = [] := by decide) :
       SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
+  | callSymbolicDag {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
+      {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {R : Type} {k : ContITree E R}
+      (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+      (hinst : InstSigDag Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.outlives As v_out)
+      (habs : Ω_abs = Ω_n.pushAbsList As)
+      (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
+      (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
+      (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
+      (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
+      (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions := by decide)
+      (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
+      (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty := by
+        intro _; first | rfl | decide | assumption)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
+        intro _; first | exact .refl _ | decide | assumption)
+      (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag)
+      (hedge_call : As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag)
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee := by decide) :
+      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
+        (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
   | expandSymSum {Ω Ω_mid₀ Ω_mid₁ : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
       {s : Stmt} {S₀ S₁ : List (Outcome × State)} {R : Type}
       {K₀ K₁ : List (ContITree E R)} {k₀ k₁ : ContITree E R}
@@ -2810,7 +3438,8 @@ theorem SymEvalStmtITree.length_eq {E : Effect} {prog : Prog} {fnEnv : FnEnv E} 
   | .brk _ _ _ => rfl
   | .cont _ _ _ => rfl
   | .loop _ hcont => (SymEvalLoopContITree.length_eq hcont).2
-  | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  | .callSymbolicDag _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
   | .expandSymSum _ _ _ _ _ _ heval₀ heval₁ _ => by
     have ih₀ := SymEvalStmtITree.length_eq heval₀
     have ih₁ := SymEvalStmtITree.length_eq heval₁
@@ -3164,5 +3793,244 @@ def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : Fun
 def BorrowChecksITreeNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
     (f_lean : FnLeanNested E fd) : Prop :=
   BorrowChecksSemNested prog fnEnv fd (wrapFnToSemNested fd f_lean)
+
+/-! ### Stage 2b General DAG `BorrowChecksSemDag` & `BorrowChecksITreeDag` -/
+
+/-- Expected per-abstraction input `DataTy` list aligned with `wrapBackTupleDag` / `buildDagAbsList`. -/
+def FunDecl.dagBackInDataTysList (fd : FunDecl) : List (List DataTy) :=
+  fd.regions.flatMap fun ρ =>
+    if fd.nestedInnerRegionsDag.contains ρ then
+      [fd.pipeInDataTysDagAt ρ, fd.mainInDataTysDagAt ρ]
+    else
+      [fd.mainInDataTysDagAt ρ]
+
+/-- Normalize returned backward closures onto `fd.dagBackInDataTysList`. -/
+def normalizeFinalBacksDag {E : Effect} (fd : FunDecl) (backs : List (BackClosure E)) :
+    List (BackClosure E) :=
+  let inTysList := fd.dagBackInDataTysList
+  if backs.length = inTysList.length then
+    (inTysList.zip backs).map (fun (inTys, b) => normalizeBackIn inTys b)
+  else
+    backs
+
+theorem normalizeFinalBacksDag_wrapBackTupleDag {E : Effect} (fd : FunDecl) :
+    ∀ (rs : List RegionVar) (bs : EraseBackTupleDag E fd rs),
+      ((rs.flatMap fun ρ =>
+          if fd.nestedInnerRegionsDag.contains ρ then
+            [fd.pipeInDataTysDagAt ρ, fd.mainInDataTysDagAt ρ]
+          else
+            [fd.mainInDataTysDagAt ρ]).zip (wrapBackTupleDag fd rs bs)).map
+        (fun (inTys, b) => normalizeBackIn inTys b) =
+      wrapBackTupleDag fd rs bs := by
+  intro rs
+  induction rs with
+  | nil => intro _; rfl
+  | cons ρ rs ih =>
+    cases rs with
+    | nil =>
+      intro b
+      dsimp only [wrapBackTupleDag]
+      rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      by_cases h : fd.nestedInnerRegionsDag.contains ρ = Bool.true
+      · simp only [h, ↓reduceDIte, ↓reduceIte, List.zip_cons_cons, List.zip_nil_right,
+          List.map_cons, List.map_nil, normalizeBackIn_wrapBackClosure]
+      · simp only [h, Bool.false_eq_true, ↓reduceDIte, ↓reduceIte, List.zip_cons_cons,
+          List.zip_nil_right, List.map_cons, List.map_nil, normalizeBackIn_wrapBackClosure]
+    | cons ρ₁ rs' =>
+      intro bs
+      have hih := ih bs.2
+      dsimp only [wrapBackTupleDag] at hih ⊢
+      rw [List.flatMap_cons]
+      by_cases h : fd.nestedInnerRegionsDag.contains ρ = Bool.true
+      · simp only [h, ↓reduceDIte, ↓reduceIte, List.cons_append, List.nil_append,
+          List.zip_cons_cons, List.map_cons, normalizeBackIn_wrapBackClosure]
+        exact congrArg (fun tl => _ :: _ :: tl) hih
+      · simp only [h, Bool.false_eq_true, ↓reduceDIte, ↓reduceIte, List.cons_append,
+          List.nil_append, List.zip_cons_cons, List.map_cons, normalizeBackIn_wrapBackClosure]
+        exact congrArg (fun tl => _ :: tl) hih
+
+/-- Total `giveBackDataTyDag` defaulting to `.unit`. -/
+def giveBackDataTyDag (R : List RegionVar) (τ : Ty) : DataTy :=
+  (giveBackDataTyDag? R τ).getD .unit
+
+/-- Depth-unbounded `extractGiveBackDataValDag?`: recurses through outer `.refMut` layers
+    when `R` does not contain the outer region (needed for depth ≥ 3 chains). -/
+def extractGiveBackDataValDag? (R : List RegionVar) : Ty → DataVal → Option DataVal
+  | .pair τ₀ τ₁, .pair dv₀ dv₁ =>
+    match extractGiveBackDataValDag? R τ₀ dv₀, extractGiveBackDataValDag? R τ₁ dv₁ with
+    | some a, some b => some (.pair a b)
+    | some a, none => some a
+    | none, some b => some b
+    | none, none => none
+  | .sum τ₀ τ₁, dv =>
+    match giveBackDataTyDag? R τ₀, giveBackDataTyDag? R τ₁ with
+    | none, none => none
+    | o₀, o₁ =>
+      match dv with
+      | .inl dv₀ =>
+        some (.inl ((extractGiveBackDataValDag? R τ₀ dv₀).getD (defaultValOfDataTy (o₀.getD .unit))))
+      | .inr dv₁ =>
+        some (.inr ((extractGiveBackDataValDag? R τ₁ dv₁).getD (defaultValOfDataTy (o₁.getD .unit))))
+      | _ => none
+  | .refMut ρ' τ_in, dv =>
+    if R.contains ρ' then some dv else extractGiveBackDataValDag? R τ_in dv
+  | .adt s, .adt name mv =>
+    if name == s.name then symAdtBackVal? R s (.adt name mv) else none
+  | _, _ => none
+
+/-- Extract `outerChild` `DataVal`s for `(ρ_out, ρ_in)` in lockstep with `τ.directMutDataTysAt ρ_out`
+    using depth-unbounded `nestedMutShapeOk` and `extractGiveBackDataValDag?`. -/
+def extractOuterChildFromDirectValsDag (ρ_out ρ_in : RegionVar) :
+    Ty → List DataVal → List DataVal × List DataVal
+  | .pair τ₀ τ₁, dvs =>
+    let (c₀, dvs₁) := extractOuterChildFromDirectValsDag ρ_out ρ_in τ₀ dvs
+    let (c₁, dvs₂) := extractOuterChildFromDirectValsDag ρ_out ρ_in τ₁ dvs₁
+    (c₀ ++ c₁, dvs₂)
+  | .refMut ρ' τ_in, dvs =>
+    if ρ' == ρ_out then
+      match dvs with
+      | [] => ([], [])
+      | dv :: rest =>
+        if ρ' != ρ_in && τ_in.hasBorrows && τ_in.nestedMutShapeOk && τ_in.containsRegion ρ_in &&
+            (giveBackDataTyDag? [ρ_in] τ_in).isSome then
+          ([(extractGiveBackDataValDag? [ρ_in] τ_in dv).getD
+            (defaultValOfDataTy (giveBackDataTyDag [ρ_in] τ_in))], rest)
+        else
+          ([], rest)
+    else ([], dvs)
+  | _, dvs => ([], dvs)
+
+/-- Compute the nested `childVals` forwarded by outer region `ρ_out` from `inVals`
+    (`mainIns.take (fd.retTy.directMutDataTysAt ρ_out).length`), aligned with `outerChildDataTysDagAt`. -/
+def outerChildValsForDag (fd : FunDecl) (ρ_out : RegionVar) (inVals : List DataVal) : List DataVal :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsDagOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerDagTys paramTys fd.retTy
+  (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ_out)).flatMap
+    (fun ρ_in => (extractOuterChildFromDirectValsDag ρ_out ρ_in fd.retTy inVals).1)
+
+/-- Permute `fd.mainInDataTysDagAt r` inputs into `A_sig[main_r].allInSlotData` slot order
+    for `FinalSym.mkDag`. -/
+def permMainDagIn (fd : FunDecl) (Ω₁ : State) (id_pipe? : Option AbsId) (id_main : AbsId)
+    (r : RegionVar) (mainIns : List DataVal) : List DataVal :=
+  let nDirect := (fd.retTy.directMutDataTysAt r).length
+  let nProjMut := (fd.retTy.projMutDataTysAt r).length
+  let isInner := fd.nestedInnerRegionsDag.contains r
+  let nNestedMut := if isInner then (fd.retTy.nestedMutInnerDataTysAtDag r).length else 0
+  let nRemPipe := if isInner then (fd.remSlotTysFor r).length else 0
+  let nPipeMut := match id_pipe? with
+    | some id_pipe => ((Ω₁.findAbs? id_pipe).map (fun A => A.borrowsMutData.length)).getD 0
+    | none => 0
+  let nLinksMut := ((Ω₁.findAbs? id_main).map (fun A => A.loansMutData.length)).getD nDirect - nDirect
+  let nOutlMut := nLinksMut - nPipeMut
+  let direct := mainIns.take nDirect
+  let rest₁ := mainIns.drop nDirect
+  let projMut := rest₁.take nProjMut
+  let rest₂ := rest₁.drop nProjMut
+  let nestedMut := rest₂.take nNestedMut
+  let rest₃ := rest₂.drop nNestedMut
+  let remPipe := rest₃.take nRemPipe
+  let remOutlIn := rest₃.drop nRemPipe
+  direct ++ remPipe.take nPipeMut ++ remOutlIn.take nOutlMut ++
+    projMut ++ nestedMut ++ remPipe.drop nPipeMut ++ remOutlIn.drop nOutlMut
+
+/-- Permute raw `FinalSym.mkDag` `main_r` outputs (`A_sig[main_r].allOutSlotData`) onto
+    `fd.mainOutDataTysDagAt r` (`backOutDataTysAt ++ nestedParamInner ++ outerChildDataTysDagAt`). -/
+def permMainDagOut (fd : FunDecl) (Ω₁ : State) (id_main : AbsId) (r : RegionVar)
+    (mainIns outVals : List DataVal) : List DataVal :=
+  let paramTys := fd.params.map Prod.snd
+  let nDirectOut := (paramTys.flatMap (fun τ => τ.directMutDataTysAt r)).length
+  let nProjOut := (paramTys.flatMap (fun τ => τ.projMutDataTysAt r)).length
+  let nNestOut :=
+    if fd.nestedInnerRegionsDag.contains r then
+      (paramTys.flatMap (Ty.nestedMutInnerDataTysAtDag r)).length
+    else 0
+  let nOutlMutOut :=
+    ((Ω₁.findAbs? id_main).map (fun A => A.borrowsMutData.length)).getD nDirectOut - nDirectOut
+  let directOut := outVals.take nDirectOut
+  let rest₁ := outVals.drop nDirectOut
+  let outlMutOut := rest₁.take nOutlMutOut
+  let rest₂ := rest₁.drop nOutlMutOut
+  let projOut := rest₂.take nProjOut
+  let rest₃ := rest₂.drop nProjOut
+  let nestOut := rest₃.take nNestOut
+  let outlSymOut := rest₃.drop nNestOut
+  let nestChildVals := outerChildValsForDag fd r mainIns
+  directOut ++ projOut ++ nestOut ++ nestChildVals ++ outlMutOut ++ outlSymOut
+
+/-- Region-list worker adapting raw `FinalSym.mkDag` backward closures onto
+    `fd.dagBackInDataTysList` / `pipeOutDataTysDagAt` / `mainOutDataTysDagAt`. -/
+def adaptFinalBacksDagAux {E : Effect} (fd : FunDecl) (Ω₁ : State) :
+    List RegionVar → List AbsId → List (BackClosure E) → List (BackClosure E)
+  | [], _, _ => []
+  | r :: rs, absIds, backs =>
+    let permMain (id_pipe? : Option AbsId) (id_main : AbsId) (b_main : BackClosure E) : BackClosure E :=
+      fun mainIns =>
+        ITree.bind (b_main (permMainDagIn fd Ω₁ id_pipe? id_main r mainIns)) fun outVals =>
+          .ret (permMainDagOut fd Ω₁ id_main r mainIns outVals)
+    if fd.nestedInnerRegionsDag.contains r then
+      match absIds, backs with
+      | id_pipe :: id_main :: ids, b_pipe :: b_main :: bs =>
+        let nRem := (fd.remSlotTysFor r).length
+        let b_pipe' : BackClosure E := fun pipeIns =>
+          ITree.bind (b_pipe (pipeIns.take (fd.pipeInPendLenDagAt r))) fun outs =>
+            .ret (outs.drop nRem ++ outs.take nRem)
+        let b_main' := permMain (some id_pipe) id_main b_main
+        b_pipe' :: b_main' :: adaptFinalBacksDagAux fd Ω₁ rs ids bs
+      | _, _ => backs
+    else
+      match absIds, backs with
+      | id_main :: ids, b_main :: bs =>
+        permMain none id_main b_main :: adaptFinalBacksDagAux fd Ω₁ rs ids bs
+      | _, _ => backs
+
+/-- Adapt raw `FinalSym.mkDag` backward closures onto canonical Stage 2b DAG domains. -/
+def adaptFinalBacksDag {E : Effect} (fd : FunDecl) (Ω₁ : State)
+    (allAbsIds : List AbsId) (backs : List (BackClosure E)) : List (BackClosure E) :=
+  if fd.nestedInnerRegionsDag.isEmpty && fd.outlives.isEmpty then backs
+  else adaptFinalBacksDagAux fd Ω₁ fd.regions allAbsIds backs
+
+/-- Canonical target return continuation `finalContDagITree` for Stage 2b general DAG functions. -/
+def finalContDagITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁ : State) :
+    ContITree E (FnRetData E) :=
+  fun ρ =>
+    let getRet : ITree (BaseE ⊕ₑ E) DataVal :=
+      if fd.retTy == .unit then .ret (.lit .unit)
+      else
+        match ρ.getVar (.prog fd.retVar) with
+        | some dv => .ret dv
+        | none => ITree.panic
+    ITree.bind getRet fun dv_ret =>
+      if fd.hasMutSignature then
+        match lookupBacksITree ρ allAbsIds with
+        | some backs => .ret (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs))
+        | none => ITree.panic
+      else
+        .ret (dv_ret, [])
+
+/-- Stage 2b semantic borrow-checking predicate supporting general DAG functions
+    (`InitSymDag.mk` and `FinalSymDag.mk`). -/
+def BorrowChecksSemDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
+    (fnSem : FnSem E) : Prop :=
+  ∃ absIds A_ext paramVals Ω₀ S K e_body,
+    InitSymDag fd absIds A_ext paramVals Ω₀ ∧
+    SymEvalStmtITree prog fnEnv Ω₀ fd.body S K e_body ∧
+    ∃ (_ : S.length = K.length),
+      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
+      (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
+      (∀ args : EraseTuple (fd.params.map Prod.snd),
+        fnSem (toDataTuple (fd.params.map Prod.snd) args) =
+          initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
+            (toDataTuple (fd.params.map Prod.snd) args)) ∧
+      (∀ (i : Nat) (hi : i < S.length),
+        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
+        (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
+          FinalSymDag fd absIds A_ext Ω₀ Ω' Ω₁ ∧
+          StateRelITree Ω' Ω₁ (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))))
+
+/-- Stage 2b user-facing borrow-checking predicate against `FnLeanDag E fd`. -/
+def BorrowChecksITreeDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
+    (f_lean : FnLeanDag E fd) : Prop :=
+  BorrowChecksSemDag prog fnEnv fd (wrapFnToSemDag fd f_lean)
 
 end LeanDev.LLBCSharp

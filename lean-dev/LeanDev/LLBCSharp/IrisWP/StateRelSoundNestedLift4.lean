@@ -4184,6 +4184,7 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
   have hctx' : UniversalNestedCtxWF ctx' :=
     { loanChildSlot_isChildOut := hctx.loanChildSlot_isChildOut
       hresLoan_indep := hctx.hresLoan_indep
+      hresLoan_dup := hctx.hresLoan_dup
       hresBor_dup := hctx.hresBor_dup }
   imodintro; iexists ρ', ctx'; isplitl []; · ipureintro; exact ⟨hwf', hctx'⟩
   isplitr [Hwp]

@@ -3682,13 +3682,37 @@ theorem instSig_inProjs_not_fresh_nl {Ω : State} {inProjs : List AbsProj}
   | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => cases hnp
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem flatMut_of_nestedMutShapeOk_hasNestedMut_false :
+    ∀ {τ : Ty}, τ.nestedMutShapeOk = Bool.true → τ.hasNestedMut = Bool.false → τ.flatMut = Bool.true
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ => rfl
+  | .pair _ _, hs, hn => by
+    simp only [Ty.nestedMutShapeOk, Ty.hasNestedMut, Bool.and_eq_true, Bool.or_eq_false_iff] at hs hn
+    simp [Ty.flatMut, flatMut_of_nestedMutShapeOk_hasNestedMut_false hs.1 hn.1,
+      flatMut_of_nestedMutShapeOk_hasNestedMut_false hs.2 hn.2]
+  | .sum _ _, hs, hn => by
+    simp only [Ty.nestedMutShapeOk, Ty.hasNestedMut, Bool.and_eq_true, Bool.or_eq_false_iff] at hs hn
+    simp [Ty.flatMut, flatMut_of_nestedMutShapeOk_hasNestedMut_false hs.1 hn.1,
+      flatMut_of_nestedMutShapeOk_hasNestedMut_false hs.2 hn.2]
+  | .ref _ _, hs, _ | .unsafeCell _, hs, _ | .adt _, hs, _ => hs
+  | .refMut _ τ_in, hs, hn => by
+    dsimp only [Ty.nestedMutShapeOk] at hs
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hn
+    have hfl := flatMut_of_nestedMutShapeOk_hasNestedMut_false hs hn.2
+    rcases hn.1 with hnb | hbad
+    · simp [Ty.flatMut, hnb]
+    · rw [hfl] at hbad; cases hbad
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem isNestedMutSlot_false_of_refMut_hasNestedMut_false {ρ' : RegionVar} {τ_b : Ty}
     (hnn : (Ty.refMut ρ' τ_b).hasNestedMut = Bool.false) : isNestedMutSlot τ_b = Bool.false := by
-  dsimp only [Ty.hasNestedMut] at hnn
+  simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hnn
   dsimp only [isNestedMutSlot]
-  cases h : τ_b.hasBorrows && τ_b.flatMut
+  cases hnb : τ_b.hasBorrows
   · rfl
-  · simp [h] at hnn
+  · cases hsh : τ_b.nestedMutShapeOk
+    · rfl
+    · have hfl := flatMut_of_nestedMutShapeOk_hasNestedMut_false hsh hnn.2
+      rcases hnn.1 with hf | hf <;> simp [hnb, hfl] at hf
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem projInput_borrowMut_eq_nil_of_canUnfoldShared {Ω : State} {r : RegionVar} :

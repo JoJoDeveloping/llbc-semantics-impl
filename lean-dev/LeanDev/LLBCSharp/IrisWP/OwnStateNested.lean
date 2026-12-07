@@ -46,12 +46,15 @@ def NestedResCtx.childTys {GF : BundledGFunctors} (ctx : NestedResCtx GF) (pid :
     Stage 1b operational, reorganization, and state-relation rules:
     1. every redirected `loanChildSlot?` points to a `.childOut p c i` residual slot;
     2. `resLoan` is independent of the symbolic `DataVal` payload (`hv`);
-    3. `resBor` is duplicable (`resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr`). -/
+    3. `resLoan` is duplicable (`resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv`);
+    4. `resBor` is duplicable (`resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr`). -/
 structure UniversalNestedCtxWF {GF : BundledGFunctors} (ctx : NestedResCtx GF) : Prop where
   loanChildSlot_isChildOut :
     ∀ ℓ k, ctx.loanChildSlot? ℓ = some k → ∃ p c i, k = LLBCSharp.SlotKey.childOut p c i
   hresLoan_indep :
     ∀ ℓ v shr hv₁ hv₂, ctx.resLoan ℓ v shr hv₁ ⊢ ctx.resLoan ℓ v shr hv₂
+  hresLoan_dup :
+    ∀ ℓ v shr hv, ctx.resLoan ℓ v shr hv ⊢ ctx.resLoan ℓ v shr hv ∗ ctx.resLoan ℓ v shr hv
   hresBor_dup :
     ∀ ℓ v shr, ctx.resBor ℓ v shr ⊢ ctx.resBor ℓ v shr ∗ ctx.resBor ℓ v shr
 
@@ -59,6 +62,7 @@ theorem UniversalNestedCtxWF.empty {GF : BundledGFunctors} :
     UniversalNestedCtxWF ({} : NestedResCtx GF) where
   loanChildSlot_isChildOut := fun _ _ h => by cases h
   hresLoan_indep := fun _ _ _ _ _ => .rfl
+  hresLoan_dup := fun _ _ _ _ => BI.emp_sep.mpr
   hresBor_dup := fun _ _ _ => BI.emp_sep.mpr
 
 def NestedResCtx.withEdges {GF : BundledGFunctors} (ctx : NestedResCtx GF)
@@ -81,6 +85,7 @@ theorem UniversalNestedCtxWF.with_edges {GF : BundledGFunctors}
     UniversalNestedCtxWF (ctx.withEdges consumers' edgeChildTys' remAbs' remAbsShr') where
   loanChildSlot_isChildOut := h.loanChildSlot_isChildOut
   hresLoan_indep := h.hresLoan_indep
+  hresLoan_dup := h.hresLoan_dup
   hresBor_dup := h.hresBor_dup
 
 theorem UniversalNestedCtxWF.with_remAbs {GF : BundledGFunctors}
@@ -90,6 +95,7 @@ theorem UniversalNestedCtxWF.with_remAbs {GF : BundledGFunctors}
     UniversalNestedCtxWF { ctx with remAbs := remAbs', remAbsShr := remAbsShr' } where
   loanChildSlot_isChildOut := h.loanChildSlot_isChildOut
   hresLoan_indep := h.hresLoan_indep
+  hresLoan_dup := h.hresLoan_dup
   hresBor_dup := h.hresBor_dup
 
 /-- Swap loan identifiers `ℓ_new ↔ ℓ_old` in a `NestedResCtx` (`resBor`, `resLoan`, `loanChildSlot?`),
@@ -109,6 +115,7 @@ theorem UniversalNestedCtxWF.swapLoan {GF : BundledGFunctors}
     UniversalNestedCtxWF (ctx.swapLoan ℓ_new ℓ_old) where
   loanChildSlot_isChildOut := fun _ k hk => h.loanChildSlot_isChildOut _ k hk
   hresLoan_indep := fun _ v shr hv₁ hv₂ => h.hresLoan_indep _ v shr hv₁ hv₂
+  hresLoan_dup := fun _ v shr hv => h.hresLoan_dup _ v shr hv
   hresBor_dup := fun _ v shr => h.hresBor_dup _ v shr
 
 section NestedAbsModel
@@ -116,9 +123,21 @@ section NestedAbsModel
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
   {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 
-/-- Whether `(ℓ, τ)` is a nested mutable slot (`τ.hasBorrows && τ.flatMut`). -/
+/-- Whether `(ℓ, τ)` is a nested mutable slot (`τ.hasBorrows && τ.nestedMutShapeOk`). -/
 def isNestedMutSlot (τ : LLBCSharp.Ty) : Bool :=
-  τ.hasBorrows && τ.flatMut
+  τ.hasBorrows && τ.nestedMutShapeOk
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+@[simp] theorem isNestedMutSlot_of_flatMut {τ : LLBCSharp.Ty}
+    (hb : τ.hasBorrows = Bool.true) (hf : τ.flatMut = Bool.true) :
+    isNestedMutSlot τ = Bool.true := by
+  simp [isNestedMutSlot, hb, LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk hf]
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem isNestedMutSlot_eq_of_flatMut {τ : LLBCSharp.Ty}
+    (hf : τ.flatMut = Bool.true) :
+    isNestedMutSlot τ = τ.hasBorrows := by
+  simp [isNestedMutSlot, LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk hf]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem countP_removeAbs_le (Ω : LLBCSharp.State) (aid : AbsId) (p : RegionAbs → Bool) :
