@@ -256,7 +256,7 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
   | anonValue _ hclear => exact hz.of_set_zero_general _ (val_badLoanShrClean_of_isAnonClearable hclear)
   | absPerm hA hperm huniq =>
     exact hz.of_updateAbsVals_le hA huniq (by simp [listSumCnt, list_perm_sum_eq (hperm.map _)])
-  | absPermProjs =>
+  | absPermProjs | splitProjLoans | splitProjBorrows =>
     exact hz.of_updateAbsProjs _ _
   | @substLoan Ω₀ ℓ_new ℓ_old _ _ =>
     refine ⟨fun id w hg => ?_, ?_⟩
@@ -489,7 +489,7 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
     exact fun ℓ => (hu ℓ).of_set_zero hfreshAnon (val_countLoanShr_of_isAnonClearable hclear ℓ)
   | absPerm hA hperm huniq =>
     exact fun ℓ => (hu ℓ).of_updateAbsVals_le hA huniq (by simp [listSumCnt, list_perm_sum_eq (hperm.map _)])
-  | absPermProjs =>
+  | absPermProjs | splitProjLoans | splitProjBorrows =>
     exact fun ℓ => (hu ℓ).of_updateAbsProjs _ _
   | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>
     intro ℓ

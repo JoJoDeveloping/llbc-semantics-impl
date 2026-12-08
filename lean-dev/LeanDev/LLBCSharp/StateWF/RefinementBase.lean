@@ -323,7 +323,7 @@ theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
     exact h
   | absPerm _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | absPermProjs _ _ _ _ =>
+  | absPermProjs _ _ _ _ | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsProjs]
   | @substLoan Ω₀ ℓ_new ℓ_old _ _ =>
     unfold State.AllUniqueAbs at h ⊢
@@ -908,6 +908,14 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
+    intro ℓ hshr
+    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
+      (State.AnyValTree.of_updateAbsProjs _ _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
+    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
+        (State.AnyValTree.of_updateAbsProjs _ _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
+      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
+        (State.AnyValTree.of_updateAbsProjs _ _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
   | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>
     intro ℓ hshr
     rcases State.substLoan_containsLoanShr_imp hshr with ⟨rfl, hshr_old⟩ | ⟨hne, hshr_l⟩
@@ -1394,6 +1402,10 @@ theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_updateAbsProjs _ _
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
+    intro σ'
+    rw [atMostOneSym_iff]
+    exact ((atMostOneSym_iff).mp (huniqSym σ')).of_updateAbsProjs _ _
   | @substLoan Ω_l ℓ_new ℓ_old _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
@@ -1782,6 +1794,10 @@ theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
   | @absPermProjs Ω_l A projs' _ _ _ _ =>
+    intro ℓ'
+    rw [atMostOneLoanMut_iff]
+    exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_updateAbsProjs _ _
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_updateAbsProjs _ _
@@ -2219,6 +2235,10 @@ theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
   | @absPermProjs Ω_l A projs' _ _ _ _ =>
+    intro ℓ'
+    rw [atMostOneBorrowMut_iff]
+    exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_updateAbsProjs _ _
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_updateAbsProjs _ _
@@ -2696,6 +2716,8 @@ theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
     exact h.updateAbsVals A.absId vals' (fun u hu => hA_ns u (hperm.symm.subset hu))
   | @absPermProjs Ω_l A projs' _ _ _ _ =>
     exact h.updateAbsProjs A.absId projs'
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
+    exact h.updateAbsProjs _ _
   | substLoan _ _ =>
     exact h.substLoan _ _
   | botCongr _ hupd _ _ =>
@@ -2777,7 +2799,7 @@ theorem StateRelCoreI.preserves_envIsEnvVal {Ω_l Ω_r : State}
     exact h.set _ (Val.isEnvVal_of_isAnonClearable hclear)
   | absPerm =>
     exact h.updateAbsVals _ _
-  | absPermProjs =>
+  | absPermProjs | splitProjLoans | splitProjBorrows =>
     exact h.updateAbsProjs _ _
   | substLoan _ _ =>
     exact h.substLoan _ _
@@ -3384,7 +3406,7 @@ theorem StateRelCoreI.preserves_sharedLoansTyped {Ω_l Ω_r : State}
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_updateAbsVals_le hA huniq (hperm_le _ hperm),
       hzb.of_updateAbsVals_le hA huniq (hperm_le _ hperm)⟩
-  | absPermProjs =>
+  | absPermProjs | splitProjLoans | splitProjBorrows =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_updateAbsProjs _ _, hzb.of_updateAbsProjs _ _⟩
   | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>

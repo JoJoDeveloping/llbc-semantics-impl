@@ -833,21 +833,6 @@ theorem reorg_endSharedReservedBorrow_nested_sound {γt : LLBC.ThreadId} {M : Co
 
 /-! ## Section 3: `reorg_activateReserved_nested_sound` -/
 
-private structure ActivateReservedFacts (Ω Ω' : State) (h_loan h_borrow : Hole)
-    (ℓ : Loan) (v : Val) : Prop where
-  disjoint : h_borrow.Disjoint h_loan
-  borNotInShr : h_borrow.insideSharedValue = Bool.false
-  vNoLoan : v.containsLoan ℓ = Bool.false
-  absNoLoan : ∀ A ∈ Ω.abs, A.containsLoan ℓ = Bool.false
-  findNe : ∀ ℓ', ℓ' ≠ ℓ → Ω'.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ'
-  findSelf : Ω'.findSharedLoanVal? ℓ = none
-  envNoLoanShr : ∀ id' w', Ω' id' = some w' → w'.containsLoanShr ℓ = Bool.false
-  envNoBr : ∀ id' w', Ω' id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false
-  idNeNoBr : ∀ id' w', HoleRoot.id id' ≠ h_loan.root → HoleRoot.id id' ≠ h_borrow.root →
-    Ω id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false
-  agree' : ∀ {qTargets ρ S}, ShrCtxLocalEvalAgree qTargets Ω ρ S →
-    ShrCtxLocalEvalAgree qTargets Ω' ρ (S.put ℓ none)
-
 private theorem activateReserved_facts
     {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {ρ : SemEnv Eff}
     {h_loan h_borrow : Hole} {ℓ : Loan} {τ τ_b : Ty} {v : Val}
@@ -860,7 +845,16 @@ private theorem activateReserved_facts
     (hclear₂ : Ω₁.update h_loan v = some Ω₂) (hnoLoan : Ω₂.FreshLoan ℓ)
     (hupd₁ : Ω.update h_borrow (.borrowMut ℓ v) = some Ω₃)
     (hupd₂ : Ω₃.update h_loan (.loanMut ℓ τ) = some Ω') :
-    ActivateReservedFacts Ω Ω' h_loan h_borrow ℓ v := by
+    h_borrow.Disjoint h_loan ∧ h_borrow.insideSharedValue = Bool.false ∧
+      (∀ A ∈ Ω.abs, A.containsLoan ℓ = Bool.false) ∧
+      (∀ ℓ', ℓ' ≠ ℓ → Ω'.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ') ∧
+      Ω'.findSharedLoanVal? ℓ = none ∧
+      (∀ id' w', Ω' id' = some w' → w'.containsLoanShr ℓ = Bool.false) ∧
+      (∀ id' w', Ω' id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false) ∧
+      (∀ id' w', HoleRoot.id id' ≠ h_loan.root → HoleRoot.id id' ≠ h_borrow.root →
+        Ω id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false) ∧
+      (∀ {qTargets ρ S}, ShrCtxLocalEvalAgree qTargets Ω ρ S →
+        ShrCtxLocalEvalAgree qTargets Ω' ρ (S.put ℓ none)) := by
   obtain ⟨hdisj, hlook₃, _, _, _, _, hfind₃, hfind'⟩ :=
     reorg_activateReserved_loanShr hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
       hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hupd₁ hupd₂
@@ -947,7 +941,7 @@ private theorem activateReserved_facts
     (Val.treeSum_fBorShrRes_zero_iff ℓ w').mp (htree_Ω' (fBorShrRes ℓ)
       (fun _ hw => (Val.treeSum_zero_of_containsLoan_false ℓ hw).1) rfl
       (by simp [Val.treeSum, fBorShrRes]) hv_ts.1 (by simpa [Val.treeSum, fBorShrRes] using hv_ts.1) id' w' hg)
-  refine ⟨hdisj, hborNotInShr, hv_no_loan, habs_no_loan, fun ℓ' hn => (hfind' ℓ' hn).trans (hfind₃ ℓ'),
+  refine ⟨hdisj, hborNotInShr, habs_no_loan, fun ℓ' hn => (hfind' ℓ' hn).trans (hfind₃ ℓ'),
     State.findSharedLoanVal?_eq_none_of_no_loanShr henv_no_loanShr (fun A hA => by
       have ha := habs_no_loan A (by simpa [State.set] using hA)
       exact Bool.eq_false_iff.mpr fun hc => by
@@ -1013,12 +1007,13 @@ private theorem canEndMutBor_noLoan {v : Val} (hv : v.canEndMutBor = Bool.true) 
   · induction v <;> simp_all [Val.canEndMutBor, valHasNoLoanShr]
   · induction v <;> simp_all [Val.canEndMutBor, Val.containsLoanMut]
 
-private theorem activateReserved_no_loanShr' {Ω Ω' : State} {h_loan h_borrow : Hole}
-    {ℓ : Loan} {v : Val} (hfacts : ActivateReservedFacts Ω Ω' h_loan h_borrow ℓ v)
+private theorem activateReserved_no_loanShr' {Ω Ω' : State} {ℓ : Loan}
+    (habsNoLoan : ∀ A ∈ Ω.abs, A.containsLoan ℓ = Bool.false)
+    (henvNoLoanShr : ∀ id' w', Ω' id' = some w' → w'.containsLoanShr ℓ = Bool.false)
     (habs_eq : Ω'.abs = Ω.abs) : ¬ Ω'.containsLoanShr ℓ := by
   rintro (⟨id', w', hg', hcs⟩ | ⟨A, hA', hcs⟩)
-  · rw [hfacts.envNoLoanShr id' w' hg'] at hcs; cases hcs
-  · rw [RegionAbs.containsLoanShr_false_of_containsLoan_false (hfacts.absNoLoan A (habs_eq ▸ hA'))] at hcs; cases hcs
+  · rw [henvNoLoanShr id' w' hg'] at hcs; cases hcs
+  · rw [RegionAbs.containsLoanShr_false_of_containsLoan_false (habsNoLoan A (habs_eq ▸ hA'))] at hcs; cases hcs
 
 private theorem activateReserved_containsLoan_fwd {Ω Ω₃ Ω' : State} {h_loan h_borrow : Hole}
     {ℓ ℓ' : Loan} {τ τ_b : Ty} {v : Val}
@@ -1429,7 +1424,15 @@ private theorem activateReserved_nested_finish
     {ctx : NestedResCtx GF} {edges : List (HandoffEdge GF)}
     {Ω Ω₃ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole} {ℓ : Loan} {τ τ_b : Ty} {v : Val}
     (hExt' : ExtSymCtxPin S_sym_ext S_sym Ω')
-    (hwf' : NestedReorgBaseWF Ω' ρ) (hfacts : ActivateReservedFacts Ω Ω' h_loan h_borrow ℓ v)
+    (hwf' : NestedReorgBaseWF Ω' ρ)
+    (hdisj : h_borrow.Disjoint h_loan)
+    (habsNoLoan : ∀ A ∈ Ω.abs, A.containsLoan ℓ = Bool.false)
+    (hfindNe : ∀ ℓ', ℓ' ≠ ℓ → Ω'.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ')
+    (hfindSelf : Ω'.findSharedLoanVal? ℓ = none)
+    (henvNoLoanShr : ∀ id' w', Ω' id' = some w' → w'.containsLoanShr ℓ = Bool.false)
+    (henvNoBr : ∀ id' w', Ω' id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false)
+    (hagree' : ∀ {qTargets ρ S}, ShrCtxLocalEvalAgree qTargets Ω ρ S →
+      ShrCtxLocalEvalAgree qTargets Ω' ρ (S.put ℓ none))
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
     (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ τ_b))
     (hborNotAbs : h_borrow.insideAbs = Bool.false) (hloanNotAbs : h_loan.insideAbs = Bool.false)
@@ -1509,19 +1512,19 @@ private theorem activateReserved_nested_finish
       rw [hrel_sym.2 p.symId ho]; exact hsr
   ihave Hsb' : symRawShrBagOf (GF := GF) γt S_sym (stateValSymBs Ω') $$ [Hsb]
   · iapply (symRawShrBagOf_perm hsb_perm.symm) $$ Hsb
-  icases (OwnIdEntry.bigSepM_frac_eq_none hfacts.envNoBr) $$ Henv' with ⟨%hfracsEnv'_ℓ, Henv'⟩
+  icases (OwnIdEntry.bigSepM_frac_eq_none henvNoBr) $$ Henv' with ⟨%hfracsEnv'_ℓ, Henv'⟩
   have habs_no_br : ∀ A ∈ Ω.abs, A.containsBorrowShrRes ℓ = Bool.false := fun A hA =>
     Bool.eq_false_iff.mpr fun hc => by
       have hl := regionAbs_containsLoan_of_containsBorrowShrRes hc
-      rw [hfacts.absNoLoan A hA] at hl; cases hl
+      rw [habsNoLoan A hA] at hl; cases hl
   icases (OwnAbsListNested.bigSepL_frac_eq_none habs_no_br) $$ Habs with ⟨%hfracsOut_ℓ, Habs⟩
-  have hΩ'_no_shr := activateReserved_no_loanShr' hfacts habs_eq
+  have hΩ'_no_shr := activateReserved_no_loanShr' habsNoLoan henvNoLoanShr habs_eq
   have hℓ_has_shr : Ω.containsLoanShr ℓ :=
     (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
       (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
   have hΩ'_no_br : ¬ Ω'.containsBorrowShrRes ℓ := by
     rintro (⟨id', w', hg', hc⟩ | ⟨A, hA', hc⟩)
-    · rw [← valContainsBorrowShrRes_eq_containsBorrowShrRes, hfacts.envNoBr id' w' hg'] at hc; cases hc
+    · rw [← valContainsBorrowShrRes_eq_containsBorrowShrRes, henvNoBr id' w' hg'] at hc; cases hc
     · rw [habs_no_br A (habs_eq ▸ hA')] at hc; cases hc
   let S' := S.put ℓ none
   let f_pool' : FracMap := fun ℓ' => if ℓ' == ℓ then none else f_pool ℓ'
@@ -1542,11 +1545,11 @@ private theorem activateReserved_nested_finish
   have hcls_back : ∀ ℓ', Ω'.containsLoanShr ℓ' → ℓ' ≠ ℓ ∧ Ω.containsLoanShr ℓ' := by
     rintro ℓ' (⟨id', w', hg', hcs⟩ | ⟨A, hA', hcs⟩)
     · obtain ⟨hne, id₀, w₀, hg₀, hcs₀⟩ := activateReserved_containsLoanShr_back hbor hborNotAbs
-        hloanNotAbs hvalid hupd₁ hlook₃ hupd₂ hfacts.envNoLoanShr hg' hcs
+        hloanNotAbs hvalid hupd₁ hlook₃ hupd₂ henvNoLoanShr hg' hcs
       exact ⟨hne, .inl ⟨id₀, w₀, hg₀, hcs₀⟩⟩
     · have hA₀ : A ∈ Ω.abs := habs_eq ▸ hA'
       refine ⟨fun heq => ?_, .inr ⟨A, hA₀, hcs⟩⟩
-      subst heq; rw [RegionAbs.containsLoanShr_false_of_containsLoan_false (hfacts.absNoLoan A hA₀)] at hcs; cases hcs
+      subst heq; rw [RegionAbs.containsLoanShr_false_of_containsLoan_false (habsNoLoan A hA₀)] at hcs; cases hcs
   isplitl []; · ipureintro; exact hwf'
   unfold OwnStateNestedBaseFrameAt OwnStateNested
   iexists L, S', S_sym, uMap, fracsEnv', loanFracsEnv', fracsReq, fracsOut, f_pool', ls_pool
@@ -1555,7 +1558,7 @@ private theorem activateReserved_nested_finish
   isplitl []
   · ipureintro
     refine ⟨⟨by simpa [habs_eq] using hnd, hsb_nd', hsb_dom', hproj_dom', hls, fun ℓ' hs => ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, hfacts.agree' hagree, ?_, ?_,
+      ?_, ?_, ?_, ?_, ?_, ?_, hagree' hagree, ?_, ?_,
       by simpa [habs_eq] using hdag⟩,
       by simpa [HandoffEdgesWF, habs_eq] using hedges⟩
     · by_cases h : ℓ' = ℓ
@@ -1566,7 +1569,7 @@ private theorem activateReserved_nested_finish
       simpa [f_pool', hne] using hpool_res ℓ' hc₀
     · rintro ℓ' ⟨id', w', hg', hcs⟩
       obtain ⟨hne, id₀, w₀, hg₀, hcs₀⟩ := activateReserved_containsLoanShr_back hbor hborNotAbs
-        hloanNotAbs hvalid hupd₁ hlook₃ hupd₂ hfacts.envNoLoanShr hg' hcs
+        hloanNotAbs hvalid hupd₁ hlook₃ hupd₂ henvNoLoanShr hg' hcs
       rw [hft_ne ℓ' hne, hfold_l_ne ℓ' hne]; exact hshr_e ℓ' ⟨id₀, w₀, hg₀, hcs₀⟩
     · intro ℓ' A hA hcs
       have hA₀ : A ∈ Ω.abs := habs_eq ▸ hA
@@ -1575,7 +1578,7 @@ private theorem activateReserved_nested_finish
     · intro ℓ' q' hq
       obtain ⟨hbr_ℓ', hno_ℓ', hft_ℓ'⟩ := hqt ℓ' q' hq
       have hne : ℓ' ≠ ℓ := fun heq => hno_ℓ' (heq ▸ hℓ_has_shr)
-      exact ⟨activateReserved_containsBorrowShrRes_fwd hfacts.disjoint hbor hborNotAbs hloanNotAbs
+      exact ⟨activateReserved_containsBorrowShrRes_fwd hdisj hbor hborNotAbs hloanNotAbs
         hupd₁ hlook₃ hupd₂ hne hbr_ℓ',
         fun hc' => hno_ℓ' (hcls_back ℓ' hc').2, by rw [hft_ne ℓ' hne]; exact hft_ℓ'⟩
     · intro ℓ' hs
@@ -1585,11 +1588,11 @@ private theorem activateReserved_nested_finish
       rw [hft_ne ℓ' hne] at hs
       simpa [S', ShrCtx.put, hne] using hS ℓ' hs
     · intro ℓ' v_shr hf'
-      have hne : ℓ' ≠ ℓ := fun heq => by subst heq; rw [hfacts.findSelf] at hf'; cases hf'
-      obtain ⟨u_pl, hv_s, hSℓ', hno_ls, hvm⟩ := hval ℓ' v_shr hne ((hfacts.findNe ℓ' hne).symm.trans hf')
+      have hne : ℓ' ≠ ℓ := fun heq => by subst heq; rw [hfindSelf] at hf'; cases hf'
+      obtain ⟨u_pl, hv_s, hSℓ', hno_ls, hvm⟩ := hval ℓ' v_shr hne ((hfindNe ℓ' hne).symm.trans hf')
       refine ⟨u_pl, hv_s, by simpa [S', ShrCtx.put, hne] using hSℓ', hno_ls,
         ValMatchesLLBCShr.congr_shrCtx_shrOnly (fun ℓ₀ hc => ?_) (fun ℓ₀ hc => ?_)
-          (hval_sym ℓ' v_shr hne ((hfacts.findNe ℓ' hne).symm.trans hf') hvm)⟩
+          (hval_sym ℓ' v_shr hne ((hfindNe ℓ' hne).symm.trans hf') hvm)⟩
       · have hne₀ : ℓ₀ ≠ ℓ := fun heq => hΩ'_no_shr (heq ▸ containsLoanShr_of_findSharedLoanVal? hf' hc)
         simp [S', hne₀]
       · have hne₀ : ℓ₀ ≠ ℓ := fun heq => hΩ'_no_br (heq ▸ containsBorrowShrRes_of_findSharedLoanVal? hf' hc)
@@ -1597,7 +1600,7 @@ private theorem activateReserved_nested_finish
     · intro ℓ' ℓ_pl hLe
       obtain ⟨hcl, hncs, hncm, hL_eq⟩ := hL_ext ℓ' ℓ_pl hLe
       have hne : ℓ' ≠ ℓ := fun heq => hncs (heq ▸ hℓ_has_shr)
-      exact ⟨activateReserved_containsLoan_fwd hfacts.disjoint hbor hborNotAbs hloanNotAbs
+      exact ⟨activateReserved_containsLoan_fwd hdisj hbor hborNotAbs hloanNotAbs
         hupd₁ hlook₃ hupd₂ hne hcl,
         fun hc' => hncs (hcls_back ℓ' hc').2,
         fun hcm' => hncm (activateReserved_containsLoanMut_back hbor hborNotAbs hloanNotAbs hvalid
@@ -1614,16 +1617,16 @@ private theorem activateReserved_nested_finish
   · iapply (BI.BigSepM.bigSepM_mono fun {id' w'} hg =>
       OwnIdEntry.congr_shrCtx_shrOnly
         (fun ℓ' hcs => by
-          have hne : ℓ' ≠ ℓ := fun h => by subst h; rw [hfacts.envNoLoanShr id' w' hg] at hcs; cases hcs
+          have hne : ℓ' ≠ ℓ := fun h => by subst h; rw [henvNoLoanShr id' w' hg] at hcs; cases hcs
           simp [S', hne])
         (fun ℓ' hbr => by
-          have hne : ℓ' ≠ ℓ := fun h => by subst h; rw [hfacts.envNoBr id' w' hg] at hbr; cases hbr
+          have hne : ℓ' ≠ ℓ := fun h => by subst h; rw [henvNoBr id' w' hg] at hbr; cases hbr
           simp [S', hne])) $$ Henv'
   isplitl [Habs]
   · rw [habs_eq]
     iapply (OwnAbsListNested.congr_shrCtx fun A hA ℓ' hcl => by
       have hne : ℓ' ≠ ℓ := fun h => by
-        subst h; rw [hfacts.absNoLoan A hA] at hcl; cases hcl
+        subst h; rw [habsNoLoan A hA] at hcl; cases hcl
       simp [S', hne]) $$ Habs
   isplitl [Hpool']
   · iapply (shrTokBag_congr_shrCtx fun ℓ' _ hs => by
@@ -1638,7 +1641,16 @@ private theorem activateReserved_same_id_nested_sound
     {Ω Ω₃ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole}
     {ℓ : Loan} {τ τ_b : Ty} {v : Val}
     (hwf : NestedReorgBaseWF Ω ρ) (hu : Ω.UniqueLoanShr) (hwf' : NestedReorgBaseWF Ω' ρ)
-    (hfacts : ActivateReservedFacts Ω Ω' h_loan h_borrow ℓ v)
+    (hdisj : h_borrow.Disjoint h_loan) (hborNotInShr : h_borrow.insideSharedValue = Bool.false)
+    (habsNoLoan : ∀ A ∈ Ω.abs, A.containsLoan ℓ = Bool.false)
+    (hfindNe : ∀ ℓ', ℓ' ≠ ℓ → Ω'.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ')
+    (hfindSelf : Ω'.findSharedLoanVal? ℓ = none)
+    (henvNoLoanShr : ∀ id' w', Ω' id' = some w' → w'.containsLoanShr ℓ = Bool.false)
+    (henvNoBr : ∀ id' w', Ω' id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false)
+    (hidNeNoBr : ∀ id' w', HoleRoot.id id' ≠ h_loan.root → HoleRoot.id id' ≠ h_borrow.root →
+      Ω id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false)
+    (hagree' : ∀ {qTargets ρ S}, ShrCtxLocalEvalAgree qTargets Ω ρ S →
+      ShrCtxLocalEvalAgree qTargets Ω' ρ (S.put ℓ none))
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
     (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ τ_b))
     (hloanNotAbs : h_loan.insideAbs = Bool.false) (hborNotAbs : h_borrow.insideAbs = Bool.false)
@@ -1666,10 +1678,10 @@ private theorem activateReserved_same_id_nested_sound
     (State.update_eq_root_valUpdate_of_lookup (v_r := v_rb)
       (by simp [Hole.ofRoot, hr_l, State.lookup, hget])).mpr
       ⟨v_rmid, hvu_mid, by simp [Hole.ofRoot, hr_l, State.update, State.set]⟩
-  obtain ⟨Ω₁₂, hcomm₁, hcomm₂⟩ := State.update_comm_of_disjoint hfacts.disjoint hupd₁ hupd_mid
+  obtain ⟨Ω₁₂, hcomm₁, hcomm₂⟩ := State.update_comm_of_disjoint hdisj hupd₁ hupd_mid
   rw [hupd₂] at hcomm₁; cases hcomm₁
   have hlook_mid_b : (Ω.set id₀ v_rmid).lookup h_borrow = some (.borrowRes ℓ τ_b) := by
-    rw [State.lookup_of_update_disjoint hfacts.disjoint.symm hupd_mid, hbor]
+    rw [State.lookup_of_update_disjoint hdisj.symm hupd_mid, hbor]
   obtain ⟨id_m, v_rm, v_rm', hr_m, hget_m, hvl_mid_b, hvu_rm', hΩ'_m⟩ :=
     id_lookup_update_of_insideAbs_false hborNotAbs hlook_mid_b hcomm₂
   have hid_m : id_m = id₀ := by rw [hr_m] at hr_b; cases hr_b; rfl
@@ -1682,9 +1694,9 @@ private theorem activateReserved_same_id_nested_sound
   have hns_vl : (holeToValHole h_loan).insideSharedValue = Bool.false := by
     simpa [holeToValHole_insideSharedValue] using hnotInShr
   have hns_vb : (holeToValHole h_borrow).insideSharedValue = Bool.false := by
-    simpa [holeToValHole_insideSharedValue] using hfacts.borNotInShr
+    simpa [holeToValHole_insideSharedValue] using hborNotInShr
   have hvr'_no_br : valContainsBorrowShrRes ℓ v_r' = Bool.false :=
-    hfacts.envNoBr id₀ v_r' (by rw [State.set_self])
+    henvNoBr id₀ v_r' (by rw [State.set_self])
   have hv_no_br : valContainsBorrowShrRes ℓ (.loanShr ℓ v) = Bool.false :=
     Bool.eq_false_iff.mpr fun hc => by
       have hc' : valContainsBorrowShrRes ℓ v_r' = Bool.true :=
@@ -1707,7 +1719,7 @@ private theorem activateReserved_same_id_nested_sound
         %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   have habs_no_br : ∀ A ∈ Ω.abs, A.containsBorrowShrRes ℓ = Bool.false := fun A hA =>
-    RegionAbs.containsBorrowShrRes_false_of_containsLoan_false (hfacts.absNoLoan A hA)
+    RegionAbs.containsBorrowShrRes_false_of_containsLoan_false (habsNoLoan A hA)
   icases (OwnAbsListNested.bigSepL_frac_eq_none habs_no_br) $$ Habs with ⟨%hfracsOut_ℓ, Habs⟩
   icases (BI.BigSepM.bigSepM_delete (M := LLBCSharp.StateF) hget).1 $$ Henv with ⟨Hid, Hrest⟩
   have hrest_no_br : ∀ id' w', (Iris.Std.delete Ω.env id₀).get? id' = some w' →
@@ -1717,7 +1729,7 @@ private theorem activateReserved_same_id_nested_sound
     split at hg
     · cases hg
     · rename_i hne
-      exact hfacts.idNeNoBr id' w' (fun h => hne (by rw [← h] at hr_l; cases hr_l; rfl))
+      exact hidNeNoBr id' w' (fun h => hne (by rw [← h] at hr_l; cases hr_l; rfl))
         (fun h => hne (by rw [← h] at hr_b; cases hr_b; rfl)) hg
   have hrest_no_ls : ∀ id' w', (Iris.Std.delete Ω.env id₀).get? id' = some w' →
       w'.containsLoanShr ℓ = Bool.false := fun id' w' hg => by
@@ -1847,7 +1859,7 @@ private theorem activateReserved_same_id_nested_sound
   have hfl_ctx₃_eq : fl_ctx₃ = fl_ctx₁ := by rw [hfl_eq₃, FracMap.add_empty_left]
   ihave Hvf'' : OwnValLoanFrac (GF := GF) γt L S ρ.vars (FracMap.add f_ul f_ctx₂) fl_ctx₁ v_r' v_llbc' hv_r S_sym' $$ [Hvf']
   · rw [← hv'_eq, ← hfb_ctx₃_eq, ← hfl_ctx₃_eq, FracMap.add_empty_left]; iexact Hvf'
-  have hdisj_llbc := toLLBCValHole_disjoint_of_same_root hr_eq hfacts.disjoint.symm
+  have hdisj_llbc := toLLBCValHole_disjoint_of_same_root hr_eq hdisj.symm
   have hll_b : v_llbc.lookup (toLLBCValHole (holeToValHole h_borrow)) = some (.borrowRes (L ℓ)) := by
     rw [← LLBC.Val.lookup_of_update_disjoint hdisj_llbc hvl_mid, hll_b_mid]
   obtain ⟨v_llbc₁, hvl₁, _⟩ := LLBC.Val.update_lookup_self v_llbc (toLLBCValHole (holeToValHole h_borrow))
@@ -1857,7 +1869,7 @@ private theorem activateReserved_same_id_nested_sound
   have hns_l : (toLLBCValHole (holeToValHole h_loan)).insideSharedValue = Bool.false := by
     rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hnotInShr
   have hns_b : (toLLBCValHole (holeToValHole h_borrow)).insideSharedValue = Bool.false := by
-    rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hfacts.borNotInShr
+    rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hborNotInShr
   ihave Hpt₀ : ((loc ↦llbc[γt] v_llbc) : IProp GF) $$ [Hpt]
   · dsimp only [optPointsToLoc]; iexact Hpt
   ihave Hpt' : LLBC.Iris.LUpd γt M ((loc ↦llbc[γt] v_llbc') : IProp GF) $$ [Hpt₀ Hmut]
@@ -1942,7 +1954,8 @@ private theorem activateReserved_same_id_nested_sound
       (fun σ _ _ _ hnv => hrel_sym.2 σ (Bool.eq_false_iff.mpr fun ho =>
         hnv (EnvStateITree.containsValsSym_of_lookup hloan
           (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))))
-    hwf' hfacts hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
+    hwf' hdisj habsNoLoan hfindNe hfindSelf henvNoLoanShr henvNoBr hagree'
+      hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
     hnd hsb_nd hsb_dom hproj_dom hrel_sym hls hcov hpool_res hshr_e hshr_a hqt hS
     (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hdag hedges
     (by rw [hΩ'_eq]; rfl) hfold_ne hfold_l_ne)
@@ -1976,7 +1989,16 @@ private theorem activateReserved_diff_id_nested_sound
     {Ω Ω₃ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole}
     {ℓ : Loan} {τ τ_b : Ty} {v : Val}
     (hwf : NestedReorgBaseWF Ω ρ) (hu : Ω.UniqueLoanShr) (hwf' : NestedReorgBaseWF Ω' ρ)
-    (hfacts : ActivateReservedFacts Ω Ω' h_loan h_borrow ℓ v)
+    (hdisj : h_borrow.Disjoint h_loan) (hborNotInShr : h_borrow.insideSharedValue = Bool.false)
+    (habsNoLoan : ∀ A ∈ Ω.abs, A.containsLoan ℓ = Bool.false)
+    (hfindNe : ∀ ℓ', ℓ' ≠ ℓ → Ω'.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ')
+    (hfindSelf : Ω'.findSharedLoanVal? ℓ = none)
+    (henvNoLoanShr : ∀ id' w', Ω' id' = some w' → w'.containsLoanShr ℓ = Bool.false)
+    (henvNoBr : ∀ id' w', Ω' id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false)
+    (hidNeNoBr : ∀ id' w', HoleRoot.id id' ≠ h_loan.root → HoleRoot.id id' ≠ h_borrow.root →
+      Ω id' = some w' → valContainsBorrowShrRes ℓ w' = Bool.false)
+    (hagree' : ∀ {qTargets ρ S}, ShrCtxLocalEvalAgree qTargets Ω ρ S →
+      ShrCtxLocalEvalAgree qTargets Ω' ρ (S.put ℓ none))
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
     (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ τ_b))
     (hloanNotAbs : h_loan.insideAbs = Bool.false) (hborNotAbs : h_borrow.insideAbs = Bool.false)
@@ -1998,9 +2020,9 @@ private theorem activateReserved_diff_id_nested_sound
   have hns_vl : (holeToValHole h_loan).insideSharedValue = Bool.false := by
     simpa [holeToValHole_insideSharedValue] using hnotInShr
   have hns_vb : (holeToValHole h_borrow).insideSharedValue = Bool.false := by
-    simpa [holeToValHole_insideSharedValue] using hfacts.borNotInShr
+    simpa [holeToValHole_insideSharedValue] using hborNotInShr
   have hvrb'_no_br : valContainsBorrowShrRes ℓ v_rb' = Bool.false :=
-    hfacts.envNoBr id_b v_rb' (by rw [State.set_ne _ _ hne_id.symm, State.set_self])
+    henvNoBr id_b v_rb' (by rw [State.set_ne _ _ hne_id.symm, State.set_self])
   have hv_no_br : valContainsBorrowShrRes ℓ (.loanShr ℓ v) = Bool.false :=
     Bool.eq_false_iff.mpr fun hc => by
       have hc' : valContainsBorrowShrRes ℓ v_rb' = Bool.true :=
@@ -2023,7 +2045,7 @@ private theorem activateReserved_diff_id_nested_sound
         %hS, %hval, %hagree, %hL_ext, %hS_ext, %hdag⟩, %hedges⟩,
       Henv, Habs, Hpool, Hsb⟩
   icases (OwnAbsListNested.bigSepL_frac_eq_none fun A hA =>
-      RegionAbs.containsBorrowShrRes_false_of_containsLoan_false (hfacts.absNoLoan A hA)) $$ Habs with
+      RegionAbs.containsBorrowShrRes_false_of_containsLoan_false (habsNoLoan A hA)) $$ Habs with
     ⟨%hfracsOut_ℓ, Habs⟩
   icases (BI.BigSepM.bigSepM_delete (M := LLBCSharp.StateF) hget_b).1 $$ Henv with ⟨Hid_b, Hrest₁⟩
   have hget_del_l : Iris.Std.get? (Iris.Std.delete Ω.env id_b) id_l = some v_rl := by
@@ -2038,7 +2060,7 @@ private theorem activateReserved_diff_id_nested_sound
     rw [Iris.Std.LawfulPartialMap.get?_delete (M := LLBCSharp.StateF)] at hg
     split at hg; · cases hg
     rename_i hnl hnb
-    exact hfacts.idNeNoBr id' w' (fun h => hnl (by rw [← h] at hr_l; cases hr_l; rfl))
+    exact hidNeNoBr id' w' (fun h => hnl (by rw [← h] at hr_l; cases hr_l; rfl))
       (fun h => hnb (by rw [← h] at hr_b; cases hr_b; rfl)) hg
   have hrest_no_ls : ∀ id' w', (Iris.Std.delete (Iris.Std.delete Ω.env id_b) id_l).get? id' = some w' →
       w'.containsLoanShr ℓ = Bool.false := fun id' w' hg => by
@@ -2083,7 +2105,7 @@ private theorem activateReserved_diff_id_nested_sound
   ihave Hvf_l'' : OwnValLoanFrac (GF := GF) γt L S ρ.vars f_ctx_l fl_ctx_l v_rl' v_llbc_l' hv_rl S_sym $$ [Hvf_l']
   · rw [← hv_l'_eq, FracMap.add_empty_left, FracMap.add_empty_left]; iexact Hvf_l'
   icases (BI.and_intro (OwnValLoanFrac.frac_bor_eq_none_of_not_containsBorrowShrRes
-    (hfacts.envNoBr id_l v_rl' (by rw [State.set_self]))) .rfl) $$ Hvf_l'' with ⟨#%hf_ctx_l_ℓ, Hvf_l''⟩
+    (henvNoBr id_l v_rl' (by rw [State.set_self]))) .rfl) $$ Hvf_l'' with ⟨#%hf_ctx_l_ℓ, Hvf_l''⟩
   icases OwnIdEntry.open_raw $$ Hid_b with
     ⟨%v_llbc_b, %hv_rb, %loc_b?, ⟨%hvar_b, %hloc_eq_b, %hρ_rb, %hno_b⟩, Hpt_b, Hvf_b, Hclose_b⟩
   have hloc_b : ∃ loc_b, loc_b? = some loc_b := by
@@ -2200,7 +2222,7 @@ private theorem activateReserved_diff_id_nested_sound
   have hns_l : (toLLBCValHole (holeToValHole h_loan)).insideSharedValue = Bool.false := by
     rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hnotInShr
   have hns_b : (toLLBCValHole (holeToValHole h_borrow)).insideSharedValue = Bool.false := by
-    rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hfacts.borNotInShr
+    rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hborNotInShr
   ihave Hpts' : LLBC.Iris.LUpd γt M iprop((loc_l ↦llbc[γt] v_llbc_l') ∗ (loc_b ↦llbc[γt] v_llbc_b')) $$
       [Hpt_l₀ Hpt_b₀ Hmut]
   · iapply (LLBC.Iris.reorg_activateReserved_mut hll_l hll_b hvl_l' hvl_b' hisLLBC_v hsz_llbc hns_l hns_b) $$
@@ -2301,7 +2323,8 @@ private theorem activateReserved_diff_id_nested_sound
       (fun σ _ _ _ hnv => hrel_sym.2 σ (Bool.eq_false_iff.mpr fun ho =>
         hnv (EnvStateITree.containsValsSym_of_lookup hloan
           (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))))
-    hwf' hfacts hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
+    hwf' hdisj habsNoLoan hfindNe hfindSelf henvNoLoanShr henvNoBr hagree'
+      hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
     hnd hsb_nd hsb_dom hproj_dom hrel_sym hls hcov hpool_res hshr_e hshr_a hqt hS
     (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hdag hedges rfl hfold_ne hfold_l_ne)
   isplitl [Hid_l' Hid_b' Hrest₂]
@@ -2358,15 +2381,18 @@ theorem reorg_activateReserved_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext) := by
   have hwf' := hwf.preserves_activateReserved
     hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
-  have hfacts := activateReserved_facts hwf hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-    hclear₁ hclear₂ hnoLoan hupd₁ hupd₂
+  obtain ⟨hdisj, hborNotInShr, habsNoLoan, hfindNe, hfindSelf, henvNoLoanShr, henvNoBr, hidNeNoBr, hagree'⟩ :=
+    activateReserved_facts hwf hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂
   have hlook₃ := (reorg_activateReserved_loanShr hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
     hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hupd₁ hupd₂).2.1
   by_cases hr_eq : h_loan.root = h_borrow.root
-  · exact activateReserved_same_id_nested_sound hsub hwf hwf.uniqueLoanShr hwf' hfacts hloan hbor hloanNotAbs hborNotAbs hvalid
-      hnotInShr hupd₁ hlook₃ hupd₂ hsize hr_eq
-  · exact activateReserved_diff_id_nested_sound hsub hwf hwf.uniqueLoanShr hwf' hfacts hloan hbor hloanNotAbs hborNotAbs hvalid
-      hnotInShr hupd₁ hlook₃ hupd₂ hsize hr_eq
+  · exact activateReserved_same_id_nested_sound hsub hwf hwf.uniqueLoanShr hwf'
+      hdisj hborNotInShr habsNoLoan hfindNe hfindSelf henvNoLoanShr henvNoBr hidNeNoBr hagree'
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hupd₁ hlook₃ hupd₂ hsize hr_eq
+  · exact activateReserved_diff_id_nested_sound hsub hwf hwf.uniqueLoanShr hwf'
+      hdisj hborNotInShr habsNoLoan hfindNe hfindSelf henvNoLoanShr henvNoBr hidNeNoBr hagree'
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hupd₁ hlook₃ hupd₂ hsize hr_eq
 
 end ActResNestedLift
 

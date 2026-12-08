@@ -52,6 +52,7 @@ import LeanDev.Examples.UnsafeVecMutRef
 import LeanDev.Examples.OutlivesAndSharedRebor
 import LeanDev.Examples.MutexIncr
 import LeanDev.Examples.DagBorrows
+import LeanDev.Examples.SplitProj
 
 namespace LeanDev.LLBC
 
@@ -152,7 +153,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 78 active example entry points (57 Stage 1a + 21 unconditional Stage 1b/2a/2b). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 82 active example entry points (57 Stage 1a + 25 unconditional Stage 1b/2a/2b). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -353,7 +354,23 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_rebor_multi_inner" [])
       (initPLProgRtState (PL.compileProg DagBorrows.idPairMutProg.toLLBCProg))
-      (fun v _ => v = .val [.lit (.int 30)]) :=
+      (fun v _ => v = .val [.lit (.int 30)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_split_proj_true" [])
+      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 120)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_split_proj_false" [])
+      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int 210)]) ∧
+    (∀ c : Bool, _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_split_proj" [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg.toLLBCProg))
+      (fun v _ => v = .val [.lit (.int (if c then 120 else 210))])) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair2_split" [])
+      (initPLProgRtState SplitProj.pair2LinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 300)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -431,7 +448,11 @@ theorem all_examples_main_adequate :
    DagBorrows.main_choose_outlives_false_adequate,
    DagBorrows.main_id_second_outlives_adequate,
    DagBorrows.main_f_mut2_adequate,
-   DagBorrows.main_rebor_multi_inner_adequate⟩
+   DagBorrows.main_rebor_multi_inner_adequate,
+   SplitProj.main_split_proj_true_adequate,
+   SplitProj.main_split_proj_false_adequate,
+   SplitProj.main_split_proj_adequate,
+   SplitProj.main_pair2_split_adequate⟩
 
 #print axioms all_examples_main_adequate
 

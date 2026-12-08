@@ -1018,8 +1018,9 @@ theorem mem_dedupSymsAux {seen xs : List SymId} {σ : SymId} :
               · exact heq rfl
               · exact h2 hs⟩
 
-/-- Decidable Stage-1a check that for every symbolic ID `σ` appearing in `projBorrows` of `inProjs`,
-    the call's `projBorrows` for `σ` match `Ω.abs`'s `projLoans` for `σ` 1-to-1. -/
+/-- Decidable Stage-1a/2 check that for every symbolic ID `σ` appearing in `projBorrows` of
+    `inProjs`, the call's `projBorrows` for `σ` cover the exact same region-bitmask positions as
+    `Ω.abs`'s `projLoans` for `σ` (allowing caller/callee granularity splits via `maskCoverEq`). -/
 def InstSig.projPartitionOk (Ω : State) (inProjs : List AbsProj) : Bool :=
   let borSyms := dedupSymsAux [] (inProjs.filterMap fun
     | .projBorrows σ _ _ => some σ
@@ -1031,7 +1032,54 @@ def InstSig.projPartitionOk (Ω : State) (inProjs : List AbsProj) : Bool :=
     let ls := Ω.abs.flatMap fun A => A.projs.filterMap fun
       | .projLoans σ' τ R => if σ' == σ then some (τ, R) else none
       | _ => none
-    matchProjLists bs ls
+    maskCoverEq bs ls
+
+theorem InstSig.projPartitionOk_not_fresh {Ω : State} {inProjs : List AbsProj}
+    (hpart : InstSig.projPartitionOk Ω inProjs = Bool.true)
+    {σ : SymId} {τ : Ty} {R : List RegionVar}
+    (hmem : AbsProj.projBorrows σ τ R ∈ inProjs) :
+    ¬ Ω.FreshSym σ := by
+  intro hfresh
+  have hσ_mem : σ ∈ dedupSymsAux [] (inProjs.filterMap fun
+      | .projBorrows σ' _ _ => some σ'
+      | _ => none) := by
+    rw [mem_dedupSymsAux]
+    exact ⟨List.mem_filterMap.mpr ⟨.projBorrows σ τ R, hmem, rfl⟩, List.not_mem_nil⟩
+  dsimp only [InstSig.projPartitionOk] at hpart
+  have hcover := List.all_eq_true.mp hpart σ hσ_mem
+  have hbs_ne : (inProjs.filterMap fun
+      | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none
+      | _ => none) ≠ [] := by
+    intro hempty
+    have hmem_bs : (τ, R) ∈ inProjs.filterMap fun
+        | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none
+        | _ => none :=
+      List.mem_filterMap.mpr ⟨.projBorrows σ τ R, hmem, by simp⟩
+    rw [hempty] at hmem_bs
+    cases hmem_bs
+  have hls_nil : (Ω.abs.flatMap fun A => A.projs.filterMap fun
+      | .projLoans σ' τ' R' => if σ' == σ then some (τ', R') else none
+      | _ => none) = [] := by
+    rw [List.eq_nil_iff_forall_not_mem]
+    intro ⟨τ₁, R₁⟩ hm
+    simp only [List.mem_flatMap, List.mem_filterMap] at hm
+    obtain ⟨A, hA, p, hp, hcase⟩ := hm
+    cases p with
+    | projLoans σ' τ' R' =>
+      simp only [beq_iff_eq] at hcase
+      split at hcase
+      · next hσ' =>
+        subst hσ'
+        apply hfresh
+        refine Or.inr ⟨A, hA, ?_⟩
+        simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true,
+          List.any_eq_true]
+        exact Or.inr ⟨.projLoans σ' τ' R', hp, by simp [AbsProj.containsSym]⟩
+      · cases hcase
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => cases hcase
+  rcases List.exists_cons_of_ne_nil hbs_ne with ⟨b, bs, hbs_eq⟩
+  rw [hbs_eq, hls_nil, maskCoverEq_nil_right_false] at hcover
+  cases hcover
 
 /-- Decidable check that for any opaque shared borrow `&^ρ_b τ_in` (`τ_in.hasBorrows = true`) passed
     in `argVals : paramTys`, the return type `retTy` does not contain any inner region of `τ_in`. -/

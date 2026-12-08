@@ -2932,77 +2932,78 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (List.filter_sublist).nodup hnd_nest
   iintro ⟨Habs, Hpool⟩
   icases ownAbsEntryNested_extract_qreq_dom_dag $$ Habs with ⟨Habs, %hqreq_dom⟩
-  have hB : DagMainExitHyps GF Eff γt L S S_sym ctx₁ Ω₁
-      (initResBorPullbackDag ctx₁ muts) (retResLoanPullback ctx₁ L muts_ret)
-      (dagRemAbs γt L S_sym ctx₁ edges fd_sym.regions fd_sym.nestedInnerRegionsDag absIds pipeIds pipeLinks)
-      (dagRemAbsShr ctx₁ edges fd_sym.regions fd_sym.nestedInnerRegionsDag absIds pipeIds)
-      edges fd_sym.regions fd_sym.nestedInnerRegionsDag absIds pipeIds outlLinks r isInner fd_sym
-      id_p id_m (pipeLinks r) ls_mut_p ls_sym_p outlInRegs outlOutRegs
-      (A_out_ret_main r).1 (A_out_ret_main r).2 (A_ext r).1 (A_ext r).2
-      main_r.waitsOn main_r.edgeOutTys main_r muts_ret muts shrs_ret paramShrs.flatten
-      fracsAbsReq f_pool (fracsAbsReq id_m) (fracsAbsOut id_m)
-      (llbcLoansAt r fd_sym.retTy v_ret_llbc)
-      (llbcMutProjSlotsAt r fd_sym.retTy v_ret_llbc ++ llbcDagRetMutProjSlotsAt r fd_sym.retTy v_ret_llbc)
-      (adtShrSlotsAt r fd_sym.retTy v_ret_llbc ++ llbcDagAdtShrSlotsAt r fd_sym.retTy v_ret_llbc)
-      (llbcBorrowsOutListAtNested r fd_sym.params arg_llbcs)
-      (if isInner then
-        (fd_sym.params.zip arg_llbcs).flatMap (fun q =>
-          llbcMutProjSlotsAt r q.1.2 q.2 ++ llbcDagParamMutSlotsAt r q.1.2 q.2)
-      else (fd_sym.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
-      (if isInner then
-        (fd_sym.params.zip arg_llbcs).flatMap (fun q =>
-          adtShrSlotsAt r q.1.2 q.2 ++ llbcDagAdtShrSlotsAt r q.1.2 q.2)
-      else (fd_sym.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
-      (if isInner then (fd_sym.remSlotTysFor r).length else 0)
-      (outlInRegs.map fun rs => (rs, (outlLinks (rs, r)).length))
-      (nestInners.map fun ρ_in => (ρ_in, (fd_sym.dagOuterEdgeDataTysAt r ρ_in).length))
-      (outlOutRegs.map fun rl => (rl, (fd_sym.remEdgeSlotTysFor r rl).length))
-      nestInners
-      (shrTokAt r shrRets) (shrTokAt r (symBs_ret.flatMap FnRetSymBLeafDag.shrRets))
-      (shrTokAt r shrArgs) (shrTokAt r (symBs.flatMap InitSymBLeafDag.shrArgs)) :=
-    { hmain_r := hmain_r_eq
-      hpipe_links_eq := hpipe_eq
-      hpipe_mut_l := hpipe_mut_l
-      hpipe_sym_l := hpipe_sym_l
-      hpipe_valid := fun l hl => by
+  iapply (main_entry_to_ConcreteAbsInterpDagMainG
+    (L := L) (S := S) (S_sym := S_sym) (ctx₁ := ctx₁) (Ω₁ := Ω₁)
+    (resBor := initResBorPullbackDag ctx₁ muts) (resLoan := retResLoanPullback ctx₁ L muts_ret)
+    (remAbs := dagRemAbs γt L S_sym ctx₁ edges fd_sym.regions fd_sym.nestedInnerRegionsDag absIds pipeIds pipeLinks)
+    (remAbsShr := dagRemAbsShr ctx₁ edges fd_sym.regions fd_sym.nestedInnerRegionsDag absIds pipeIds)
+    (edges := edges) (regions := fd_sym.regions) (nestedInner := fd_sym.nestedInnerRegionsDag)
+    (absIds := absIds) (pipeIds := pipeIds) (outlLinks := outlLinks)
+    (r := r) (isInner := isInner) (fd := fd_sym) (id_p := id_p) (id_m := id_m)
+    (pipeLinks_r := pipeLinks r) (ls_mut_p := ls_mut_p) (ls_sym_p := ls_sym_p)
+    (outlInRegs := outlInRegs) (outlOutRegs := outlOutRegs)
+    (A_out_ret_vals := (A_out_ret_main r).1) (A_out_ret_projs := (A_out_ret_main r).2)
+    (A_ext_vals := (A_ext r).1) (A_ext_projs := (A_ext r).2)
+    (waits := main_r.waitsOn) (mainEdgeOutTys := main_r.edgeOutTys) (main_r := main_r)
+    (muts_ret := muts_ret) (muts := muts) (shrs_ret := shrs_ret) (paramShrs_flat := paramShrs.flatten)
+    (fracsAbsReq := fracsAbsReq) (f_pool := f_pool) (q_req := fracsAbsReq id_m) (f_out := fracsAbsOut id_m)
+    (loansIn := llbcLoansAt r fd_sym.retTy v_ret_llbc)
+    (projMutIn := llbcMutProjSlotsAt r fd_sym.retTy v_ret_llbc ++ llbcDagRetMutProjSlotsAt r fd_sym.retTy v_ret_llbc)
+    (projShrIn := adtShrSlotsAt r fd_sym.retTy v_ret_llbc ++ llbcDagAdtShrSlotsAt r fd_sym.retTy v_ret_llbc)
+    (borrowsOut := llbcBorrowsOutListAtNested r fd_sym.params arg_llbcs)
+    (projMutOut := if isInner then
+      (fd_sym.params.zip arg_llbcs).flatMap (fun q =>
+        llbcMutProjSlotsAt r q.1.2 q.2 ++ llbcDagParamMutSlotsAt r q.1.2 q.2)
+    else (fd_sym.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
+    (projShrOut := if isInner then
+      (fd_sym.params.zip arg_llbcs).flatMap (fun q =>
+        adtShrSlotsAt r q.1.2 q.2 ++ llbcDagAdtShrSlotsAt r q.1.2 q.2)
+    else (fd_sym.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
+    (remPipeLen := if isInner then (fd_sym.remSlotTysFor r).length else 0)
+    (outlInEdges := outlInRegs.map fun rs => (rs, (outlLinks (rs, r)).length))
+    (nestOutTargets := nestInners.map fun ρ_in => (ρ_in, (fd_sym.dagOuterEdgeDataTysAt r ρ_in).length))
+    (outlOutTargets := outlOutRegs.map fun rl => (rl, (fd_sym.remEdgeSlotTysFor r rl).length))
+    (nestInners := nestInners)
+    (shrIn := shrTokAt r shrRets)
+    (shrSymIn := shrTokAt r (symBs_ret.flatMap FnRetSymBLeafDag.shrRets))
+    (shrOut := shrTokAt r shrArgs)
+    (shrSymOut := shrTokAt r (symBs.flatMap InitSymBLeafDag.shrArgs))
+    (hmain_r := hmain_r_eq)
+    (hpipe := ⟨hpipe_eq, hpipe_mut_l, hpipe_sym_l,
+      (fun l hl => by
         by_cases h : fd_sym.nestedInnerRegionsDag.contains r = Bool.true
         · exact hlinksValid r (List.contains_iff_mem.mp h) l hl
         · have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm => h (List.contains_iff_mem.mpr hm)
-          rw [houter_links r hni] at hl; cases hl
-      hpipe_tys_eq := by
+          rw [houter_links r hni] at hl; cases hl),
+      (by
         by_cases h : isInner = Bool.true
         · simp only [h, ↓reduceIte]
           exact hlinkTys r (List.contains_iff_mem.mp h)
         · have hnf : isInner = Bool.false := Bool.eq_false_iff.mpr h
           have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm =>
             h (by dsimp only [isInner]; exact List.contains_iff_mem.mpr hm)
-          simp only [hnf, Bool.false_eq_true, ↓reduceIte, houter_links r hni]; rfl
-      hpipe_rem_len := rfl
-      hpipe_not_inner := fun h => houter_links r (fun hm => by
-        dsimp only [isInner] at h; rw [List.contains_iff_mem.mpr hm] at h; cases h)
-      houtl_in_edges := rfl
-      houtl_in_flat_ord := houtlInLinksOrder r hr
-      houtl_in_ord := houtlLinksOrder r hr
-      houtl_in_valid := houtlLinksValid r hr
-      houtl_in_tys := by
+          simp only [hnf, Bool.false_eq_true, ↓reduceIte, houter_links r hni]; rfl),
+      rfl,
+      (fun h => houter_links r (fun hm => by
+        dsimp only [isInner] at h; rw [List.contains_iff_mem.mpr hm] at h; cases h))⟩)
+    (houtl := ⟨rfl, houtlInLinksOrder r hr, houtlLinksOrder r hr, houtlLinksValid r hr,
+      (by
         dsimp only [FunDecl.outlInDataTysAt]
-        exact flatMap_congr_left_dag (fun rs hrs => houtlLinkTys r hr rs hrs)
-      houtl_out_targets := by
+        exact flatMap_congr_left_dag (fun rs hrs => houtlLinkTys r hr rs hrs)),
+      (by
         apply List.map_congr_left
         intro rl hrl
         have hrl' := List.mem_filter.mp hrl
         exact congrArg (rl, ·) (outlLink_length_eq_remEdgeSlotTysFor
           (houtlLinksValid rl hrl'.1 r (List.contains_iff_mem.mp hrl'.2))
-          (houtlLinkTys rl hrl'.1 r (List.contains_iff_mem.mp hrl'.2))).symm
-      houtl_out_flat_ord := houtlOutLinksOrder r hr
-      houtl_out_ord := fun rl hrl =>
-        houtlLinksOrder rl (List.mem_filter.mp hrl).1 r (List.contains_iff_mem.mp (List.mem_filter.mp hrl).2)
-      houtl_out_valid := fun rl hrl =>
-        houtlLinksValid rl (List.mem_filter.mp hrl).1 r (List.contains_iff_mem.mp (List.mem_filter.mp hrl).2)
-      hnest_targets := rfl
-      hnest_inners_eq := rfl
-      hinner_eq := rfl
-      hwait_nil := fun w hw => by
+          (houtlLinkTys rl hrl'.1 r (List.contains_iff_mem.mp hrl'.2))).symm),
+      houtlOutLinksOrder r hr,
+      (fun rl hrl =>
+        houtlLinksOrder rl (List.mem_filter.mp hrl).1 r (List.contains_iff_mem.mp (List.mem_filter.mp hrl).2)),
+      (fun rl hrl =>
+        houtlLinksValid rl (List.mem_filter.mp hrl).1 r (List.contains_iff_mem.mp (List.mem_filter.mp hrl).2)),
+      rfl, rfl, rfl⟩)
+    (hmut_slots := ⟨(fun w hw => by
         rw [hwaits_eq_r] at hw
         rcases List.mem_append.mp hw with h1 | h2
         · by_cases hi : isInner = Bool.true
@@ -3028,8 +3029,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           · obtain ⟨_, _, hp1⟩ := List.mem_filterMap.mp hp1
             obtain ⟨_, hp1⟩ := Option.map_eq_some_iff.mp hp1; exact (congrArg Prod.snd hp1.2).symm
           · obtain ⟨_, _, hp2⟩ := List.mem_filterMap.mp hp2
-            obtain ⟨_, hp2⟩ := Option.map_eq_some_iff.mp hp2; exact (congrArg Prod.snd hp2.2).symm
-      hmain_child_nil := by
+            obtain ⟨_, hp2⟩ := Option.map_eq_some_iff.mp hp2; exact (congrArg Prod.snd hp2.2).symm),
+      (by
         dsimp only [NestedResCtx.childTys]
         rw [List.flatMap_eq_nil_iff]
         intro cid _
@@ -3041,29 +3042,26 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         · obtain ⟨_, _, hp1⟩ := List.mem_filterMap.mp hp1
           obtain ⟨_, hp1⟩ := Option.map_eq_some_iff.mp hp1; exact (congrArg Prod.snd hp1.2).symm
         · obtain ⟨_, _, hp2⟩ := List.mem_filterMap.mp hp2
-          obtain ⟨_, hp2⟩ := Option.map_eq_some_iff.mp hp2; exact (congrArg Prod.snd hp2.2).symm
-      hA_out_noBor := fun w hw => by
+          obtain ⟨_, hp2⟩ := Option.map_eq_some_iff.mp hp2; exact (congrArg Prod.snd hp2.2).symm),
+      (fun w hw => by
         rcases (hb_ret.out_mem r w).mp hw with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
         · exact List.eq_nil_of_length_eq_zero
             ((activeBorrowMutTys_len_dag e.v_in).trans (by rw [hb_ret.v_in_noBorrowMut e he]; rfl))
-        · simp [activeBorrowMutTys]
-      hA_ext_noLoan := fun w hw => by
-        rcases (hb_p.ext_mem r w).mp hw with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> simp [activeLoanMutTys]
-      hloans_mut := hb_ret.mut_llbc r
-      hA_mut_out := hb_ret.mut_out r
-      hbor_mut := (llbcBorrowsOutListAtNested_eq_flatMap_dag r hlen_arg).trans (hb_p.mut_llbc r)
-      hA_mut_ext := hb_p.mut_ext r
-      hL_mut := fun m hm => (hL_ext m.ℓ_ext m.ℓ_pl (hmap_m_ext m hm)).symm
-      hresBor_out := fun _ hm v shr => initResBorPullbackDag_out ctx₁ hnd_pl hm v shr
-      hresLoan_out := fun m hm v shr hv₁ hv₂ =>
-        (hctx.hresLoan_indep m.ℓ_ret v shr hv₁ hv₂).trans (retResLoanPullback_out hm v shr hv₂)
-      hprojs_ret_only := fun p hp => by
-        obtain ⟨b, _, _, _, rfl⟩ := (hb_ret.out_projs_mem r p).mp hp; exact ⟨b.σ, b.τ, rfl⟩
-      hprojs_ext_only := fun p hp => by
+        · simp [activeBorrowMutTys]),
+      (fun w hw => by
+        rcases (hb_p.ext_mem r w).mp hw with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> simp [activeLoanMutTys]),
+      hb_ret.mut_llbc r,
+      hb_ret.mut_out r,
+      (llbcBorrowsOutListAtNested_eq_flatMap_dag r hlen_arg).trans (hb_p.mut_llbc r),
+      hb_p.mut_ext r,
+      (fun m hm => (hL_ext m.ℓ_ext m.ℓ_pl (hmap_m_ext m hm)).symm),
+      (fun p hp => by
+        obtain ⟨b, _, _, _, rfl⟩ := (hb_ret.out_projs_mem r p).mp hp; exact ⟨b.σ, b.τ, rfl⟩),
+      (fun p hp => by
         rw [hb_p.ext_projs_eq] at hp
-        obtain ⟨b, _, rfl⟩ := List.mem_map.mp hp; exact ⟨b.σ_ext, b.τ, rfl⟩
-      hret_proj_len := hb_ret.projLoans_len r
-      hext_proj_len := by
+        obtain ⟨b, _, rfl⟩ := List.mem_map.mp hp; exact ⟨b.σ_ext, b.τ, rfl⟩),
+      hb_ret.projLoans_len r,
+      (by
         have h1 := hb_p.projBorrows_len r
         by_cases h : isInner = Bool.true
         · simp only [h, ↓reduceIte]; exact h1
@@ -3073,9 +3071,9 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           have hnil := llbcDagParamMutSlotsAt_eq_nil_of_not_inner hr hni
           simp only [hnf, Bool.false_eq_true, ↓reduceIte]
           rw [h1]; congr 1; apply flatMap_congr_left_dag
-          intro q hq; rw [hnil.1 q.1.2 (List.mem_map_of_mem (f := Prod.snd) (List.of_mem_zip hq).1), List.append_nil]
-      hloans_tys := htm_ret.llbcLoansAt_map_eraseTyData
-      hpmut_tys := by
+          intro q hq; rw [hnil.1 q.1.2 (List.mem_map_of_mem (f := Prod.snd) (List.of_mem_zip hq).1), List.append_nil]),
+      htm_ret.llbcLoansAt_map_eraseTyData,
+      (by
         rw [List.map_append, llbcMutProjSlotsAt_map_giveBackDataTy_dag htm_ret]
         by_cases h : isInner = Bool.true
         · simp only [h, ↓reduceIte]; congr 1
@@ -3084,56 +3082,19 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm =>
             h (by dsimp only [isInner]; exact List.contains_iff_mem.mpr hm)
           have hnil := llbcDagParamMutSlotsAt_eq_nil_of_not_inner hr hni
-          simp only [hnf, Bool.false_eq_true, ↓reduceIte, hnil.2 v_ret_llbc]; rfl
-      hnD_out := by
+          simp only [hnf, Bool.false_eq_true, ↓reduceIte, hnil.2 v_ret_llbc]; rfl),
+      (by
         rw [llbcBorrowsOutListAtNested_eq_flatMap_dag r hlen_arg]
-        exact params_directMut_len_dag r hlen_arg hlen_hvs htm_args
-      hnP_out := by
+        exact params_directMut_len_dag r hlen_arg hlen_hvs htm_args),
+      (by
         by_cases h : isInner = Bool.true
         · simp only [h, ↓reduceIte]
           exact params_projMut_sum_len_dag r hlen_arg hlen_hvs htm_args
         · have hnf : isInner = Bool.false := Bool.eq_false_iff.mpr h
           simp only [hnf, Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
-          exact (params_projMut_len_dag r hlen_arg hlen_hvs htm_args).1
-      hpmut_in := fun pmut hlen => by
-        by_cases h : isInner = Bool.true
-        · have hr_in : r ∈ fd_sym.nestedInnerRegionsDag := by
-            dsimp only [isInner] at h; exact List.contains_iff_mem.mp h
-          have hne : ¬ (nestedInnerRegionsDagOf fd_sym.regions (fd_sym.params.map Prod.snd) fd_sym.retTy = [] ∧
-              fd_sym.outlives = []) := fun ⟨he, _⟩ => by
-            change r ∈ nestedInnerRegionsDagOf fd_sym.regions (fd_sym.params.map Prod.snd) fd_sym.retTy at hr_in
-            rw [he] at hr_in; cases hr_in
-          have hno := (wellShapedDagSig_unfold_ne hne hwsDag).2.2.2.2.2.1 r hr_in
-          rcases hno.2.2.2.2 with hemp | hmay
-          · have hemp' : fd_sym.retTy.nestedMutInnerDataTysAtDag r = [] := List.isEmpty_iff.mp hemp
-            have hmap := TyMatchesLLBCDag.llbcDagParamMutSlotsAt_map_giveBackDataTy (r := r) htm_ret
-            rw [hemp'] at hmap
-            exact hret_pmut r pmut (.inr (List.map_eq_nil_iff.mp hmap)) hlen
-          · exact hret_pmut r pmut (.inl (llbcMutProjSlotsAt_eq_nil_of_mayEmit_false htm_ret hmay)) hlen
-        · have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm =>
-            h (by dsimp only [isInner]; exact List.contains_iff_mem.mpr hm)
-          have hnil := (llbcDagParamMutSlotsAt_eq_nil_of_not_inner hr hni).2 v_ret_llbc
-          exact hret_pmut r pmut (.inr hnil) hlen
-      hpmut_out := fun pout hlen => by
-        by_cases h : isInner = Bool.true
-        · simp only [h, ↓reduceIte] at hlen ⊢
-          exact hpmut_ext r S_sym hS_sym_cov pout hlen
-        · have hnf : isInner = Bool.false := Bool.eq_false_iff.mpr h
-          have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm =>
-            h (by dsimp only [isInner]; exact List.contains_iff_mem.mpr hm)
-          have hnil := (llbcDagParamMutSlotsAt_eq_nil_of_not_inner hr hni).1
-          have heq_l : (fd_sym.params.zip arg_llbcs).flatMap (fun q => llbcMutProjSlotsAt r q.1.2 q.2) =
-              (fd_sym.params.zip arg_llbcs).flatMap
-                (fun q => llbcMutProjSlotsAt r q.1.2 q.2 ++ llbcDagParamMutSlotsAt r q.1.2 q.2) := by
-            apply flatMap_congr_left_dag; intro q hq
-            rw [hnil q.1.2 (List.mem_map_of_mem (f := Prod.snd) (List.of_mem_zip hq).1), List.append_nil]
-          simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hlen ⊢
-          rw [heq_l] at hlen ⊢
-          exact hpmut_ext r S_sym hS_sym_cov pout hlen
-      hrem_def := fun _ _ => rfl
-      hremShr_def := fun _ => rfl
-      hfind_m := hfind_m
-      hfind_p := fun hi => by
+          exact (params_projMut_len_dag r hlen_arg hlen_hvs htm_args).1)⟩)
+    (hrem_dag := ⟨(fun _ _ => rfl), (fun _ => rfl), hfind_m,
+      (fun hi => by
         have hr_in : r ∈ fd_sym.nestedInnerRegionsDag := by
           dsimp only [isInner] at hi; exact List.contains_iff_mem.mp hi
         have hp_m := hpipe_of r hr_in
@@ -3146,10 +3107,9 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         dsimp only [Option.map, Option.getD, RegionAbs.borrowsMutData, pipeRegAbsDag]
         rw [hpipe_eq]
         have hlen_m := pipeVals_borrowsMutData_len_dag hpipe_mut_l hpipe_sym_l
-        simpa [activeBorrowMutTys_len_dag] using hlen_m
-      hid_m := rfl
-      hwaits_eq := hwaits_eq_r
-      hnd_waits := by
+        simpa [activeBorrowMutTys_len_dag] using hlen_m),
+      rfl, hwaits_eq_r,
+      (by
         have map_inj_on : ∀ {α β : Type _} {f : α → β} {xs : List α},
             xs.Nodup → (∀ x ∈ xs, ∀ y ∈ xs, f x = f y → x = y) → (xs.map f).Nodup := by
           intro α β f xs hnd hinj
@@ -3170,8 +3130,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
               (hws_outl_sub r hr y hy) heq
         · simp only [hi, Bool.false_eq_true, ↓reduceIte, List.nil_append]
           exact map_inj_on (hnd_outl_in r hr) fun x hx y hy heq => hinj_abs (hws_outl_sub r hr x hx)
-            (hws_outl_sub r hr y hy) heq
-      hcov_edges := fun e he hcons => by
+            (hws_outl_sub r hr y hy) heq),
+      (fun e he hcons => by
         obtain ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, hCw⟩⟩ := hedges e he
         dsimp only [FunDecl.finalSymState, State.pushAbsList, State.set, State.empty] at hP hC
         rw [State.abs_bindBotVars, State.abs_bindBotVars] at hP hC
@@ -3180,8 +3140,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           have hf2 := list_find?_unique_key RegionAbs.absId habs_nd hC
           rw [show main_r.absId = id_m from rfl] at hf1
           rw [hCid, hcons, hf1] at hf2; exact Option.some.inj hf2.symm
-        subst hC_eq; exact hCw
-      hpipe_cons := fun hi e he hprod => by
+        subst hC_eq; exact hCw),
+      (fun hi e he hprod => by
         have hr_in : r ∈ fd_sym.nestedInnerRegionsDag := by
           dsimp only [isInner] at hi; exact List.contains_iff_mem.mp hi
         have hp_m := hpipe_of r hr_in
@@ -3201,11 +3161,11 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         have hmem_c : C.absId ∈ (pipeRegAbsDag fd_sym absIds pipeIds A_out_ret_pipe P_ext pipeLinks Bool.false r).consumers := by
           rw [← hcp]; exact (hchildTys _ hp_m).2.1 C.absId |>.mpr ⟨C, hC, rfl, hCw⟩
         rw [hp_cons, List.mem_singleton] at hmem_c
-        exact hCid.symm.trans hmem_c
-      hcons_perm := by
+        exact hCid.symm.trans hmem_c),
+      (by
         rw [show main_r.absId = id_m from rfl] at hchild_m
-        rw [hchild_m.2.2.2, hcons_eq_r]
-      hcons_nil := fun cid hc => by
+        rw [hchild_m.2.2.2, hcons_eq_r]),
+      (fun cid hc => by
         rw [show main_r.absId = id_m from rfl] at hchild_m
         rw [hchild_m.2.2.1 cid]
         refine edgeOutTysFor_eq_nil_of_all_empty (fun p hp => ?_) cid
@@ -3214,8 +3174,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         · obtain ⟨_, _, hp1⟩ := List.mem_filterMap.mp hp1
           obtain ⟨_, hp1⟩ := Option.map_eq_some_iff.mp hp1; exact (congrArg Prod.snd hp1.2).symm
         · obtain ⟨_, _, hp2⟩ := List.mem_filterMap.mp hp2
-          obtain ⟨_, hp2⟩ := Option.map_eq_some_iff.mp hp2; exact (congrArg Prod.snd hp2.2).symm
-      hnd_cons := by
+          obtain ⟨_, hp2⟩ := Option.map_eq_some_iff.mp hp2; exact (congrArg Prod.snd hp2.2).symm),
+      (by
         have map_inj_on : ∀ {α β : Type _} {f : α → β} {xs : List α},
             xs.Nodup → (∀ x ∈ xs, ∀ y ∈ xs, f x = f y → x = y) → (xs.map f).Nodup := by
           intro α β f xs hnd hinj
@@ -3235,8 +3195,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         · subst heq
           obtain ⟨ρ_in, hρ_in, heq1⟩ := List.mem_map.mp hx
           obtain ⟨rl, hrl, heq2⟩ := List.mem_map.mp hy
-          exact hdisj_pipe_abs (List.mem_filter.mp hρ_in).1 (List.mem_filter.mp hrl).1 (heq1.trans heq2.symm)
-      hcov_out := fun p hp => by
+          exact hdisj_pipe_abs (List.mem_filter.mp hρ_in).1 (List.mem_filter.mp hrl).1 (heq1.trans heq2.symm)),
+      (fun p hp => by
         have hmem_c : p.1 ∈ ctx₁.consumers id_m := by
           obtain ⟨e, he, rfl⟩ := List.mem_map.mp hp
           obtain ⟨he_m, he_p⟩ := List.mem_filter.mp he
@@ -3253,8 +3213,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           exact (hchildTys main_r hmain_mem).2.1 _ |>.mpr ⟨C, hC, hCid, hCw⟩
         rw [show main_r.absId = id_m from rfl] at hchild_m
         rw [hchild_m.2.2.2, hcons_eq_r] at hmem_c
-        exact List.mem_append.mp hmem_c
-      hcov_shr := fun p hp => by
+        exact List.mem_append.mp hmem_c),
+      (fun p hp => by
         have hmem_c : p.1 ∈ ctx₁.consumers id_m := by
           obtain ⟨e, he, rfl⟩ := List.mem_map.mp hp
           obtain ⟨he_m, he_p⟩ := List.mem_filter.mp he
@@ -3271,8 +3231,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           exact (hchildTys main_r hmain_mem).2.1 _ |>.mpr ⟨C, hC, hCid, hCw⟩
         rw [show main_r.absId = id_m from rfl] at hchild_m
         rw [hchild_m.2.2.2, hcons_eq_r] at hmem_c
-        exact List.mem_append.mp hmem_c
-      hcls_cov := fun w hw ℓ hcls => by
+        exact List.mem_append.mp hmem_c)⟩)
+    (hshr_pure := ⟨(fun w hw ℓ hcls => by
         dsimp only [main_r, mainRegAbsDag] at hw
         have hno_mainVals : ∀ v ∈ (pipeLinks r).flatMap InternalLink.mainVals, v.containsLoanShr ℓ = Bool.false :=
           mainVals_no_loanShr_dag (pipeLinks r)
@@ -3299,8 +3259,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
               · rcases (hb_p.ext_mem r w).mp hwe with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> cases hcls
             · rw [hno_mainVals w hw_ext] at hcls; cases hcls
           · rw [hno_outlIn w hw3] at hcls; cases hcls
-        · rw [hno_outlOut w hw4] at hcls; cases hcls
-      hdisj_A_shr := fun w hw e hei hre => by
+        · rw [hno_outlOut w hw4] at hcls; cases hcls),
+      (fun w hw e hei hre => by
         dsimp only [main_r, mainRegAbsDag] at hw
         rcases List.mem_append.mp hw with hw1 | hw4
         · rcases List.mem_append.mp hw1 with hw2 | hw3
@@ -3317,14 +3277,14 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           · obtain ⟨rs, _, hv2⟩ := List.mem_flatMap.mp hw3
             exact mainVals_no_loanShr_dag (outlLinks (rs, r)) w hv2
         · obtain ⟨rl, _, hv2⟩ := List.mem_flatMap.mp hw4
-          exact pipeVals_no_loanShr_dag (outlLinks (r, rl)) w hv2
-      hLS_ret := hb_ret.shr_LS
-      hLS_ext := fun e hei => ⟨hL_ext e.ℓ_ext e.ℓ_pl (hmap_s_ext e hei).1,
-        hS_ext e.ℓ_ext (e.u_pl, e.hv) (hmap_s_ext e hei).2⟩
-      hnd_ret := hb_ret.shrs_nodup
-      hnd_ext := hb_p.shrs_ext_nodup
-      hdisj_ri := hdisj_ri
-      hreq_le := fun ℓ => by
+          exact pipeVals_no_loanShr_dag (outlLinks (r, rl)) w hv2),
+      hb_ret.shr_LS,
+      (fun e hei => ⟨hL_ext e.ℓ_ext e.ℓ_pl (hmap_s_ext e hei).1,
+        hS_ext e.ℓ_ext (e.u_pl, e.hv) (hmap_s_ext e hei).2⟩),
+      hb_ret.shrs_nodup,
+      hb_p.shrs_ext_nodup,
+      hdisj_ri,
+      (fun ℓ => by
         cases hq : fracsAbsReq id_m ℓ with
         | none => exact optQpLe_none _
         | some qr =>
@@ -3366,8 +3326,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           by_cases hlt : ((optToNFrac (retShrFold (shrs_ret.filter fun x => x.ρ == r) ℓ)).fn p).val <
               ((optToNFrac (fracsAbsReq id_m ℓ)).fn p).val
           · simp [Qnn.sub, hlt]; grind
-          · simp [Qnn.sub, hlt]; grind
-      hout_sum := fun e hei hre => by
+          · simp [Qnn.sub, hlt]; grind),
+      (fun e hei hre => by
         dsimp only [regionPoolInFrac]
         have hnot_ret : e.ℓ_ext ∉ ((shrs_ret.filter fun x => x.ρ == r).map RetShrLeaf.ℓ_ret) := by
           intro hm
@@ -3385,17 +3345,55 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           have hid : id_m = id' := by simp [id_m, hl]
           rw [hid]; exact lookupDagAbsId?_mem_zip_top hl
         rw [hrf_in e hei, hfa_in id_m r hz_r e hei hre] at hft
-        simpa [optQpAdd] using hft
-      hshr_perm_in := by
+        simpa [optQpAdd] using hft),
+      (by
         have h1 := shrTokAt_perm r hb_ret.shrRets_perm
         rw [shrTokAt_append_ns] at h1
-        simpa [shrTokAt, List.filter_map, List.map_map, Function.comp_def] using h1
-      hshr_perm_out := by
+        simpa [shrTokAt, List.filter_map, List.map_map, Function.comp_def] using h1),
+      (by
         have h1 := shrTokAt_perm r hb_p.shrArgs_perm
         rw [shrTokAt_append_ns] at h1
-        simpa [shrTokAt, List.filter_map, List.map_map, Function.comp_def] using h1
-      hpshr_in := hret_pshr r
-      hpshr_out := by
+        simpa [shrTokAt, List.filter_map, List.map_map, Function.comp_def] using h1)⟩)
+    (hresBor_out := fun _ hm v shr => initResBorPullbackDag_out ctx₁ hnd_pl hm v shr)
+    (hresLoan_out := fun m hm v shr hv₁ hv₂ =>
+        (hctx.hresLoan_indep m.ℓ_ret v shr hv₁ hv₂).trans (retResLoanPullback_out hm v shr hv₂))
+    (hpmut_in := fun pmut hlen => by
+        by_cases h : isInner = Bool.true
+        · have hr_in : r ∈ fd_sym.nestedInnerRegionsDag := by
+            dsimp only [isInner] at h; exact List.contains_iff_mem.mp h
+          have hne : ¬ (nestedInnerRegionsDagOf fd_sym.regions (fd_sym.params.map Prod.snd) fd_sym.retTy = [] ∧
+              fd_sym.outlives = []) := fun ⟨he, _⟩ => by
+            change r ∈ nestedInnerRegionsDagOf fd_sym.regions (fd_sym.params.map Prod.snd) fd_sym.retTy at hr_in
+            rw [he] at hr_in; cases hr_in
+          have hno := (wellShapedDagSig_unfold_ne hne hwsDag).2.2.2.2.2.1 r hr_in
+          rcases hno.2.2.2.2 with hemp | hmay
+          · have hemp' : fd_sym.retTy.nestedMutInnerDataTysAtDag r = [] := List.isEmpty_iff.mp hemp
+            have hmap := TyMatchesLLBCDag.llbcDagParamMutSlotsAt_map_giveBackDataTy (r := r) htm_ret
+            rw [hemp'] at hmap
+            exact hret_pmut r pmut (.inr (List.map_eq_nil_iff.mp hmap)) hlen
+          · exact hret_pmut r pmut (.inl (llbcMutProjSlotsAt_eq_nil_of_mayEmit_false htm_ret hmay)) hlen
+        · have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm =>
+            h (by dsimp only [isInner]; exact List.contains_iff_mem.mpr hm)
+          have hnil := (llbcDagParamMutSlotsAt_eq_nil_of_not_inner hr hni).2 v_ret_llbc
+          exact hret_pmut r pmut (.inr hnil) hlen)
+    (hpmut_out := fun pout hlen => by
+        by_cases h : isInner = Bool.true
+        · simp only [h, ↓reduceIte] at hlen ⊢
+          exact hpmut_ext r S_sym hS_sym_cov pout hlen
+        · have hnf : isInner = Bool.false := Bool.eq_false_iff.mpr h
+          have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm =>
+            h (by dsimp only [isInner]; exact List.contains_iff_mem.mpr hm)
+          have hnil := (llbcDagParamMutSlotsAt_eq_nil_of_not_inner hr hni).1
+          have heq_l : (fd_sym.params.zip arg_llbcs).flatMap (fun q => llbcMutProjSlotsAt r q.1.2 q.2) =
+              (fd_sym.params.zip arg_llbcs).flatMap
+                (fun q => llbcMutProjSlotsAt r q.1.2 q.2 ++ llbcDagParamMutSlotsAt r q.1.2 q.2) := by
+            apply flatMap_congr_left_dag; intro q hq
+            rw [hnil q.1.2 (List.mem_map_of_mem (f := Prod.snd) (List.of_mem_zip hq).1), List.append_nil]
+          simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hlen ⊢
+          rw [heq_l] at hlen ⊢
+          exact hpmut_ext r S_sym hS_sym_cov pout hlen)
+    (hpshr_in := hret_pshr r)
+    (hpshr_out := by
         by_cases h : isInner = Bool.true
         · simp only [h, ↓reduceIte]; exact hpshr_ext r S_sym hS_sym_cov
         · have hnf : isInner = Bool.false := Bool.eq_false_iff.mpr h
@@ -3409,8 +3407,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
             rw [hnil q.1.2 (List.mem_map_of_mem (f := Prod.snd) (List.of_mem_zip hq).1), List.append_nil]
           simp only [hnf, Bool.false_eq_true, ↓reduceIte]
           rw [heq_l]
-          exact hpshr_ext r S_sym hS_sym_cov
-      hlinks_shr_in := fun _ => by
+          exact hpshr_ext r S_sym hS_sym_cov)
+    (hlinks_shr_in := fun _ => by
         isplitl []
         · iapply (absProjShrInputs_symProjLinks_intro (r := r) (ls := ls_sym_p) fun σ τ hsym => ?_)
           have hp_mem : .projLoans σ τ [r] ∈ main_r.projs := by
@@ -3449,8 +3447,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
                   · obtain ⟨σ', τ', hsp, hns⟩ := hsl' _ h2; cases hsp; exact hns
                 exact ⟨sr, hsr, hnoshr, hok hnoshr⟩
               · exact ih fun x hx => hqs x (.tail _ hx)
-          exact h_each outlInRegs fun _ h => h }
-  iapply main_entry_to_ConcreteAbsInterpDagMainG hB
+          exact h_each outlInRegs fun _ h => h))
   iframe Habs Hpool
 
 end DagRegionsSplitExtract

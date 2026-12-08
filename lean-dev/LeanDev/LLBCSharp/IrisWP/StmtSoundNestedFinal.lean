@@ -4420,91 +4420,6 @@ private theorem wrap_to_ownAbsEntry_core_false
     · exact BI.Affine.affine
     · dsimp only [extraShrEval, List.foldr_nil]; ipureintro; trivial
 
-structure WrapMainPureHyp {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    {Eff : ITree.Effect} [ITree.Iris.HasMagicSpecs GF Eff]
-    (L' : Loan → LLBC.Loan) (S' : ShrCtx) (ρ_post : SemEnv Eff) (ctx' : NestedResCtx GF)
-    (r : RegionVar) (id_pipe : AbsId) (A : RegionAbs)
-    (a_out_vals ps_dir ps_nest : List Val) (projs_in projs_out : List AbsProj)
-    (loansIn : List (LLBC.Loan × Ty)) (projMutIn : List (Ty × LLBC.Val))
-    (borrowsOut : List (LLBC.Loan × Ty)) (projMutOut : List (Ty × LLBC.Val))
-    (projMutOut_dir projMutOut_nestConc projMutOut_nestSym : List (Ty × LLBC.Val))
-    (shrRets_l shrArgs_l : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
-    (muts : List RetMutLeafN) (shrs : List RetShrLeafN) (symBs : List RetSymBLeafN)
-    (inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
-    (symShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
-    (srcTys : List DataTy) (b_main : BackClosure Eff) (pureShr : Bool) : Prop where
-  habs_eq : A.vals = (ps_dir ++ ps_nest) ++ a_out_vals
-  hprojs_eq : A.projs = projs_in ++ projs_out
-  hwaits : A.waitsOn = [id_pipe]
-  hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false → pureShr = Bool.true
-  hback : ρ_post.getBack A.absId = some
-    (let tgtTys := A.allOutSlotData.map Prod.snd
-     if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main)
-  hsrcTys : srcTys = borrowsOut.map (fun kp => eraseTyData kp.2) ++
-    projMutOut.map (fun q => giveBackDataTy [r] q.1)
-  hchild_main_nil : ctx'.childTys A.absId = []
-  hno_pl_in : ∀ p ∈ projs_in, p.isProjLoans = Bool.false ∧ p.isPending = Bool.false
-  hno_pb_out : ∀ p ∈ projs_out, p.isProjBorrows = Bool.false ∧ p.isPending = Bool.false
-  hloans_in : loansIn = (muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_pl, m.τ)
-  hloans_nn : ∀ p ∈ loansIn, isNestedMutSlot p.2 = Bool.false
-  hmut_out : a_out_vals.flatMap activeLoanMutTys = (muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_out, m.τ)
-  hmut_L : ∀ m ∈ muts, L' m.ℓ_out = m.ℓ_pl
-  hshr_L : ∀ e ∈ shrs, L' e.ℓ_out = e.ℓ_pl
-  hin_loans_nil : ∀ v ∈ ps_dir ++ ps_nest, activeLoanMutTys v = []
-  hout_bms_nil : ∀ v ∈ a_out_vals, activeBorrowMutTys v = []
-  hbor_fa : List.Forall₂ (fun kp sl => kp.1 = L' sl.1 ∧ kp.2 = sl.2)
-      borrowsOut (ps_dir.flatMap activeBorrowMutTys)
-  hbor_nn : ∀ kp ∈ borrowsOut, isNestedMutSlot kp.2 = Bool.false
-  hpm_out_eq : projMutOut = projMutOut_dir ++ (projMutOut_nestConc ++ projMutOut_nestSym)
-  hno_mix_in : projMutOut_dir = [] ∨ (projMutOut_nestConc ++ projMutOut_nestSym) = []
-  hfm_conc : TyFlattenTargetMatchList r (projMutOut_nestConc.map Prod.fst)
-      ((ps_nest.flatMap activeBorrowMutTys).map fun p => eraseTyData p.2)
-  hfm_sym : TyFlattenTargetMatchList r ((projMutOut_dir ++ projMutOut_nestSym).map Prod.fst)
-      ((projs_in.filterMap AbsProj.projBorrowsSlotData?).map Prod.snd)
-  hpm_in_len : (projs_out.filterMap AbsProj.projLoansSlotData?).length = projMutIn.length
-  hshrs_perm : (shrTokAt r shrRets_l).Perm
-      (shrTokAt r (shrs.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)) ++
-        shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets))
-  hall_shrs_perm : (shrTokAt r shrArgs_l).Perm
-      (shrTokAt r (inShrs.map fun x => (x.1, L' x.2.1, x.2.2)) ++ shrTokAt r symShrs)
-  hS_shrs : ∀ e ∈ shrs, e.ρ = r → ∃ hv, S' e.ℓ_out = some (e.u_pl, hv)
-  hS_in : ∀ x ∈ inShrs, x.1 = r → ∃ hv, S' x.2.1 = some (x.2.2.2, hv)
-  hshrs_mem : ∀ e ∈ shrs, e.ρ = r → A.containsLoanShr e.ℓ_out = Bool.true
-  hin_bsr : ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsTopBorrowShrRes ℓ) = Bool.true ↔
-      ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ
-  hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false
-
-structure WrapMainIrisHyp {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    (γt : LLBC.ThreadId) (L' : Loan → LLBC.Loan) (S_sym' : SymCtx) (ctx' : NestedResCtx GF)
-    (remAbs : RegionVar → List DataVal → IProp GF)
-    (remAbsShr : RegionVar → IProp GF)
-    (r : RegionVar) (id_pipe : AbsId) (A : RegionAbs)
-    (ps_nest : List Val) (projs_in projs_out : List AbsProj)
-    (projMutIn projShrIn projShrOut : List (Ty × LLBC.Val))
-    (projMutOut_dir projMutOut_nestConc projMutOut_nestSym : List (Ty × LLBC.Val))
-    (symBs : List RetSymBLeafN) (symShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)) : Prop where
-  hrem_pipe : ∀ v, ctx'.remAbs id_pipe A.absId v = remAbs r v
-  hremShr_pipe : ctx'.remAbsShr id_pipe A.absId = remAbsShr r
-  hcons_main_nil : ctx'.consumers A.absId = []
-  hpm_nest : ∀ hvs, hvs.length = projMutOut_nestConc.length →
-      concreteProjMut (GF := GF) γt r projMutOut_nestConc hvs ⊢
-        absMutBorrowOutputsNested (GF := GF) γt L' ctx'
-          (ps_nest.flatMap activeBorrowMutTys)
-          (flattenDataValsToTys (projMutOut_nestConc.map fun q => giveBackDataTy [r] q.1)
-            ((ps_nest.flatMap activeBorrowMutTys).map fun p => eraseTyData p.2) hvs)
-  hpm_in : ∀ hvs, hvs.length = projMutIn.length →
-      absProjMutInputs (GF := GF) γt S_sym' projs_out hvs ⊢ concreteProjMut (GF := GF) γt r projMutIn hvs
-  hpm_out : ∀ hvs, hvs.length = (projMutOut_dir ++ projMutOut_nestSym).length →
-      concreteProjMut (GF := GF) γt r (projMutOut_dir ++ projMutOut_nestSym) hvs ⊢
-        absProjMutOutputs (GF := GF) γt S_sym' projs_in
-          (flattenDataValsToTys ((projMutOut_dir ++ projMutOut_nestSym).map fun q => giveBackDataTy [r] q.1)
-            ((projs_in.filterMap AbsProj.projBorrowsSlotData?).map Prod.snd) hvs)
-  hps_in : absProjShrInputs (GF := GF) γt S_sym' projs_out ⊢
-      rawShrTokBag (GF := GF) γt (shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets)) ∗
-        concreteProjShr (GF := GF) γt r projShrIn
-  hps_out : rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗ concreteProjShr (GF := GF) γt r projShrOut ⊢
-      absProjShrOutputs (GF := GF) γt S_sym' projs_in
-
 theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
     {γt : LLBC.ThreadId} {M : CoPset}
     {L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym' : SymCtx} {ρ_post : SemEnv Eff}
@@ -4522,12 +4437,71 @@ theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
     {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {symBs : List RetSymBLeafN}
     {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)} {symShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {srcTys : List DataTy} {b_main : BackClosure Eff} {pureShr : Bool}
-    (hp : WrapMainPureHyp L' S' ρ_post ctx' r id_pipe A a_out_vals ps_dir ps_nest projs_in projs_out
-      loansIn projMutIn borrowsOut projMutOut projMutOut_dir projMutOut_nestConc projMutOut_nestSym
-      shrRets_l shrArgs_l muts shrs symBs inShrs symShrs srcTys b_main pureShr)
-    (hi : WrapMainIrisHyp γt L' S_sym' ctx' remAbs remAbsShr r id_pipe A ps_nest projs_in projs_out
-      projMutIn projShrIn projShrOut projMutOut_dir projMutOut_nestConc projMutOut_nestSym
-      symBs symShrs) :
+    (habs_pure :
+      (A.vals = (ps_dir ++ ps_nest) ++ a_out_vals) ∧
+      (A.projs = projs_in ++ projs_out) ∧
+      (A.waitsOn = [id_pipe]) ∧
+      (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false → pureShr = Bool.true) ∧
+      (ρ_post.getBack A.absId = some
+        (let tgtTys := A.allOutSlotData.map Prod.snd
+         if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main)) ∧
+      (srcTys = borrowsOut.map (fun kp => eraseTyData kp.2) ++
+        projMutOut.map (fun q => giveBackDataTy [r] q.1)) ∧
+      (ctx'.childTys A.absId = []) ∧
+      (∀ p ∈ projs_in, p.isProjLoans = Bool.false ∧ p.isPending = Bool.false) ∧
+      (∀ p ∈ projs_out, p.isProjBorrows = Bool.false ∧ p.isPending = Bool.false) ∧
+      ((projs_out.filterMap AbsProj.projLoansSlotData?).length = projMutIn.length))
+    (hmut_pure :
+      (loansIn = (muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_pl, m.τ)) ∧
+      (∀ p ∈ loansIn, isNestedMutSlot p.2 = Bool.false) ∧
+      (a_out_vals.flatMap activeLoanMutTys = (muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_out, m.τ)) ∧
+      (∀ m ∈ muts, L' m.ℓ_out = m.ℓ_pl) ∧
+      (∀ v ∈ ps_dir ++ ps_nest, activeLoanMutTys v = []) ∧
+      (∀ v ∈ a_out_vals, activeBorrowMutTys v = []) ∧
+      (List.Forall₂ (fun kp sl => kp.1 = L' sl.1 ∧ kp.2 = sl.2)
+        borrowsOut (ps_dir.flatMap activeBorrowMutTys)) ∧
+      (∀ kp ∈ borrowsOut, isNestedMutSlot kp.2 = Bool.false) ∧
+      (projMutOut = projMutOut_dir ++ (projMutOut_nestConc ++ projMutOut_nestSym)) ∧
+      (projMutOut_dir = [] ∨ (projMutOut_nestConc ++ projMutOut_nestSym) = []) ∧
+      (TyFlattenTargetMatchList r (projMutOut_nestConc.map Prod.fst)
+        ((ps_nest.flatMap activeBorrowMutTys).map fun p => eraseTyData p.2)) ∧
+      (TyFlattenTargetMatchList r ((projMutOut_dir ++ projMutOut_nestSym).map Prod.fst)
+        ((projs_in.filterMap AbsProj.projBorrowsSlotData?).map Prod.snd)))
+    (hshr_pure :
+      (∀ e ∈ shrs, L' e.ℓ_out = e.ℓ_pl) ∧
+      ((shrTokAt r shrRets_l).Perm
+        (shrTokAt r (shrs.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)) ++
+          shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets))) ∧
+      ((shrTokAt r shrArgs_l).Perm
+        (shrTokAt r (inShrs.map fun x => (x.1, L' x.2.1, x.2.2)) ++ shrTokAt r symShrs)) ∧
+      (∀ e ∈ shrs, e.ρ = r → ∃ hv, S' e.ℓ_out = some (e.u_pl, hv)) ∧
+      (∀ x ∈ inShrs, x.1 = r → ∃ hv, S' x.2.1 = some (x.2.2.2, hv)) ∧
+      (∀ e ∈ shrs, e.ρ = r → A.containsLoanShr e.ℓ_out = Bool.true) ∧
+      (∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsTopBorrowShrRes ℓ) = Bool.true ↔
+        ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
+      (∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false))
+    (hiris_hyps :
+      (∀ v, ctx'.remAbs id_pipe A.absId v = remAbs r v) ∧
+      (ctx'.remAbsShr id_pipe A.absId = remAbsShr r) ∧
+      (ctx'.consumers A.absId = []) ∧
+      (∀ hvs, hvs.length = projMutOut_nestConc.length →
+        concreteProjMut (GF := GF) γt r projMutOut_nestConc hvs ⊢
+          absMutBorrowOutputsNested (GF := GF) γt L' ctx'
+            (ps_nest.flatMap activeBorrowMutTys)
+            (flattenDataValsToTys (projMutOut_nestConc.map fun q => giveBackDataTy [r] q.1)
+              ((ps_nest.flatMap activeBorrowMutTys).map fun p => eraseTyData p.2) hvs)) ∧
+      (∀ hvs, hvs.length = projMutIn.length →
+        absProjMutInputs (GF := GF) γt S_sym' projs_out hvs ⊢ concreteProjMut (GF := GF) γt r projMutIn hvs) ∧
+      (∀ hvs, hvs.length = (projMutOut_dir ++ projMutOut_nestSym).length →
+        concreteProjMut (GF := GF) γt r (projMutOut_dir ++ projMutOut_nestSym) hvs ⊢
+          absProjMutOutputs (GF := GF) γt S_sym' projs_in
+            (flattenDataValsToTys ((projMutOut_dir ++ projMutOut_nestSym).map fun q => giveBackDataTy [r] q.1)
+              ((projs_in.filterMap AbsProj.projBorrowsSlotData?).map Prod.snd) hvs)) ∧
+      (absProjShrInputs (GF := GF) γt S_sym' projs_out ⊢
+        rawShrTokBag (GF := GF) γt (shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets)) ∗
+          concreteProjShr (GF := GF) γt r projShrIn) ∧
+      (rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗ concreteProjShr (GF := GF) γt r projShrOut ⊢
+        absProjShrOutputs (GF := GF) γt S_sym' projs_in)) :
     TriplesAddrAgree L' S' (NestedShrTriple A.vals) ∗
       ConcreteAbsInterpMainNestedG (GF := GF) γt M remAbs remAbsShr r
         loansIn projMutIn projShrIn (ctx'.edgeChildTys id_pipe A.absId).length
@@ -4537,22 +4511,28 @@ theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
         (shrFoldNested ((shrs.filter (fun e => e.ρ == r)).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)))
         (shrFoldNested (inShrs.filter (fun x => x.1 == r)))
         A [] [] := by
+  obtain ⟨habs_eq, hprojs_eq, hwaits, hpure, hback, hsrcTys, hchild_main_nil,
+    hno_pl_in, hno_pb_out, hpm_in_len⟩ := habs_pure
+  obtain ⟨hloans_in, hloans_nn, hmut_out, hmut_L, hin_loans_nil, hout_bms_nil,
+    hbor_fa, hbor_nn, hpm_out_eq, hno_mix_in, hfm_conc, hfm_sym⟩ := hmut_pure
+  obtain ⟨hshr_L, hshrs_perm, hall_shrs_perm, hS_shrs, hS_in, hshrs_mem,
+    hin_bsr, hout_no_bsr⟩ := hshr_pure
+  obtain ⟨hrem_pipe, hremShr_pipe, hcons_main_nil, hpm_nest, hpm_in, hpm_out,
+    hps_in, hps_out⟩ := hiris_hyps
   obtain ⟨hno_pend_all, hloans_nn', hbms_eq, hfa_loans, hlen_loans, hlen_projLoans,
     hlen_inSlots, hlen_pendIn, hlen_allIn, hlen_bms_dir, hlen_bms, _,
     _, hallOut_tys, hlen_allOut, hlen_outSlots⟩ :=
-    wrap_to_ownAbsEntry_lens (γt := γt) (M := M) (L' := L') (ctx' := ctx') hp.habs_eq hp.hprojs_eq
-      hp.hwaits hp.hno_pl_in hp.hno_pb_out hp.hloans_in hp.hloans_nn hp.hmut_out hp.hmut_L
-      hp.hin_loans_nil hp.hout_bms_nil hp.hbor_fa hp.hpm_in_len
+    wrap_to_ownAbsEntry_lens (γt := γt) (M := M) (L' := L') (ctx' := ctx') habs_eq hprojs_eq
+      hwaits hno_pl_in hno_pb_out hloans_in hloans_nn hmut_out hmut_L
+      hin_loans_nil hout_bms_nil hbor_fa hpm_in_len
   obtain ⟨hqreq_dom, hfout_dom, hmap_shrs, hmap_inShrs, hS_shrs_f, hS_in_f⟩ :=
-    wrap_to_ownAbsEntry_shr_facts (L' := L') (S' := S') (r := r) hp.habs_eq hp.hshr_L hp.hS_shrs
-      hp.hS_in hp.hshrs_mem hp.hin_bsr hp.hout_no_bsr
+    wrap_to_ownAbsEntry_shr_facts (L' := L') (S' := S') (r := r) habs_eq hshr_L hS_shrs
+      hS_in hshrs_mem hin_bsr hout_no_bsr
   obtain ⟨_, _, _, _, _, hp_sout_emp⟩ :=
     absPendingProj_of_noPending (GF := GF) (γt := γt) (M := M) (ctx := ctx') (inTable := []) hno_pend_all
   obtain ⟨hpm_in', hpm_out', hps_in', hps_out'⟩ :=
     wrap_to_ownAbsEntry_proj_lifts (γt := γt) (S_sym' := S_sym') (r := r) (A := A)
-      hp.hprojs_eq hp.hno_pl_in hp.hno_pb_out hp.hfm_sym hi.hpm_in hi.hpm_out hi.hps_in hi.hps_out
-  have hshrs_perm := hp.hshrs_perm
-  have hall_shrs_perm := hp.hall_shrs_perm
+      hprojs_eq hno_pl_in hno_pb_out hfm_sym hpm_in hpm_out hps_in hps_out
   generalize ((shrs.filter (fun e => e.ρ == r)).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)) = shrs_r at hqreq_dom hmap_shrs hS_shrs_f ⊢
   generalize (inShrs.filter (fun x => x.1 == r)) = inShrs_r at hfout_dom hmap_inShrs hS_in_f ⊢
   generalize (shrTokAt r shrRets_l) = tok_rets at hshrs_perm ⊢
@@ -4563,27 +4543,27 @@ theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
   generalize (shrTokAt r symShrs) = tok_symOut at hps_out' hall_shrs_perm
   by_cases hst : (srcTys == A.allOutSlotData.map Prod.snd) = Bool.true
   · have hback_t : ρ_post.getBack A.absId = some b_main := by
-      have hback := hp.hback
-      dsimp only at hback
-      rw [ite_eq_left hst] at hback
-      exact hback
-    exact wrap_to_ownAbsEntry_core_true (beq_iff_eq.mp hst) hp.hwaits hp.hpure hback_t hp.hsrcTys
-      hi.hrem_pipe hi.hremShr_pipe hi.hcons_main_nil hp.hchild_main_nil hno_pend_all hloans_nn' hbms_eq hfa_loans hlen_loans
+      have hback' := hback
+      dsimp only at hback'
+      rw [ite_eq_left hst] at hback'
+      exact hback'
+    exact wrap_to_ownAbsEntry_core_true (beq_iff_eq.mp hst) hwaits hpure hback_t hsrcTys
+      hrem_pipe hremShr_pipe hcons_main_nil hchild_main_nil hno_pend_all hloans_nn' hbms_eq hfa_loans hlen_loans
       hlen_projLoans hlen_inSlots hlen_pendIn hlen_allIn hlen_bms_dir hlen_bms hallOut_tys
-      hlen_allOut hlen_outSlots hp.hbor_fa hp.hbor_nn hp.hpm_out_eq hp.hno_mix_in hp.hfm_conc hp.hfm_sym
-      hi.hpm_nest hpm_in' hpm_out' hps_in' hps_out' hp_sout_emp hqreq_dom hfout_dom hshrs_perm
+      hlen_allOut hlen_outSlots hbor_fa hbor_nn hpm_out_eq hno_mix_in hfm_conc hfm_sym
+      hpm_nest hpm_in' hpm_out' hps_in' hps_out' hp_sout_emp hqreq_dom hfout_dom hshrs_perm
       hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f
   · have hback_f : ρ_post.getBack A.absId =
         some (wrapNestedMainBack srcTys (A.allOutSlotData.map Prod.snd) b_main) := by
-      have hback := hp.hback
-      dsimp only at hback
-      rw [ite_eq_right hst] at hback
-      exact hback
-    exact wrap_to_ownAbsEntry_core_false hp.hwaits hp.hpure hback_f hp.hsrcTys
-      hi.hrem_pipe hi.hremShr_pipe hi.hcons_main_nil hp.hchild_main_nil hno_pend_all hloans_nn' hbms_eq hfa_loans hlen_loans
+      have hback' := hback
+      dsimp only at hback'
+      rw [ite_eq_right hst] at hback'
+      exact hback'
+    exact wrap_to_ownAbsEntry_core_false hwaits hpure hback_f hsrcTys
+      hrem_pipe hremShr_pipe hcons_main_nil hchild_main_nil hno_pend_all hloans_nn' hbms_eq hfa_loans hlen_loans
       hlen_projLoans hlen_inSlots hlen_pendIn hlen_allIn hlen_bms_dir hlen_bms hallOut_tys
-      hlen_allOut hlen_outSlots hp.hbor_fa hp.hbor_nn hp.hpm_out_eq hp.hno_mix_in hp.hfm_conc hp.hfm_sym
-      hi.hpm_nest hpm_in' hpm_out' hps_in' hps_out' hp_sout_emp hqreq_dom hfout_dom hshrs_perm
+      hlen_allOut hlen_outSlots hbor_fa hbor_nn hpm_out_eq hno_mix_in hfm_conc hfm_sym
+      hpm_nest hpm_in' hpm_out' hps_in' hps_out' hp_sout_emp hqreq_dom hfout_dom hshrs_perm
       hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f
 
 theorem valShrTriples_mkSym_false (σ : SymId) (τ : Ty) (ℓs : Loan) (p : LLBC.ValHole) (ℓ : Loan) :

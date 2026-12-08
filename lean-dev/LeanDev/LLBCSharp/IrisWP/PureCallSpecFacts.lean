@@ -1898,62 +1898,13 @@ theorem InstSig.projPartitionOk_mem {Ω : State} {inProjs : List AbsProj}
     (h : InstSig.projPartitionOk Ω inProjs = Bool.true)
     {σ : SymId} {τ' : Ty} {R' : List RegionVar}
     (hmem : .projBorrows σ τ' R' ∈ inProjs) :
-    matchProjLists
+    maskCoverEq
       (inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none)
       (Ω.abs.flatMap fun A => A.projs.filterMap fun | .projLoans σ' τ R => if σ' == σ then some (τ, R) else none | _ => none) = Bool.true := by
   simp only [InstSig.projPartitionOk, List.all_eq_true, mem_dedupSymsAux, List.mem_filterMap,
     List.not_mem_nil, not_false_eq_true, and_true] at h
   apply h σ
   exact ⟨.projBorrows σ τ' R', hmem, rfl⟩
-
-theorem InstSig.projPartitionOk_exists_perm {Ω : State} {inProjs : List AbsProj}
-    (h : InstSig.projPartitionOk Ω inProjs = Bool.true) (σ : SymId) :
-    let bs := inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none
-    let ls := Ω.abs.flatMap fun A => A.projs.filterMap fun | .projLoans σ' τ R => if σ' == σ then some (τ, R) else none | _ => none
-    bs = [] ∨ ∃ ls', ls.Perm ls' ∧ List.Forall₂ (fun b l => projMaskMatch l.1 l.2 b.1 b.2 = Bool.true) bs ls' := by
-  dsimp only
-  cases hbs : inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none with
-  | nil => exact Or.inl rfl
-  | cons hd tl =>
-    right
-    have hmem_bs : hd ∈ inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none := by
-      rw [hbs]; exact List.mem_cons_self
-    rcases List.mem_filterMap.mp hmem_bs with ⟨p, hp, hpeq⟩
-    cases p with
-    | projBorrows σ' τ' R' =>
-      by_cases heq : σ' == σ
-      · have hσ : σ' = σ := eq_of_beq heq
-        subst hσ
-        have hm := InstSig.projPartitionOk_mem h hp
-        rw [hbs] at hm
-        exact matchProjLists_exists_perm hm
-      · simp [heq] at hpeq
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      simp at hpeq
-
-theorem InstSig.projPartitionOk_match_projLoans {Ω : State} {inProjs : List AbsProj}
-    (h : InstSig.projPartitionOk Ω inProjs = Bool.true)
-    {σ : SymId} {τ' : Ty} {R' : List RegionVar}
-    (hmem : .projBorrows σ τ' R' ∈ inProjs) :
-    ∃ A ∈ Ω.abs, ∃ τ R, .projLoans σ τ R ∈ A.projs ∧ projMaskMatch τ R τ' R' = Bool.true := by
-  have hm := InstSig.projPartitionOk_mem h hmem
-  have hb_mem : (τ', R') ∈ inProjs.filterMap fun
-      | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none := by
-    simp only [List.mem_filterMap]
-    exact ⟨.projBorrows σ τ' R', hmem, by simp⟩
-  obtain ⟨⟨τ, R⟩, hl_mem, hmatch⟩ := matchProjLists_mem_left hm hb_mem
-  simp only [List.mem_flatMap, List.mem_filterMap] at hl_mem
-  obtain ⟨A, hA, p, hp, hpeq⟩ := hl_mem
-  cases p with
-  | projLoans σ' τ₁ R₁ =>
-    by_cases heq : σ' == σ
-    · simp only [heq, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hpeq
-      have hσ : σ' = σ := eq_of_beq heq
-      rcases hpeq with ⟨rfl, rfl⟩
-      exact ⟨A, hA, τ₁, R₁, hσ ▸ hp, hmatch⟩
-    · simp [heq] at hpeq
-  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-    simp at hpeq
 
 theorem opaqueSharedRetOk_forall₂ {argVals : List Val} {paramTys : List Ty} {retTy : Ty}
     (h : opaqueSharedRetOk argVals paramTys retTy = Bool.true) :

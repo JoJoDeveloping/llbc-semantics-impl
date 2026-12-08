@@ -231,23 +231,15 @@ private theorem valContainsLoan_iff_four (v : Val) (ℓ : Loan) :
     simp only [Val.containsLoan, Val.containsLoanShr, Val.containsBorrowShrRes, Val.containsLoanMut,
       Val.containsBorrowMut, Bool.or_eq_true] at ih₀ ih₁ ⊢; rw [ih₀, ih₁]; grind
 
-private structure EndShrLoanPureFacts (Ω Ω' : State) (ℓ : Loan) (v : Val) : Prop where
-  findSelf : Ω.findSharedLoanVal? ℓ = some v
-  vNoSelf : v.containsLoanShr ℓ = Bool.false
-  noLoanShr' : ¬ Ω'.containsLoanShr ℓ
-  findSelf' : Ω'.findSharedLoanVal? ℓ = none
-  containsLoanShrNe : ∀ ℓ', ℓ' ≠ ℓ → (Ω'.containsLoanShr ℓ' ↔ Ω.containsLoanShr ℓ')
-  containsBorrowShrResEq : ∀ ℓ', Ω'.containsBorrowShrRes ℓ' ↔ Ω.containsBorrowShrRes ℓ'
-  noBorrowShrRes' : ¬ Ω'.containsBorrowShrRes ℓ
-  noValsLoan' : ¬ (∃ id w, Ω' id = some w ∧ w.containsLoan ℓ = Bool.true) ∧
-    ¬ (∃ B ∈ Ω'.abs, B.containsValsLoan ℓ = Bool.true)
-
-private theorem mkEndShrLoanPureFacts {Eff : LeanDev.ITree.Effect} {Ω Ω' : State} {ρ : SemEnv Eff}
+private theorem endShrLoan_pure_facts {Eff : LeanDev.ITree.Effect} {Ω Ω' : State} {ρ : SemEnv Eff}
     {h : Hole} {ℓ : Loan} {v : Val}
     (hwf : NestedReorgBaseWF Ω ρ) (hlook : Ω.lookup h = some (.loanShr ℓ v))
     (hnoBor : ¬ Ω.containsBorrowShrRes ℓ) (hupd : Ω.update h v = some Ω') (huniq : h.UniqueAbsIn Ω) :
-    EndShrLoanPureFacts Ω Ω' ℓ v := by
-  have hfind := State.findSharedLoanVal?_of_lookup_loanShr (hwf.uniqueLoanShr ℓ) hlook huniq
+    v.containsLoanShr ℓ = Bool.false ∧ ¬ Ω'.containsLoanShr ℓ ∧ Ω'.findSharedLoanVal? ℓ = none ∧
+      (∀ ℓ', ℓ' ≠ ℓ → (Ω'.containsLoanShr ℓ' ↔ Ω.containsLoanShr ℓ')) ∧
+      (∀ ℓ', Ω'.containsBorrowShrRes ℓ' ↔ Ω.containsBorrowShrRes ℓ') ∧
+      (¬ (∃ id w, Ω' id = some w ∧ w.containsLoan ℓ = Bool.true) ∧
+        ¬ (∃ B ∈ Ω'.abs, B.containsValsLoan ℓ = Bool.true)) := by
   have hle := lookup_countLoanShr_le_one (hwf.uniqueLoanShr ℓ) hlook huniq
   have hv_cnt : v.countLoanShr ℓ = 0 := by simp only [Val.countLoanShr, beq_self_eq_true, ↓reduceIte] at hle; omega
   have hv_no : v.containsLoanShr ℓ = Bool.false :=
@@ -301,7 +293,7 @@ private theorem mkEndShrLoanPureFacts {Eff : LeanDev.ITree.Effect} {Ω Ω' : Sta
       · exact hnoBor ((hc_br ℓ).mp (.inr ⟨B, hB, List.any_eq_true.mpr ⟨w, hw, h2⟩⟩))
       · exact hno_lm' (.inr ⟨B, hB, List.any_eq_true.mpr ⟨w, hw, h3⟩⟩)
       · exact hno_bm' (.inr ⟨B, hB, List.any_eq_true.mpr ⟨w, hw, h4⟩⟩)
-  exact ⟨hfind, hv_no, hno_shr', hfind', hc_ne, hc_br, fun h => hnoBor ((hc_br ℓ).mp h), hno_vals'⟩
+  exact ⟨hv_no, hno_shr', hfind', hc_ne, hc_br, hno_vals'⟩
 
 private theorem val_containsLoanShr_of_lookup_sub {v u : Val} {vh : ValHole} {ℓ : Loan}
     (hlook : v.lookup vh = some u) (hc : u.containsLoanShr ℓ = Bool.true) :
@@ -659,7 +651,7 @@ private theorem findSharedLoanVal_inline_abs {Ω : State} {ℓ ℓ' : Loan} {A :
 
 private theorem endShrLoan_L_ext {Ω Ω' : State} {h : Hole} {ℓ ℓ' : Loan} {v : Val}
     (hall : Ω.AllUniqueAbs) (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hupd : Ω.update h v = some Ω')
-    (huniq : h.UniqueAbsIn Ω) (hfacts : EndShrLoanPureFacts Ω Ω' ℓ v)
+    (huniq : h.UniqueAbsIn Ω) (hc_ne : ∀ ℓ', ℓ' ≠ ℓ → (Ω'.containsLoanShr ℓ' ↔ Ω.containsLoanShr ℓ'))
     {L : Loan → LLBC.Loan} {L_ext : Loan → Option LLBC.Loan} {ℓ_pl : LLBC.Loan}
     (hL_ext : ∀ ℓ₀ ℓ_pl₀, L_ext ℓ₀ = some ℓ_pl₀ → Ω.containsLoan ℓ₀ ∧ ¬ Ω.containsLoanShr ℓ₀ ∧ ¬ Ω.containsLoanMut ℓ₀ ∧ L ℓ₀ = ℓ_pl₀)
     (hLe : L_ext ℓ' = some ℓ_pl) :
@@ -705,7 +697,7 @@ private theorem endShrLoan_L_ext {Ω Ω' : State} {h : Hole} {ℓ ℓ' : Loan} {
               · exact Or.inl (List.any_eq_true.mpr ⟨z, List.mem_iff_getElem.mpr ⟨j, by simpa using hj_lt, by simp [List.getElem_set_ne (Ne.symm hj), hj_eq]⟩, hcz⟩)
             · exact Or.inr hc_kp
           · simp [beq_false_of_ne hBid, hc]
-  exact ⟨hcl', fun hc => hncs ((hfacts.containsLoanShrNe ℓ' hne).mp hc), hncm', heq⟩
+  exact ⟨hcl', fun hc => hncs ((hc_ne ℓ' hne).mp hc), hncm', heq⟩
 
 private theorem valAllSymBs_lookup_nodup {v_r u : Val} {vh : ValHole}
     (hnd : (valAllSymBs v_r).Nodup) (hlk : v_r.lookup vh = some u) : (valAllSymBs u).Nodup := by
@@ -1041,7 +1033,11 @@ private theorem endSharedLoan_finish_nested {γt : LLBC.ThreadId} {M : CoPset}
     (hwf : NestedReorgBaseWF Ω ρ) (hwf' : NestedReorgBaseWF Ω' ρ)
     (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
     (hupd : Ω.update h v = some Ω') (huniq : h.UniqueAbsIn Ω)
-    (hfacts : EndShrLoanPureFacts Ω Ω' ℓ v)
+    (hno_shr' : ¬ Ω'.containsLoanShr ℓ) (hfind' : Ω'.findSharedLoanVal? ℓ = none)
+    (hc_ne : ∀ ℓ', ℓ' ≠ ℓ → (Ω'.containsLoanShr ℓ' ↔ Ω.containsLoanShr ℓ'))
+    (hc_br : ∀ ℓ', Ω'.containsBorrowShrRes ℓ' ↔ Ω.containsBorrowShrRes ℓ')
+    (hno_vals' : ¬ (∃ id w, Ω' id = some w ∧ w.containsLoan ℓ = Bool.true) ∧
+      ¬ (∃ B ∈ Ω'.abs, B.containsValsLoan ℓ = Bool.true))
     (hfind_inline : ∀ ℓ', ℓ' ≠ ℓ → Ω'.findSharedLoanVal? ℓ' = (Ω.findSharedLoanVal? ℓ').map (valInlineShr ℓ))
     (hnd' : (Ω'.abs.map RegionAbs.absId).Nodup)
     (hsb_nd' : (stateValSymBs Ω').Nodup)
@@ -1099,9 +1095,9 @@ private theorem endSharedLoan_finish_nested {γt : LLBC.ThreadId} {M : CoPset}
     have hfp : f_pool' ℓ' = f_pool ℓ' := by simp [f_pool', hne]
     dsimp only [FracMap.add]; rw [hfp, hfe_ne ℓ' hne, hfo_ne ℓ' hne]
   have hS_env : ∀ id' w' ℓ', Ω' id' = some w' → w'.containsLoan ℓ' = Bool.true → S' ℓ' = S ℓ' := fun id' w' ℓ' hg hc =>
-    ShrCtx.put_ne S none (fun he => hfacts.noValsLoan'.1 ⟨id', w', hg, he ▸ hc⟩)
+    ShrCtx.put_ne S none (fun he => hno_vals'.1 ⟨id', w', hg, he ▸ hc⟩)
   have hS_abs : ∀ B ∈ Ω'.abs, ∀ ℓ', B.containsValsLoan ℓ' = Bool.true → S' ℓ' = S ℓ' := fun B hB ℓ' hc =>
-    ShrCtx.put_ne S none (fun he => hfacts.noValsLoan'.2 ⟨B, hB, he ▸ hc⟩)
+    ShrCtx.put_ne S none (fun he => hno_vals'.2 ⟨B, hB, he ▸ hc⟩)
   iintro ⟨Henv', Habs', Hpool', Hsb'⟩
   isplitl []; · ipureintro; exact hwf'
   unfold OwnStateNestedBaseFrameAt OwnStateNested
@@ -1111,21 +1107,21 @@ private theorem endSharedLoan_finish_nested {γt : LLBC.ThreadId} {M : CoPset}
   · ipureintro
     refine ⟨⟨hnd', hsb_nd', hsb_dom', hproj_dom', hls, fun ℓ' hs => ?_, fun ℓ' hc' => ?_, fun ℓ' h => ?_, hshr_a',
       fun ℓ' q' hq => ?_, fun ℓ' hs => ?_, fun ℓ' v_shr' hf' => ?_, fun ℓ' u_pl hv_s hq hS' => ?_,
-      fun ℓ' ℓ_pl hLe => endShrLoan_L_ext hwf.wf.allUniqueAbs hlook hupd huniq hfacts hL_ext hLe,
+      fun ℓ' ℓ_pl hLe => endShrLoan_L_ext hwf.wf.allUniqueAbs hlook hupd huniq hc_ne hL_ext hLe,
       fun ℓ' us hSe => ?_, hdag'⟩, hedges'⟩
     · by_cases he : ℓ' = ℓ
       · subst he; simp [f_pool'] at hs
       · exact hcov ℓ' (by simpa [f_pool', he] using hs)
-    · have hne : ℓ' ≠ ℓ := fun he => hfacts.noLoanShr' (he ▸ hc')
-      simpa [f_pool', hne] using hpool_res ℓ' ((hfacts.containsLoanShrNe ℓ' hne).mp hc')
+    · have hne : ℓ' ≠ ℓ := fun he => hno_shr' (he ▸ hc')
+      simpa [f_pool', hne] using hpool_res ℓ' ((hc_ne ℓ' hne).mp hc')
     · obtain ⟨hne, h₀⟩ := henv_shr_back ℓ' h; rw [hft_ne ℓ' hne, hfl_ne ℓ' hne]; exact hshr_e ℓ' h₀
     · obtain ⟨hbr₀, hns₀, hft₀⟩ := hqt ℓ' q' hq
       have hne : ℓ' ≠ ℓ := fun he => hns₀ (he ▸ hℓ_shr)
-      exact ⟨(hfacts.containsBorrowShrResEq ℓ').mpr hbr₀, fun hc' => hns₀ ((hfacts.containsLoanShrNe ℓ' hne).mp hc'),
+      exact ⟨(hc_br ℓ').mpr hbr₀, fun hc' => hns₀ ((hc_ne ℓ' hne).mp hc'),
         by rw [hft_ne ℓ' hne]; exact hft₀⟩
     · have hne : ℓ' ≠ ℓ := fun he => by subst he; rw [hft_ℓ] at hs; simp at hs
       rw [hft_ne ℓ' hne] at hs; simpa [S', ShrCtx.put_ne S none hne] using hS ℓ' hs
-    · have hne : ℓ' ≠ ℓ := fun he => by subst he; rw [hfacts.findSelf'] at hf'; cases hf'
+    · have hne : ℓ' ≠ ℓ := fun he => by subst he; rw [hfind'] at hf'; cases hf'
       rw [hfind_inline ℓ' hne, Option.map_eq_some_iff] at hf'; obtain ⟨w, hfw, rfl⟩ := hf'
       obtain ⟨u_pl, hv_s, hSℓ', hns, hvm⟩ := hval ℓ' w hfw
       exact ⟨u_pl, hv_s, by dsimp only [S']; rw [ShrCtx.put_ne S none hne]; exact hSℓ', hns,
@@ -1218,7 +1214,7 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       |={M}=> ⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext := by
-  have hfacts := mkEndShrLoanPureFacts hwf hlook hnoBor hupd huniq
+  obtain ⟨hv_no, hno_shr', hfind', hc_ne, hc_br, hno_vals'⟩ := endShrLoan_pure_facts hwf hlook hnoBor hupd huniq
   have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr
   obtain ⟨absId, idx, A, v_r, v_r', _, hfA, hidx, hlt, hvl, hvu, rfl⟩ := abs_lookup_update_of_insideAbs_true hia hlook hupd
   have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfA
@@ -1230,7 +1226,7 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     Nat.le_trans (le_listSumCnt_of_mem (cnt := Val.countLoanShr ℓ) (hidx_eq ▸ List.getElem_mem (l := A.vals) hlt))
       (Nat.le_trans (le_absSumCnt_of_mem_list (Val.countLoanShr ℓ) hA) (hwf.uniqueLoanShr ℓ).2.2.1)
   have hv_r'_eq : v_r' = valInlineShr ℓ v_r :=
-    valInlineShr_eq_of_update_gen hvl (by simpa [valInlineShr, valInlineShr_of_not_contains hfacts.vNoSelf] using hvu)
+    valInlineShr_eq_of_update_gen hvl (by simpa [valInlineShr, valInlineShr_of_not_contains hv_no] using hvu)
       (Nat.le_trans hv_r_cnt (by simp [Val.countLoanShr]))
   have hfind_inline : ∀ ℓ', ℓ' ≠ ℓ →
       (Ω.updateAbsVals A.absId (A.vals.set idx v_r')).findSharedLoanVal? ℓ' = (Ω.findSharedLoanVal? ℓ').map (valInlineShr ℓ) :=
@@ -1261,7 +1257,7 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     dsimp only [stateValSymBs, State.updateAbsVals]; congr 1
     have hA_flat : (A.vals.set idx v_r').flatMap valAllSymBs = A.vals.flatMap valAllSymBs :=
       list_flatMap_set_eq valAllSymBs A.vals idx hidx (by rw [hv_r'_eq]; exact valAllSymBs_valInlineShr ℓ v_r)
-    clear hA_ls hmut hbor hbshr hlshr_eq hfind_inline hwf' hfacts hupd hlook hnoBor hedges
+    clear hA_ls hmut hbor hbshr hlshr_eq hfind_inline hwf' hv_no hno_shr' hfind' hc_ne hc_br hno_vals' hupd hlook hnoBor hedges
     generalize Ω.abs = abs at hnd hA
     induction abs with
     | nil => rfl
@@ -1316,7 +1312,7 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     (ExtSymCtxPin.of_update_endShr hExt hupd
       (fun σ _ hnv => Bool.eq_false_iff.mpr fun hvc => hnv (EnvStateITree.containsValsSym_of_lookup hlook (by simp [Val.containsSym, hvc])))
       (fun _ _ _ _ _ => rfl))
-    hwf hwf' hlook hnoBor hupd huniq hfacts hfind_inline
+    hwf hwf' hlook hnoBor hupd huniq hno_shr' hfind' hc_ne hc_br hno_vals' hfind_inline
     hwf'.wf.allUniqueAbs hsb_nd' hsb_dom' hproj_dom' hedges' hls hcov hpool_res hshr_e hqt hS hval
     (fun _ _ _ _ _ _ hm => hm) hagree hL_ext hS_ext
     (fun P hP => by
@@ -1347,9 +1343,9 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
         · split at hw <;> exact hw)
     he_ℓ (by rw [State.updateAbsVals, foldAbsFrac_updateAbsVals]; exact ho_ℓ)
     (fun _ _ => rfl) (fun _ _ => by rw [State.updateAbsVals, foldAbsFrac_updateAbsVals]) (fun _ _ => rfl)
-    (fun ℓ' h' => ⟨fun he => hfacts.noLoanShr' (he ▸ .inl h'), h'⟩)
+    (fun ℓ' h' => ⟨fun he => hno_shr' (he ▸ .inl h'), h'⟩)
     (fun ℓ' B hB hc => by
-      have hne : ℓ' ≠ ℓ := fun he => hfacts.noLoanShr' (he ▸ .inr ⟨B, hB, hc⟩)
+      have hne : ℓ' ≠ ℓ := fun he => hno_shr' (he ▸ .inr ⟨B, hB, hc⟩)
       have hreq_eq : fracsReq' B.absId ℓ' = fracsReq B.absId ℓ' := by by_cases hba : B.absId = A.absId <;> simp [fracsReq', hba, hne]
       have hfp : (if ℓ' == ℓ then none else f_pool ℓ') = f_pool ℓ' := by simp [hne]
       rw [hreq_eq]; dsimp only [FracMap.add, State.updateAbsVals]; rw [hfp, foldAbsFrac_updateAbsVals]
@@ -1390,14 +1386,14 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     (hupd : Ω.update h v = some Ω') (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω) :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       LLBC.Iris.LUpd γt M iprop(⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext) := by
-  have hfacts := mkEndShrLoanPureFacts hwf hlook hnoBor hupd huniq
+  obtain ⟨hv_no, hno_shr', hfind', hc_ne, hc_br, hno_vals'⟩ := endShrLoan_pure_facts hwf hlook hnoBor hupd huniq
   have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq (fun h => by rw [hia] at h; cases h)
   obtain ⟨id₀, v_r, v_r', _, hget, hvl, hvu, rfl⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
   have hvr_ls : v_r.containsLoanShr ℓ = Bool.true := val_containsLoanShr_of_lookup_sub hvl (by simp [Val.containsLoanShr])
   have hpos : 1 ≤ v_r.countLoanShr ℓ := countLoanShr_pos_of_contains hvr_ls
   have hv_r_cnt : v_r.countLoanShr ℓ ≤ 1 := (hwf.uniqueLoanShr ℓ).1 id₀ v_r hget
   have hv_r'_eq : v_r' = valInlineShr ℓ v_r :=
-    valInlineShr_eq_of_update_gen hvl (by simpa [valInlineShr, valInlineShr_of_not_contains hfacts.vNoSelf] using hvu)
+    valInlineShr_eq_of_update_gen hvl (by simpa [valInlineShr, valInlineShr_of_not_contains hv_no] using hvu)
       (Nat.le_trans hv_r_cnt (by simp [Val.countLoanShr]))
   have hfind_inline : ∀ ℓ', ℓ' ≠ ℓ → (Ω.set id₀ v_r').findSharedLoanVal? ℓ' = (Ω.findSharedLoanVal? ℓ').map (valInlineShr ℓ) :=
     fun ℓ' hne => by rw [hv_r'_eq]; exact findSharedLoanVal_inline_env hwf.uniqueLoanShr (hv_r'_eq ▸ hwf'.uniqueLoanShr) hget hpos hne
@@ -1563,14 +1559,14 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   have hfl_ne : ∀ ℓ', ℓ' ≠ ℓ → foldEnvFrac (Ω.set id₀ v_r').env loanFracsEnv' ℓ' = foldEnvFrac Ω.env loanFracsEnv ℓ' := fun ℓ' hne => by
     dsimp only [State.set]; rw [foldEnvFrac_set_of_some loanFracsEnv fl₀' hget, foldEnvFrac_delete loanFracsEnv hget]; simp [fl₀', FracMap.add_apply, hne]
   iapply LLBC.Iris.LUpd_intro
-  iapply (endSharedLoan_finish_nested (S_sym_old := S_sym) (S_sym := S_sym') hExt' hwf hwf' hlook hnoBor hupd huniq hfacts hfind_inline
+  iapply (endSharedLoan_finish_nested (S_sym_old := S_sym) (S_sym := S_sym') hExt' hwf hwf' hlook hnoBor hupd huniq hno_shr' hfind' hc_ne hc_br hno_vals' hfind_inline
     (by simpa [State.set] using hnd) hsb_nd' hsb_dom' hproj_dom' hedges' hls hcov hpool_res hshr_e hqt hS hval
     (fun ℓ' w hne hf' u_pl hv_s hm => ValMatchesLLBCShr.congr_symCtx (fun σ hc => (hsym_val ℓ' w hne hf' σ hc).symm) hm)
     hagree hL_ext hS_ext (by simpa [State.set] using hdag)
     (by rw [hfold_e]; exact he_ℓ) (by simpa [State.set] using ho_ℓ)
     (fun _ _ => by rw [hfold_e]) (fun _ _ => rfl) hfl_ne
     (fun ℓ' ⟨id', u', hg, hcs⟩ => by
-      have hne : ℓ' ≠ ℓ := fun he => hfacts.noLoanShr' (he ▸ .inl ⟨id', u', hg, hcs⟩)
+      have hne : ℓ' ≠ ℓ := fun he => hno_shr' (he ▸ .inl ⟨id', u', hg, hcs⟩)
       refine ⟨hne, ?_⟩
       by_cases hid' : id' = id₀
       · subst hid'; rw [State.set_self] at hg; cases hg
@@ -1579,7 +1575,7 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
         · exact ⟨id', v_r, hget, val_containsLoanShr_of_lookup_sub hvl (by simp [Val.containsLoanShr, hv_c])⟩
       · rw [State.set_ne _ _ hid'] at hg; exact ⟨id', u', hg, hcs⟩)
     (fun ℓ' B hB hc => by
-      have hne : ℓ' ≠ ℓ := fun he => hfacts.noLoanShr' (he ▸ .inr ⟨B, hB, hc⟩)
+      have hne : ℓ' ≠ ℓ := fun he => hno_shr' (he ▸ .inr ⟨B, hB, hc⟩)
       have hfp : (if ℓ' == ℓ then none else f_pool ℓ') = f_pool ℓ' := by simp [hne]
       dsimp only [FracMap.add, State.set_abs]; rw [hfold_e, hfp]; exact hshr_a ℓ' B (by simpa [State.set] using hB) hc))
   dsimp only [State.set]; iframe Henv' Habs' Hpool' Hsb''

@@ -1639,6 +1639,178 @@ private def hasUncancProj (A₀ A₁ A_new : RegionAbs) : Bool :=
         | _ => Bool.false
     | _ => Bool.false
 
+/-- Cancel one matching `(.projLoans, .projBorrows)` pair between `ps₀` and `ps₁`. -/
+def cancelMatchingProjsStep? (ps₀ ps₁ : List AbsProj) : Option (List AbsProj × List AbsProj) :=
+  ps₀.findSome? fun
+    | .projLoans σ τ R =>
+      ps₁.findSome? fun
+        | .projBorrows σ' τ' R' =>
+          if σ' == σ && projMaskMatch τ R τ' R' && τ.noRawPtrRegions then
+            let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) ps₀
+            let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') ps₁
+            if ps₀ == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
+               ps₁ == pre₁ ++ [.projBorrows σ τ' R'] ++ suf₁ then
+              some (pre₀ ++ suf₀, pre₁ ++ suf₁)
+            else none
+          else none
+        | _ => none
+    | _ => none
+
+/-- Cancel all matching `(.projLoans, .projBorrows)` pairs between `ps₀` and `ps₁` up to `fuel`. -/
+def cancelMatchingProjsAux : Nat → List AbsProj → List AbsProj → List AbsProj × List AbsProj
+  | 0, ps₀, ps₁ => (ps₀, ps₁)
+  | fuel + 1, ps₀, ps₁ =>
+    match cancelMatchingProjsStep? ps₀ ps₁ with
+    | some (ps₀', ps₁') => cancelMatchingProjsAux fuel ps₀' ps₁'
+    | none => (ps₀, ps₁)
+
+/-- Cancel all matching `(.projLoans, .projBorrows)` pairs between `ps₀` and `ps₁`. -/
+def cancelMatchingProjs (ps₀ ps₁ : List AbsProj) : List AbsProj × List AbsProj :=
+  cancelMatchingProjsAux ps₀.length ps₀ ps₁
+
+/-- Whether a positional region mask has at least one `true` entry. -/
+def maskIsNonEmpty (m : List Bool) : Bool :=
+  m.any id
+
+/-- Whether `sub` is a submask of `sup` (same length, every `true` in `sub` is `true` in `sup`). -/
+def maskIsSubmask (sub sup : List Bool) : Bool :=
+  (sub.length == sup.length) && (List.zipWith (fun a b => !a || b) sub sup).all id
+
+/-- Whether `sub` is a non-empty strict submask of `sup`. -/
+def maskIsStrictSubmask (sub sup : List Bool) : Bool :=
+  maskIsNonEmpty sub && (sub != sup) && maskIsSubmask sub sup
+
+/-- Bitwise mask difference `m \ sub`. -/
+def maskDiff (m sub : List Bool) : List Bool :=
+  List.zipWith (fun a b => a && !b) m sub
+
+/-- Bitwise mask intersection `m₁ ∧ m₂`. -/
+def maskAnd (m₁ m₂ : List Bool) : List Bool :=
+  List.zipWith (· && ·) m₁ m₂
+
+/-- Compute a non-empty disjoint partition `(m₁, m₂)` of `m` guided by `m_ref`,
+    preferring exact `m_ref` when `m_ref ⊂ m` and falling back to `m ∧ m_ref` on strict overlap. -/
+def splitMaskPair? (m m_ref : List Bool) : Option (List Bool × List Bool) :=
+  if m.length == m_ref.length && maskIsNonEmpty m_ref then
+    if maskIsStrictSubmask m_ref m then
+      some (m_ref, maskDiff m m_ref)
+    else
+      let m_inter := maskAnd m m_ref
+      if maskIsNonEmpty m_inter && (m_inter != m) then
+        some (m_inter, maskDiff m m_inter)
+      else none
+  else none
+
+/-- Strict upper bound on all `RegionVar`s occurring in `τ`. -/
+def Ty.nextRegionBound (τ : Ty) : RegionVar :=
+  τ.allRegions.foldl (fun acc r => max acc (r + 1)) 0
+
+/-- Strict upper bound on all `RegionVar`s occurring in `Ω.abs`. -/
+def State.nextRegionBound (Ω : State) : RegionVar :=
+  Ω.abs.foldl (fun acc A =>
+    let acc₁ := A.regions.foldl (fun a r => max a (r + 1)) acc
+    A.projs.foldl (fun a p =>
+      let a₁ := p.regions.foldl (fun x r => max x (r + 1)) a
+      max a₁ p.ty.nextRegionBound) acc₁) 0
+
+private def replaceRegionListByMasks :
+    List RegionVar → List Bool → List Bool → RegionVar → RegionVar →
+      List RegionVar × List Bool × List Bool
+  | [], m₁, m₂, _, _ => ([], m₁, m₂)
+  | ρ :: rs, b₁ :: m₁, b₂ :: m₂, r₁, r₂ =>
+    let ρ' := if b₁ then r₁ else if b₂ then r₂ else ρ
+    let (rs', m₁', m₂') := replaceRegionListByMasks rs m₁ m₂ r₁ r₂
+    (ρ' :: rs', m₁', m₂')
+  | rs, m₁, m₂, _, _ => (rs, m₁, m₂)
+
+mutual
+private def replaceLLBCTyListByMasks :
+    LLBC.TyList → List Bool → List Bool → RegionVar → RegionVar →
+      LLBC.TyList × List Bool × List Bool
+  | .nil, m₁, m₂, _, _ => (.nil, m₁, m₂)
+  | .cons τ τs, m₁, m₂, r₁, r₂ =>
+    let (τ', m₁', m₂') := replaceLLBCTyByMasks τ m₁ m₂ r₁ r₂
+    let (τs', m₁'', m₂'') := replaceLLBCTyListByMasks τs m₁' m₂' r₁ r₂
+    (.cons τ' τs', m₁'', m₂'')
+
+private def replaceLLBCAdtByMasks (s : LLBC.AdtSpec)
+    (m₁ m₂ : List Bool) (r₁ r₂ : RegionVar) :
+    LLBC.AdtSpec × List Bool × List Bool :=
+  match s with
+  | .mk n args szm1 m f rs bms =>
+    let (rs', m₁', m₂') := replaceRegionListByMasks rs m₁ m₂ r₁ r₂
+    let (args', m₁'', m₂'') := replaceLLBCTyListByMasks args m₁' m₂' r₁ r₂
+    (.mk n args' szm1 m f rs' bms, m₁'', m₂'')
+
+private def replaceLLBCTyByMasks :
+    LLBC.Ty → List Bool → List Bool → RegionVar → RegionVar →
+      LLBC.Ty × List Bool × List Bool
+  | .bool, m₁, m₂, _, _ => (.bool, m₁, m₂)
+  | .int, m₁, m₂, _, _ => (.int, m₁, m₂)
+  | .unit, m₁, m₂, _, _ => (.unit, m₁, m₂)
+  | .rawPtr τ, m₁, m₂, _, _ => (.rawPtr τ, m₁, m₂)
+  | .pair τ₀ τ₁, m₁, m₂, r₁, r₂ =>
+    let (τ₀', m₁', m₂') := replaceLLBCTyByMasks τ₀ m₁ m₂ r₁ r₂
+    let (τ₁', m₁'', m₂'') := replaceLLBCTyByMasks τ₁ m₁' m₂' r₁ r₂
+    (.pair τ₀' τ₁', m₁'', m₂'')
+  | .sum τ₀ τ₁, m₁, m₂, r₁, r₂ =>
+    let (τ₀', m₁', m₂') := replaceLLBCTyByMasks τ₀ m₁ m₂ r₁ r₂
+    let (τ₁', m₁'', m₂'') := replaceLLBCTyByMasks τ₁ m₁' m₂' r₁ r₂
+    (.sum τ₀' τ₁', m₁'', m₂'')
+  | .ref ρ τ, b₁ :: m₁, b₂ :: m₂, r₁, r₂ =>
+    let ρ' := if b₁ then r₁ else if b₂ then r₂ else ρ
+    let (τ', m₁', m₂') := replaceLLBCTyByMasks τ m₁ m₂ r₁ r₂
+    (.ref ρ' τ', m₁', m₂')
+  | .refMut ρ τ, b₁ :: m₁, b₂ :: m₂, r₁, r₂ =>
+    let ρ' := if b₁ then r₁ else if b₂ then r₂ else ρ
+    let (τ', m₁', m₂') := replaceLLBCTyByMasks τ m₁ m₂ r₁ r₂
+    (.refMut ρ' τ', m₁', m₂')
+  | .unsafeCell τ, m₁, m₂, r₁, r₂ =>
+    let (τ', m₁', m₂') := replaceLLBCTyByMasks τ m₁ m₂ r₁ r₂
+    (.unsafeCell τ', m₁', m₂')
+  | .adt s, m₁, m₂, r₁, r₂ =>
+    let (s', m₁', m₂') := replaceLLBCAdtByMasks s m₁ m₂ r₁ r₂
+    (.adt s', m₁', m₂')
+  | τ, m₁, m₂, _, _ => (τ, m₁, m₂)
+end
+
+private def replaceTyByMasksAux :
+    Ty → List Bool → List Bool → RegionVar → RegionVar →
+      Ty × List Bool × List Bool
+  | .bool, m₁, m₂, _, _ => (.bool, m₁, m₂)
+  | .int, m₁, m₂, _, _ => (.int, m₁, m₂)
+  | .unit, m₁, m₂, _, _ => (.unit, m₁, m₂)
+  | .rawPtr τ, m₁, m₂, _, _ => (.rawPtr τ, m₁, m₂)
+  | .pair τ₀ τ₁, m₁, m₂, r₁, r₂ =>
+    let (τ₀', m₁', m₂') := replaceTyByMasksAux τ₀ m₁ m₂ r₁ r₂
+    let (τ₁', m₁'', m₂'') := replaceTyByMasksAux τ₁ m₁' m₂' r₁ r₂
+    (.pair τ₀' τ₁', m₁'', m₂'')
+  | .sum τ₀ τ₁, m₁, m₂, r₁, r₂ =>
+    let (τ₀', m₁', m₂') := replaceTyByMasksAux τ₀ m₁ m₂ r₁ r₂
+    let (τ₁', m₁'', m₂'') := replaceTyByMasksAux τ₁ m₁' m₂' r₁ r₂
+    (.sum τ₀' τ₁', m₁'', m₂'')
+  | .ref ρ τ, b₁ :: m₁, b₂ :: m₂, r₁, r₂ =>
+    let ρ' := if b₁ then r₁ else if b₂ then r₂ else ρ
+    let (τ', m₁', m₂') := replaceTyByMasksAux τ m₁ m₂ r₁ r₂
+    (.ref ρ' τ', m₁', m₂')
+  | .refMut ρ τ, b₁ :: m₁, b₂ :: m₂, r₁, r₂ =>
+    let ρ' := if b₁ then r₁ else if b₂ then r₂ else ρ
+    let (τ', m₁', m₂') := replaceTyByMasksAux τ m₁ m₂ r₁ r₂
+    (.refMut ρ' τ', m₁', m₂')
+  | .unsafeCell τ, m₁, m₂, r₁, r₂ =>
+    let (τ', m₁', m₂') := replaceTyByMasksAux τ m₁ m₂ r₁ r₂
+    (.unsafeCell τ', m₁', m₂')
+  | .adt s, m₁, m₂, r₁, r₂ =>
+    let (s', m₁', m₂') := replaceLLBCAdtByMasks s m₁ m₂ r₁ r₂
+    (.adt s', m₁', m₂')
+  | τ, m₁, m₂, _, _ => (τ, m₁, m₂)
+
+/-- Positionally replace region variables in `τ` along `τ.allRegions`: positions where `m₁` is `true`
+    become `r₁`, positions where `m₁` is `false` and `m₂` is `true` become `r₂`, and all other
+    positions keep their original region variable. -/
+def replaceTyByMasks (τ : Ty) (m₁ m₂ : List Bool) (r₁ r₂ : RegionVar) : Ty :=
+  (replaceTyByMasksAux τ m₁ m₂ r₁ r₂).1
+
 /-- High-level `StateRel` step descriptor. -/
 inductive StateRelStep where
   | eraseAnon (u : Unnamed)
@@ -1690,6 +1862,8 @@ inductive StateRelStep where
   | clearAbs (absId : AbsId)
   | pushEmptyAbs (absId : AbsId) (regions : List RegionVar := [])
   | substLoan (ℓ_new ℓ_old : Loan)
+  | splitProjLoans (absId : AbsId) (idx : Nat) (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
+  | splitProjBorrows (absId : AbsId) (idx : Nat) (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
   deriving DecidableEq, Repr
 
 /-- Boolean guard for `StateRelCoreI.mergeAbs`/`mergeAbsWaits` `hnoCancelBorrow`. -/
@@ -2140,12 +2314,13 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
+      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
-          projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
+          projs := rem₀ ++ rem₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2271,12 +2446,13 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
+      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
-          projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
+          projs := rem₀ ++ rem₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2521,6 +2697,44 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     if !Ω.hasLoan ℓ_new && Ω.validSubstLoanAnyBool ℓ_old then
       some (Ω.substLoanFast ℓ_new ℓ_old)
     else none
+  | .splitProjLoans absId idx σ τ τ₁ τ₂ Rs R₁ R₂ =>
+    match Ω.findAbs? absId with
+    | some A =>
+      let pre := A.projs.take idx
+      let suf := A.projs.drop (idx + 1)
+      if A.absId == absId &&
+         decide (Ω.UniqueAbsAt absId) &&
+         (A.projs == pre ++ [.projLoans σ τ Rs] ++ suf) &&
+         isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ &&
+         τ.noRawPtrRegions &&
+         τ.flatMut &&
+         !Ω.hasSymBInVals σ &&
+         !R₁.isEmpty && !R₂.isEmpty &&
+         decide (R₁ ++ R₂).Nodup &&
+         ((R₁ ++ R₂).all fun r => Ω.abs.all fun B =>
+           (if B.absId == absId then pre ++ suf else B.projs).all fun p =>
+             !(p.isProjLoans && (p.symId == σ) && p.regions.contains r)) then
+        some (Ω.updateAbsProjs absId (pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf))
+      else none
+    | none => none
+  | .splitProjBorrows absId idx σ τ τ₁ τ₂ Rs R₁ R₂ =>
+    match Ω.findAbs? absId with
+    | some A =>
+      let pre := A.projs.take idx
+      let suf := A.projs.drop (idx + 1)
+      if A.absId == absId &&
+         decide (Ω.UniqueAbsAt absId) &&
+         (A.projs == pre ++ [.projBorrows σ τ Rs] ++ suf) &&
+         isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ &&
+         τ.noRawPtrRegions &&
+         τ.flatMut &&
+         !R₁.isEmpty && !R₂.isEmpty &&
+         (R₁ != R₂) &&
+         ((pre ++ suf).all fun p =>
+           !(p.isProjBorrows && (p.symId == σ)) || (p.regions != R₁ && p.regions != R₂)) then
+        some (Ω.updateAbsProjs absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf))
+      else none
+    | none => none
 
 /-- Execute a sequence of `StateRelStep`s. -/
 def runStateRelSteps? (Ω : State) : List StateRelStep → Option State
@@ -3263,12 +3477,87 @@ private def pickPermAbsStep? (Ω Ω_target : State) : Option (StateRelStep × St
       tryStep? Ω (.pushEmptyAbs B.absId B.regions)
     else none
 
+/-- Split a coarse `.projLoans` or `.projBorrows` projector in `Ω` when direct cancellation is
+    blocked by a strict-submask (or strict-overlap) mismatch, or when `Ω_target` requires a
+    strictly finer projector mask. -/
+private def pickSplitProjStep? (Ω Ω_target : State) : Option (StateRelStep × State) :=
+  let trySplitLoans (absId : AbsId) (idx : Nat) (σ : SymId) (τ : Ty) (Rs : List RegionVar)
+      (m₁ m₂ : List Bool) : Option (StateRelStep × State) :=
+    withNat (max Ω.nextRegionBound τ.nextRegionBound) fun r₁ =>
+    withNat (r₁ + 1) fun r₂ =>
+    let τ' := replaceTyByMasks τ m₁ m₂ r₁ r₂
+    tryStep? Ω (.splitProjLoans absId idx σ τ τ' τ' Rs [r₁] [r₂])
+  let trySplitBorrows (absId : AbsId) (idx : Nat) (σ : SymId) (τ : Ty) (Rs : List RegionVar)
+      (m₁ m₂ : List Bool) : Option (StateRelStep × State) :=
+    withNat (max Ω.nextRegionBound τ.nextRegionBound) fun r₁ =>
+    withNat (r₁ + 1) fun r₂ =>
+    let τ' := replaceTyByMasks τ m₁ m₂ r₁ r₂
+    tryStep? Ω (.splitProjBorrows absId idx σ τ τ' τ' Rs [r₁] [r₂])
+  let internalSplit? :=
+    Ω.abs.findSome? fun (A₀ : RegionAbs) =>
+      (List.range A₀.projs.length).findSome? fun idx₀ =>
+        match (A₀.projs[idx₀]? : Option AbsProj) with
+        | some (.projLoans σ τ₀ R₀) =>
+          Ω.abs.findSome? fun (A₁ : RegionAbs) =>
+            if A₁.absId == A₀.absId then none
+            else
+              (List.range A₁.projs.length).findSome? fun idx₁ =>
+                match (A₁.projs[idx₁]? : Option AbsProj) with
+                | some (.projBorrows σ' τ₁ R₁) =>
+                  if σ' == σ && !projMaskMatch τ₀ R₀ τ₁ R₁ && decide (EqUpToRegions τ₀ τ₁) then
+                    let m₀ := projPosMask τ₀ R₀
+                    let m₁ := projPosMask τ₁ R₁
+                    if maskIsStrictSubmask m₁ m₀ then
+                      trySplitLoans A₀.absId idx₀ σ τ₀ R₀ m₁ (maskDiff m₀ m₁)
+                    else if maskIsStrictSubmask m₀ m₁ then
+                      trySplitBorrows A₁.absId idx₁ σ τ₁ R₁ m₀ (maskDiff m₁ m₀)
+                    else
+                      (match splitMaskPair? m₀ m₁ with
+                       | some (ma, mb) => trySplitLoans A₀.absId idx₀ σ τ₀ R₀ ma mb
+                       | none => none).orElse fun _ =>
+                        match splitMaskPair? m₁ m₀ with
+                        | some (ma, mb) => trySplitBorrows A₁.absId idx₁ σ τ₁ R₁ ma mb
+                        | none => none
+                  else none
+                | _ => none
+        | _ => none
+  internalSplit?.orElse fun _ =>
+    Ω.abs.findSome? fun (A : RegionAbs) =>
+      (List.range A.projs.length).findSome? fun idx =>
+        match (A.projs[idx]? : Option AbsProj) with
+        | some (.projLoans σ τ R) =>
+          Ω_target.abs.findSome? fun (B : RegionAbs) =>
+            B.projs.findSome? fun
+              | .projLoans σ' τ' R' =>
+                if σ' == σ && !projMaskMatch τ R τ' R' && decide (EqUpToRegions τ τ') then
+                  let m := projPosMask τ R
+                  let m' := projPosMask τ' R'
+                  if maskIsStrictSubmask m' m then
+                    trySplitLoans A.absId idx σ τ R m' (maskDiff m m')
+                  else none
+                else none
+              | _ => none
+        | some (.projBorrows σ τ R) =>
+          Ω_target.abs.findSome? fun (B : RegionAbs) =>
+            B.projs.findSome? fun
+              | .projBorrows σ' τ' R' =>
+                if σ' == σ && !projMaskMatch τ R τ' R' && decide (EqUpToRegions τ τ') then
+                  let m := projPosMask τ R
+                  let m' := projPosMask τ' R'
+                  if maskIsStrictSubmask m' m then
+                    trySplitBorrows A.absId idx σ τ R m' (maskDiff m m')
+                  else none
+                else none
+              | _ => none
+        | _ => none
+
 /-- Find one simplification or merge step for region abstractions in `Ω` relative to `Ω_target`. -/
 def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :=
   (pickDeconstructAbsStep? Ω Ω_target).orElse fun _ =>
   (pickNestedEndShrLoanStep? Ω Ω_target).orElse fun _ =>
   (pickDedupShrBorStep? Ω Ω_target).orElse fun _ =>
   (pickCancelAbsStep? Ω).orElse fun _ =>
+  (pickSplitProjStep? Ω Ω_target).orElse fun _ =>
   (pickClearEmptyAbsStep? Ω Ω_target).orElse fun _ =>
   (pickAlignPendingLoanStep? Ω Ω_target).orElse fun _ =>
   (pickAlignAbsLoanShrStep? Ω Ω_target).orElse fun _ =>

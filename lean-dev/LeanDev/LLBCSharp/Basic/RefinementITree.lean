@@ -805,6 +805,231 @@ def splitRegGBsRight (R : List RegionVar) (_τ₀ τ₁ : Ty) (dv : DataVal) : O
     | _ => none
   | none => none
 
+/-- Region-argument indices of ADT spec `s` whose back-model is in `R` (matches `OwnVal.adtMutBackIdxs`). -/
+def adtMutBackIdxsGB (R : List RegionVar) (s : LLBC.AdtSpec) : List Nat :=
+  (List.range s.regionArgs.length).filter fun idx =>
+    match s.regionArgs[idx]?, s.regionBackModels[idx]? with
+    | some ρ, some (some _) => R.contains ρ
+    | _, _ => Bool.false
+
+private def peelAdtGBRevData : List Nat → DataVal → Option (List (Nat × DataVal))
+  | [], _ => none
+  | [i], gb => some [(i, gb)]
+  | i :: rest, .pair gb_rest gb_last =>
+      (peelAdtGBRevData rest gb_rest).map (fun l => l ++ [(i, gb_last)])
+  | _ :: _, _ => none
+
+/-- Peel left-associated pairs of ADT give-back values along `idxs` into `(idx, val)` pairs. -/
+def peelAdtGBData (idxs : List Nat) (gb : DataVal) : Option (List (Nat × DataVal)) :=
+  peelAdtGBRevData idxs.reverse gb
+
+/-- Left-fold a non-empty list of ADT region give-back values into a nested `.pair` (inverse of `peelAdtGBData`). -/
+def buildAdtGB : List DataVal → Option DataVal
+  | [] => none
+  | d :: ds => some (ds.foldl (fun acc x => .pair acc x) d)
+
+/-- Combine optional left/right pair-field give-back `DataVal`s matching `combinePairBackTy`. -/
+def combinePairGB (o₀ o₁ : Option DataVal) : Option DataVal :=
+  match o₀, o₁ with
+  | none, none => none
+  | some d₀, none => some d₀
+  | none, some d₁ => some d₁
+  | some d₀, some d₁ => some (.pair d₀ d₁)
+
+/-- Merge two disjointly-projected give-back `DataVal`s `(d₁, d₂)` for `(τ₁, R₁)` and `(τ₂, R₂)`
+    into a single give-back `DataVal` for `(τ, R)` (returns `none` on shape/tag/order mismatch). -/
+def mergeGB (R₁ R₂ : List RegionVar) (τ₁ τ₂ τ : Ty) (d₁ d₂ : DataVal) : Option DataVal :=
+  match giveBackDataTy? R₁ τ₁, giveBackDataTy? R₂ τ₂ with
+  | none, none => some (.lit .unit)
+  | some _, none => some d₁
+  | none, some _ => some d₂
+  | some _, some _ =>
+    match τ₁, τ₂, τ with
+    | .refMut ρ₁ a₁, .refMut ρ₂ a₂, .refMut _ a =>
+      if !(R₁.contains ρ₁) && !(R₂.contains ρ₂) then
+        mergeGB R₁ R₂ a₁ a₂ a d₁ d₂
+      else none
+    | .pair a₁ b₁, .pair a₂ b₂, .pair a b =>
+      let (l₁, r₁) := splitRegGBsPair R₁ a₁ b₁ d₁
+      let (l₂, r₂) := splitRegGBsPair R₂ a₂ b₂ d₂
+      if (l₁.isNone && r₁.isNone) || (l₂.isNone && r₂.isNone) then none
+      else
+        let ml := match l₁, l₂ with
+          | none, none => some none
+          | _, _ => (mergeGB R₁ R₂ a₁ a₂ a (l₁.getD (.lit .unit)) (l₂.getD (.lit .unit))).map some
+        let mr := match r₁, r₂ with
+          | none, none => some none
+          | _, _ => (mergeGB R₁ R₂ b₁ b₂ b (r₁.getD (.lit .unit)) (r₂.getD (.lit .unit))).map some
+        match ml, mr with
+        | some ol, some or_ => combinePairGB ol or_
+        | _, _ => none
+    | .sum a₁ b₁, .sum a₂ b₂, .sum a b =>
+      match d₁, d₂ with
+      | .inl x₁, .inl x₂ => (mergeGB R₁ R₂ a₁ a₂ a x₁ x₂).map .inl
+      | .inr y₁, .inr y₂ => (mergeGB R₁ R₂ b₁ b₂ b y₁ y₂).map .inr
+      | _, _ => none
+    | .adt s₁, .adt s₂, .adt s =>
+      if !(giveBackDataTyList? R₁ s₁.typeArgs).isNone ||
+         !(giveBackDataTyList? R₂ s₂.typeArgs).isNone then none
+      else
+        let idxs₁ := adtMutBackIdxsGB R₁ s₁
+        let idxs₂ := adtMutBackIdxsGB R₂ s₂
+        match peelAdtGBData idxs₁ d₁, peelAdtGBData idxs₂ d₂ with
+        | some p₁, some p₂ =>
+          let allPairs := p₁ ++ p₂
+          let mergedIdxs :=
+            (List.range s.regionArgs.length).filter fun idx =>
+              idxs₁.contains idx || idxs₂.contains idx
+          match mergedIdxs.mapM (fun idx => (allPairs.find? (·.1 == idx)).map Prod.snd) with
+          | some vals => buildAdtGB vals
+          | none => none
+        | _, _ => none
+    | _, _, _ => none
+termination_by τ₁
+
+/-- Split a give-back `DataVal` `d` for `(τ, R)` into disjointly-projected give-back `DataVal`s
+    `(d₁, d₂)` for `(τ₁, R₁)` and `(τ₂, R₂)` (returns `none` on shape/tag/order mismatch). -/
+def splitGB (R₁ R₂ : List RegionVar) (τ₁ τ₂ τ : Ty) (d : DataVal) : Option (DataVal × DataVal) :=
+  match giveBackDataTy? R₁ τ₁, giveBackDataTy? R₂ τ₂ with
+  | none, none => some (.lit .unit, .lit .unit)
+  | some _, none => some (d, .lit .unit)
+  | none, some _ => some (.lit .unit, d)
+  | some _, some _ =>
+    match τ₁, τ₂, τ with
+    | .refMut ρ₁ a₁, .refMut ρ₂ a₂, .refMut _ a =>
+      if !(R₁.contains ρ₁) && !(R₂.contains ρ₂) then
+        splitGB R₁ R₂ a₁ a₂ a d
+      else none
+    | .pair a₁ b₁, .pair a₂ b₂, .pair a b =>
+      let hasL := (giveBackDataTy? R₁ a₁).isSome || (giveBackDataTy? R₂ a₂).isSome
+      let hasR := (giveBackDataTy? R₁ b₁).isSome || (giveBackDataTy? R₂ b₂).isSome
+      let fieldsOpt : Option (DataVal × DataVal) :=
+        if hasL && hasR then
+          match d with
+          | .pair dl dr => some (dl, dr)
+          | _ => none
+        else if hasL && !hasR then some (d, .lit .unit)
+        else if !hasL && hasR then some (.lit .unit, d)
+        else none
+      match fieldsOpt with
+      | none => none
+      | some (dl, dr) =>
+        let splitL := if hasL then splitGB R₁ R₂ a₁ a₂ a dl else some (.lit .unit, .lit .unit)
+        let splitR := if hasR then splitGB R₁ R₂ b₁ b₂ b dr else some (.lit .unit, .lit .unit)
+        match splitL, splitR with
+        | some (l₁, l₂), some (r₁, r₂) =>
+          let o₁ := combinePairGB
+            (if (giveBackDataTy? R₁ a₁).isSome then some l₁ else none)
+            (if (giveBackDataTy? R₁ b₁).isSome then some r₁ else none)
+          let o₂ := combinePairGB
+            (if (giveBackDataTy? R₂ a₂).isSome then some l₂ else none)
+            (if (giveBackDataTy? R₂ b₂).isSome then some r₂ else none)
+          match o₁, o₂ with
+          | some d₁, some d₂ => some (d₁, d₂)
+          | _, _ => none
+        | _, _ => none
+    | .sum a₁ b₁, .sum a₂ b₂, .sum a b =>
+      match d with
+      | .inl x => (splitGB R₁ R₂ a₁ a₂ a x).map (fun (x₁, x₂) => (.inl x₁, .inl x₂))
+      | .inr y => (splitGB R₁ R₂ b₁ b₂ b y).map (fun (y₁, y₂) => (.inr y₁, .inr y₂))
+      | _ => none
+    | .adt s₁, .adt s₂, .adt s =>
+      if !(giveBackDataTyList? R₁ s₁.typeArgs).isNone ||
+         !(giveBackDataTyList? R₂ s₂.typeArgs).isNone then none
+      else
+        let idxs₁ := adtMutBackIdxsGB R₁ s₁
+        let idxs₂ := adtMutBackIdxsGB R₂ s₂
+        let mergedIdxs :=
+          (List.range s.regionArgs.length).filter fun idx =>
+            idxs₁.contains idx || idxs₂.contains idx
+        match peelAdtGBData mergedIdxs d with
+        | some pairs =>
+          let vals₁ := (pairs.filter fun p => idxs₁.contains p.1).map Prod.snd
+          let vals₂ := (pairs.filter fun p => idxs₂.contains p.1).map Prod.snd
+          match buildAdtGB vals₁, buildAdtGB vals₂ with
+          | some d₁, some d₂ => some (d₁, d₂)
+          | _, _ => none
+        | none => none
+    | _, _, _ => none
+termination_by τ₁
+
+/-- Synthesize the updated backward closure of `A` after splitting `.projLoans σ τ Rs` into
+    `.projLoans σ τ₁ R₁` and `.projLoans σ τ₂ R₂` in `A.projs`. -/
+def synthesizeSplitProjLoansITree {E : Effect} {R : Type}
+    (A : RegionAbs) (σ : SymId)
+    (τ₁ : Ty) (R₁ : List RegionVar)
+    (τ₂ : Ty) (R₂ : List RegionVar)
+    (τ : Ty) (Rs : List RegionVar)
+    (pre suf : List AbsProj)
+    (k : ContITree E R) : ContITree E R :=
+  let A' : RegionAbs := { A with projs := pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf }
+  let inSlots := A.inSlotData ++ A.pendingProjLoansData
+  let inSlots' := A'.inSlotData ++ A'.pendingProjLoansData
+  fun ρ =>
+    match ρ.getBack A.absId with
+    | some backA =>
+      let back : BackClosure E := fun inVals' =>
+        let inTable' := inSlots'.zip inVals'
+        let d₁ : DataVal :=
+          match giveBackDataTy? R₁ τ₁ with
+          | some dty₁ => lookupSlotDataVal inTable' (.symProj σ R₁, dty₁)
+          | none => .lit .unit
+        let d₂ : DataVal :=
+          match giveBackDataTy? R₂ τ₂ with
+          | some dty₂ => lookupSlotDataVal inTable' (.symProj σ R₂, dty₂)
+          | none => .lit .unit
+        let mergeRes : Option (List ((SlotKey × DataTy) × DataVal)) :=
+          match giveBackDataTy? Rs τ with
+          | none => some []
+          | some dty =>
+            (mergeGB R₁ R₂ τ₁ τ₂ τ d₁ d₂).map fun d => [((SlotKey.symProj σ Rs, dty), d)]
+        match mergeRes with
+        | none => ITree.panic
+        | some extraIn =>
+          let argsForA := inSlots.map (lookupSlotDataVal (extraIn ++ inTable')) ++ inVals'.drop inSlots'.length
+          backA argsForA
+      k (ρ.setBack A.absId back)
+    | none => ITree.panic
+
+/-- Synthesize the updated backward closure of `A` after splitting `.projBorrows σ τ Rs` into
+    `.projBorrows σ τ₁ R₁` and `.projBorrows σ τ₂ R₂` in `A.projs`. -/
+def synthesizeSplitProjBorrowsITree {E : Effect} {R : Type}
+    (A : RegionAbs) (σ : SymId)
+    (τ₁ : Ty) (R₁ : List RegionVar)
+    (τ₂ : Ty) (R₂ : List RegionVar)
+    (τ : Ty) (Rs : List RegionVar)
+    (pre suf : List AbsProj)
+    (k : ContITree E R) : ContITree E R :=
+  let A' : RegionAbs := { A with projs := pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf }
+  let outSlots := A.outSlotData ++ A.pendingProjBorrowsData
+  let outSlots' := A'.outSlotData ++ A'.pendingProjBorrowsData
+  fun ρ =>
+    match ρ.getBack A.absId with
+    | some backA =>
+      let back : BackClosure E := fun inVals =>
+        ITree.bind (backA inVals) fun outVals =>
+          let outTable := outSlots.zip outVals
+          let splitRes : Option (List ((SlotKey × DataTy) × DataVal)) :=
+            match giveBackDataTy? Rs τ with
+            | none => some []
+            | some dty =>
+              let d := lookupSlotDataVal outTable (.symProj σ Rs, dty)
+              (splitGB R₁ R₂ τ₁ τ₂ τ d).map fun (d₁, d₂) =>
+                let t₁ := match giveBackDataTy? R₁ τ₁ with
+                  | some dty₁ => [((SlotKey.symProj σ R₁, dty₁), d₁)]
+                  | none => []
+                let t₂ := match giveBackDataTy? R₂ τ₂ with
+                  | some dty₂ => [((SlotKey.symProj σ R₂, dty₂), d₂)]
+                  | none => []
+                t₁ ++ t₂
+          match splitRes with
+          | none => ITree.panic
+          | some extraOut =>
+            let outVals' := outSlots'.map (lookupSlotDataVal (extraOut ++ outTable)) ++ outVals.drop outSlots.length
+            .ret outVals'
+      k (ρ.setBack A.absId back)
+    | none => ITree.panic
+
 /-- Look up the region-projected give-back `DataVal` for region `r`. -/
 def projSymBRegVal? (regVals : List (RegionVar × DataVal)) (r : RegionVar) : Option DataVal :=
   (regVals.find? fun p => p.1 == r).map Prod.snd
@@ -1559,6 +1784,36 @@ inductive StateRelCoreI : State → State → Prop where
             projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
             waitsOn := [id_pipe]
             edgeOutTys := [] })
+  | splitProjLoans {Ω_l : State} {A : RegionAbs} {σ : SymId} {τ τ₁ τ₂ : Ty}
+      {Rs R₁ R₂ : List RegionVar} {pre suf : List AbsProj}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hprojs : A.projs = pre ++ [.projLoans σ τ Rs] ++ suf)
+      (hsplit : isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ = Bool.true := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hflat : τ.flatMut = Bool.true := by decide)
+      (hnotValSym : ¬ Ω_l.containsSymBInVals σ := by decide)
+      (hne₁ : R₁ ≠ [] := by decide)
+      (hne₂ : R₂ ≠ [] := by decide)
+      (hndR : (R₁ ++ R₂).Nodup := by decide)
+      (hfreshGlobal : ∀ r ∈ R₁ ++ R₂, ∀ B ∈ Ω_l.abs,
+        ∀ p ∈ if B.absId == A.absId then pre ++ suf else B.projs,
+        p.isProjLoans = Bool.true → p.symId = σ → r ∉ p.regions := by decide) :
+      StateRelCoreI Ω_l (Ω_l.updateAbsProjs A.absId (pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf))
+  | splitProjBorrows {Ω_l : State} {A : RegionAbs} {σ : SymId} {τ τ₁ τ₂ : Ty}
+      {Rs R₁ R₂ : List RegionVar} {pre suf : List AbsProj}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hprojs : A.projs = pre ++ [.projBorrows σ τ Rs] ++ suf)
+      (hsplit : isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ = Bool.true := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hflat : τ.flatMut = Bool.true := by decide)
+      (hne₁ : R₁ ≠ [] := by decide)
+      (hne₂ : R₂ ≠ [] := by decide)
+      (hneR : R₁ ≠ R₂ := by decide)
+      (hlocalFresh : ∀ p ∈ pre ++ suf,
+        p.isProjBorrows = Bool.true → p.symId = σ → p.regions ≠ R₁ ∧ p.regions ≠ R₂ := by decide) :
+      StateRelCoreI Ω_l (Ω_l.updateAbsProjs A.absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf))
 
 /-- Step-by-step ITree continuation transformer for `StateRel`:
     given `Ω_l ≤ Ω_r` and continuation `k_r` for `Ω_r`, synthesizes continuation `k_l` for `Ω_l`. -/
@@ -1989,6 +2244,38 @@ inductive StateRelITree {E : Effect} {R : Type} :
             waitsOn := [id_pipe]
             edgeOutTys := [] })
         k_r (synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer v₀ As f_v k_r)
+  | splitProjLoans {Ω_l : State} {A : RegionAbs} {σ : SymId} {τ τ₁ τ₂ : Ty}
+      {Rs R₁ R₂ : List RegionVar} {pre suf : List AbsProj} {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hprojs : A.projs = pre ++ [.projLoans σ τ Rs] ++ suf)
+      (hsplit : isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ = Bool.true := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hflat : τ.flatMut = Bool.true := by decide)
+      (hnotValSym : ¬ Ω_l.containsSymBInVals σ := by decide)
+      (hne₁ : R₁ ≠ [] := by decide)
+      (hne₂ : R₂ ≠ [] := by decide)
+      (hndR : (R₁ ++ R₂).Nodup := by decide)
+      (hfreshGlobal : ∀ r ∈ R₁ ++ R₂, ∀ B ∈ Ω_l.abs,
+        ∀ p ∈ if B.absId == A.absId then pre ++ suf else B.projs,
+        p.isProjLoans = Bool.true → p.symId = σ → r ∉ p.regions := by decide) :
+      StateRelITree Ω_l (Ω_l.updateAbsProjs A.absId (pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf))
+        k_r (synthesizeSplitProjLoansITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r)
+  | splitProjBorrows {Ω_l : State} {A : RegionAbs} {σ : SymId} {τ τ₁ τ₂ : Ty}
+      {Rs R₁ R₂ : List RegionVar} {pre suf : List AbsProj} {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hprojs : A.projs = pre ++ [.projBorrows σ τ Rs] ++ suf)
+      (hsplit : isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ = Bool.true := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hflat : τ.flatMut = Bool.true := by decide)
+      (hne₁ : R₁ ≠ [] := by decide)
+      (hne₂ : R₂ ≠ [] := by decide)
+      (hneR : R₁ ≠ R₂ := by decide)
+      (hlocalFresh : ∀ p ∈ pre ++ suf,
+        p.isProjBorrows = Bool.true → p.symId = σ → p.regions ≠ R₁ ∧ p.regions ≠ R₂ := by decide) :
+      StateRelITree Ω_l (Ω_l.updateAbsProjs A.absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf))
+        k_r (synthesizeSplitProjBorrowsITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r)
   | congr {Ω_l Ω_r : State} {k_r k_l k_l' : ContITree E R}
       (hrel : StateRelITree Ω_l Ω_r k_r k_l) (heq : ∀ ρ, k_l' ρ = k_l ρ) :
       StateRelITree Ω_l Ω_r k_r k_l'
@@ -2045,6 +2332,10 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
   | substSymB hbound hfresh hvals => exact .substSymB hbound hfresh hvals
   | joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta _ hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove =>
     exact .joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove
+  | splitProjLoans hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal =>
+    exact .splitProjLoans hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal
+  | splitProjBorrows hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh =>
+    exact .splitProjBorrows hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh
   | congr _ _ ih => exact ih
 
 end LeanDev.LLBCSharp

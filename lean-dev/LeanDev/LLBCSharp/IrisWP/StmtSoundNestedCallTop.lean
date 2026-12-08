@@ -3652,32 +3652,7 @@ theorem instSig_inProjs_not_fresh_nl {Ω : State} {inProjs : List AbsProj}
     (hnl : p.isProjLoans = Bool.false) (hnp : p.isPending = Bool.false) :
     ¬ Ω.FreshSym p.symId := by
   cases p with
-  | projBorrows σ τ R =>
-    have hfm : σ ∈ inProjs.filterMap (fun | .projBorrows s _ _ => some s | _ => none) :=
-      List.mem_filterMap.mpr ⟨.projBorrows σ τ R, hp, rfl⟩
-    have hmem_bs : σ ∈ dedupSymsAux [] (inProjs.filterMap fun | .projBorrows s _ _ => some s | _ => none) :=
-      mem_dedupSymsAux.mpr ⟨hfm, by simp⟩
-    have hall_p := List.all_eq_true.mp hpart σ hmem_bs
-    let bs := inProjs.filterMap fun
-      | .projBorrows σ' τ₁ R₁ => if σ' == σ then some (τ₁, R₁) else none | _ => none
-    let ls := Ω.abs.flatMap fun A => A.projs.filterMap fun
-      | .projLoans σ' τ₁ R₁ => if σ' == σ then some (τ₁, R₁) else none | _ => none
-    have hmem_b : (τ, R) ∈ bs := List.mem_filterMap.mpr ⟨.projBorrows σ τ R, hp, by simp⟩
-    have hne_ls : ls ≠ [] := fun hls_nil => by
-      cases hbs : bs with
-      | nil => rw [hbs] at hmem_b; cases hmem_b
-      | cons _ _ => change matchProjLists bs ls = Bool.true at hall_p; rw [hbs, hls_nil] at hall_p; cases hall_p
-    obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil ls hne_ls
-    obtain ⟨B, hB, hfm_x⟩ := List.mem_flatMap.mp hx
-    obtain ⟨q, hq, hq_eq⟩ := List.mem_filterMap.mp hfm_x
-    intro hfr; apply hfr
-    refine .inr ⟨B, hB, ?_⟩
-    simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
-    right; refine ⟨q, hq, ?_⟩
-    cases q <;> simp only at hq_eq <;> try cases hq_eq
-    split at hq_eq <;> try cases hq_eq
-    rename_i σ_q _ _ heq
-    simp only [beq_iff_eq] at heq; subst heq; simp [AbsProj.containsSym, AbsProj.symId]
+  | projBorrows σ τ R => exact InstSig.projPartitionOk_not_fresh hpart hp
   | projLoans _ _ _ => cases hnl
   | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => cases hnp
 

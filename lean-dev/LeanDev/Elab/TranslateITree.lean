@@ -807,6 +807,137 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
   obtain ⟨⟨Ω', K', ct'⟩, h, rfl, rfl⟩ := hstep
   exact symEvalStmtITree_call_of_stepCallWithChildITree? h k
 
+/-! ## Post-Call Split-Projector Helpers (`SymEvalStmtITree.join`) -/
+
+/-- Execute one certified `splitProjBorrows` or `splitProjLoans` step on `Ω` when direct
+    projector cancellation is blocked by a strict-submask (or strict-overlap) mismatch. -/
+def splitProjPostCallStep? {E : Effect} {R : Type} (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  (trySplitProjBorrowsStep? Ω childTys).orElse fun _ =>
+    trySplitProjLoansStep? Ω childTys
+
+theorem stateRelITree_of_splitProjPostCallStep? {E : Effect} {R : Type}
+    {Ω Ω' : State} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : splitProjPostCallStep? Ω childTys = some (Ω', K)) (k : ContITree E R) :
+    StateRelITree Ω Ω' k (K k) := by
+  unfold splitProjPostCallStep? at h
+  cases h₁ : trySplitProjBorrowsStep? (E := E) (R := R) Ω childTys with
+  | some res =>
+    rw [h₁] at h; simp only [Option.orElse, Option.some.injEq] at h; subst h
+    exact stateRelITree_of_trySplitProjBorrowsStep? h₁ k
+  | none =>
+    rw [h₁] at h; simp only [Option.orElse] at h
+    exact stateRelITree_of_trySplitProjLoansStep? h k
+
+/-- Bounded post-call loop applying split-projector steps until no more apply. -/
+def splitProjPostCallLoopITree? {E : Effect} {R : Type} (childTys : AbsId → List DataTy) :
+    Nat → State → State × ContITreeT E R
+  | 0, Ω => (Ω, fun k => k)
+  | fuel + 1, Ω =>
+    match splitProjPostCallStep? (E := E) (R := R) Ω childTys with
+    | some (Ω₁, K₁) =>
+      let (Ω₂, K₂) := splitProjPostCallLoopITree? childTys fuel Ω₁
+      (Ω₂, fun k => K₁ (K₂ k))
+    | none => (Ω, fun k => k)
+
+theorem stateRelITree_of_splitProjPostCallLoopITree? {E : Effect} {R : Type}
+    (childTys : AbsId → List DataTy) (fuel : Nat) (Ω : State) (k : ContITree E R) :
+    StateRelITree Ω (splitProjPostCallLoopITree? (E := E) (R := R) childTys fuel Ω).1 k
+      ((splitProjPostCallLoopITree? childTys fuel Ω).2 k) := by
+  induction fuel generalizing Ω with
+  | zero => exact .refl Ω k
+  | succ fuel ih =>
+    simp only [splitProjPostCallLoopITree?]
+    cases h : splitProjPostCallStep? (E := E) (R := R) Ω childTys with
+    | none => exact .refl Ω k
+    | some res =>
+      exact .trans (stateRelITree_of_splitProjPostCallStep? h _) (ih res.1)
+
+/-- Post-call split-projector pass returning `none` immediately when 0 split steps apply
+    (so ordinary calls emit no `.join`), or `some (Ω_split, K_split)` with ≤ 8 steps. -/
+def splitProjPostCallITree? {E : Effect} {R : Type} (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  match splitProjPostCallStep? (E := E) (R := R) Ω childTys with
+  | some (Ω₁, K₁) =>
+    let (Ω₂, K₂) := splitProjPostCallLoopITree? childTys 7 Ω₁
+    some (Ω₂, fun k => K₁ (K₂ k))
+  | none => none
+
+theorem stateRelITree_of_splitProjPostCallITree? {E : Effect} {R : Type}
+    {Ω Ω' : State} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : splitProjPostCallITree? Ω childTys = some (Ω', K)) (k : ContITree E R) :
+    StateRelITree Ω Ω' k (K k) := by
+  simp only [splitProjPostCallITree?] at h
+  split at h <;> try contradiction
+  rename_i Ω₁ K₁ h₁
+  injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
+  exact .trans (stateRelITree_of_splitProjPostCallStep? h₁ _)
+    (stateRelITree_of_splitProjPostCallLoopITree? childTys 7 Ω₁ k)
+
+theorem symEvalStmtITree_call_postSplit {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {Ω₀ Ω_post Ω_split : State} {dest : Place} {fnName : FunName} {args : List Operand}
+    {R : Type} {K_c K_s : ContITreeT E R} {k : ContITree E R}
+    (hcall : SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_post)] [K_s k] (K_c (K_s k)))
+    (hsplit : StateRelITree Ω_post Ω_split k (K_s k)) :
+    SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_split)] [k] (K_c (K_s k)) := by
+  refine .join hcall rfl rfl ?_ ?_
+  · intro i hi
+    have hi0 : i = 0 := by simp at hi; omega
+    subst hi0
+    exact ⟨0, by simp, rfl, hsplit⟩
+  · intro r Ω₁ hmem
+    simp only [List.mem_singleton, Prod.mk.injEq] at hmem
+    rcases hmem with ⟨rfl, rfl⟩
+    exact ⟨Ω_post, k, K_s k, by simp, hsplit⟩
+
+/-- `stepCallWithChildITree?` composed with `splitProjPostCallITree?` (no-op when 0 splits apply). -/
+def stepCallWithSplitProjChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E)
+    (Ω₀ : State) (dest : Place) (fnName : FunName) (args : List Operand)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R × (AbsId → List DataTy)) :=
+  match stepCallWithChildITree? prog fnEnv Ω₀ dest fnName args childTys with
+  | some (Ω_post, K_c, ct') =>
+    match splitProjPostCallITree? (E := E) (R := R) Ω_post ct' with
+    | some (Ω_split, K_s) => some (Ω_split, fun k => K_c (K_s k), ct')
+    | none => some (Ω_post, K_c, ct')
+  | none => none
+
+theorem symEvalStmtITree_call_of_stepCallWithSplitProjChildITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}
+    {ct_in ct_out : AbsId → List DataTy} {K : ContITreeT E R}
+    (hstep : stepCallWithSplitProjChildITree? prog fnEnv Ω₀ dest fnName args ct_in = some (Ω_out, K, ct_out))
+    (k : ContITree E R) :
+    SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_out)] [k] (K k) := by
+  simp only [stepCallWithSplitProjChildITree?] at hstep
+  split at hstep <;> try contradiction
+  rename_i Ω_post K_c ct' hcall
+  split at hstep
+  · rename_i Ω_split K_s hsplit
+    injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+    exact symEvalStmtITree_call_postSplit
+      (symEvalStmtITree_call_of_stepCallWithChildITree? hcall (K_s k))
+      (stateRelITree_of_splitProjPostCallITree? hsplit k)
+  · injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+    exact symEvalStmtITree_call_of_stepCallWithChildITree? hcall k
+
+/-- `stepCallITree?` composed with `splitProjPostCallITree?` (no-op when 0 splits apply). -/
+def stepCallWithSplitProjITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω₀ : State)
+    (dest : Place) (fnName : FunName) (args : List Operand) :
+    Option (State × ContITreeT E R) :=
+  (stepCallWithSplitProjChildITree? prog fnEnv Ω₀ dest fnName args).map fun (Ω', K, _) => (Ω', K)
+
+theorem symEvalStmtITree_call_of_stepCallWithSplitProjITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}
+    {K : ContITreeT E R}
+    (hstep : stepCallWithSplitProjITree? prog fnEnv Ω₀ dest fnName args = some (Ω_out, K))
+    (k : ContITree E R) :
+    SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_out)] [k] (K k) := by
+  simp only [stepCallWithSplitProjITree?, Option.map_eq_some_iff] at hstep
+  obtain ⟨⟨Ω', K', ct'⟩, h, rfl, rfl⟩ := hstep
+  exact symEvalStmtITree_call_of_stepCallWithSplitProjChildITree? h k
+
 /-! ## Sequential and Loop Continuation Helpers -/
 
 def evalContAutoITree? {E : Effect} {R : Type}
@@ -1854,7 +1985,7 @@ def evalStmtWithPolicyChildITree? {E : Effect}
         | none => expandSymSumFallbackChildITree? fixedAbs Ω (fun Ω' =>
             evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' (.output p) retVar childTys) childTys
     | .call dest fnName args =>
-      match stepCallWithChildITree? prog fnEnv Ω dest fnName args childTys with
+      match stepCallWithSplitProjChildITree? prog fnEnv Ω dest fnName args childTys with
       | some (Ω', K_c, ct') => some ([(.unit, Ω')], singleContI K_c, ct')
       | none =>
         match reorgRetryChildITree? policy fixedAbs Ω (.call dest fnName args) retVar childTys fun Ω₁ =>
@@ -2051,7 +2182,7 @@ theorem symEvalStmtITree_of_evalStmtWithPolicyChildITree? {E : Effect}
       split at h
       · rename_i Ω' K_c ct' hstep
         injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
-        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallWithChildITree? hstep k
+        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallWithSplitProjChildITree? hstep k
       · split at h
         · injection h with hEq; subst hEq
           rename_i hreorg
@@ -2523,7 +2654,7 @@ def evalStmtManualITree? {E : Effect}
   | .call dest fnName args =>
     match reorgStepsITree? (E := E) (R := R) Ω (policy (.call dest fnName args)) with
     | some (Ω₁, K_r) =>
-      (stepCallITree? prog fnEnv Ω₁ dest fnName args).map fun (Ω', K_c) =>
+      (stepCallWithSplitProjITree? prog fnEnv Ω₁ dest fnName args).map fun (Ω', K_c) =>
         ([(.unit, Ω')], reorgContI K_r (singleContI K_c))
     | none => none
   | .ite cond s₀ s₁ =>
@@ -2650,7 +2781,7 @@ theorem symEvalStmtITree_of_evalStmtManualITree? {E : Effect}
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨⟨Ω', K_c⟩, hstep, rfl, rfl⟩ := h
     exact symEvalStmtITree_reorgCont (reorgITree_of_reorgStepsITree? hreorg)
-      (fun _ hk' => by obtain ⟨k, rfl, rfl⟩ := singleContI_eq_some hk'; exact symEvalStmtITree_call_of_stepCallITree? hstep k) hF
+      (fun _ hk' => by obtain ⟨k, rfl, rfl⟩ := singleContI_eq_some hk'; exact symEvalStmtITree_call_of_stepCallWithSplitProjITree? hstep k) hF
   | ite cond s₀ s₁ ih₀ ih₁ =>
     simp only [evalStmtManualITree?, withNat_eq] at h
     split at h <;> try contradiction
@@ -3416,7 +3547,7 @@ def evalStmtWithCertChildITree? {E : Effect} (joinOracle : JoinOracle)
             (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' (.output p) retVar childTys)
             childTys
     | .call dest fnName args =>
-      match stepCallWithChildITree? prog fnEnv Ω dest fnName args childTys with
+      match stepCallWithSplitProjChildITree? prog fnEnv Ω dest fnName args childTys with
       | some (Ω', K_c, ct') => some ([(.unit, Ω')], singleContI K_c, ct')
       | none =>
         match reorgRetryChildITree? policy fixedAbs Ω (.call dest fnName args) retVar childTys fun Ω₁ =>
@@ -3609,7 +3740,7 @@ theorem symEvalStmtITree_of_evalStmtWithCertChildITree? {E : Effect} {joinOracle
       simp only [evalStmtWithCertChildITree?] at h
       split at h
       · rename_i Ω' K_c ct' hstep; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
-        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallWithChildITree? hstep k
+        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallWithSplitProjChildITree? hstep k
       · split at h
         · injection h with hEq; subst hEq; rename_i hreorg
           exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
@@ -4193,7 +4324,7 @@ def evalStmtTraceCertsChild? {E : Effect}
         r?.orElse fun _ => expandSymSumFallbackTraceCertsChild? (E := E) fixedAbs path Ω ct fun p' Ω' ct' =>
           evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv p' Ω' (.output p) retVar ct'
     | .call dest fnName args =>
-      match stepCallWithChildITree? (E := E) (R := Unit) prog fnEnv Ω dest fnName args ct with
+      match stepCallWithSplitProjChildITree? (E := E) (R := Unit) prog fnEnv Ω dest fnName args ct with
       | some (Ω', _, ct') => some ([(.unit, Ω')], ct', [])
       | none =>
         let r? := match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.call dest fnName args) retVar ct with

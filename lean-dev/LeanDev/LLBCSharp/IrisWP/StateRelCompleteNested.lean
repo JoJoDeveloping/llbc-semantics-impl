@@ -5,18 +5,20 @@ Released under Apache 2.0 license as described in the file LICENSE.
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundJoinMutBor
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundMergeParentChild
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundNestedLift6
+import LeanDev.LLBCSharp.IrisWP.StateRelSoundSplitProj
 import LeanDev.LLBCSharp.IrisWP.ReborrowLoanNestedLift
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
 
 /-!
 # Complete Stage 1b `StateRelITree` Soundness Router (`StateRelCompleteNested`)
 
-Assembles the unified 30-constructor Stage 1b soundness theorem `stateRelITree_nested_sound`
+Assembles the unified 32-constructor Stage 1b soundness theorem `stateRelITree_nested_sound`
 over `NestedReorgBaseWF`, `OwnStateNestedBaseFrameAt`, and `NestedCtxWF` from:
 - `StateRelSoundNestedLift{1..6}` (non-reborrow `StateRelITree` constructors),
 - `ReborrowNestedLift` and `ReborrowLoanNestedLift` (`reborrowSharedBorrow`, `reborrowSharedLoan`),
-- `StateRelSoundJoinNested` (`mergeAbsWaits`), and
-- `StateRelSoundJoinMutBor` (`joinNestedMutBor`),
+- `StateRelSoundJoinNested` (`mergeAbsWaits`),
+- `StateRelSoundJoinMutBor` (`joinNestedMutBor`), and
+- `StateRelSoundSplitProj` (`splitProjLoans`, `splitProjBorrows`),
 exposing the `StmtSoundNestedDriver.StateRelNestedSoundProp` hook adapter.
 -/
 
@@ -2452,6 +2454,12 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
     exact stateRel_joinNestedMutBor_nested_bridge hctx hwf hlook hbor hflat hnotInBor hnotInAbs hmutPlain
       hfreshLoan hfreshSym hupd htoAbs he hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm
       hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove
+  | @splitProjLoans Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal =>
+    exact lift_fupd_sameCtx hctx
+      (stateRel_splitProjLoans_nested_sound hctx hwf hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal)
+  | @splitProjBorrows Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh =>
+    exact lift_fupd_sameCtx hctx
+      (stateRel_splitProjBorrows_nested_sound hwf hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh)
   | @congr Ω_l Ω_r k_r k_l k_l' hrel heq ih =>
     rw [heq ρ]
     exact ih hwf hctx

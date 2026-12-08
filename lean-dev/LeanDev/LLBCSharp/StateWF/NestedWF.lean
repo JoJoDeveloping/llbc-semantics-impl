@@ -1658,7 +1658,7 @@ theorem StateRelITree.preserves_waitsOnWF {E : LeanDev.ITree.Effect} {R : Type}
   | absClearValue | absClearSymB | absDeconstructPair | absDeconstructSum | absPerm =>
     exact hwf.updateAbsVals _ _
   | anonValue => exact hwf.set _ _
-  | absPermProjs => exact hwf.updateAbsProjs _ _
+  | absPermProjs | splitProjLoans | splitProjBorrows => exact hwf.updateAbsProjs _ _
   | substLoan => exact hwf.substLoan _ _
   | botCongr _ hupd | borrowCongr _ _ hupd => exact hwf.of_update hupd
   | toSymbolicWithBorrows _ _ _ _ _ _ _ _ _ hupd =>
@@ -6457,20 +6457,20 @@ private theorem val_containsLoanMut_iff_treeSum_pos (v : Val) (ℓ : Loan) :
     rw [Val.containsLoanMut, Bool.or_eq_true, iha, ihb, hp]
     omega
 
-private theorem State.PendingProjWF.of_updateAbsProjs_perm {Ω : State} {A : RegionAbs} {projs' : List AbsProj}
+private theorem State.PendingProjWF.of_updateAbsProjs_pending_sub {Ω : State} {A : RegionAbs} {projs' : List AbsProj}
     (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
-    (hperm : A.projs.Perm projs') (hwf : Ω.PendingProjWF) :
+    (hsub : ∀ p, p.isPending = Bool.true → p ∈ projs' → p ∈ A.projs) (hwf : Ω.PendingProjWF) :
     (Ω.updateAbsProjs A.absId projs').PendingProjWF := by
   have hp_mem : ∀ C ∈ (Ω.updateAbsProjs A.absId projs').abs,
       ∃ C₀ ∈ Ω.abs, C₀.absId = C.absId ∧ C₀.vals = C.vals ∧ C₀.waitsOn = C.waitsOn ∧
-        (∀ p, p ∈ C.projs → p ∈ C₀.projs) := fun C hC => by
+        (∀ p, p.isPending = Bool.true → p ∈ C.projs → p ∈ C₀.projs) := fun C hC => by
     obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC
     by_cases he : (C₀.absId == A.absId) = Bool.true
     · have hBA := eq_of_find?_of_countP_le_one hA huniq hC₀ he; subst hBA
-      exact ⟨C₀, hC₀, by simp, by simp, by simp, fun p hp => by
-        simp only [he, ↓reduceIte] at hp; exact hperm.mem_iff.mpr hp⟩
+      exact ⟨C₀, hC₀, by simp, by simp, by simp, fun p hpend hp => by
+        simp only [he, ↓reduceIte] at hp; exact hsub p hpend hp⟩
     · have hf : (C₀.absId == A.absId) = Bool.false := Bool.eq_false_iff.mpr he
-      exact ⟨C₀, hC₀, by simp [hf], by simp [hf], by simp [hf], fun p hp => by
+      exact ⟨C₀, hC₀, by simp [hf], by simp [hf], by simp [hf], fun p _ hp => by
         simpa [hf] using hp⟩
   have hkeep_bm : ∀ {B : RegionAbs} {ℓ τ}, B ∈ Ω.abs → Val.borrowMut ℓ (.ignored τ) ∈ B.vals →
       ∃ B' ∈ (Ω.updateAbsProjs A.absId projs').abs,
@@ -6486,19 +6486,25 @@ private theorem State.PendingProjWF.of_updateAbsProjs_perm {Ω : State} {A : Reg
   exact {
     loan_ty := fun C hC ℓ τ R hp => by
       obtain ⟨C₀, hC₀, _, _, _, hp_sub⟩ := hp_mem C hC
-      exact hwf.loan_ty C₀ hC₀ ℓ τ R (hp_sub _ hp)
+      exact hwf.loan_ty C₀ hC₀ ℓ τ R (hp_sub _ rfl hp)
     loan_borrow := fun C hC ℓ τ R hp => by
       obtain ⟨C₀, hC₀, _, _, hwa, hp_sub⟩ := hp_mem C hC
-      obtain ⟨B, hB, hbm, hBw⟩ := hwf.loan_borrow C₀ hC₀ ℓ τ R (hp_sub _ hp)
+      obtain ⟨B, hB, hbm, hBw⟩ := hwf.loan_borrow C₀ hC₀ ℓ τ R (hp_sub _ rfl hp)
       obtain ⟨B', hB', hBid, hbm'⟩ := hkeep_bm hB hbm
       exact ⟨B', hB', hbm', by rw [← hwa, hBid]; exact hBw⟩
     borrow_ty := fun C hC ℓ τ R hp => by
       obtain ⟨C₀, hC₀, _, _, _, hp_sub⟩ := hp_mem C hC
-      exact hwf.borrow_ty C₀ hC₀ ℓ τ R (hp_sub _ hp)
+      exact hwf.borrow_ty C₀ hC₀ ℓ τ R (hp_sub _ rfl hp)
     borrow_loan := fun C hC ℓ τ R hp => by
       obtain ⟨C₀, hC₀, _, _, _, hp_sub⟩ := hp_mem C hC
-      exact hkeep_lm (hwf.borrow_loan C₀ hC₀ ℓ τ R (hp_sub _ hp))
+      exact hkeep_lm (hwf.borrow_loan C₀ hC₀ ℓ τ R (hp_sub _ rfl hp))
   }
+
+private theorem State.PendingProjWF.of_updateAbsProjs_perm {Ω : State} {A : RegionAbs} {projs' : List AbsProj}
+    (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    (hperm : A.projs.Perm projs') (hwf : Ω.PendingProjWF) :
+    (Ω.updateAbsProjs A.absId projs').PendingProjWF :=
+  hwf.of_updateAbsProjs_pending_sub hA huniq (fun _ _ hp => hperm.mem_iff.mpr hp)
 
 private theorem State.PendingProjWF.substSymB {Ω : State} (σ_new σ_old : SymId)
     (hwf : Ω.PendingProjWF) : (Ω.substSymB σ_new σ_old).PendingProjWF := by
@@ -6813,6 +6819,22 @@ theorem StateRelITree.preserves_pendingProjWF {E : LeanDev.ITree.Effect} {R : Ty
     exact List.any_eq_true.mpr ⟨z, hperm.mem_iff.mp hz, hzc⟩
   | @absPermProjs _ A projs' _ hA hperm _ huniq =>
     exact hwf.of_updateAbsProjs_perm hA huniq hperm
+  | @splitProjLoans _ A _ _ _ _ _ _ _ _ _ _ hA huniq hprojs _ _ _ _ _ _ _ _ =>
+    refine hwf.of_updateAbsProjs_pending_sub hA huniq (fun p hpend hp => ?_)
+    rw [hprojs]; simp only [List.mem_append] at hp ⊢
+    rcases hp with (hpre | hmid) | hsuf
+    · exact Or.inl (Or.inl hpre)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmid
+      rcases hmid with rfl | rfl <;> cases hpend
+    · exact Or.inr hsuf
+  | @splitProjBorrows _ A _ _ _ _ _ _ _ _ _ _ hA huniq hprojs _ _ _ _ _ _ _ =>
+    refine hwf.of_updateAbsProjs_pending_sub hA huniq (fun p hpend hp => ?_)
+    rw [hprojs]; simp only [List.mem_append] at hp ⊢
+    rcases hp with (hpre | hmid) | hsuf
+    · exact Or.inl (Or.inl hpre)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmid
+      rcases hmid with rfl | rfl <;> cases hpend
+    · exact Or.inr hsuf
   | substLoan _ _ =>
     exact StateRelITree.substLoan_preserves_pendingProjWF hwf
   | botCongr hlook hupd _ huniq =>
@@ -6943,6 +6965,51 @@ private theorem State.PendingProjSlotWF.absPermProjs {Ω : State} {A : RegionAbs
     · simp only [Bool.eq_false_iff.mpr he, Bool.false_eq_true, ↓reduceIte] at hp
       exact hwf.loanNoRefInRef B hB ℓ τ R hp
 
+private theorem State.PendingProjSlotWF.of_updateAbsProjs_pending_eq {Ω : State} {A : RegionAbs} {projs' : List AbsProj}
+    (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    (hpl : ({ A with projs := projs' }).pendingProjLoansData = A.pendingProjLoansData)
+    (hpb : ({ A with projs := projs' }).pendingProjBorrowsData = A.pendingProjBorrowsData)
+    (hreg : ∀ ℓ, ((projs'.filter fun p => p.isPendingProjLoans && p.containsLoan ℓ).flatMap AbsProj.regions) =
+      ((A.projs.filter fun p => p.isPendingProjLoans && p.containsLoan ℓ).flatMap AbsProj.regions))
+    (hmemL : ∀ ℓ τ R, AbsProj.pendingProjLoans ℓ τ R ∈ projs' → AbsProj.pendingProjLoans ℓ τ R ∈ A.projs)
+    (hwf : Ω.PendingProjSlotWF) :
+    (Ω.updateAbsProjs A.absId projs').PendingProjSlotWF where
+  inSlotNodup := fun B' hB' => by
+    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+    by_cases he : (B.absId == A.absId) = Bool.true
+    · have hBA := eq_of_find?_of_countP_le_one hA huniq hB he; subst hBA
+      simp only [he, ↓reduceIte]; rw [hpl]; exact hwf.inSlotNodup B hB
+    · simp [Bool.eq_false_iff.mpr he, hwf.inSlotNodup B hB]
+  outSlotNodup := fun B' hB' => by
+    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+    by_cases he : (B.absId == A.absId) = Bool.true
+    · have hBA := eq_of_find?_of_countP_le_one hA huniq hB he; subst hBA
+      simp only [he, ↓reduceIte]; rw [hpb]; exact hwf.outSlotNodup B hB
+    · simp [Bool.eq_false_iff.mpr he, hwf.outSlotNodup B hB]
+  pendRegionsNodup := fun ℓ => by
+    let g : RegionAbs → List RegionVar := fun B =>
+      (B.projs.filter fun p => p.isPendingProjLoans && p.containsLoan ℓ).flatMap AbsProj.regions
+    have heq_all : (Ω.updateAbsProjs A.absId projs').abs.flatMap g = Ω.abs.flatMap g := by
+      dsimp only [State.updateAbsProjs, State.updateAbs]
+      rw [List.flatMap_map]
+      apply congrArg List.flatten
+      apply List.map_congr_left
+      intro B hB
+      by_cases he : (B.absId == A.absId) = Bool.true
+      · have hBA := eq_of_find?_of_countP_le_one hA huniq hB he; subst hBA
+        simp only [he, ↓reduceIte, g]; exact hreg ℓ
+      · simp [Bool.eq_false_iff.mpr he]
+    rw [show ((Ω.updateAbsProjs A.absId projs').abs.flatMap g) = Ω.abs.flatMap g from heq_all]
+    exact hwf.pendRegionsNodup ℓ
+  loanNoRefInRef := fun B' hB' ℓ τ R hp => by
+    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+    by_cases he : (B.absId == A.absId) = Bool.true
+    · simp only [he, ↓reduceIte] at hp
+      have hBA := eq_of_find?_of_countP_le_one hA huniq hB he; subst hBA
+      exact hwf.loanNoRefInRef B hB ℓ τ R (hmemL ℓ τ R hp)
+    · simp only [Bool.eq_false_iff.mpr he, Bool.false_eq_true, ↓reduceIte] at hp
+      exact hwf.loanNoRefInRef B hB ℓ τ R hp
+
 private theorem State.PendingProjSlotWF.pushAbsList_no_pending {Ω : State} {As : List RegionAbs}
     (hnp : ∀ A ∈ As, ∀ p ∈ A.projs, p.isPending = Bool.false) (hwf : Ω.PendingProjSlotWF) :
     (Ω.pushAbsList As).PendingProjSlotWF where
@@ -7053,6 +7120,28 @@ theorem StateRelITree.preserves_pendingProjSlotWF {E : LeanDev.ITree.Effect} {R 
     exact hwf.updateAbsVals _ _
   | anonValue => exact hwf.set _ _
   | @absPermProjs _ A projs' _ hA hperm _ huniq => exact hwf.absPermProjs hA huniq hperm
+  | @splitProjLoans _ A _ _ _ _ _ _ _ _ _ _ hA huniq hprojs _ _ _ _ _ _ _ _ =>
+    refine hwf.of_updateAbsProjs_pending_eq hA huniq ?_ ?_ ?_ (fun ℓ' τ' R' hp => ?_)
+    · dsimp only [RegionAbs.pendingProjLoansData]; rw [hprojs]; simp only [List.append_assoc, List.filterMap_append]; rfl
+    · dsimp only [RegionAbs.pendingProjBorrowsData]; rw [hprojs]; simp only [List.append_assoc, List.filterMap_append]; rfl
+    · intro ℓ'; rw [hprojs]; simp [List.filter_append, AbsProj.isPendingProjLoans]
+    · rw [hprojs]; simp only [List.mem_append] at hp ⊢
+      rcases hp with (hpre | hmid) | hsuf
+      · exact Or.inl (Or.inl hpre)
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmid
+        rcases hmid with h | h <;> cases h
+      · exact Or.inr hsuf
+  | @splitProjBorrows _ A _ _ _ _ _ _ _ _ _ _ hA huniq hprojs _ _ _ _ _ _ _ =>
+    refine hwf.of_updateAbsProjs_pending_eq hA huniq ?_ ?_ ?_ (fun ℓ' τ' R' hp => ?_)
+    · dsimp only [RegionAbs.pendingProjLoansData]; rw [hprojs]; simp only [List.append_assoc, List.filterMap_append]; rfl
+    · dsimp only [RegionAbs.pendingProjBorrowsData]; rw [hprojs]; simp only [List.append_assoc, List.filterMap_append]; rfl
+    · intro ℓ'; rw [hprojs]; simp [List.filter_append, AbsProj.isPendingProjLoans]
+    · rw [hprojs]; simp only [List.mem_append] at hp ⊢
+      rcases hp with (hpre | hmid) | hsuf
+      · exact Or.inl (Or.inl hpre)
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmid
+        rcases hmid with h | h <;> cases h
+      · exact Or.inr hsuf
   | substLoan hfresh _ =>
     exact StateRelITree.substLoan_preserves_pendingProjSlotWF hfresh hwf_pp hwf
   | botCongr _ hupd | borrowCongr _ _ hupd => exact hwf.of_update hupd

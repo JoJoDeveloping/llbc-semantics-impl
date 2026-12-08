@@ -289,6 +289,90 @@ def containsSym (Ω : State) (σ : SymId) : Prop :=
 def FreshSym (Ω : State) (σ : SymId) : Prop :=
   ¬ Ω.containsSym σ
 
+/-- Whether borrow-bearing symbolic value `.symB σ _` occurs inside `v`. -/
+def valContainsSymB (σ : SymId) : Val → Bool
+  | .symB σ' _ => σ == σ'
+  | .pair v₀ v₁ => valContainsSymB σ v₀ || valContainsSymB σ v₁
+  | .left v _ | .right v _ | .loanShr _ v | .borrowMut _ v => valContainsSymB σ v
+  | _ => Bool.false
+
+/-- Whether `.symB σ _` appears in `Ω.env` or any `A.vals` (ignoring `A.projs`),
+    matching `IrisWP.stateValSymBs`. -/
+def containsSymBInVals (Ω : State) (σ : SymId) : Prop :=
+  (∃ id v, Ω id = some v ∧ valContainsSymB σ v = Bool.true) ∨
+  (∃ A ∈ Ω.abs, A.vals.any (fun v => valContainsSymB σ v) = Bool.true)
+
+/-- Computable check for `State.containsSymBInVals`. -/
+def hasSymBInVals (Ω : State) (σ : SymId) : Bool :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun p => valContainsSymB σ p.2) ||
+  Ω.abs.any (fun A => A.vals.any (fun v => valContainsSymB σ v))
+
+theorem hasSymBInVals_iff_containsSymBInVals {Ω : State} {σ : SymId} :
+    Ω.hasSymBInVals σ = Bool.true ↔ Ω.containsSymBInVals σ := by
+  simp only [hasSymBInVals, containsSymBInVals, Bool.or_eq_true, List.any_eq_true]
+  constructor
+  · rintro (⟨⟨id, v⟩, hmem, hsym⟩ | ⟨A, hA, hvals⟩)
+    · have hget : Ω id = some v :=
+        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+      exact Or.inl ⟨id, v, hget, hsym⟩
+    · exact Or.inr ⟨A, hA, by simpa [List.any_eq_true] using hvals⟩
+  · rintro (⟨id, v, hget, hsym⟩ | ⟨A, hA, hvals⟩)
+    · have hmem :=
+        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
+      exact Or.inl ⟨⟨id, v⟩, hmem, hsym⟩
+    · exact Or.inr ⟨A, hA, by simpa [List.any_eq_true] using hvals⟩
+
+instance instDecidableContainsSymBInVals (Ω : State) (σ : SymId) :
+    Decidable (Ω.containsSymBInVals σ) :=
+  decidable_of_iff (Ω.hasSymBInVals σ = Bool.true) hasSymBInVals_iff_containsSymBInVals
+
+theorem containsSym_of_valContainsSymB {v : Val} {σ : SymId}
+    (h : valContainsSymB σ v = Bool.true) : v.containsSym σ = Bool.true := by
+  induction v with
+  | symB _ _ => exact h
+  | pair _ _ ih₀ ih₁ =>
+    simp only [valContainsSymB, Bool.or_eq_true] at h
+    simp only [Val.containsSym, Bool.or_eq_true]
+    exact h.imp ih₀ ih₁
+  | left _ _ ih | right _ _ ih | loanShr _ _ ih | borrowMut _ _ ih => exact ih h
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | ignored _ => cases h
+
+theorem valContainsSymB_of_containsSym_false {v : Val} {σ : SymId}
+    (h : v.containsSym σ = Bool.false) : valContainsSymB σ v = Bool.false := by
+  cases hc : valContainsSymB σ v
+  · rfl
+  · have ht := containsSym_of_valContainsSymB hc
+    rw [h] at ht
+    cases ht
+
+theorem not_containsSymBInVals_of_freshSym {Ω : State} {σ : SymId}
+    (hfresh : Ω.FreshSym σ) : ¬ Ω.containsSymBInVals σ := by
+  intro hc
+  apply hfresh
+  rcases hc with ⟨id, v, hid, hv⟩ | ⟨A, hA, hvals⟩
+  · exact Or.inl ⟨id, v, hid, containsSym_of_valContainsSymB hv⟩
+  · simp only [List.any_eq_true] at hvals
+    obtain ⟨v, hv_mem, hv_sym⟩ := hvals
+    refine Or.inr ⟨A, hA, ?_⟩
+    simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
+    exact Or.inl ⟨v, hv_mem, containsSym_of_valContainsSymB hv_sym⟩
+
+@[simp]
+theorem containsSymBInVals_updateAbsProjs (Ω : State) (absId : AbsId)
+    (ps : List AbsProj) (σ : SymId) :
+    (Ω.updateAbsProjs absId ps).containsSymBInVals σ ↔ Ω.containsSymBInVals σ := by
+  simp only [containsSymBInVals, updateAbsProjs, State.get?, List.mem_map]
+  constructor
+  · rintro (h | ⟨A', ⟨A, hA, hEq⟩, hvals⟩)
+    · exact Or.inl h
+    · refine Or.inr ⟨A, hA, ?_⟩
+      split at hEq <;> subst hEq <;> exact hvals
+  · rintro (h | ⟨A, hA, hvals⟩)
+    · exact Or.inl h
+    · refine Or.inr ⟨_, ⟨A, hA, rfl⟩, ?_⟩
+      split <;> exact hvals
+
 /-- Whether region abstraction identifier `absId` appears in `Ω.abs`. -/
 def containsAbsId (Ω : State) (absId : AbsId) : Prop :=
   ∃ A ∈ Ω.abs, A.absId = absId
@@ -1100,6 +1184,252 @@ theorem projMaskMatch_symm {τ τ' : Ty} {R R' : List RegionVar}
     projMaskMatch τ' R' τ R = Bool.true := by
   simp only [projMaskMatch, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h ⊢
   exact ⟨h.1.symm, h.2.symm⟩
+
+/-- Positional region-membership bitmask of `(τ, R)` ordered along `τ.allRegions`. -/
+def projPosMask (τ : Ty) (R : List RegionVar) : List Bool :=
+  τ.allRegions.map (fun ρ => R.contains ρ)
+
+/-- Sum positional bitmasks of length `n` into a vector of per-position coverage counts. -/
+def maskCounts (n : Nat) : List (List Bool) → Option (List Nat)
+  | [] => some (List.replicate n 0)
+  | m :: ms =>
+    if m.length == n then
+      (maskCounts n ms).map (List.zipWith (fun b c => c + if b then 1 else 0) m)
+    else none
+
+/-- Positional mask-cover equivalence between borrow projectors `bs` and loan projectors `ls`:
+    requires emptiness agreement (`bs = [] ↔ ls = []`), pairwise `EqUpToRegions` compatibility,
+    disjoint coverage (`≤ 1` per position), and identical per-position coverage counts. -/
+def maskCoverEq (bs ls : List (Ty × List RegionVar)) : Bool :=
+  match bs with
+  | [] => ls.isEmpty
+  | (τ₀, _) :: _ =>
+    if ls.isEmpty then Bool.false
+    else
+      let allAgree :=
+        bs.all (fun (τ, _) => decide (EqUpToRegions τ₀ τ)) &&
+        ls.all (fun (τ, _) => decide (EqUpToRegions τ₀ τ))
+      if !allAgree then Bool.false
+      else
+        let n := τ₀.allRegions.length
+        match maskCounts n (bs.map fun (τ, R) => projPosMask τ R),
+              maskCounts n (ls.map fun (τ, R) => projPosMask τ R) with
+        | some c_b, some c_l => (c_b == c_l) && c_b.all (fun k => k ≤ 1)
+        | _, _ => Bool.false
+
+/-- Exact positional disjoint-partition check for splitting `(τ, R)` into `(τ₁, R₁)` and `(τ₂, R₂)`
+    under `EqUpToRegions`. -/
+def isProjMaskSplit (τ : Ty) (R : List RegionVar)
+    (τ₁ : Ty) (R₁ : List RegionVar) (τ₂ : Ty) (R₂ : List RegionVar) : Bool :=
+  decide (EqUpToRegions τ τ₁) && decide (EqUpToRegions τ τ₂) &&
+  (projPosMask τ R == List.zipWith (· || ·) (projPosMask τ₁ R₁) (projPosMask τ₂ R₂)) &&
+  (List.zipWith (· && ·) (projPosMask τ₁ R₁) (projPosMask τ₂ R₂)).all (!·)
+
+@[simp]
+theorem maskCoverEq_nil_right_false {b : Ty × List RegionVar} {bs : List (Ty × List RegionVar)} :
+    maskCoverEq (b :: bs) [] = Bool.false := rfl
+
+@[simp]
+theorem projPosMask_length (τ : Ty) (R : List RegionVar) :
+    (projPosMask τ R).length = τ.allRegions.length := by
+  simp [projPosMask]
+
+private theorem llbcTyList_EqUpToRegions_allRegions_length :
+    ∀ {τs₁ τs₂ : LLBC.TyList}, LLBC.TyList.EqUpToRegions τs₁ τs₂ →
+      τs₁.allRegions.length = τs₂.allRegions.length
+  | .nil, .nil, _ => rfl
+  | .cons _ _, .cons _ _, .cons hhd htl => by
+    simp only [LLBC.TyList.allRegions, List.length_append]
+    have h1 := llbcTy_EqUpToRegions_allRegions_length hhd
+    have h2 := llbcTyList_EqUpToRegions_allRegions_length htl
+    omega
+where
+  llbcTy_EqUpToRegions_allRegions_length :
+      ∀ {τ₁ τ₂ : LLBC.Ty}, LLBC.Ty.EqUpToRegions τ₁ τ₂ →
+        τ₁.allRegions.length = τ₂.allRegions.length
+    | .bool, .bool, _ => rfl
+    | .int, .int, _ => rfl
+    | .unit, .unit, _ => rfl
+    | .pair _ _, .pair _ _, .pair h₀ h₁ => by
+      simp only [LLBC.Ty.allRegions, List.length_append]
+      have ha := llbcTy_EqUpToRegions_allRegions_length h₀
+      have hb := llbcTy_EqUpToRegions_allRegions_length h₁
+      omega
+    | .sum _ _, .sum _ _, .sum h₀ h₁ => by
+      simp only [LLBC.Ty.allRegions, List.length_append]
+      have ha := llbcTy_EqUpToRegions_allRegions_length h₀
+      have hb := llbcTy_EqUpToRegions_allRegions_length h₁
+      omega
+    | .ref _ _, .ref _ _, .ref _ _ h => by
+      simp only [LLBC.Ty.allRegions, List.length_cons]
+      exact congrArg Nat.succ (llbcTy_EqUpToRegions_allRegions_length h)
+    | .refMut _ _, .refMut _ _, .refMut _ _ h => by
+      simp only [LLBC.Ty.allRegions, List.length_cons]
+      exact congrArg Nat.succ (llbcTy_EqUpToRegions_allRegions_length h)
+    | .rawPtr _, .rawPtr _, .rawPtr _ => by
+      simp [LLBC.Ty.allRegions]
+    | .unsafeCell _, .unsafeCell _, .unsafeCell h => by
+      simp only [LLBC.Ty.allRegions]
+      exact llbcTy_EqUpToRegions_allRegions_length h
+    | .adt _, .adt _, .adt (.mk hlen hargs) => by
+      simp only [LLBC.AdtSpec.allRegions, LLBC.Ty.allRegions, List.length_append]
+      have ha := llbcTyList_EqUpToRegions_allRegions_length hargs
+      omega
+
+theorem EqUpToRegions.allRegions_length {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
+    τ₁.allRegions.length = τ₂.allRegions.length := by
+  induction h with
+  | bool | int | unit => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+    simp only [Ty.allRegions, List.length_append]
+    omega
+  | ref _ _ _ ih | refMut _ _ _ ih =>
+    simp only [Ty.allRegions, List.length_cons]
+    omega
+  | rawPtr _ => simp [Ty.allRegions]
+  | unsafeCell _ ih => simp only [Ty.allRegions]; exact ih
+  | adt hadt =>
+    cases hadt with
+    | mk hlen hargs =>
+      simp only [Ty.allRegions, LLBC.AdtSpec.allRegions, List.length_append]
+      have ha := llbcTyList_EqUpToRegions_allRegions_length hargs
+      omega
+
+theorem isProjMaskSplit_eqUpToRegions {τ τ₁ τ₂ : Ty} {R R₁ R₂ : List RegionVar}
+    (h : isProjMaskSplit τ R τ₁ R₁ τ₂ R₂ = Bool.true) :
+    EqUpToRegions τ τ₁ ∧ EqUpToRegions τ τ₂ := by
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2⟩
+
+private theorem projPosMask_pair (a b : Ty) (R : List RegionVar) :
+    projPosMask (.pair a b) R = projPosMask a R ++ projPosMask b R := by
+  simp [projPosMask, Ty.allRegions, List.map_append]
+
+private theorem projPosMask_sum (a b : Ty) (R : List RegionVar) :
+    projPosMask (.sum a b) R = projPosMask a R ++ projPosMask b R := by
+  simp [projPosMask, Ty.allRegions, List.map_append]
+
+private theorem list_zipWith_append {α β γ : Type _} (f : α → β → γ) :
+    ∀ {xs₁ xs₂ : List α} {ys₁ ys₂ : List β}, xs₁.length = ys₁.length →
+      List.zipWith f (xs₁ ++ xs₂) (ys₁ ++ ys₂) =
+        List.zipWith f xs₁ ys₁ ++ List.zipWith f xs₂ ys₂
+  | [], _, [], _, _ => rfl
+  | _ :: xs₁, xs₂, _ :: ys₁, ys₂, hlen => by
+    simp only [List.cons_append, List.zipWith_cons_cons, List.cons.injEq, true_and]
+    exact list_zipWith_append f (Nat.succ.inj hlen)
+
+private theorem list_append_inj_of_length {α : Type _} :
+    ∀ {a₁ a₂ b₁ b₂ : List α}, a₁.length = b₁.length → a₁ ++ a₂ = b₁ ++ b₂ →
+      a₁ = b₁ ∧ a₂ = b₂
+  | [], a₂, [], b₂, _, heq => ⟨rfl, heq⟩
+  | _ :: _, _, _ :: _, _, hlen, heq => by
+    simp only [List.cons_append, List.cons.injEq] at heq
+    have ⟨ht1, ht2⟩ := list_append_inj_of_length (Nat.succ.inj hlen) heq.2
+    exact ⟨by rw [heq.1, ht1], ht2⟩
+
+theorem isProjMaskSplit_pair {a b τ₁ τ₂ : Ty} {R R₁ R₂ : List RegionVar}
+    (h : isProjMaskSplit (.pair a b) R τ₁ R₁ τ₂ R₂ = Bool.true) :
+    ∃ a₁ b₁ a₂ b₂, τ₁ = .pair a₁ b₁ ∧ τ₂ = .pair a₂ b₂ ∧
+      isProjMaskSplit a R a₁ R₁ a₂ R₂ = Bool.true ∧
+      isProjMaskSplit b R b₁ R₁ b₂ R₂ = Bool.true := by
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.all_eq_true] at h
+  rcases h with ⟨⟨⟨heq₁, heq₂⟩, hzip⟩, hand⟩
+  cases heq₁ with | @pair _ _ a₁ b₁ ha₁ hb₁ =>
+  cases heq₂ with | @pair _ _ a₂ b₂ ha₂ hb₂ =>
+  have hlen12' : (projPosMask a₁ R₁).length = (projPosMask a₂ R₂).length := by
+    simp only [projPosMask_length]; exact (ha₁.symm.trans ha₂).allRegions_length
+  rw [projPosMask_pair, projPosMask_pair, projPosMask_pair,
+    list_zipWith_append _ hlen12'] at hzip
+  rw [projPosMask_pair, projPosMask_pair, list_zipWith_append _ hlen12'] at hand
+  have hlen_zw : (projPosMask a R).length =
+      (List.zipWith (· || ·) (projPosMask a₁ R₁) (projPosMask a₂ R₂)).length := by
+    simp only [List.length_zipWith, projPosMask_length]
+    have h1 := ha₁.allRegions_length
+    have h2 := ha₂.allRegions_length
+    omega
+  have ⟨hzip_a, hzip_b⟩ := list_append_inj_of_length hlen_zw hzip
+  refine ⟨a₁, b₁, a₂, b₂, rfl, rfl, ?_, ?_⟩
+  · simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+    exact ⟨⟨⟨ha₁, ha₂⟩, hzip_a⟩, fun x hx => hand x (List.mem_append_left _ hx)⟩
+  · simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+    exact ⟨⟨⟨hb₁, hb₂⟩, hzip_b⟩, fun x hx => hand x (List.mem_append_right _ hx)⟩
+
+theorem isProjMaskSplit_sum {a b τ₁ τ₂ : Ty} {R R₁ R₂ : List RegionVar}
+    (h : isProjMaskSplit (.sum a b) R τ₁ R₁ τ₂ R₂ = Bool.true) :
+    ∃ a₁ b₁ a₂ b₂, τ₁ = .sum a₁ b₁ ∧ τ₂ = .sum a₂ b₂ ∧
+      isProjMaskSplit a R a₁ R₁ a₂ R₂ = Bool.true ∧
+      isProjMaskSplit b R b₁ R₁ b₂ R₂ = Bool.true := by
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.all_eq_true] at h
+  rcases h with ⟨⟨⟨heq₁, heq₂⟩, hzip⟩, hand⟩
+  cases heq₁ with | @sum _ _ a₁ b₁ ha₁ hb₁ =>
+  cases heq₂ with | @sum _ _ a₂ b₂ ha₂ hb₂ =>
+  have hlen12' : (projPosMask a₁ R₁).length = (projPosMask a₂ R₂).length := by
+    simp only [projPosMask_length]; exact (ha₁.symm.trans ha₂).allRegions_length
+  rw [projPosMask_sum, projPosMask_sum, projPosMask_sum,
+    list_zipWith_append _ hlen12'] at hzip
+  rw [projPosMask_sum, projPosMask_sum, list_zipWith_append _ hlen12'] at hand
+  have hlen_zw : (projPosMask a R).length =
+      (List.zipWith (· || ·) (projPosMask a₁ R₁) (projPosMask a₂ R₂)).length := by
+    simp only [List.length_zipWith, projPosMask_length]
+    have h1 := ha₁.allRegions_length
+    have h2 := ha₂.allRegions_length
+    omega
+  have ⟨hzip_a, hzip_b⟩ := list_append_inj_of_length hlen_zw hzip
+  refine ⟨a₁, b₁, a₂, b₂, rfl, rfl, ?_, ?_⟩
+  · simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+    exact ⟨⟨⟨ha₁, ha₂⟩, hzip_a⟩, fun x hx => hand x (List.mem_append_left _ hx)⟩
+  · simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+    exact ⟨⟨⟨hb₁, hb₂⟩, hzip_b⟩, fun x hx => hand x (List.mem_append_right _ hx)⟩
+
+theorem isProjMaskSplit_refMut {ρ : RegionVar} {a τ₁ τ₂ : Ty} {R R₁ R₂ : List RegionVar}
+    (h : isProjMaskSplit (.refMut ρ a) R τ₁ R₁ τ₂ R₂ = Bool.true) :
+    ∃ ρ₁ a₁ ρ₂ a₂, τ₁ = .refMut ρ₁ a₁ ∧ τ₂ = .refMut ρ₂ a₂ ∧
+      R.contains ρ = (R₁.contains ρ₁ || R₂.contains ρ₂) ∧
+      !(R₁.contains ρ₁ && R₂.contains ρ₂) = Bool.true ∧
+      isProjMaskSplit a R a₁ R₁ a₂ R₂ = Bool.true := by
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.all_eq_true] at h
+  rcases h with ⟨⟨⟨heq₁, heq₂⟩, hzip⟩, hand⟩
+  cases heq₁ with | refMut _ ρ₁ ha₁ =>
+  cases heq₂ with | refMut _ ρ₂ ha₂ =>
+  simp only [projPosMask, Ty.allRegions, List.map_cons, List.zipWith_cons_cons,
+    List.cons.injEq] at hzip hand
+  refine ⟨ρ₁, _, ρ₂, _, rfl, rfl, hzip.1, hand _ List.mem_cons_self, ?_⟩
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+  exact ⟨⟨⟨ha₁, ha₂⟩, hzip.2⟩, fun x hx => hand x (List.mem_cons_of_mem _ hx)⟩
+
+theorem isProjMaskSplit_ref {ρ : RegionVar} {a τ₁ τ₂ : Ty} {R R₁ R₂ : List RegionVar}
+    (h : isProjMaskSplit (.ref ρ a) R τ₁ R₁ τ₂ R₂ = Bool.true) :
+    ∃ ρ₁ a₁ ρ₂ a₂, τ₁ = .ref ρ₁ a₁ ∧ τ₂ = .ref ρ₂ a₂ ∧
+      R.contains ρ = (R₁.contains ρ₁ || R₂.contains ρ₂) ∧
+      !(R₁.contains ρ₁ && R₂.contains ρ₂) = Bool.true ∧
+      isProjMaskSplit a R a₁ R₁ a₂ R₂ = Bool.true := by
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.all_eq_true] at h
+  rcases h with ⟨⟨⟨heq₁, heq₂⟩, hzip⟩, hand⟩
+  cases heq₁ with | ref _ ρ₁ ha₁ =>
+  cases heq₂ with | ref _ ρ₂ ha₂ =>
+  simp only [projPosMask, Ty.allRegions, List.map_cons, List.zipWith_cons_cons,
+    List.cons.injEq] at hzip hand
+  refine ⟨ρ₁, _, ρ₂, _, rfl, rfl, hzip.1, hand _ List.mem_cons_self, ?_⟩
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+  exact ⟨⟨⟨ha₁, ha₂⟩, hzip.2⟩, fun x hx => hand x (List.mem_cons_of_mem _ hx)⟩
+
+theorem isProjMaskSplit_unsafeCell {a τ₁ τ₂ : Ty} {R R₁ R₂ : List RegionVar}
+    (h : isProjMaskSplit (.unsafeCell a) R τ₁ R₁ τ₂ R₂ = Bool.true) :
+    ∃ a₁ a₂, τ₁ = .unsafeCell a₁ ∧ τ₂ = .unsafeCell a₂ ∧
+      isProjMaskSplit a R a₁ R₁ a₂ R₂ = Bool.true := by
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.all_eq_true] at h
+  rcases h with ⟨⟨⟨heq₁, heq₂⟩, hzip⟩, hand⟩
+  cases heq₁ with | unsafeCell ha₁ =>
+  cases heq₂ with | unsafeCell ha₂ =>
+  simp only [projPosMask, Ty.allRegions] at hzip hand ⊢
+  refine ⟨_, _, rfl, rfl, ?_⟩
+  simp only [isProjMaskSplit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+  exact ⟨⟨⟨ha₁, ha₂⟩, hzip⟩, hand⟩
 
 /-- Whether a type contains any mutable reference `&^ρ mut τ` or mut-kind ADT region/type arg. -/
 def Ty.hasMutBorrows : Ty → Bool

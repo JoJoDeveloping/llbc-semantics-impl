@@ -1521,6 +1521,12 @@ theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R
     · exact .inl ⟨id', v', by simpa [State.updateAbsProjs, State.get?] using hg', hc'⟩
     · exact .inr ⟨if B.absId == A.absId then { B with projs := projs' } else B,
         List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> simpa [RegionAbs.containsLoanShr] using hc'⟩
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
+    intro id v ℓ hid hb
+    rcases hno id v ℓ (by simpa [State.updateAbsProjs, State.get?] using hid) hb with
+        ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', by simpa [State.updateAbsProjs, State.get?] using hg', hc'⟩
+    · exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> simpa [RegionAbs.containsLoanShr] using hc'⟩
   | @substLoan Ω_l ℓ_new ℓ_old _ _ _ =>
     have hbsr_imp : ∀ (u : Val) ℓ, (u.substLoan ℓ_new ℓ_old).containsBorrowShrRes ℓ = Bool.true →
         (ℓ = ℓ_new ∧ u.containsBorrowShrRes ℓ_old = Bool.true) ∨
@@ -3749,6 +3755,15 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
     · exact .inl ⟨id', v', by simpa [State.updateAbsProjs, State.get?] using hg', hc'⟩
     · exact .inr ⟨if B.absId == A.absId then { B with projs := projs' } else B,
         List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> simpa [RegionAbs.containsLoanShr] using hc'⟩
+  | splitProjLoans _ _ _ _ _ _ _ _ _ _ _ | splitProjBorrows _ _ _ _ _ _ _ _ _ _ =>
+    intro ℓ hany
+    rcases hshr ℓ (by
+      rcases hany with hE | ⟨B', hB', z, hzm, hzb⟩
+      · exact .inl hE
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        exact .inr ⟨B, hB, z, by split at hzm <;> exact hzm, hzb⟩) with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', by simpa [State.updateAbsProjs, State.get?] using hg', hc'⟩
+    · exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> simpa [RegionAbs.containsLoanShr] using hc'⟩
   | @substLoan Ω_l ℓ_new ℓ_old _ _ _ =>
     have hbsr_imp : ∀ (u : Val) ℓ, (u.substLoan ℓ_new ℓ_old).containsBorrowShrRes ℓ = Bool.true →
         (ℓ = ℓ_new ∧ u.containsBorrowShrRes ℓ_old = Bool.true) ∨

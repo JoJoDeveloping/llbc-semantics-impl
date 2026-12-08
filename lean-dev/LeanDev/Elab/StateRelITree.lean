@@ -841,6 +841,54 @@ private theorem noUncancProj_of_hasUncancProjITree_false {A₀ A₁ A_new : Regi
     Bool.or_eq_true, decide_eq_true_eq, not_or] at h1f
   exact h1f
 
+private theorem mergeAbs_of_cancelMatchingProjsAux {n : Nat} {A₀ A₁ A : RegionAbs}
+    {ps₀' ps₁' : List AbsProj}
+    (hcancel : cancelMatchingProjsAux n A₀.projs A₁.projs = (ps₀', ps₁'))
+    (hmerge : MergeAbs { A₀ with projs := ps₀' } { A₁ with projs := ps₁' } A) :
+    MergeAbs A₀ A₁ A := by
+  induction n generalizing A₀ A₁ with
+  | zero =>
+    simp only [cancelMatchingProjsAux, Prod.mk.injEq] at hcancel
+    obtain ⟨rfl, rfl⟩ := hcancel
+    exact hmerge
+  | succ n ih =>
+    simp only [cancelMatchingProjsAux] at hcancel
+    cases hstep : cancelMatchingProjsStep? A₀.projs A₁.projs with
+    | none =>
+      rw [hstep] at hcancel
+      simp only [Prod.mk.injEq] at hcancel
+      obtain ⟨rfl, rfl⟩ := hcancel
+      exact hmerge
+    | some pair =>
+      rw [hstep] at hcancel
+      have hih := ih (A₀ := { A₀ with projs := pair.1 }) (A₁ := { A₁ with projs := pair.2 }) hcancel hmerge
+      simp only [cancelMatchingProjsStep?] at hstep
+      obtain ⟨p₀, _, hp₀_res⟩ := exists_of_findSome?_eq_some hstep
+      cases p₀ with
+      | projLoans σ τ R =>
+        obtain ⟨p₁, _, hp₁_res⟩ := exists_of_findSome?_eq_some hp₀_res
+        cases p₁ with
+        | projBorrows σ' τ' R' =>
+          dsimp only at hp₁_res
+          split at hp₁_res <;> try contradiction
+          rename_i hcond1
+          simp only [Bool.and_eq_true, beq_iff_eq] at hcond1
+          rcases hcond1 with ⟨⟨rfl, hmask⟩, hnr⟩
+          split at hp₁_res <;> try contradiction
+          rename_i hcond2
+          simp only [Bool.and_eq_true, beq_iff_eq] at hcond2
+          injection hp₁_res with hEq
+          subst hEq
+          exact .projCancel hcond2.1 hcond2.2 hmask hnr hih
+        | _ => simp at hp₁_res
+      | _ => simp at hp₀_res
+
+private theorem mergeAbs_of_cancelMatchingProjs {A₀ A₁ A : RegionAbs}
+    (hmerge : MergeAbs { A₀ with projs := (cancelMatchingProjs A₀.projs A₁.projs).1 }
+      { A₁ with projs := (cancelMatchingProjs A₀.projs A₁.projs).2 } A) :
+    MergeAbs A₀ A₁ A :=
+  mergeAbs_of_cancelMatchingProjsAux rfl hmerge
+
 private def anonReaderITree {E : Effect} (u : Unnamed) : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal :=
   fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
 
@@ -1307,12 +1355,13 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
+      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
-          projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
+          projs := rem₀ ++ rem₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -1441,12 +1490,13 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
+      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
-          projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
+          projs := rem₀ ++ rem₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -1571,6 +1621,46 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          decide (A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup) &&
          decide (Ω.UniqueAbsAt absId) then
         some (updateAbsProjsStrict Ω absId projs', fun k => synthesizeAbsPermProjsITree A projs' k)
+      else none
+    | none => none
+  | .splitProjLoans absId idx σ τ τ₁ τ₂ Rs R₁ R₂ =>
+    match Ω.findAbs? absId with
+    | some A =>
+      let pre := A.projs.take idx
+      let suf := A.projs.drop (idx + 1)
+      if A.absId == absId &&
+         decide (Ω.UniqueAbsAt absId) &&
+         (A.projs == pre ++ [.projLoans σ τ Rs] ++ suf) &&
+         isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ &&
+         τ.noRawPtrRegions &&
+         τ.flatMut &&
+         !Ω.hasSymBInVals σ &&
+         !R₁.isEmpty && !R₂.isEmpty &&
+         decide (R₁ ++ R₂).Nodup &&
+         ((R₁ ++ R₂).all fun r => Ω.abs.all fun B =>
+           (if B.absId == absId then pre ++ suf else B.projs).all fun p =>
+             !(p.isProjLoans && (p.symId == σ) && p.regions.contains r)) then
+        some (updateAbsProjsStrict Ω absId (pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf),
+          fun k => synthesizeSplitProjLoansITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k)
+      else none
+    | none => none
+  | .splitProjBorrows absId idx σ τ τ₁ τ₂ Rs R₁ R₂ =>
+    match Ω.findAbs? absId with
+    | some A =>
+      let pre := A.projs.take idx
+      let suf := A.projs.drop (idx + 1)
+      if A.absId == absId &&
+         decide (Ω.UniqueAbsAt absId) &&
+         (A.projs == pre ++ [.projBorrows σ τ Rs] ++ suf) &&
+         isProjMaskSplit τ Rs τ₁ R₁ τ₂ R₂ &&
+         τ.noRawPtrRegions &&
+         τ.flatMut &&
+         !R₁.isEmpty && !R₂.isEmpty &&
+         (R₁ != R₂) &&
+         ((pre ++ suf).all fun p =>
+           !(p.isProjBorrows && (p.symId == σ)) || (p.regions != R₁ && p.regions != R₂)) then
+        some (updateAbsProjsStrict Ω absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf),
+          fun k => synthesizeSplitProjBorrowsITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k)
       else none
     | none => none
   | .pushEmptyAbs absId regions =>
@@ -2179,7 +2269,15 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
-    have hmerge := MergeAbs.projCancel hp₀ hp₁ hmask hnr (.union _ _ newAbsId hwPair)
+    let A₀' : RegionAbs :=
+      { A₀ with projs := (splitAtAbsProj (.projLoans σ τ R) A₀.projs).1 ++
+                         (splitAtAbsProj (.projLoans σ τ R) A₀.projs).2 }
+    let A₁' : RegionAbs :=
+      { A₁ with projs := (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).1 ++
+                         (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).2 }
+    let rem := cancelMatchingProjs A₀'.projs A₁'.projs
+    have hmerge := MergeAbs.projCancel hp₀ hp₁ hmask hnr
+      (mergeAbs_of_cancelMatchingProjs (.union { A₀' with projs := rem.1 } { A₁' with projs := rem.2 } newAbsId hwPair))
     refine .mergeAbs hA₀ hA₁ hne (.mk hmerge)
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
@@ -2316,8 +2414,16 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
+    let A₀' : RegionAbs :=
+      { A₀ with projs := (splitAtAbsProj (.projLoans σ τ R) A₀.projs).1 ++
+                         (splitAtAbsProj (.projLoans σ τ R) A₀.projs).2 }
+    let A₁' : RegionAbs :=
+      { A₁ with projs := (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).1 ++
+                         (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).2 }
+    let rem := cancelMatchingProjs A₀'.projs A₁'.projs
     refine .mergeAbsWaits hA₀ hA₁ hne
-      (.projCancel hp₀ hp₁ hmask hnr (.union _ _ newAbsId hwPair))
+      (.projCancel hp₀ hp₁ hmask hnr
+        (mergeAbs_of_cancelMatchingProjs (.union { A₀' with projs := rem.1 } { A₁' with projs := rem.2 } newAbsId hwPair)))
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
@@ -2421,6 +2527,44 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     rcases hcond with ⟨⟨⟨rfl, hp⟩, hpend⟩, hu⟩
     injection h with hEq; injection hEq with hΩ hK; rw [updateAbsProjsStrict_eq] at hΩ; subst hΩ; subst hK
     exact .absPermProjs hA hp hpend hu
+  | splitProjLoans absId idx σ τ τ₁ τ₂ Rs R₁ R₂ =>
+    simp only [runStateRelStepITree?] at h
+    split at h <;> try contradiction
+    rename_i A hA
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, hu⟩, hp⟩, hsplit⟩, hnr⟩, hflat⟩, hnotSymB⟩, hne₁⟩, hne₂⟩, hndR⟩, hfresh⟩
+    injection h with hEq; injection hEq with hΩ hK
+    rw [updateAbsProjsStrict_eq] at hΩ; subst hΩ; subst hK
+    refine .splitProjLoans hA hu hp hsplit hnr hflat ?_ (fun he => by subst he; cases hne₁)
+      (fun he => by subst he; cases hne₂) hndR ?_
+    · intro hc
+      have ht := State.hasSymBInVals_iff_containsSymBInVals.mpr hc
+      rw [hnotSymB] at ht
+      cases ht
+    · intro r hr B hB p hp' hpl hsym hmem
+      have h1 := List.all_eq_true.mp hfresh r hr
+      have h2 := List.all_eq_true.mp h1 B hB
+      have h3 := List.all_eq_true.mp h2 p (by simpa [beq_iff_eq] using hp')
+      simp [hpl, hsym] at h3
+      exact h3 hmem
+  | splitProjBorrows absId idx σ τ τ₁ τ₂ Rs R₁ R₂ =>
+    simp only [runStateRelStepITree?] at h
+    split at h <;> try contradiction
+    rename_i A hA
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, bne_iff_ne, decide_eq_true_eq] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, hu⟩, hp⟩, hsplit⟩, hnr⟩, hflat⟩, hne₁⟩, hne₂⟩, hneR⟩, hlocal⟩
+    injection h with hEq; injection hEq with hΩ hK
+    rw [updateAbsProjsStrict_eq] at hΩ; subst hΩ; subst hK
+    refine .splitProjBorrows hA hu hp hsplit hnr hflat (fun he => by subst he; cases hne₁)
+      (fun he => by subst he; cases hne₂) hneR ?_
+    intro p hp' hpb hsym
+    have h1 := List.all_eq_true.mp hlocal p hp'
+    simp [hpb, hsym] at h1
+    exact h1
   | pushEmptyAbs absId regions =>
     simp only [runStateRelStepITree?, withNat_eq] at h
     split at h <;> try contradiction
@@ -2492,6 +2636,124 @@ theorem stateRelITree_of_stateRelToTargetITree? {E : Effect} {R : Type}
   injection h with hEq; subst hEq
   rw [← State.eq_of_stateBeq hbeq]
   exact stateRelITree_of_runStateRelStepsITree? hsteps k
+
+/-! ## Proof-Producing Split-Projector Helpers (`splitProjLoansITree?`, `splitProjBorrowsITree?`) -/
+
+/-- Computable `StateRelITree.splitProjLoans` step wrapper. -/
+def splitProjLoansITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId) (idx : Nat)
+    (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  runStateRelStepITree? Ω (.splitProjLoans absId idx σ τ τ₁ τ₂ Rs R₁ R₂) childTys
+
+theorem stateRelITree_of_splitProjLoansITree? {E : Effect} {R : Type}
+    {Ω Ω' : State} {absId : AbsId} {idx : Nat} {σ : SymId} {τ τ₁ τ₂ : Ty}
+    {Rs R₁ R₂ : List RegionVar} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : splitProjLoansITree? Ω absId idx σ τ τ₁ τ₂ Rs R₁ R₂ childTys = some (Ω', K))
+    (k : ContITree E R) :
+    StateRelITree Ω Ω' k (K k) :=
+  stateRelITree_of_runStateRelStepITree? h k
+
+/-- Computable `StateRelITree.splitProjBorrows` step wrapper. -/
+def splitProjBorrowsITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId) (idx : Nat)
+    (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  runStateRelStepITree? Ω (.splitProjBorrows absId idx σ τ τ₁ τ₂ Rs R₁ R₂) childTys
+
+theorem stateRelITree_of_splitProjBorrowsITree? {E : Effect} {R : Type}
+    {Ω Ω' : State} {absId : AbsId} {idx : Nat} {σ : SymId} {τ τ₁ τ₂ : Ty}
+    {Rs R₁ R₂ : List RegionVar} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : splitProjBorrowsITree? Ω absId idx σ τ τ₁ τ₂ Rs R₁ R₂ childTys = some (Ω', K))
+    (k : ContITree E R) :
+    StateRelITree Ω Ω' k (K k) :=
+  stateRelITree_of_runStateRelStepITree? h k
+
+/-- Search `Ω.abs` for a `.projLoans σ τ₀ R₀` mismatched with another abstraction's `.projBorrows σ τ₁ R₁`
+    whose mask is a strict submask (or strict overlap) of `projPosMask τ₀ R₀`, and produce a certified
+    `StateRelITree.splitProjLoans` step. -/
+def trySplitProjLoansStep? {E : Effect} {R : Type} (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  Ω.abs.findSome? fun (A₀ : RegionAbs) =>
+    (List.range A₀.projs.length).findSome? fun idx₀ =>
+      match (A₀.projs[idx₀]? : Option AbsProj) with
+      | some (.projLoans σ τ₀ R₀) =>
+        Ω.abs.findSome? fun (A₁ : RegionAbs) =>
+          if A₁.absId == A₀.absId then none
+          else
+            A₁.projs.findSome? fun
+              | .projBorrows σ' τ₁ R₁ =>
+                if σ' == σ && !projMaskMatch τ₀ R₀ τ₁ R₁ && decide (EqUpToRegions τ₀ τ₁) then
+                  match splitMaskPair? (projPosMask τ₀ R₀) (projPosMask τ₁ R₁) with
+                  | some (m₁, m₂) =>
+                    withNat (max Ω.nextRegionBound τ₀.nextRegionBound) fun r₁ =>
+                    withNat (r₁ + 1) fun r₂ =>
+                    let τ' := replaceTyByMasks τ₀ m₁ m₂ r₁ r₂
+                    splitProjLoansITree? Ω A₀.absId idx₀ σ τ₀ τ' τ' R₀ [r₁] [r₂] childTys
+                  | none => none
+                else none
+              | _ => none
+      | _ => none
+
+theorem stateRelITree_of_trySplitProjLoansStep? {E : Effect} {R : Type}
+    {Ω Ω' : State} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : trySplitProjLoansStep? Ω childTys = some (Ω', K)) (k : ContITree E R) :
+    StateRelITree Ω Ω' k (K k) := by
+  simp only [trySplitProjLoansStep?, withNat_eq] at h
+  obtain ⟨A₀, _, hA₀⟩ := exists_of_findSome?_eq_some h
+  obtain ⟨idx₀, _, hidx₀⟩ := exists_of_findSome?_eq_some hA₀
+  split at hidx₀ <;> try contradiction
+  obtain ⟨A₁, _, hA₁⟩ := exists_of_findSome?_eq_some hidx₀
+  split at hA₁ <;> try contradiction
+  obtain ⟨p₁, _, hp₁⟩ := exists_of_findSome?_eq_some hA₁
+  split at hp₁ <;> try contradiction
+  split at hp₁ <;> try contradiction
+  split at hp₁ <;> try contradiction
+  exact stateRelITree_of_splitProjLoansITree? hp₁ k
+
+/-- Search `Ω.abs` for a `.projBorrows σ τ₁ R₁` mismatched with another abstraction's `.projLoans σ τ₀ R₀`
+    whose mask is a strict submask (or strict overlap) of `projPosMask τ₁ R₁`, and produce a certified
+    `StateRelITree.splitProjBorrows` step. -/
+def trySplitProjBorrowsStep? {E : Effect} {R : Type} (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R) :=
+  Ω.abs.findSome? fun (A₁ : RegionAbs) =>
+    (List.range A₁.projs.length).findSome? fun idx₁ =>
+      match (A₁.projs[idx₁]? : Option AbsProj) with
+      | some (.projBorrows σ τ₁ R₁) =>
+        Ω.abs.findSome? fun (A₀ : RegionAbs) =>
+          if A₀.absId == A₁.absId then none
+          else
+            A₀.projs.findSome? fun
+              | .projLoans σ' τ₀ R₀ =>
+                if σ' == σ && !projMaskMatch τ₁ R₁ τ₀ R₀ && decide (EqUpToRegions τ₁ τ₀) then
+                  match splitMaskPair? (projPosMask τ₁ R₁) (projPosMask τ₀ R₀) with
+                  | some (m₁, m₂) =>
+                    withNat (max Ω.nextRegionBound τ₁.nextRegionBound) fun r₁ =>
+                    withNat (r₁ + 1) fun r₂ =>
+                    let τ' := replaceTyByMasks τ₁ m₁ m₂ r₁ r₂
+                    splitProjBorrowsITree? Ω A₁.absId idx₁ σ τ₁ τ' τ' R₁ [r₁] [r₂] childTys
+                  | none => none
+                else none
+              | _ => none
+      | _ => none
+
+theorem stateRelITree_of_trySplitProjBorrowsStep? {E : Effect} {R : Type}
+    {Ω Ω' : State} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : trySplitProjBorrowsStep? Ω childTys = some (Ω', K)) (k : ContITree E R) :
+    StateRelITree Ω Ω' k (K k) := by
+  simp only [trySplitProjBorrowsStep?, withNat_eq] at h
+  obtain ⟨A₁, _, hA₁⟩ := exists_of_findSome?_eq_some h
+  obtain ⟨idx₁, _, hidx₁⟩ := exists_of_findSome?_eq_some hA₁
+  split at hidx₁ <;> try contradiction
+  obtain ⟨A₀, _, hA₀⟩ := exists_of_findSome?_eq_some hidx₁
+  split at hA₀ <;> try contradiction
+  obtain ⟨p₀, _, hp₀⟩ := exists_of_findSome?_eq_some hA₀
+  split at hp₀ <;> try contradiction
+  split at hp₀ <;> try contradiction
+  split at hp₀ <;> try contradiction
+  exact stateRelITree_of_splitProjBorrowsITree? hp₀ k
 
 /-! ## Computable `ReorgITree` Steps (`runReorgStepITree?`, `reorgAutoITree?`) -/
 
