@@ -53,6 +53,7 @@ import LeanDev.Examples.OutlivesAndSharedRebor
 import LeanDev.Examples.MutexIncr
 import LeanDev.Examples.DagBorrows
 import LeanDev.Examples.SplitProj
+import LeanDev.Examples.GenericSafe
 
 namespace LeanDev.LLBC
 
@@ -153,7 +154,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 82 active example entry points (57 Stage 1a + 25 unconditional Stage 1b/2a/2b). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 102 active example entry points (57 Stage 1a + 25 unconditional Stage 1b/2a/2b + 20 Stage 3 generic adequacy). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -370,7 +371,87 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_pair2_split" [])
       (initPLProgRtState SplitProj.pair2LinkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 300)]) :=
+      (fun v _ => v = .val [.lit (.int 300)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainIdIntLinkedProg GenericSafe.f_sem_id_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainSwapIntLinkedProg GenericSafe.f_sem_swap_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 100)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_mut_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainSwapMutIntLinkedProg GenericSafe.f_sem_swap_mut_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 100)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainFMut2IntLinkedProg GenericSafe.f_sem_fmut2_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 200)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2_mut_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainFMut2MutIntLinkedProg GenericSafe.f_sem_fmut2_mut_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 200)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainChooseIntLinkedProg GenericSafe.f_sem_choose_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_mut_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainChooseMutIntLinkedProg GenericSafe.f_sem_choose_mut_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_mut_int" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainIdMutIntLinkedProg GenericSafe.f_sem_id_mut).toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_cell" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainIdCellLinkedProg GenericSafe.f_sem_id_cell).toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_cell" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainSwapCellLinkedProg GenericSafe.f_sem_swap_cell).toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2_cell" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainFMut2CellLinkedProg GenericSafe.f_sem_fmut2_cell).toPLProg)
+      (fun v _ => v = .val [.lit (.int 20)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_cell" [])
+      (initPLProgRtState (GenericSafeAdequacyPure.mainChooseCellLinkedProg GenericSafe.f_sem_choose_cell).toPLProg)
+      (fun v _ => v = .val [.lit (.int 77)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_mutex" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainIdMutexLP GenericSafe.fSemIdMutex).toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_mutex_guard" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainIdMutexGuardLP GenericSafe.fSemIdMutexGuard).toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_mutex" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainSwapMutexLP GenericSafe.fSemSwapMutex).toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2_mutex" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainFMut2MutexLP GenericSafe.fSemFMut2Mutex).toPLProg)
+      (fun v _ => v = .val [.lit (.int 20)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_mutex" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainChooseMutexLP GenericSafe.fSemChooseMutex).toPLProg)
+      (fun v _ => v = .val [.lit (.int 77)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_via_guards_int" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainSwapViaGuardsIntLP GenericSafe.f_sem_svg_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 10)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_via_guards_cell" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainSwapViaGuardsCellLP GenericSafe.f_sem_svg_cell).toPLProg)
+      (fun v _ => v = .val [.lit (.int 10)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_via_guards_mutex" [])
+      (initPLProgRtState (GenericSafeAdequacyMutex.mainSwapViaGuardsMutexLP GenericSafe.f_sem_svg_mutex).toPLProg)
+      (fun v _ => v = .val [.lit (.int 10)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -452,7 +533,27 @@ theorem all_examples_main_adequate :
    SplitProj.main_split_proj_true_adequate,
    SplitProj.main_split_proj_false_adequate,
    SplitProj.main_split_proj_adequate,
-   SplitProj.main_pair2_split_adequate⟩
+   SplitProj.main_pair2_split_adequate,
+   GenericSafe.id_int_adequate,
+   GenericSafe.swap_int_adequate,
+   GenericSafe.swap_mut_int_adequate,
+   GenericSafe.f_mut2_int_adequate,
+   GenericSafe.f_mut2_mut_int_adequate,
+   GenericSafe.choose_int_adequate,
+   GenericSafe.choose_mut_int_adequate,
+   GenericSafe.id_mut_int_adequate,
+   GenericSafe.id_cell_adequate,
+   GenericSafe.swap_cell_adequate,
+   GenericSafe.f_mut2_cell_adequate,
+   GenericSafe.choose_cell_adequate,
+   GenericSafe.id_mutex_adequate,
+   GenericSafe.id_mutex_guard_adequate,
+   GenericSafe.swap_mutex_adequate,
+   GenericSafe.f_mut2_mutex_adequate,
+   GenericSafe.choose_mutex_adequate,
+   GenericSafe.swap_via_guards_int_adequate,
+   GenericSafe.swap_via_guards_cell_adequate,
+   GenericSafe.swap_via_guards_mutex_adequate⟩
 
 #print axioms all_examples_main_adequate
 
