@@ -17,8 +17,9 @@ Part 1 (`#9b` compiler/synthesizer smoke test + `ITree` `wpPure` functional corr
    + `main_f_mut2`.
 3. Multi-inner (`splitPendingMutBorrowMulti`): `id_pair_mut<'b, 'c, 'd>(p : &'b mut (&'c mut Int, &'d mut Int))`
    + `main_rebor_multi_inner`.
-4. Depth-3 nested mutable borrows: `set_mut3<'c, 'b, 'a>`, `id_mut3<'c, 'b, 'a>`,
-   + `main_mut3_adversarial`.
+4. Depth-3 nested mutable borrows (callee-side certification): `set_mut3<'c, 'b, 'a>`,
+   `id_mut3<'c, 'b, 'a>` (verified via `idMut3OnlyProg_fnSpecs_sound`; concrete local-root
+   callers remain an open post-`#9b` limitation documented in `Examples/LIMITATIONS.md`).
 -/
 
 namespace LeanDev.LLBC.DagBorrows
