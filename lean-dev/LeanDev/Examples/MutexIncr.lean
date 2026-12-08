@@ -1,4 +1,4 @@
-import LeanDev.Examples.UnsafeMutexGuard
+import LeanDev.Examples.Lib.MutexGuardSound
 
 /-!
 # Shared-Alias `Mutex` Increment Helper (`MutexIncr`) & End-to-End `PL` Adequacy
@@ -22,7 +22,7 @@ open LeanDev.LLBC Ergonomics
 open LeanDev.LLBCSharp
 open LeanDev.LLBCSharp.IrisWP
 open LeanDev.LLBC.UnsafeCellLib
-open LeanDev.LLBC.UnsafeMutexGuard
+open LeanDev.LLBC.MutexGuardLib
 open LeanDev.UnsafeAutomation
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
@@ -178,46 +178,8 @@ private theorem wp_incr_steps {hlc : HasLC} {GF : BundledGFunctors}
   let hm := mutexGuardMagicSpecsIn_self (hlc := hlc) (GF := GF) γt
   iintro %hdt Hmod Hlf Hk
   -- 1. `mutex_lock(m)` (`mutex3LockCore`)
-  have hba1 := (ITree.bind_assoc
-    (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-      { domain := "mutex3", op := "lock_enter", args := [.adt "Mutex" (.nat mid)],
-        extra := some (1, .bot .int), ret := .data (eraseTyData (toSymbolicTy .int)) })
-    (fun z0 => ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-      { domain := "mutexguard", op := "new",
-        args := [.adt "Mutex" (.nat mid),
-          toDataVal (toSymbolicTy .int) (dataToEraseTy (toSymbolicTy .int) z0)],
-        extra := some (1, .bot .int),
-        ret := .data (.adt "MutexGuard" (.prod .nat .nat)) })
-    (fun p1 => ITree.later
-      (ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-          { domain := "mutexguard", op := "mut_enter",
-            args := [.adt "MutexGuard" (.prod (.nat p1.1) (.nat p1.2))],
-            extra := some (1, .bot .int), ret := .data (eraseTyData (toSymbolicTy .int)) }) fun z1 =>
-        ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-            { domain := "mutexguard", op := "mut_exit",
-              args := [.adt "MutexGuard" (.prod (.nat p1.1) (.nat p1.2)),
-                toDataValD (eraseTyData (toSymbolicTy .int))
-                  (@HAdd.hAdd Int Int Int (@instHAdd Int Int.instAdd)
-                    (dataToEraseTy (toSymbolicTy .int) z1) (1 : Int))],
-              ret := .data .unit }) fun _ =>
-          ITree.later
-            (ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-                { domain := "mutexguard", op := "drop",
-                  args := [.adt "MutexGuard" (.prod (.nat p1.1) (.nat p1.2))],
-                  extra := some (1, .bot .int), ret := .data (eraseTyData (toSymbolicTy .int)) }) fun z2 =>
-              ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-                  { domain := "mutex3", op := "lock_exit",
-                    args := [.adt "Mutex" (.nat p1.1),
-                      toDataVal (toSymbolicTy .int) (dataToEraseTy (toSymbolicTy .int) z2)],
-                    extra := some (1, .bot .int), ret := .data .unit }) fun _ =>
-                k)))).symm
-  have himpl1 :=
-    (congrArg (fun t =>
-      wpWith (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) M Φ_panic t Ψ ⊢
-      wpWith (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) M Φ_panic (incrBodyITree mid k) Ψ)
-      hba1).mp (by iintro H; iexact H)
-  iapply himpl1
-  rw [wpWith_bind_eq]
+  dsimp only [incrBodyITree]
+  rw [← ITree.bind_assoc, wpWith_bind_eq]
   have h1 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
     .int rfl mid (show eraseTy (toSymbolicTy .int) from n)
   dsimp only [mutex3LockCore, SpecE.call] at h1
@@ -228,58 +190,30 @@ private theorem wp_incr_steps {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only at hp1; subst hp1
   -- 2. `guard_deref_mut(&mut g)` (`mut_enter` + `*p = *p + 1` + `mut_exit`)
   itree_steps
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
-  iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
-  simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
-  imodintro; iexists hv
-  isplitl [Hmg1]; · iexact Hmg1
+  rw [wpWith_bind_eq]
+  have hme := wp_guard_mut_enter_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+    .int mid1 mgid1 hv
+  dsimp only [SpecE.call] at hme
+  ihave Hme := hme $$ Hmg1
+  iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := M)) $$ [Hk Htok1 Hlf1] Hme
   iintro %z1 %hz1
-  have hz1_val : dataToEraseTy (toSymbolicTy .int) z1 = n := by
-    dsimp only [toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
-      LLBCSharp.eraseTyData, dataToEraseTy] at hz1 ⊢
-    injection hz1 with h1; injection h1
+  have hz1_val : dataToEraseTy (toSymbolicTy .int) z1 = n := int_eq_of_toDataValD_eq hz1
   have hdv_next : toDataValD (eraseTyData (toSymbolicTy .int))
       (@HAdd.hAdd Int Int Int (@instHAdd Int Int.instAdd)
         (dataToEraseTy (toSymbolicTy .int) z1) (1 : Int)) = hv' := by
     rw [hz1_val]; rfl
-  rw [hdv_next, wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
-  imodintro
-  iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
-  simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
-  imodintro; iexists ()
-  isplitl []; · ipureintro; trivial
+  rw [hdv_next, wpWith_bind_eq]
+  have hmx := wp_guard_mut_exit_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+    mid1 mgid1 hv'
+  dsimp only [SpecE.call] at hmx
+  ihave Hmx := hmx
+  iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := M)) $$ [Hk Htok1 Hlf1] Hmx
   iintro %_ Hmg1'
   -- 3. `guard_drop(g)` (`guardDropCore`)
   itree_steps
-  have hba3 := (ITree.bind_assoc
-    (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-      { domain := "mutexguard", op := "drop",
-        args := [.adt "MutexGuard" (.prod (.nat mid1) (.nat mgid1))],
-        extra := some (1, .bot .int), ret := .data (eraseTyData (toSymbolicTy .int)) })
-    (fun z2 => ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-      { domain := "mutex3", op := "lock_exit",
-        args := [.adt "Mutex" (.nat mid1),
-          toDataVal (toSymbolicTy .int) (dataToEraseTy (toSymbolicTy .int) z2)],
-        extra := some (1, .bot .int), ret := .data .unit })
-    (fun _ => k)).symm
-  have himpl3 :=
-    (congrArg (fun t =>
-      wpWith (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) M Φ_panic t Ψ ⊢
-      wpWith (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) M Φ_panic
-        (ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-          { domain := "mutexguard", op := "drop",
-            args := [.adt "MutexGuard" (.prod (.nat mid1) (.nat mgid1))],
-            extra := some (1, .bot .int), ret := .data (eraseTyData (toSymbolicTy .int)) }) fun z2 =>
-          ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-            { domain := "mutex3", op := "lock_exit",
-              args := [.adt "Mutex" (.nat mid1),
-                toDataVal (toSymbolicTy .int) (dataToEraseTy (toSymbolicTy .int) z2)],
-              extra := some (1, .bot .int), ret := .data .unit }) fun _ => k) Ψ)
-      hba3).mp (by iintro H; iexact H)
-  iapply himpl3
-  rw [wpWith_bind_eq]
-  have hdt_next : LLBCSharp.DataValHasTy hv' (LLBCSharp.eraseTyData (toSymbolicTy .int)) := by
-    simp [hv', toSymbolicTy, LLBCSharp.toDataVal]; constructor
+  rw [← ITree.bind_assoc, wpWith_bind_eq]
+  have hdt_next : LLBCSharp.DataValHasTy hv' (LLBCSharp.eraseTyData (toSymbolicTy .int)) :=
+    dataValHasTy_toDataVal_int (n + (1 : Int))
   have h3 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
     .int mid1 mgid1 (show eraseTy (toSymbolicTy .int) from n + (1 : Int))
   dsimp only [guardDropCore, SpecE.call] at h3
@@ -317,8 +251,7 @@ private theorem wp_main_incr {hlc : HasLC} {GF : BundledGFunctors}
       (main_incr ()) (fun r => iprop(⌜r = (12 : Int)⌝)) := by
   let hm := mutexGuardMagicSpecsIn_self (hlc := hlc) (GF := GF) γt
   have hdt_int : ∀ z : Int, LLBCSharp.DataValHasTy (LLBCSharp.toDataVal (toSymbolicTy .int) z)
-      (LLBCSharp.eraseTyData (toSymbolicTy .int)) := by
-    intro z; simp [toSymbolicTy, LLBCSharp.toDataVal]; constructor
+      (LLBCSharp.eraseTyData (toSymbolicTy .int)) := dataValHasTy_toDataVal_int
   unfold LeanDev.ITree.Iris.wp
   dsimp only [main_incr]
   -- 1. `mutex_new(10)`
@@ -372,10 +305,8 @@ private theorem wp_main_incr {hlc : HasLC} {GF : BundledGFunctors}
   wp_apply (wp_mutex3_into_inner_unlocked_trigger hm .int mid
     (LLBCSharp.toDataVal (toSymbolicTy .int) (12 : Int))) $$ %(hdt_int 12) Hmod12 Hlf12
   iintro %z_fin %hz_fin
-  have hz_fin_val : dataToEraseTy (toSymbolicTy .int) z_fin = (12 : Int) := by
-    dsimp only [toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
-      LLBCSharp.eraseTyData, dataToEraseTy] at hz_fin ⊢
-    injection hz_fin with h; injection h
+  have hz_fin_val : dataToEraseTy (toSymbolicTy .int) z_fin = (12 : Int) :=
+    int_eq_of_toDataValD_eq hz_fin
   rw [hz_fin_val]
   ipureintro; rfl
 
@@ -397,34 +328,8 @@ private theorem mutexIncrLinkedProg_externs_sound :
       (dynMutexGuardAdtEnv (hlc := .hasLC) (GF := MutexGuardS))
     rw [dynMutexGuardAdtEnv_eq hMG]
     exact mutexGuardAdtEnv_hasMutexGuardAdtEnv
-  have hm := hasMutexGuardMagicSpecs_self (hlc := .hasLC) (GF := MutexGuardS)
-  have hnd : (mutexIncrLinkedProg.allSigs.map (·.name)).Nodup := by decide
-  simp only [mutexIncrLinkedProg, mgExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl | rfl | rfl
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [mutexIncrLinkedProg, mgExternFuns]) ?_
-    exact mutex3New_externFnBodySound hadt .int rfl rfl rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [mutexIncrLinkedProg, mgExternFuns]) ?_
-    exact mutex3IntoInner_externFnBodySound hadt .int rfl rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [mutexIncrLinkedProg, mgExternFuns]) ?_
-    exact mutex3Lock_externFnBodySound hadt .int rfl rfl hm
-  · exact guardDerefMut_externFnBodySoundNested hadt .int rfl rfl rfl (fun _ => rfl) rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [mutexIncrLinkedProg, mgExternFuns]) ?_
-    exact guardDeref_externFnBodySound hadt .int rfl rfl rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [mutexIncrLinkedProg, mgExternFuns]) ?_
-    exact guardDrop_externFnBodySound hadt .int rfl rfl rfl hm
-
-private theorem mutexIncrLinkedProg_safeFuns_wf :
-    ∀ fd ∈ mutexIncrLinkedProg.safeFuns,
-      funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by
-  intro fd hfd
-  simp only [mutexIncrLinkedProg, List.mem_map, List.mem_cons, List.not_mem_nil,
-    _root_.or_false] at hfd
-  rcases hfd with ⟨d, rfl | rfl, rfl⟩ <;> decide
+  exact mgExternFuns_sound rfl (by decide) hadt
+    (hasMutexGuardMagicSpecs_self (hlc := .hasLC) (GF := MutexGuardS)) ef hef
 
 private theorem mutexIncrLinkedProg_borrow_checks :
     ∀ fd ∈ mutexIncrLinkedProg.safeFuns, ∃ f_sem, mutexIncrLinkedProg.fnEnv fd.decl.name = some f_sem ∧
@@ -441,9 +346,7 @@ private theorem mutexIncrLinkedProg_safe_sound {hlc : HasLC} {st : _root_.Iris.S
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
     (MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE) :
     SafeFnBodySoundNestedProp st GF mutexIncrLinkedProg MSpecs :=
-  safeFnBodySoundNestedProp_of_stage1b MSpecs
-    (fun ef hef => mgExternFuns_wf ef hef)
-    mutexIncrLinkedProg_safeFuns_wf
+  safeFnBodySoundNestedProp_of_stage1b MSpecs mgExternFuns_wf (by decide)
     mutexIncrLinkedProg_borrow_checks
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for `main_incr`. -/
@@ -456,9 +359,7 @@ theorem main_incr_adequate :
   let instMG : MutexGuardGpreS MutexGuardS := chosenMutexGuardGpreS MutexGuardS hMG
   refine pl_adequate_lit_of_linkedProgNested_wp_gen
     (GF := MutexGuardS) (lp := mutexIncrLinkedProg)
-    (by decide)
-    (fun ef hef => mgExternFuns_wf ef hef)
-    mutexIncrLinkedProg_borrow_checks
+    (by decide) mgExternFuns_wf mutexIncrLinkedProg_borrow_checks
     (sig := mainIncrDecl.sig) (.int 12)
     rfl rfl rfl
     (f_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainIncrDecl) main_incr)

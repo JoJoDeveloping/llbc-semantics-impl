@@ -1,4 +1,5 @@
-import LeanDev.Examples.UnsafeMutexGuard
+import LeanDev.Examples.Lib.MutexGuardSound
+import LeanDev.UnsafeAutomationProj
 
 /-!
 # Looped `MutexGuard<'a, T>` Client (`loop_guard_main`) & End-to-End `PL` Adequacy
@@ -19,7 +20,7 @@ open LeanDev.LLBC Ergonomics
 open LeanDev.LLBCSharp
 open LeanDev.LLBCSharp.IrisWP
 open LeanDev.LLBC.UnsafeCellLib
-open LeanDev.LLBC.UnsafeMutexGuard
+open LeanDev.LLBC.MutexGuardLib
 open LeanDev.UnsafeAutomation
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
@@ -103,173 +104,17 @@ theorem loop_guard_main_borrowChecksSem :
 
 /-! ## Section 2: Loop `WP` & `.NotStuck` Adequacy -/
 
-private theorem wp_guard_mut_enter_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic
-        (SpecE.call "mutexguard" "mut_enter" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
-          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
-        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) := by
-  iintro Hmg
-  dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
-  iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
-  simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
-  imodintro; iexists hv_cur
-  isplitl [Hmg]; · iexact Hmg
-  · iintro %r %hr; imodintro; ipureintro; exact hr
-
-private theorem wp_guard_mut_exit_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (mid mgid : Nat) (hv_new : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      wpWith MSpec M Φ_panic
-        (SpecE.call "mutexguard" "mut_exit"
-          [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), hv_new] (.data .unit) none)
-        (fun _ : Unit => mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_new) := by
-  dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
-  iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
-  simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
-  imodintro; iexists ()
-  isplitl []; · ipureintro; trivial
-  · iintro %_ Hmg'; imodintro; iexact Hmg'
-
-private theorem wp_guard_deref_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic
-        (SpecE.call "mutexguard" "deref" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
-          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
-        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝ ∗
-          mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) := by
-  iintro Hmg
-  dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
-  iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
-  simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
-  imodintro; iexists hv_cur
-  isplitl [Hmg]; · iexact Hmg
-  · iintro %r ⟨%hr, Hmg'⟩
-    imodintro
-    isplitl []
-    · ipureintro; exact hr
-    · iexact Hmg'
-
-private theorem wp_guard_drop_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      mutexGuardCinvTok τ mid mgid -∗
-      wpWith MSpec M Φ_panic
-        (SpecE.call "mutexguard" "drop" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
-          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
-        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) := by
-  iintro Hmg Htok
-  dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
-  iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
-  simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
-  imodintro; iexists hv_cur
-  isplitl [Hmg Htok]; · iframe Hmg Htok
-  · iintro %r %hr; imodintro; ipureintro; exact hr
-
-private theorem wpWith_ite_true {hlc : HasLC} {GF : BundledGFunctors} [_root_.Iris.InvGS_gen hlc GF]
-    {E : Effect} {R : Type} {MSpecs : MagicSpecs GF E} {M : CoPset} {Φ_panic : IProp GF}
-    {c : Prop} {inst : Decidable c} {t e : ITree (BaseE ⊕ₑ E) R} {Φ : R → IProp GF}
-    (hc : c) :
-    wpWith MSpecs M Φ_panic t Φ ⊢ wpWith MSpecs M Φ_panic (@ite _ c inst t e) Φ := by
-  cases inst with
-  | isTrue _ => exact _root_.Iris.BI.entails_refl
-  | isFalse hnc => exact absurd hc hnc
-
-private theorem wpWith_ite_false {hlc : HasLC} {GF : BundledGFunctors} [_root_.Iris.InvGS_gen hlc GF]
-    {E : Effect} {R : Type} {MSpecs : MagicSpecs GF E} {M : CoPset} {Φ_panic : IProp GF}
-    {c : Prop} {inst : Decidable c} {t e : ITree (BaseE ⊕ₑ E) R} {Φ : R → IProp GF}
-    (hc : ¬ c) :
-    wpWith MSpecs M Φ_panic e Φ ⊢ wpWith MSpecs M Φ_panic (@ite _ c inst t e) Φ := by
-  cases inst with
-  | isTrue hc' => exact absurd hc' hc
-  | isFalse _ => exact _root_.Iris.BI.entails_refl
-
-private theorem exists_ret_bind {E : Effect} {A B : Type}
-    {t : ITree (BaseE ⊕ₑ E) A} {k : A → ITree (BaseE ⊕ₑ E) B}
-    (ht : ∃ a, t = ITree.ret a) (hk : ∀ a, ∃ b, k a = ITree.ret b) :
-    ∃ b, ITree.bind t k = ITree.ret b := by
-  obtain ⟨a, rfl⟩ := ht
-  rw [ITree.bind_ret]
-  exact hk a
-
-private theorem exists_ret_partialApplyChildOut {E : Effect}
-    {prodId consId : LLBCSharp.AbsId} {childOuts : List LLBCSharp.DataVal}
-    {origSlots remSlots : List (LLBCSharp.SlotKey × LLBCSharp.DataTy)}
-    {remInputs : List LLBCSharp.DataVal}
-    {parentBack : LLBCSharp.BackClosure E}
-    (h : ∀ ys, ∃ vs, parentBack ys = ITree.ret vs) :
-    ∃ vs, LLBCSharp.BackClosure.partialApplyChildOut prodId consId childOuts origSlots remSlots parentBack remInputs =
-      ITree.ret vs :=
-  h _
-
-private theorem exists_ret_wrapBackClosure {E : Effect}
-    {inTys outTys : List LLBCSharp.DataTy}
-    {b : LLBCSharp.EraseBackClosure E inTys outTys}
-    {inVals : List LLBCSharp.DataVal}
-    (hb : ∀ x, ∃ y, b x = ITree.ret y) :
-    ∃ vs, LLBCSharp.wrapBackClosure inTys outTys b inVals = ITree.ret vs := by
-  obtain ⟨y, hy⟩ := hb (LLBCSharp.fromDataTupleD inTys inVals)
-  refine ⟨LLBCSharp.toDataTupleD outTys y, ?_⟩
-  unfold LLBCSharp.wrapBackClosure
-  rw [hy]
-  exact ITree.bind_ret _ _
-
-private theorem exists_ret_wrapBackResolvePendingLoan {E : Effect}
-    {ℓ : LLBC.Loan} {σ_new : LLBCSharp.SymId} {A_old : LLBCSharp.RegionAbs}
-    {childTys : LLBCSharp.AbsId → LLBCSharp.AbsId → List LLBCSharp.DataTy}
-    {backB : LLBCSharp.BackClosure E} {remVals : List LLBCSharp.DataVal}
-    (h : ∀ zs, ∃ vs, backB zs = ITree.ret vs) :
-    ∃ vs, LLBCSharp.wrapBackResolvePendingLoan ℓ σ_new A_old childTys backB remVals =
-      ITree.ret vs :=
-  h _
-
-private theorem exists_ret_ite_wrapNestedMainBack {E : Effect}
-    {c : Prop} [Decidable c] {srcTys tgtTys : List LLBCSharp.DataTy}
-    {b : LLBCSharp.BackClosure E} {inVals : List LLBCSharp.DataVal}
-    (hb : ∃ vs, b inVals = ITree.ret vs) :
-    ∃ vs, (if c then b else LLBCSharp.wrapNestedMainBack srcTys tgtTys b) inVals =
-      ITree.ret vs := by
-  by_cases hc : c
-  · simpa [hc] using hb
-  · obtain ⟨vs, hvs⟩ := hb
-    exact ⟨LLBCSharp.flattenDataValsToTys srcTys tgtTys vs,
-      by simp [hc, LLBCSharp.wrapNestedMainBack, hvs, ITree.bind_ret]⟩
-
 private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] (γt : LLBC.ThreadId) :
     ⊢@{IProp GF} wp (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
       (loop_guard_main ()) (fun r => iprop(⌜r = ()⌝)) := by
   let hm := mutexGuardMagicSpecsIn_self (hlc := hlc) (GF := GF) γt
-  have hdt_int : ∀ z : Int, LLBCSharp.DataValHasTy (LLBCSharp.toDataVal (toSymbolicTy .int) z)
-      (LLBCSharp.eraseTyData (toSymbolicTy .int)) := by
-    intro z; simp [toSymbolicTy, LLBCSharp.toDataVal]; constructor
   ihave #Hdt0 : ⌜LLBCSharp.DataValHasTy (LLBCSharp.toDataVal (toSymbolicTy .int) (0 : Int))
       (LLBCSharp.eraseTyData (toSymbolicTy .int))⌝ $$ []
-  · ipureintro; exact hdt_int 0
+  · ipureintro; exact dataValHasTy_toDataVal_int 0
   ihave #Hdt5 : ⌜LLBCSharp.DataValHasTy (LLBCSharp.toDataVal (toSymbolicTy .int) (5 : Int))
       (LLBCSharp.eraseTyData (toSymbolicTy .int))⌝ $$ []
-  · ipureintro; exact hdt_int 5
+  · ipureintro; exact dataValHasTy_toDataVal_int 5
   unfold LeanDev.ITree.Iris.wp
   dsimp only [loop_guard_main]
   -- 1. `mutex_new(0)`
@@ -319,10 +164,7 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
       iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := ⊤)) $$ [Htok Hlf] H4
       iintro %zd ⟨%hzd, Hmg_fin'⟩
       have hzd_val : dataToEraseTy (toSymbolicTy .int) zd =
-          (show eraseTy (toSymbolicTy .int) from (5 : Int)) := by
-        dsimp only [toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
-          LLBCSharp.eraseTyData, dataToEraseTy] at hzd ⊢
-        injection hzd with h1; injection h1
+          (show eraseTy (toSymbolicTy .int) from (5 : Int)) := int_eq_of_toDataValD_eq hzd
       erw [hzd_val]
       simp only [↓reduceIte]
       -- 5. `guard_drop(g)` (`guardDropCore`)
@@ -347,10 +189,7 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
       iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := ⊤)) $$ [] H6
       iintro %z_fin %hz_fin
       have hz_fin_val : dataToEraseTy (toSymbolicTy .int) z_fin =
-          (show eraseTy (toSymbolicTy .int) from (5 : Int)) := by
-        dsimp only [toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
-          LLBCSharp.eraseTyData, dataToEraseTy] at hz_fin ⊢
-        injection hz_fin with h1; injection h1
+          (show eraseTy (toSymbolicTy .int) from (5 : Int)) := int_eq_of_toDataValD_eq hz_fin
       erw [hz_fin_val]
       simp only [↓reduceIte]
       rw [wpWith_ret]
@@ -368,10 +207,8 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
       ihave Hme := h_me $$ Hmg_a
       iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := ⊤)) $$ [Htok Hlf] Hme
       iintro %x_cur %hx_cur
-      have hx_val : dataToEraseTy (toSymbolicTy .int) x_cur = (k : Int) := by
-        dsimp only [toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
-          LLBCSharp.eraseTyData, dataToEraseTy] at hx_cur ⊢
-        injection hx_cur with h1; injection h1
+      have hx_val : dataToEraseTy (toSymbolicTy .int) x_cur = (k : Int) :=
+        int_eq_of_toDataValD_eq hx_cur
       rw [wpWith_bind_eq]
       conv =>
         rhs
@@ -395,37 +232,20 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
       iexists (k + 1)
       isplitl []
       · ipureintro
-        constructor
-        · omega
-        constructor
-        · conv => lhs; whnf
-          exact hmg
-        constructor
-        · conv => lhs; whnf
-          rw [hk_eq]; simp [Int.natCast_add]
-        constructor
-        · conv => lhs; whnf
-          exact hmid
+        refine ⟨by omega, hmg, ?_, hmid, ?_⟩
+        · dsimp only; rw [hk_eq]; simp [Int.natCast_add]
         · intro xs
           apply exists_ret_bind
-          · apply exists_ret_partialApplyChildOut
-            intro ys
-            apply exists_ret_wrapBackResolvePendingLoan
-            intro zs
-            apply exists_ret_wrapBackClosure
-            intro _; exact ⟨(), rfl⟩
-          · intro _allOuts₁
+          · apply exists_ret_partialApplyChildOut; intro ys
+            apply exists_ret_wrapBackResolvePendingLoan; intro zs
+            apply exists_ret_wrapBackClosure; intro _; exact ⟨(), rfl⟩
+          · intro _
             apply exists_ret_bind
             · apply exists_ret_bind
               · apply exists_ret_ite_wrapNestedMainBack
-                apply exists_ret_wrapBackClosure
-                intro _; exact ⟨(), rfl⟩
-              · intro _allOuts₁'
-                apply exists_ret_bind (hback_ret _)
-                intro _allOuts₀'
-                exact ⟨_, rfl⟩
-            · intro _allOuts₀
-              exact ⟨_, rfl⟩
+                apply exists_ret_wrapBackClosure; intro _; exact ⟨(), rfl⟩
+              · intro _; apply exists_ret_bind (hback_ret _); intro _; exact ⟨_, rfl⟩
+            · intro _; exact ⟨_, rfl⟩
       · iframe Hmg'' Htok Hlf
   · iexists 0
     isplitl []
@@ -454,34 +274,8 @@ private theorem loopMgLinkedProg_externs_sound :
       (dynMutexGuardAdtEnv (hlc := .hasLC) (GF := MutexGuardS))
     rw [dynMutexGuardAdtEnv_eq hMG]
     exact mutexGuardAdtEnv_hasMutexGuardAdtEnv
-  have hm := hasMutexGuardMagicSpecs_self (hlc := .hasLC) (GF := MutexGuardS)
-  have hnd : (loopMgLinkedProg.allSigs.map (·.name)).Nodup := by decide
-  simp only [loopMgLinkedProg, mgExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl | rfl | rfl
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [loopMgLinkedProg, mgExternFuns]) ?_
-    exact mutex3New_externFnBodySound hadt .int rfl rfl rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [loopMgLinkedProg, mgExternFuns]) ?_
-    exact mutex3IntoInner_externFnBodySound hadt .int rfl rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [loopMgLinkedProg, mgExternFuns]) ?_
-    exact mutex3Lock_externFnBodySound hadt .int rfl rfl hm
-  · exact guardDerefMut_externFnBodySoundNested hadt .int rfl rfl rfl (fun _ => rfl) rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [loopMgLinkedProg, mgExternFuns]) ?_
-    exact guardDeref_externFnBodySound hadt .int rfl rfl rfl hm
-  · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd
-      (by simp [loopMgLinkedProg, mgExternFuns]) ?_
-    exact guardDrop_externFnBodySound hadt .int rfl rfl rfl hm
-
-private theorem loopMgLinkedProg_safeFuns_wf :
-    ∀ fd ∈ loopMgLinkedProg.safeFuns,
-      funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by
-  intro fd hfd
-  simp only [loopMgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
-  rcases hfd with rfl
-  decide
+  exact mgExternFuns_sound rfl (by decide) hadt
+    (hasMutexGuardMagicSpecs_self (hlc := .hasLC) (GF := MutexGuardS)) ef hef
 
 private theorem loopMgLinkedProg_borrow_checks :
     ∀ fd ∈ loopMgLinkedProg.safeFuns, ∃ f_sem, loopMgLinkedProg.fnEnv fd.decl.name = some f_sem ∧
@@ -496,9 +290,7 @@ private theorem loopMgLinkedProg_safe_sound {hlc : HasLC} {st : _root_.Iris.Stuc
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
     (MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE) :
     SafeFnBodySoundNestedProp st GF loopMgLinkedProg MSpecs :=
-  safeFnBodySoundNestedProp_of_stage1b MSpecs
-    (fun ef hef => mgExternFuns_wf ef hef)
-    loopMgLinkedProg_safeFuns_wf
+  safeFnBodySoundNestedProp_of_stage1b MSpecs mgExternFuns_wf (by decide)
     loopMgLinkedProg_borrow_checks
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for `loop_guard_main`. -/
@@ -511,9 +303,7 @@ theorem loop_guard_main_adequate :
   let instMG : MutexGuardGpreS MutexGuardS := chosenMutexGuardGpreS MutexGuardS hMG
   refine pl_adequate_lit_of_linkedProgNested_wp_gen
     (GF := MutexGuardS) (lp := loopMgLinkedProg)
-    (by decide)
-    (fun ef hef => mgExternFuns_wf ef hef)
-    loopMgLinkedProg_borrow_checks
+    (by decide) mgExternFuns_wf loopMgLinkedProg_borrow_checks
     (sig := loopGuardMainDecl.sig) .unit
     rfl rfl rfl
     (f_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl loopGuardMainDecl) loop_guard_main)

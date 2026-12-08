@@ -1,4 +1,4 @@
-import LeanDev.UnsafeAutomation
+import LeanDev.UnsafeAutomationProj
 import Iris.Algebra.Lib.DFracAgree
 
 /-!
@@ -35,6 +35,7 @@ namespace LeanDev.LLBC.ArcLib
 
 open LeanDev
 open LeanDev.UnsafeAutomation
+open LeanDev.Examples.Lib.GhostKit (NatMapF)
 open LeanDev.ITree LeanDev.ITree.Iris
 open LeanDev.LLBC
 open LeanDev.LLBCSharp
@@ -44,8 +45,6 @@ open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 /-! ## Section 1: Composable Ghost State (`ArcGpreS`, `ArcS`) -/
 
 section GhostState
-
-abbrev NatMapF (V : Type) : Type := Std.ExtTreeMap Nat V compare
 
 abbrev ArcRegF : _root_.Iris.COFE.OFunctorPre :=
   _root_.Iris.constOF
@@ -774,15 +773,6 @@ def dataToEraseTy : (σ : LLBCSharp.Ty) → eraseDataTy (eraseTyData σ) → era
     | inr x₁ => simp only [eraseTyData, eraseTyToData, dataToEraseTy, ih₁ x₁]
   | ref _ _ ih | refMut _ _ ih => exact ih x
 
-theorem toLLBCTy_toSymbolicTy (τ : LLBC.Ty) : toLLBCTy (toSymbolicTy τ) = τ := by
-  induction τ <;> simp [toSymbolicTy, toLLBCTy, *]
-
-theorem toSymbolicTy_sizeof_eq (τ : LLBC.Ty) : (toSymbolicTy τ).sizeof = τ.sizeof := by
-  induction τ <;> simp [toSymbolicTy, LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof, *]
-
-theorem hasBorrows_toSymbolicTy (τ : LLBC.Ty) : (toSymbolicTy τ).hasBorrows = τ.hasBorrows := by
-  induction τ <;> simp [toSymbolicTy, LLBCSharp.Ty.hasBorrows, LLBC.Ty.hasBorrows, *]
-
 theorem hasMutBorrows_eq_false_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) :
     σ.hasMutBorrows = Bool.false :=
@@ -949,7 +939,7 @@ def arcNewFnOf (τ : LLBC.Ty) (name : String := "arc_new") :
 private theorem arcSpec_hasBorrows_eq (τ : LLBC.Ty) :
     (arcSpec τ).hasBorrows = (toSymbolicTy τ).hasBorrows := by
   simp [arcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
-    LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows]
+    LLBC.TyList.hasBorrows]
 
 private theorem arcSpec_hasMutBorrows (τ : LLBC.Ty)
     (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) :
@@ -1658,7 +1648,7 @@ theorem arcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     icases LLBC.Iris.HasValConcretizes.length_eq $$ Hconcr with %hlen
     have hvsz : v_arg_llbc.sizeof = τ.sizeof := by
       have hlen_p := hplain_in.sizeof_eq
-      rwa [toSymbolicTy_sizeof_eq] at hlen_p
+      rwa [sizeof_toSymbolicTy] at hlen_p
     isplitl []
     · ipureintro; rw [hlen, hvsz]
     · iframe Hconcr Hno
@@ -3037,7 +3027,7 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have hlen_full : (PL.Cell.lit (.int 0) :: vs_T).length = 1 + τ.sizeof := by
         have hvsz : v_own.sizeof = τ.sizeof := by
           have hlen_p := hplain_own.sizeof_eq
-          rwa [toSymbolicTy_sizeof_eq] at hlen_p
+          rwa [sizeof_toSymbolicTy] at hlen_p
         simp only [List.length_cons]
         omega
       iapply _root_.Iris.twp.to_wp
@@ -3110,24 +3100,6 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### 5. `arc_try_unwrap` Soundness (Single `cas(ptr, 1, 0)`) -/
-
-private theorem eraseTyData_toSymbolicTy_eq (τ : LLBC.Ty) :
-    eraseTyData (toSymbolicTy τ) = LLBC.eraseTyDataLLBC τ := by
-  induction τ with
-  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
-  | pair _ _ ih0 ih1 => simp [toSymbolicTy, LLBC.eraseTyDataLLBC, ih0, ih1]
-  | sum _ _ ih0 ih1 => simp [toSymbolicTy, LLBC.eraseTyDataLLBC, ih0, ih1]
-  | ref _ _ ih | refMut _ _ ih => exact ih
-
-private theorem ownPlainValTyLLBC_exists_raw {τ : LLBC.Ty} {v : LLBC.Val} {hv : LLBC.DataVal}
-    (h : LLBC.OwnPlainValTyLLBC τ v hv) :
-    ∃ z : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ),
-      LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) z = hv := by
-  have hsym : OwnPlainValTy (toSymbolicTy τ) v hv :=
-    OwnPlainValTy.to_llbc.mpr (by rwa [toLLBCTy_toSymbolicTy])
-  obtain ⟨z, hz⟩ := exists_of_dataValHasTy hsym.valHasType
-  rw [← eraseTyData_toSymbolicTy_eq τ]
-  exact ⟨z, hz⟩
 
 theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [ArcGpreS GF]
@@ -3365,7 +3337,7 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
         OwnPlainValTy.to_llbc.mpr (by rwa [toLLBCTy_toSymbolicTy])
       have hvsz : v_own.sizeof = τ.sizeof := by
         have hlen_p := hplain_own.sizeof_eq
-        rwa [toSymbolicTy_sizeof_eq] at hlen_p
+        rwa [sizeof_toSymbolicTy] at hlen_p
       have hlen_vs_T : vs_T.length = τ.sizeof := hlen_T.trans hvsz
       have hne_vs_T : vs_T ≠ [] := by
         intro h; rw [h, List.length_nil] at hlen_vs_T; have := τ.sizeof_pos; omega

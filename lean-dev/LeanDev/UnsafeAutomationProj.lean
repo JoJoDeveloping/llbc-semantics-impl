@@ -16,6 +16,16 @@
   4. Shared `ContSpec` & `MagicSpecs.ofDomainsFix` domain-dispatch helpers.
   5. Centralized `toSymbolicTy`, `hasMutSignature`, & `symEvalStmtITree_congr_noCalls` simp pack.
   6. Compact `PL` heap, `List.replicate`, `evalBinOp`, `later`, & `callWrap`/`ownBlocks` helpers.
+  7. Centralized `LLBC.Ty` / `toSymbolicTy` / `DataVal` codec helpers (`toLLBCTy_toSymbolicTy`,
+     `hasBorrows_toSymbolicTy`, `sizeof_toSymbolicTy`, `isSync_toSymbolicTy`, `isSend_toSymbolicTy`,
+     `tyMatchesLLBC_to_ownPlainValTy`, `tyMatchesLLBC_to_ownPlainValTyLLBC`,
+     `modelValHasTy_exists_raw`, `ownPlainValTyLLBC_exists_raw`).
+  8. Shared `ITree.Iris` conditional, `BackClosure`, & `Int` `DataVal` loop helpers
+     (`wpWith_ite_true`, `wpWith_ite_false`, `exists_ret_bind`, `exists_ret_partialApplyChildOut`,
+      `exists_ret_wrapBackClosure`, `exists_ret_wrapBackResolvePendingLoan`,
+      `exists_ret_ite_wrapNestedMainBack`, `int_eq_of_toDataValD_eq`,
+      `dataValHasTy_toDataVal_int`).
+  9. Canonical `LinkedProg` → `LLBCGS` adapter (`lpLLBCGS`).
 -/
 import LeanDev.UnsafeAutomation
 import LeanDev.Examples.Lib.GhostKit
@@ -1354,5 +1364,270 @@ theorem lwp_callWrap_ret
   iframe Hth HΦ
 
 end LLBCPLHelpers
+
+/-! ## 7. Centralized `LLBC.Ty` / `toSymbolicTy` / `DataVal` Codec Helpers -/
+
+section LLBCCodecHelpers
+
+theorem toLLBCTy_toSymbolicTy :
+    ∀ (τ : LLBC.Ty), LLBCSharp.IrisWP.toLLBCTy (LLBCSharp.toSymbolicTy τ) = τ
+  | .bool => rfl
+  | .int => rfl
+  | .unit => rfl
+  | .pair τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy, toLLBCTy_toSymbolicTy τ₀,
+        toLLBCTy_toSymbolicTy τ₁]
+  | .sum τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy, toLLBCTy_toSymbolicTy τ₀,
+        toLLBCTy_toSymbolicTy τ₁]
+  | .ref _ τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy, toLLBCTy_toSymbolicTy τ]
+  | .refMut _ τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy, toLLBCTy_toSymbolicTy τ]
+  | .rawPtr τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy, toLLBCTy_toSymbolicTy τ]
+  | .unsafeCell τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy, toLLBCTy_toSymbolicTy τ]
+  | .adt _ => rfl
+
+theorem hasBorrows_toSymbolicTy (τ : LLBC.Ty) :
+    (LLBCSharp.toSymbolicTy τ).hasBorrows = τ.hasBorrows :=
+  toSymbolicTy_hasBorrows_eq τ
+
+theorem sizeof_toSymbolicTy :
+    ∀ (τ : LLBC.Ty), (LLBCSharp.toSymbolicTy τ).sizeof = τ.sizeof
+  | .bool => rfl
+  | .int => rfl
+  | .unit => rfl
+  | .pair τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof,
+        sizeof_toSymbolicTy τ₀, sizeof_toSymbolicTy τ₁]
+  | .sum τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof,
+        sizeof_toSymbolicTy τ₀, sizeof_toSymbolicTy τ₁]
+  | .ref _ _ => rfl
+  | .refMut _ _ => rfl
+  | .rawPtr _ => rfl
+  | .unsafeCell τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof,
+        sizeof_toSymbolicTy τ]
+  | .adt _ => rfl
+
+theorem isSync_toSymbolicTy :
+    ∀ (τ : LLBC.Ty), (LLBCSharp.toSymbolicTy τ).isSync = τ.isSync
+  | .bool => rfl
+  | .int => rfl
+  | .unit => rfl
+  | .rawPtr _ => rfl
+  | .unsafeCell _ => rfl
+  | .adt _ => rfl
+  | .pair τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSync, LLBC.Ty.isSync,
+        isSync_toSymbolicTy τ₀, isSync_toSymbolicTy τ₁]
+  | .sum τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSync, LLBC.Ty.isSync,
+        isSync_toSymbolicTy τ₀, isSync_toSymbolicTy τ₁]
+  | .ref _ τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSync, LLBC.Ty.isSync,
+        isSync_toSymbolicTy τ]
+  | .refMut _ τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSync, LLBC.Ty.isSync,
+        isSync_toSymbolicTy τ]
+
+theorem isSend_toSymbolicTy :
+    ∀ (τ : LLBC.Ty), (LLBCSharp.toSymbolicTy τ).isSend = τ.isSend
+  | .bool => rfl
+  | .int => rfl
+  | .unit => rfl
+  | .rawPtr _ => rfl
+  | .unsafeCell τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSend, LLBC.Ty.isSend,
+        isSend_toSymbolicTy τ]
+  | .adt _ => rfl
+  | .pair τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSend, LLBC.Ty.isSend,
+        isSend_toSymbolicTy τ₀, isSend_toSymbolicTy τ₁]
+  | .sum τ₀ τ₁ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSend, LLBC.Ty.isSend,
+        isSend_toSymbolicTy τ₀, isSend_toSymbolicTy τ₁]
+  | .ref _ τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSend, LLBC.Ty.isSend,
+        isSync_toSymbolicTy τ]
+  | .refMut _ τ => by
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSend, LLBC.Ty.isSend,
+        isSend_toSymbolicTy τ]
+
+theorem tyMatchesLLBC_to_ownPlainValTy
+    {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal}
+    (hnb : τ.hasBorrows = Bool.false)
+    (h : LLBCSharp.IrisWP.TyMatchesLLBC τ v hv) :
+    LLBCSharp.IrisWP.OwnPlainValTy τ v hv :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb h
+
+theorem tyMatchesLLBC_to_ownPlainValTyLLBC
+    {τ : LLBC.Ty} {v : LLBC.Val} {hv : LLBC.DataVal}
+    (hnb : τ.hasBorrows = Bool.false)
+    (htm : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy τ) v hv) :
+    LLBC.OwnPlainValTyLLBC τ v hv := by
+  have hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false :=
+    (hasBorrows_toSymbolicTy τ).trans hnb
+  have hown := tyMatchesLLBC_to_ownPlainValTy hnb_sym htm
+  have hll := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hown
+  rwa [toLLBCTy_toSymbolicTy τ] at hll
+
+theorem modelValHasTy_exists_raw :
+    ∀ {mv : LLBC.ModelVal} {m : LLBC.ModelTy},
+      LLBC.ModelValHasTy mv m →
+      ∃ r : m.LeanTy, LLBC.toModelVal m r = mv
+  | _, _, .unit => ⟨(), rfl⟩
+  | _, _, .nat n => ⟨n, rfl⟩
+  | _, _, .int n => ⟨n, rfl⟩
+  | _, _, .bool b => ⟨b, rfl⟩
+  | _, _, .prod h₀ h₁ =>
+      let ⟨r₀, hr₀⟩ := modelValHasTy_exists_raw h₀
+      let ⟨r₁, hr₁⟩ := modelValHasTy_exists_raw h₁
+      ⟨(r₀, r₁), by simp [LLBC.toModelVal, hr₀, hr₁]⟩
+  | _, _, .inl h₀ =>
+      let ⟨r₀, hr₀⟩ := modelValHasTy_exists_raw h₀
+      ⟨.inl r₀, by simp [LLBC.toModelVal, hr₀]⟩
+  | _, _, .inr h₁ =>
+      let ⟨r₁, hr₁⟩ := modelValHasTy_exists_raw h₁
+      ⟨.inr r₁, by simp [LLBC.toModelVal, hr₁]⟩
+  | _, _, .listNil => ⟨[], rfl⟩
+  | _, _, .listCons hd tl =>
+      let ⟨r, hr⟩ := modelValHasTy_exists_raw hd
+      let ⟨rs, hrs⟩ := modelValHasTy_exists_raw tl
+      ⟨r :: rs, by simpa [LLBC.toModelVal, hr] using hrs⟩
+
+theorem ownPlainValTyLLBC_exists_raw :
+    ∀ {τ : LLBC.Ty} {v : LLBC.Val} {hv : LLBC.DataVal},
+      LLBC.OwnPlainValTyLLBC τ v hv →
+      ∃ r : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ),
+        LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r = hv
+  | _, _, _, .bool b => ⟨b, rfl⟩
+  | _, _, _, .int n => ⟨n, rfl⟩
+  | _, _, _, .unit => ⟨(), rfl⟩
+  | _, _, _, .rawPtr bi off _ => ⟨⟨bi, off⟩, rfl⟩
+  | _, _, _, .unsafeCell (cid := cid) _ => ⟨cid, rfl⟩
+  | _, _, _, .adt hmv _ =>
+      let ⟨r, hr⟩ := modelValHasTy_exists_raw hmv
+      ⟨r, by simp [LLBC.toDataValD, hr]⟩
+  | _, _, _, .pair h₀ h₁ =>
+      let ⟨r₀, hr₀⟩ := ownPlainValTyLLBC_exists_raw h₀
+      let ⟨r₁, hr₁⟩ := ownPlainValTyLLBC_exists_raw h₁
+      ⟨(r₀, r₁), by simp [LLBC.toDataValD, hr₀, hr₁]⟩
+  | _, _, _, .left h _ =>
+      let ⟨r, hr⟩ := ownPlainValTyLLBC_exists_raw h
+      ⟨.inl r, by simp [LLBC.toDataValD, hr]⟩
+  | _, _, _, .right h _ =>
+      let ⟨r, hr⟩ := ownPlainValTyLLBC_exists_raw h
+      ⟨.inr r, by simp [LLBC.toDataValD, hr]⟩
+
+end LLBCCodecHelpers
+
+/-! ## 8. Shared `ITree.Iris` Conditional, `BackClosure`, & `Int` `DataVal` Loop Helpers -/
+
+section ITreeLoopHelpers
+
+theorem wpWith_ite_true {hlc : HasLC} {GF : BundledGFunctors} [_root_.Iris.InvGS_gen hlc GF]
+    {E : LeanDev.ITree.Effect} {R : Type} {MSpecs : MagicSpecs GF E} {M : CoPset}
+    {Φ_panic : IProp GF} {c : Prop} {inst : Decidable c}
+    {t e : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ E) R} {Φ : R → IProp GF}
+    (hc : c) :
+    wpWith MSpecs M Φ_panic t Φ ⊢ wpWith MSpecs M Φ_panic (@ite _ c inst t e) Φ := by
+  cases inst with
+  | isTrue _ => exact _root_.Iris.BI.entails_refl
+  | isFalse hnc => exact absurd hc hnc
+
+theorem wpWith_ite_false {hlc : HasLC} {GF : BundledGFunctors} [_root_.Iris.InvGS_gen hlc GF]
+    {E : LeanDev.ITree.Effect} {R : Type} {MSpecs : MagicSpecs GF E} {M : CoPset}
+    {Φ_panic : IProp GF} {c : Prop} {inst : Decidable c}
+    {t e : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ E) R} {Φ : R → IProp GF}
+    (hc : ¬ c) :
+    wpWith MSpecs M Φ_panic e Φ ⊢ wpWith MSpecs M Φ_panic (@ite _ c inst t e) Φ := by
+  cases inst with
+  | isTrue hc' => exact absurd hc' hc
+  | isFalse _ => exact _root_.Iris.BI.entails_refl
+
+theorem exists_ret_bind {E : LeanDev.ITree.Effect} {A B : Type}
+    {t : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ E) A}
+    {k : A → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ E) B}
+    (ht : ∃ a, t = LeanDev.ITree.ITree.ret a)
+    (hk : ∀ a, ∃ b, k a = LeanDev.ITree.ITree.ret b) :
+    ∃ b, LeanDev.ITree.ITree.bind t k = LeanDev.ITree.ITree.ret b := by
+  obtain ⟨a, rfl⟩ := ht
+  rw [LeanDev.ITree.bind_ret]
+  exact hk a
+
+theorem exists_ret_partialApplyChildOut {E : LeanDev.ITree.Effect}
+    {prodId consId : LLBCSharp.AbsId} {childOuts : List LLBCSharp.DataVal}
+    {origSlots remSlots : List (LLBCSharp.SlotKey × LLBCSharp.DataTy)}
+    {remInputs : List LLBCSharp.DataVal}
+    {parentBack : LLBCSharp.BackClosure E}
+    (h : ∀ ys, ∃ vs, parentBack ys = LeanDev.ITree.ITree.ret vs) :
+    ∃ vs, LLBCSharp.BackClosure.partialApplyChildOut prodId consId childOuts origSlots remSlots
+        parentBack remInputs = LeanDev.ITree.ITree.ret vs :=
+  h _
+
+theorem exists_ret_wrapBackClosure {E : LeanDev.ITree.Effect}
+    {inTys outTys : List LLBCSharp.DataTy}
+    {b : LLBCSharp.EraseBackClosure E inTys outTys}
+    {inVals : List LLBCSharp.DataVal}
+    (hb : ∀ x, ∃ y, b x = LeanDev.ITree.ITree.ret y) :
+    ∃ vs, LLBCSharp.wrapBackClosure inTys outTys b inVals = LeanDev.ITree.ITree.ret vs := by
+  obtain ⟨y, hy⟩ := hb (LLBCSharp.fromDataTupleD inTys inVals)
+  refine ⟨LLBCSharp.toDataTupleD outTys y, ?_⟩
+  unfold LLBCSharp.wrapBackClosure
+  rw [hy]
+  exact LeanDev.ITree.bind_ret _ _
+
+theorem exists_ret_wrapBackResolvePendingLoan {E : LeanDev.ITree.Effect}
+    {ℓ : LLBC.Loan} {σ_new : LLBCSharp.SymId} {A_old : LLBCSharp.RegionAbs}
+    {childTys : LLBCSharp.AbsId → LLBCSharp.AbsId → List LLBCSharp.DataTy}
+    {backB : LLBCSharp.BackClosure E} {remVals : List LLBCSharp.DataVal}
+    (h : ∀ zs, ∃ vs, backB zs = LeanDev.ITree.ITree.ret vs) :
+    ∃ vs, LLBCSharp.wrapBackResolvePendingLoan ℓ σ_new A_old childTys backB remVals =
+      LeanDev.ITree.ITree.ret vs :=
+  h _
+
+theorem exists_ret_ite_wrapNestedMainBack {E : LeanDev.ITree.Effect}
+    {c : Prop} [Decidable c] {srcTys tgtTys : List LLBCSharp.DataTy}
+    {b : LLBCSharp.BackClosure E} {inVals : List LLBCSharp.DataVal}
+    (hb : ∃ vs, b inVals = LeanDev.ITree.ITree.ret vs) :
+    ∃ vs, (if c then b else LLBCSharp.wrapNestedMainBack srcTys tgtTys b) inVals =
+      LeanDev.ITree.ITree.ret vs := by
+  by_cases hc : c
+  · simpa [hc] using hb
+  · obtain ⟨vs, hvs⟩ := hb
+    exact ⟨LLBCSharp.flattenDataValsToTys srcTys tgtTys vs,
+      by simp [hc, LLBCSharp.wrapNestedMainBack, hvs, LeanDev.ITree.bind_ret]⟩
+
+theorem int_eq_of_toDataValD_eq
+    {zd : LLBCSharp.eraseDataTy (LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy .int))}
+    {n : Int}
+    (h : LLBCSharp.toDataValD (LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy .int)) zd =
+         LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy .int) n) :
+    zd = (show LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy .int) from n) := by
+  dsimp only [LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal, LLBCSharp.toDataValD,
+    LLBCSharp.eraseTyData] at h
+  injection h with h1; injection h1
+
+theorem dataValHasTy_toDataVal_int (n : Int) :
+    LLBCSharp.DataValHasTy (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy .int) n)
+      (LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy .int)) := by
+  simp [LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
+  constructor
+
+end ITreeLoopHelpers
+
+/-! ## 9. Canonical `LinkedProg` → `LLBCGS` Helper -/
+
+/-- Canonical `LLBCGS` induced by a `LinkedProg`. Defeq to `LinkedProg.lpGS`. -/
+@[reducible] def lpLLBCGS {hlc : HasLC} {GF : BundledGFunctors}
+    [base : LLBC.Iris.LLBCBaseGS hlc GF] {Eff : LeanDev.ITree.Effect} (lp : LinkedProg Eff) :
+    LLBC.Iris.LLBCGS hlc GF where
+  toLLBCBaseGS := base
+  adtEnv := lp.adtEnv
+  adtEnv_wf := lp.adtEnv_wf
 
 end LeanDev.UnsafeAutomation

@@ -1,0 +1,3354 @@
+import LeanDev.LinkedProg
+import LeanDev.LLBCSharp.SpecE
+import LeanDev.Elab.CompileLLBC
+import LeanDev.Examples.Utils
+import LeanDev.UnsafeAutomationProj
+
+namespace LeanDev.LLBC.MutexLib
+
+open LeanDev
+open LeanDev.ITree LeanDev.ITree.Iris
+open LeanDev.LLBC Ergonomics
+open LeanDev.LLBCSharp (SpecE SpecCall SpecRetShape)
+open LeanDev.LLBCSharp.IrisWP
+open LeanDev.UnsafeAutomation
+open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI
+open _root_.Iris.ProofMode _root_.Iris.ProgramLogic
+
+/-!
+# Reusable `AtomicI32` & Spin-Locked `Mutex<T>` Library (`Examples/Lib/AtomicMutex.lean`)
+
+Provides reusable concurrency ghost state (`AtomicMutexGpreS`, `AtomicMutexS`),
+`SemAdtEntry` definitions (`atomicI32Spec`, `mutexSpec`, `atomicMutexAdtEnv`),
+logically-atomic `AtomicI32` externs (`atomic_new`, `atomic_into_inner`, `atomic_load`,
+`atomic_store`, `atomic_cas`), and spin-locked `Mutex<T>` (`unsafe impl Sync` when
+`T : Send`) externs (`mutex_new`, `mutex_into_inner`, `mutex_with_lock_<cb>`).
+-/
+
+/-! ## Section 1: Reusable Ghost State (`AtomicMutexGpreS`, `AtomicMutexS`) -/
+
+section GhostFunctors
+
+/-- Authoritative exclusive ghost functor for `AtomicI32` logical integer state. -/
+abbrev AtomicModelF : COFE.OFunctorPre :=
+  ExclAuth.ExclAuthURF (constOF (DiscreteO Int))
+
+/-- Combined ghost functor for `Mutex<T>`:
+    - First slot: fractional agreement on `Option LLBC.DataVal` (`some hv` unlocked, `none` locked).
+    - Second slot: `Qp`-based exclusive park token (`mutexPark mid q_f q_p`). -/
+abbrev MutexF : COFE.OFunctorPre :=
+  ProdOF
+    (constOF (Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))))
+    (constOF (Option (Prod Qp (Agree (DiscreteO Qp)))))
+
+/-- Reusable pre-initialization ghost-state class for `AtomicI32` and `Mutex<T>`,
+    suitable for inclusion in larger `GF` bundles (such as `UnsafeSpawnAndScope`). -/
+class AtomicMutexGpreS (GF : BundledGFunctors) where
+  atomicElem : ElemG GF AtomicModelF
+  mutexElem : ElemG GF MutexF
+
+attribute [reducible, instance] AtomicMutexGpreS.atomicElem AtomicMutexGpreS.mutexElem
+
+/-- Canonical `BundledGFunctors` extending `LLBC.Iris.LLBCS` (indices `0..12`)
+    with `AtomicModelF` (`13`) and `MutexF` (`14`). -/
+def AtomicMutexS : BundledGFunctors :=
+  extendLLBCS [⟨AtomicModelF⟩, ⟨MutexF⟩]
+
+instance instLLBCBaseGpreS_AtomicMutexS : LLBC.Iris.LLBCBaseGpreS .hasLC AtomicMutexS :=
+  instLLBCBaseGpreS_extendLLBCS _
+
+instance instAtomicMutexGpreS_AtomicMutexS : AtomicMutexGpreS AtomicMutexS where
+  atomicElem := ⟨13, rfl⟩
+  mutexElem := ⟨14, rfl⟩
+
+end GhostFunctors
+
+section AtomicAndMutexTokens
+
+variable {GF : BundledGFunctors} [AM : AtomicMutexGpreS GF]
+
+/-! ### `AtomicI32` Ghost Tokens -/
+
+/-- Authoritative `AtomicI32` state token (held inside `adtOwn` and `atomicSyncInv`). -/
+def atomicAuth (aid : Nat) (n : Int) : IProp GF :=
+  iOwn (E := AM.atomicElem) aid (ExclAuth.auth (DiscreteO.mk n))
+
+/-- Client logical state token `atomicModel aid n` for `AtomicI32`. -/
+def atomicModel (aid : Nat) (n : Int) : IProp GF :=
+  iOwn (E := AM.atomicElem) aid (ExclAuth.frag (DiscreteO.mk n))
+
+instance instTimelessAtomicAuth (aid : Nat) (n : Int) :
+    BI.Timeless (PROP := IProp GF) (atomicAuth aid n) := by
+  unfold atomicAuth; infer_instance
+
+instance instTimelessAtomicModel (aid : Nat) (n : Int) :
+    BI.Timeless (PROP := IProp GF) (atomicModel aid n) := by
+  unfold atomicModel; infer_instance
+
+theorem atomic_alloc (n : Int) :
+    ⊢@{IProp GF} |==> ∃ aid : Nat, atomicAuth aid n ∗ atomicModel aid n := by
+  have hv : ✓ ((ExclAuth.auth (DiscreteO.mk n) : ExclAuth.ExclAuthUR (A := DiscreteO Int)) •
+      ExclAuth.frag (DiscreteO.mk n)) :=
+    ExclAuth.valid
+  imod iOwn_alloc (E := AM.atomicElem)
+    (ExclAuth.auth (DiscreteO.mk n) • ExclAuth.frag (DiscreteO.mk n)) hv with ⟨%aid, Hown⟩
+  imodintro
+  iexists aid
+  unfold atomicAuth atomicModel
+  icases iOwn_op.mp $$ Hown with ⟨Ha, Hf⟩
+  iframe Ha Hf
+
+theorem atomic_agree {aid : Nat} {n₁ n₂ : Int} :
+    ⊢@{IProp GF} atomicAuth aid n₁ -∗ atomicModel aid n₂ -∗ ⌜n₁ = n₂⌝ := by
+  unfold atomicAuth atomicModel
+  iintro Ha Hf
+  icombine Ha Hf as H
+  ihave %hv := iOwn_cmraValid $$ H
+  ipureintro
+  exact DiscreteO.eqv_inj (ExclAuth.agree hv)
+
+theorem atomic_update {aid : Nat} {n₁ n₂ : Int} (n' : Int) :
+    ⊢@{IProp GF} atomicAuth aid n₁ -∗ atomicModel aid n₂ ==∗
+      atomicAuth aid n' ∗ atomicModel aid n' := by
+  unfold atomicAuth atomicModel
+  iintro Ha Hf
+  have hupd :
+      ((ExclAuth.auth (DiscreteO.mk n₁) : ExclAuth.ExclAuthUR (A := DiscreteO Int)) •
+        ExclAuth.frag (DiscreteO.mk n₂)) ~~>
+      (ExclAuth.auth (DiscreteO.mk n') • ExclAuth.frag (DiscreteO.mk n')) :=
+    ExclAuth.update
+  icombine Ha Hf as H
+  imod iOwn_update hupd $$ H with H'
+  imodintro
+  icases iOwn_op.mp $$ H' with ⟨Ha', Hf'⟩
+  iframe Ha' Hf'
+
+theorem atomicModel_excl {aid : Nat} {n₁ n₂ : Int} :
+    ⊢@{IProp GF} atomicModel aid n₁ -∗ atomicModel aid n₂ -∗ False := by
+  unfold atomicModel
+  iintro H1 H2
+  icombine H1 H2 as H
+  ihave %hv := iOwn_cmraValid $$ H
+  iexfalso
+  ipureintro
+  exact (ExclAuth.frag_op_valid (A := DiscreteO Int)).mp hv
+
+/-! ### `Mutex<T>` Ghost Tokens -/
+
+/-- Fractional logical `Mutex` state token (`some hv` unlocked, `none` locked). -/
+def mutexGhost (mid : Nat) (q : Qp) (st : Option LLBC.DataVal) : IProp GF :=
+  iOwn (E := AM.mutexElem) mid (some (q, toAgree (DiscreteO.mk st)), none)
+
+/-- Client logical `Mutex` model token when unlocked with value `hv`. -/
+abbrev mutexModel (mid : Nat) (hv : LLBC.DataVal) : IProp GF :=
+  mutexGhost mid (1 : Qp).half (some hv)
+
+/-- Exclusive client logical `Mutex` token while the lock is held (`q = 1`, `none`). -/
+abbrev mutexLocked (mid : Nat) : IProp GF :=
+  mutexGhost mid (1 : Qp) none
+
+/-- `Qp`-based exclusive parking agreement token for `Mutex` lock/unlock. -/
+def mutexPark (mid : Nat) (q_f q_p : Qp) : IProp GF :=
+  iOwn (E := AM.mutexElem) mid (none, some (q_f, toAgree (DiscreteO.mk q_p)))
+
+instance instTimelessMutexGhost (mid : Nat) (q : Qp) (st : Option LLBC.DataVal) :
+    BI.Timeless (PROP := IProp GF) (mutexGhost mid q st) := by
+  unfold mutexGhost; infer_instance
+
+instance instTimelessMutexPark (mid : Nat) (q_f q_p : Qp) :
+    BI.Timeless (PROP := IProp GF) (mutexPark mid q_f q_p) := by
+  unfold mutexPark; infer_instance
+
+theorem mutexGhost_valid {mid : Nat} {q₁ q₂ : Qp} {st₁ st₂ : Option LLBC.DataVal} :
+    ⊢@{IProp GF} mutexGhost mid q₁ st₁ -∗ mutexGhost mid q₂ st₂ -∗
+      ⌜(q₁ + q₂).val ≤ 1 ∧ st₁ = st₂⌝ := by
+  unfold mutexGhost
+  iintro H1 H2
+  icombine H1 H2 as H
+  ihave %hv := iOwn_cmraValid $$ H
+  ipureintro
+  have hv1 := hv.1
+  exact ⟨hv1.1, DiscreteO.eqv_inj (toAgree_op_valid_iff_eq.mp hv1.2)⟩
+
+theorem mutexGhost_agree {mid : Nat} {q₁ q₂ : Qp} {st₁ st₂ : Option LLBC.DataVal} :
+    ⊢@{IProp GF} mutexGhost mid q₁ st₁ -∗ mutexGhost mid q₂ st₂ -∗ ⌜st₁ = st₂⌝ := by
+  iintro H1 H2
+  icases mutexGhost_valid $$ H1 H2 with ⟨-, $⟩
+
+theorem mutexGhost_one_l {mid : Nat} {q : Qp} {st₁ st₂ : Option LLBC.DataVal} :
+    ⊢@{IProp GF} mutexGhost mid 1 st₁ -∗ mutexGhost mid q st₂ -∗ False := by
+  iintro H1 H2
+  icases mutexGhost_valid $$ H1 H2 with ⟨%hle, -⟩
+  exact absurd hle (by have := q.2; have : (1 : Qp).val = 1 := rfl; grind)
+
+theorem mutexGhost_combine {mid : Nat} {q₁ q₂ : Qp} {st : Option LLBC.DataVal} :
+    mutexGhost (GF := GF) mid q₁ st ∗ mutexGhost mid q₂ st ⊢
+      mutexGhost mid (q₁ + q₂) st := by
+  unfold mutexGhost
+  have heq :
+      ((some (q₁ + q₂, toAgree (DiscreteO.mk st)),
+          (none : Option (Prod Qp (Agree (DiscreteO Qp))))) : MutexF.ap (IProp GF)) =
+      (some (q₁, toAgree (DiscreteO.mk st)), (none : Option (Prod Qp (Agree (DiscreteO Qp))))) •
+      (some (q₂, toAgree (DiscreteO.mk st)), (none : Option (Prod Qp (Agree (DiscreteO Qp))))) :=
+    Prod.ext (congrArg some (Prod.ext rfl Agree.idemp.symm)) rfl
+  rw [heq]
+  exact iOwn_op.mpr
+
+theorem mutexGhost_split {mid : Nat} {st : Option LLBC.DataVal} :
+    mutexGhost (GF := GF) mid 1 st ⊢
+      mutexGhost mid (1 : Qp).half st ∗ mutexGhost mid (1 : Qp).half st := by
+  unfold mutexGhost
+  have heq :
+      ((some ((1 : Qp), toAgree (DiscreteO.mk st)),
+          (none : Option (Prod Qp (Agree (DiscreteO Qp))))) : MutexF.ap (IProp GF)) =
+      (some ((1 : Qp).half, toAgree (DiscreteO.mk st)), (none : Option (Prod Qp (Agree (DiscreteO Qp))))) •
+      (some ((1 : Qp).half, toAgree (DiscreteO.mk st)), (none : Option (Prod Qp (Agree (DiscreteO Qp))))) :=
+    Prod.ext (congrArg some (Prod.ext (Qp.half_add_half 1).symm Agree.idemp.symm)) rfl
+  rw [heq]
+  exact iOwn_op.mp
+
+theorem mutexGhost_update {mid : Nat} {st : Option LLBC.DataVal} (st' : Option LLBC.DataVal) :
+    ⊢@{IProp GF} mutexGhost mid 1 st ==∗ mutexGhost mid 1 st' := by
+  unfold mutexGhost
+  iintro H
+  have hupd_inner : ((1 : Qp), toAgree (DiscreteO.mk st)) ~~>
+      ((1 : Qp), toAgree (DiscreteO.mk st')) := by
+    refine Update.discrete.mpr fun mz hv => ?_
+    match mz with
+    | none => exact ⟨Qp.valid_one, Agree.toAgree_valid⟩
+    | some z =>
+      have hle : ((1 : Qp) + z.1).val ≤ 1 := hv.1
+      have hpos : (0 : Rat) < z.1.val := z.1.2
+      have h1 : (1 : Qp).val = 1 := rfl
+      grind
+  have hupd :
+      ((some ((1 : Qp), toAgree (DiscreteO.mk st)),
+          (none : Option (Prod Qp (Agree (DiscreteO Qp))))) : MutexF.ap (IProp GF)) ~~>
+      (some ((1 : Qp), toAgree (DiscreteO.mk st')), none) :=
+    Update.prod _ (.option _ _ hupd_inner) .id
+  iapply iOwn_update hupd $$ H
+
+theorem mutexPark_valid {mid : Nat} {q_f1 q_f2 q_p1 q_p2 : Qp} :
+    ⊢@{IProp GF} mutexPark mid q_f1 q_p1 -∗ mutexPark mid q_f2 q_p2 -∗
+      ⌜(q_f1 + q_f2).val ≤ 1 ∧ q_p1 = q_p2⌝ := by
+  unfold mutexPark
+  iintro H1 H2
+  icombine H1 H2 as H
+  ihave %hv := iOwn_cmraValid $$ H
+  ipureintro
+  have hv2 := hv.2
+  exact ⟨hv2.1, DiscreteO.eqv_inj (toAgree_op_valid_iff_eq.mp hv2.2)⟩
+
+theorem mutexPark_agree {mid : Nat} {q_f1 q_f2 q_p1 q_p2 : Qp} :
+    ⊢@{IProp GF} mutexPark mid q_f1 q_p1 -∗ mutexPark mid q_f2 q_p2 -∗ ⌜q_p1 = q_p2⌝ := by
+  iintro H1 H2
+  icases mutexPark_valid $$ H1 H2 with ⟨-, $⟩
+
+theorem mutexPark_one_l {mid : Nat} {q_f q_p1 q_p2 : Qp} :
+    ⊢@{IProp GF} mutexPark mid 1 q_p1 -∗ mutexPark mid q_f q_p2 -∗ False := by
+  iintro H1 H2
+  icases mutexPark_valid $$ H1 H2 with ⟨%hle, -⟩
+  exact absurd hle (by have := q_f.2; have : (1 : Qp).val = 1 := rfl; grind)
+
+theorem mutexPark_combine {mid : Nat} {q_f1 q_f2 q_p : Qp} :
+    mutexPark (GF := GF) mid q_f1 q_p ∗ mutexPark mid q_f2 q_p ⊢
+      mutexPark mid (q_f1 + q_f2) q_p := by
+  unfold mutexPark
+  have heq :
+      (((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))),
+          some (q_f1 + q_f2, toAgree (DiscreteO.mk q_p))) : MutexF.ap (IProp GF)) =
+      ((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))), some (q_f1, toAgree (DiscreteO.mk q_p))) •
+      ((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))), some (q_f2, toAgree (DiscreteO.mk q_p))) :=
+    Prod.ext rfl (congrArg some (Prod.ext rfl Agree.idemp.symm))
+  rw [heq]
+  exact iOwn_op.mpr
+
+theorem mutexPark_update {mid : Nat} {q_old q_new : Qp} :
+    ⊢@{IProp GF} mutexPark mid 1 q_old ==∗
+      mutexPark mid (1 : Qp).half q_new ∗ mutexPark mid (1 : Qp).half q_new := by
+  unfold mutexPark
+  iintro Hpark
+  have hupd_inner : ((1 : Qp), toAgree (DiscreteO.mk q_old)) ~~>
+      ((1 : Qp), toAgree (DiscreteO.mk q_new)) := by
+    refine Update.discrete.mpr fun mz hv => ?_
+    match mz with
+    | none => exact ⟨Qp.valid_one, Agree.toAgree_valid⟩
+    | some z =>
+      have hle : ((1 : Qp) + z.1).val ≤ 1 := hv.1
+      have hpos : (0 : Rat) < z.1.val := z.1.2
+      have h1 : (1 : Qp).val = 1 := rfl
+      grind
+  have hupd :
+      (((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))),
+          some ((1 : Qp), toAgree (DiscreteO.mk q_old))) : MutexF.ap (IProp GF)) ~~>
+      (none, some ((1 : Qp), toAgree (DiscreteO.mk q_new))) :=
+    Update.prod _ .id (.option _ _ hupd_inner)
+  imod iOwn_update hupd $$ Hpark with Hpark'
+  have heq :
+      (((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))),
+          some ((1 : Qp), toAgree (DiscreteO.mk q_new))) : MutexF.ap (IProp GF)) =
+      ((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))), some ((1 : Qp).half, toAgree (DiscreteO.mk q_new))) •
+      ((none : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal))))), some ((1 : Qp).half, toAgree (DiscreteO.mk q_new))) :=
+    Prod.ext rfl (congrArg some (Prod.ext (Qp.half_add_half 1).symm Agree.idemp.symm))
+  rw [heq]
+  imodintro
+  icases iOwn_op.mp $$ Hpark' with ⟨H1, H2⟩
+  iframe H1 H2
+
+theorem mutex_alloc (hv : LLBC.DataVal) :
+    ⊢@{IProp GF} |==> ∃ mid : Nat,
+      mutexGhost mid (1 : Qp).half (some hv) ∗ mutexModel mid hv ∗ mutexPark mid 1 1 := by
+  let a_half : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal)))) ×
+      Option (Prod Qp (Agree (DiscreteO Qp))) :=
+    (some ((1 : Qp).half, toAgree (DiscreteO.mk (some hv))), none)
+  let a_pk : Option (Prod Qp (Agree (DiscreteO (Option LLBC.DataVal)))) ×
+      Option (Prod Qp (Agree (DiscreteO Qp))) :=
+    (none, some ((1 : Qp), toAgree (DiscreteO.mk (1 : Qp))))
+  have hv_all : ✓ ((a_half • a_half) • a_pk) := by
+    have heq_half : a_half • a_half =
+        (some ((1 : Qp), toAgree (DiscreteO.mk (some hv))),
+          (none : Option (Prod Qp (Agree (DiscreteO Qp))))) :=
+      Prod.ext (congrArg some (Prod.ext (Qp.half_add_half 1) Agree.idemp)) rfl
+    rw [heq_half]
+    exact ⟨⟨Qp.valid_one, Agree.toAgree_valid⟩, ⟨Qp.valid_one, Agree.toAgree_valid⟩⟩
+  imod iOwn_alloc (E := AM.mutexElem) ((a_half • a_half) • a_pk) hv_all with ⟨%mid, Hown⟩
+  imodintro
+  iexists mid
+  icases iOwn_op.mp $$ Hown with ⟨Hgh, Hpk⟩
+  icases iOwn_op.mp $$ Hgh with ⟨Hgh1, Hgh2⟩
+  unfold mutexModel mutexGhost mutexPark
+  iframe Hgh1 Hgh2 Hpk
+
+end AtomicAndMutexTokens
+
+/-! ## Section 2: `SemAdtEntry` for `AtomicI32` and `Mutex<T>`, and `atomicMutexAdtEnv` -/
+
+section SemAdtEntries
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+
+local instance instInvGS_adt [inst : PL.Iris.PLGS hlc GF] : InvGS_gen hlc GF := inst.invGS
+
+/-- `LLBC.AdtSpec` for `AtomicI32`: 1-cell `!Freeze`, `Send`, `Sync` wrapper with `Nat` model (`aid`). -/
+@[reducible] def atomicI32Spec : LLBC.AdtSpec :=
+  .mk "AtomicI32" .nil 0 .nat { isFreeze := Bool.false, isSend := Bool.true, isSync := Bool.true }
+
+/-- Cross-thread synchronization invariant body for `&AtomicI32`:
+    couples VerusBelt `pcellFrag cid (some [.lit (.int n)])` with authoritative `atomicAuth aid n`. -/
+def atomicSyncInv (cid : LLBC.CellId) (aid : Nat) : IProp GF :=
+  iprop(∃ n : Int, LLBC.Iris.pcellFrag cid (some [.lit (.int n)]) ∗ atomicAuth aid n)
+
+instance instTimelessAtomicSyncInv (cid : LLBC.CellId) (aid : Nat) :
+    BI.Timeless (PROP := IProp GF) (atomicSyncInv cid aid) := by
+  unfold atomicSyncInv; infer_instance
+
+/-- `SemAdtEntry` for `AtomicI32`:
+    - `adtOwn`: `γt`-independent (`Send` by `rfl`), owns `pcellAuth`/`pcellPark`/`pcellFrag` and `atomicAuth`.
+    - `adtShr`: `γt`-independent (`unsafe impl Sync` by `rfl`), delegates `a` to `P_pcell` and
+      wraps `atomicSyncInv` in `CancelableInvariant.cinv (libSyncN .@ aid)`. -/
+def atomicSemAdtEntry : LLBC.Iris.SemAdtEntry hlc GF atomicI32Spec where
+  adtOwn _ mv aux vs :=
+    match mv, aux with
+    | .nat aid, .nat cid =>
+      iprop(∃ n : Int, ⌜vs = [.lit (.int n)]⌝ ∗
+        LLBC.Iris.pcellAuth cid (some [.lit (.int n)]) ∗
+        (∃ q_i, LLBC.Iris.pcellPark cid 1 q_i) ∗
+        LLBC.Iris.pcellFrag cid (some [.lit (.int n)]) ∗
+        atomicAuth aid n)
+    | _, _ => iprop(False)
+  adtShr _ q a mv aux :=
+    match mv, aux with
+    | .nat aid, .prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a)) =>
+      iprop(
+        CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid) γ_sh
+          (LLBC.Iris.P_pcell a .int cid γ_sh) ∗
+        CancelableInvariant.own γ_sh q ∗
+        CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ aid) γ_a (atomicSyncInv cid aid) ∗
+        CancelableInvariant.own γ_a q)
+    | _, _ => iprop(False)
+  timeless_own _ mv aux _ := by
+    cases mv <;> cases aux <;> infer_instance
+  fractional_shr _ a mv aux := by
+    cases mv with
+    | nat aid =>
+      cases aux with
+      | prod cid_v rest =>
+        cases cid_v with
+        | nat cid =>
+          cases rest with
+          | prod gsh_v ga_v =>
+            cases gsh_v with
+            | nat γ_sh =>
+              cases ga_v with
+              | nat γ_a =>
+                dsimp only
+                refine ⟨fun p q => ⟨?_, ?_⟩⟩
+                · iintro ⟨#Hc1, Ho1, #Hc2, Ho2⟩
+                  icases (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_sh r) p q).mp
+                    $$ Ho1 with ⟨Ho1a, Ho1b⟩
+                  icases (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_a r) p q).mp
+                    $$ Ho2 with ⟨Ho2a, Ho2b⟩
+                  isplitl [Ho1a Ho2a] <;> (iframe Hc1 Hc2; iframe)
+                · iintro ⟨⟨#Hc1, Ho1a, #Hc2, Ho2a⟩, ⟨_, Ho1b, _, Ho2b⟩⟩
+                  iframe Hc1 Hc2
+                  isplitl [Ho1a Ho1b]
+                  · iapply (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_sh r) p q).mpr
+                    iframe Ho1a Ho1b
+                  · iapply (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_a r) p q).mpr
+                    iframe Ho2a Ho2b
+              | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+            | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+          | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+        | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+      | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+    | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+  share := by
+    intro E γt a mv ownAux vs _
+    cases mv with
+    | nat aid =>
+      cases ownAux with
+      | nat cid =>
+        iintro ⟨Hsl, %n, %hvs, Hauth, Hpark, Hfrag, Ha_auth⟩
+        subst hvs
+        imod LLBC.Iris.pcell_share (τ := .int) $$ Hsl [] Hauth Hpark with ⟨%γ_sh, #Hcinv_p, Hown_p⟩
+        · ipureintro; rfl
+        imod CancelableInvariant.alloc E (LLBC.Iris.libSyncN .@ aid) (atomicSyncInv cid aid)
+          $$ [Hfrag Ha_auth] with ⟨%γ_a, #Hcinv_a, Hown_a⟩
+        · inext; unfold atomicSyncInv; iexists n; iframe Hfrag Ha_auth
+        imodintro
+        iexists (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a)))
+        dsimp only
+        iframe Hcinv_p Hown_p Hcinv_a Hown_a
+      | _ => iintro ⟨_, H⟩; iexfalso; iexact H
+    | _ => iintro ⟨_, H⟩; iexfalso; iexact H
+  unshare := by
+    intro E γt a mv shrAux hsub
+    cases mv with
+    | nat aid =>
+      cases shrAux with
+      | prod cid_v rest =>
+        cases cid_v with
+        | nat cid =>
+          cases rest with
+          | prod gsh_v ga_v =>
+            cases gsh_v with
+            | nat γ_sh =>
+              cases ga_v with
+              | nat γ_a =>
+                iintro ⟨#Hcinv_p, Hown_p, #Hcinv_a, Hown_a⟩
+                imod LLBC.Iris.pcell_unshare hsub $$ Hcinv_p Hown_p
+                  with ⟨%vs', %hlen', Hsl, Hauth, Hpark⟩
+                have hsub_a : ↑(LLBC.Iris.libSyncN .@ aid) ⊆ E :=
+                  CoPset.subseteq_trans (nclose_subseteq _ _)
+                    (CoPset.subseteq_trans LLBC.Iris.libSyncN_sub_syncN hsub)
+                imod CancelableInvariant.cancel E hsub_a $$ Hcinv_a Hown_a with >Hinv
+                unfold atomicSyncInv
+                icases Hinv with ⟨%n, Hfrag, Ha_auth⟩
+                icases LLBC.Iris.pcellAuth_frag_agree $$ Hauth Hfrag with %heq_vs
+                injection heq_vs with heq_vs'
+                subst heq_vs'
+                imodintro
+                iexists (.nat cid), [.lit (.int n)]
+                isplit; · ipureintro; rfl
+                iframe Hsl
+                dsimp only
+                iexists n
+                isplit; · ipureintro; rfl
+                iframe Hauth Hpark Hfrag Ha_auth
+              | _ => iintro H; iexfalso; iexact H
+            | _ => iintro H; iexfalso; iexact H
+          | _ => iintro H; iexfalso; iexact H
+        | _ => iintro H; iexfalso; iexact H
+      | _ => iintro H; iexfalso; iexact H
+    | _ => iintro H; iexfalso; iexact H
+  hSend _ _ _ _ _ _ _ := BI.entails_refl
+  hSync _ _ _ _ _ _ _ _ := BI.entails_refl
+
+/-- Open `UnsafeCell` cell permission over any `SemTyInterp` using only `[LLBCBaseGS hlc GF]`.
+    Definitionally equal to `LLBC.Iris.UnsafeCellPermSem` whenever `[LLBC.Iris.LLBCGS hlc GF]` is in scope. -/
+def unsafeCellPermSem (I_T : LLBC.Iris.SemTyInterp hlc GF) (γt : LLBC.ThreadId)
+    (cid : LLBC.CellId) (v : LLBC.Val) : IProp GF :=
+  iprop(∃ vs : PL.PLVal, LLBC.Iris.pcellFrag cid (some vs) ∗ I_T.own γt v vs)
+
+instance instTimelessUnsafeCellPermSemLocal (I_T : LLBC.Iris.SemTyInterp hlc GF)
+    (γt : LLBC.ThreadId) (cid : CellId) (v : LLBC.Val) :
+    BI.Timeless (PROP := IProp GF) (unsafeCellPermSem I_T γt cid v) := by
+  unfold unsafeCellPermSem
+  haveI := fun vs => I_T.timeless_own γt v vs
+  infer_instance
+
+omit [AtomicMutexGpreS GF] in
+theorem unsafeCellPermSem_send {τ : LLBC.Ty} {I_T : LLBC.Iris.SemTyInterp hlc GF} {cid : CellId}
+    {v : LLBC.Val} {hv : LLBC.DataVal} {γt γt' : LLBC.ThreadId}
+    (hsend : LLBC.Iris.IsSemSend τ I_T) (hplain : LLBC.OwnPlainValTyLLBC τ v hv) :
+    unsafeCellPermSem I_T γt cid v ⊢@{IProp GF} unsafeCellPermSem I_T γt' cid v := by
+  unfold unsafeCellPermSem
+  iintro ⟨%vs, Hfrag, Hown⟩
+  iexists vs; iframe Hfrag
+  iapply hsend hv v vs γt γt' hplain $$ Hown
+
+/-- `LLBC.AdtSpec` for `Mutex<T>`: `(1 + τ.sizeof)`-cell `!Freeze` wrapper with
+    `isSend := τ.isSend` and `isSync := τ.isSend` (`unsafe impl Sync` when `T : Send`). -/
+@[reducible] def mutexSpec (τ : LLBC.Ty) : LLBC.AdtSpec :=
+  .mk "Mutex" (.cons τ .nil) τ.sizeof .nat
+    { isFreeze := Bool.false, isSend := τ.isSend, isSync := τ.isSend }
+
+/-- Cross-thread synchronization invariant body for `&Mutex<T>`:
+    - Unlocked: `lk = 0`, valid `v`/`hv` on some `γt_src`, `unsafeCellPermSem I_T γt_src cid_v v`,
+      `mutexGhost mid (1.half) (some hv)`, and `∃ q_i, mutexPark mid 1 q_i`.
+    - Locked: `lk = 1`, `mutexPark mid (1.half) q_p`, `cinv.own γ_m q_p`, and `cinv.own γ_sh_v q_p`. -/
+def mutexSyncInv (τ : LLBC.Ty) (I_T : LLBC.Iris.SemTyInterp hlc GF)
+    (cid_lk cid_v : LLBC.CellId) (mid γ_m γ_sh_v : GName) : IProp GF :=
+  iprop(
+    (LLBC.Iris.pcellFrag cid_lk (some [.lit (.int 0)]) ∗
+      ∃ (v : LLBC.Val) (hv : LLBC.DataVal) (γt_src : LLBC.ThreadId),
+        ⌜LLBC.OwnPlainValTyLLBC τ v hv⌝ ∗
+        unsafeCellPermSem I_T γt_src cid_v v ∗
+        mutexGhost mid (1 : Qp).half (some hv) ∗
+        (∃ q_i : Qp, mutexPark mid 1 q_i)) ∨
+    (LLBC.Iris.pcellFrag cid_lk (some [.lit (.int 1)]) ∗
+      ∃ q_p : Qp,
+        mutexPark mid (1 : Qp).half q_p ∗
+        CancelableInvariant.own γ_m q_p ∗
+        CancelableInvariant.own γ_sh_v q_p))
+
+instance instTimelessMutexSyncInv (τ : LLBC.Ty) (I_T : LLBC.Iris.SemTyInterp hlc GF)
+    (cid_lk cid_v : LLBC.CellId) (mid γ_m γ_sh_v : GName) :
+    BI.Timeless (PROP := IProp GF) (mutexSyncInv τ I_T cid_lk cid_v mid γ_m γ_sh_v) := by
+  unfold mutexSyncInv
+  haveI := fun (γt_src : LLBC.ThreadId) (v : LLBC.Val) =>
+    instTimelessUnsafeCellPermSemLocal I_T γt_src cid_v v
+  infer_instance
+
+/-- `SemAdtEntry` for `Mutex<T>` parameterized by inner type `τ` and semantic interpretation `I_T`. -/
+def mutexSemAdtEntry (τ : LLBC.Ty) (I_T : LLBC.Iris.SemTyInterp hlc GF) :
+    LLBC.Iris.SemAdtEntry hlc GF (mutexSpec τ) where
+  adtOwn γt mv aux vs :=
+    match mv, aux with
+    | .nat mid, .prod (.nat cid_lk) (.nat cid_v) =>
+      iprop(∃ (v : LLBC.Val) (hv : LLBC.DataVal) (vs_v : PL.PLVal),
+        ⌜τ.isSend = Bool.true ∧ LLBC.Iris.IsSemSend τ I_T ∧
+          LLBC.OwnPlainValTyLLBC τ v hv ∧
+          vs = .lit (.int 0) :: vs_v ∧ vs_v.length = τ.sizeof⌝ ∗
+        LLBC.Iris.pcellAuth cid_lk (some [.lit (.int 0)]) ∗
+        (∃ q_i, LLBC.Iris.pcellPark cid_lk 1 q_i) ∗
+        LLBC.Iris.pcellFrag cid_lk (some [.lit (.int 0)]) ∗
+        LLBC.Iris.pcellAuth cid_v (some vs_v) ∗
+        (∃ q_i, LLBC.Iris.pcellPark cid_v 1 q_i) ∗
+        unsafeCellPermSem I_T γt cid_v v ∗
+        mutexGhost mid (1 : Qp).half (some hv) ∗
+        (∃ q_i, mutexPark mid 1 q_i))
+    | _, _ => iprop(False)
+  adtShr _ q a mv aux :=
+    match mv, aux with
+    | .nat mid, .prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m)))) =>
+      iprop(
+        ⌜τ.isSend = Bool.true ∧ LLBC.Iris.IsSemSend τ I_T⌝ ∗
+        CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_lk) γ_sh_lk
+          (LLBC.Iris.P_pcell a .int cid_lk γ_sh_lk) ∗
+        CancelableInvariant.own γ_sh_lk q ∗
+        CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_v) γ_sh_v
+          (LLBC.Iris.P_pcell (a.shift 1) τ cid_v γ_sh_v) ∗
+        CancelableInvariant.own γ_sh_v q ∗
+        CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ mid) γ_m
+          (mutexSyncInv τ I_T cid_lk cid_v mid γ_m γ_sh_v) ∗
+        CancelableInvariant.own γ_m q)
+    | _, _ => iprop(False)
+  timeless_own γt mv aux _ := by
+    haveI := fun (v : LLBC.Val) (cid_v : LLBC.CellId) =>
+      instTimelessUnsafeCellPermSemLocal I_T γt cid_v v
+    cases mv with
+    | nat _ =>
+      cases aux with
+      | prod a b => cases a <;> cases b <;> infer_instance
+      | _ => infer_instance
+    | _ => infer_instance
+  fractional_shr _ a mv aux := by
+    cases mv with
+    | nat mid =>
+      cases aux with
+      | prod a1 b1 =>
+        cases a1 with
+        | nat cid_lk =>
+          cases b1 with
+          | prod a2 b2 =>
+            cases a2 with
+            | nat cid_v =>
+              cases b2 with
+              | prod a3 b3 =>
+                cases a3 with
+                | nat γ_sh_lk =>
+                  cases b3 with
+                  | prod a4 b4 =>
+                    cases a4 with
+                    | nat γ_sh_v =>
+                      cases b4 with
+                      | nat γ_m =>
+                        dsimp only
+                        refine ⟨fun p q => ⟨?_, ?_⟩⟩
+                        · iintro ⟨#Hpure, #Hc1, Ho1, #Hc2, Ho2, #Hc3, Ho3⟩
+                          icases (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_sh_lk r) p q).mp
+                            $$ Ho1 with ⟨Ho1a, Ho1b⟩
+                          icases (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_sh_v r) p q).mp
+                            $$ Ho2 with ⟨Ho2a, Ho2b⟩
+                          icases (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_m r) p q).mp
+                            $$ Ho3 with ⟨Ho3a, Ho3b⟩
+                          isplitl [Ho1a Ho2a Ho3a] <;> (iframe Hpure Hc1 Hc2 Hc3; iframe)
+                        · iintro ⟨⟨#Hpure, #Hc1, Ho1a, #Hc2, Ho2a, #Hc3, Ho3a⟩,
+                                  ⟨_, _, Ho1b, _, Ho2b, _, Ho3b⟩⟩
+                          iframe Hpure Hc1 Hc2 Hc3
+                          isplitl [Ho1a Ho1b]
+                          · iapply (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_sh_lk r) p q).mpr
+                            iframe Ho1a Ho1b
+                          isplitl [Ho2a Ho2b]
+                          · iapply (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_sh_v r) p q).mpr
+                            iframe Ho2a Ho2b
+                          · iapply (Fractional.fractional (Φ := fun r => CancelableInvariant.own (GF := GF) γ_m r) p q).mpr
+                            iframe Ho3a Ho3b
+                      | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+                    | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+                  | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+                | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+              | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+            | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+          | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+        | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+      | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+    | _ => exact ⟨fun _ _ => ⟨by iintro H; iexfalso; iexact H, by iintro ⟨H, _⟩; iexact H⟩⟩
+  share := by
+    intro E γt a mv ownAux vs _
+    cases mv with
+    | nat mid =>
+      cases ownAux with
+      | prod a1 b1 =>
+        cases a1 with
+        | nat cid_lk =>
+          cases b1 with
+          | nat cid_v =>
+            iintro ⟨Hsl, %v, %hv, %vs_v, ⟨%hsend, %hSemSend, %hplain, %hvs, %hlen_v⟩,
+              Hauth_lk, Hpark_lk, Hfrag_lk, Hauth_v, Hpark_v, Hperm_v, Hgh, Hpark_m⟩
+            subst hvs
+            icases (BIBase.BiEntails.of_eq
+                (PL.Iris.pointsToSlice_cons a (.own 1) (.lit (.int 0)) vs_v)).mp $$ Hsl
+              with ⟨Hcell_lk, Hsl_v⟩
+            have Hsl_lk : (a ↦slice{.own 1} [.lit (.int 0)]) ⊣⊢@{IProp GF} (a ↦cell .lit (.int 0)) :=
+              PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int 0))
+            ihave Hsl_lk' := Hsl_lk.mpr $$ Hcell_lk
+            imod LLBC.Iris.pcell_share (τ := .int) $$ Hsl_lk' [] Hauth_lk Hpark_lk
+              with ⟨%γ_sh_lk, #Hcinv_lk, Hown_lk⟩
+            · ipureintro; rfl
+            imod LLBC.Iris.pcell_share (τ := τ) $$ Hsl_v [] Hauth_v Hpark_v
+              with ⟨%γ_sh_v, #Hcinv_v, Hown_v⟩
+            · ipureintro; exact hlen_v
+            imod CancelableInvariant.alloc_strong (fun _ => True) PredInfinite.true E
+              (LLBC.Iris.libSyncN .@ mid) with ⟨%γ_m, _, Hown_m, Halloc_m⟩
+            imod Halloc_m $$ %(mutexSyncInv τ I_T cid_lk cid_v mid γ_m γ_sh_v)
+                [Hfrag_lk Hperm_v Hgh Hpark_m] with #Hcinv_m
+            · inext
+              unfold mutexSyncInv
+              ileft
+              iframe Hfrag_lk
+              iexists v, hv, γt
+              iframe Hperm_v Hgh Hpark_m
+              ipureintro; exact hplain
+            imodintro
+            iexists (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m)))))
+            dsimp only
+            iframe Hcinv_lk Hown_lk Hcinv_v Hown_v Hcinv_m Hown_m
+            ipureintro; exact ⟨hsend, hSemSend⟩
+          | _ => iintro ⟨_, H⟩; iexfalso; iexact H
+        | _ => iintro ⟨_, H⟩; iexfalso; iexact H
+      | _ => iintro ⟨_, H⟩; iexfalso; iexact H
+    | _ => iintro ⟨_, H⟩; iexfalso; iexact H
+  unshare := by
+    intro E γt a mv shrAux hsub
+    cases mv with
+    | nat mid =>
+      cases shrAux with
+      | prod a1 b1 =>
+        cases a1 with
+        | nat cid_lk =>
+          cases b1 with
+          | prod a2 b2 =>
+            cases a2 with
+            | nat cid_v =>
+              cases b2 with
+              | prod a3 b3 =>
+                cases a3 with
+                | nat γ_sh_lk =>
+                  cases b3 with
+                  | prod a4 b4 =>
+                    cases a4 with
+                    | nat γ_sh_v =>
+                      cases b4 with
+                      | nat γ_m =>
+                        iintro ⟨⟨%hsend, %hSemSend⟩,
+                          #Hcinv_lk, Hown_lk, #Hcinv_v, Hown_v, #Hcinv_m, Hown_m⟩
+                        have hsub_m : ↑(LLBC.Iris.libSyncN .@ mid) ⊆ E :=
+                          CoPset.subseteq_trans (nclose_subseteq _ _)
+                            (CoPset.subseteq_trans LLBC.Iris.libSyncN_sub_syncN hsub)
+                        imod CancelableInvariant.cancel E hsub_m $$ Hcinv_m Hown_m with >Hbody
+                        unfold mutexSyncInv
+                        icases Hbody with (⟨Hfrag_lk, %v, %hv, %γt_src, %hplain, Hperm_v, Hgh, Hpark_m⟩ |
+                            ⟨_, %q_p, -, -, Hown_v_bad⟩)
+                        · imod LLBC.Iris.pcell_unshare hsub $$ Hcinv_lk Hown_lk
+                            with ⟨%vs_lk, %hlen_lk, Hsl_lk, Hauth_lk, Hpark_lk⟩
+                          icases LLBC.Iris.pcellAuth_frag_agree $$ Hauth_lk Hfrag_lk with %heq_lk
+                          injection heq_lk with heq_lk'
+                          subst heq_lk'
+                          imod LLBC.Iris.pcell_unshare hsub $$ Hcinv_v Hown_v
+                            with ⟨%vs_v, %hlen_v, Hsl_v, Hauth_v, Hpark_v⟩
+                          ihave Hperm_v' : unsafeCellPermSem I_T γt cid_v v $$ [Hperm_v]
+                          · iapply (unsafeCellPermSem_send hSemSend hplain) $$ Hperm_v
+                          have Hsl_lk_cell : (a ↦slice{.own 1} [.lit (.int 0)]) ⊣⊢@{IProp GF}
+                              (a ↦cell .lit (.int 0)) :=
+                            PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int 0))
+                          icases Hsl_lk_cell.mp $$ Hsl_lk with Hcell_lk
+                          imodintro
+                          iexists (.prod (.nat cid_lk) (.nat cid_v)), (.lit (.int 0) :: vs_v)
+                          isplit
+                          · ipureintro; simp [LLBC.AdtSpec.sizeof, hlen_v]
+                          isplitl [Hcell_lk Hsl_v]
+                          · rw [PL.Iris.pointsToSlice_cons]
+                            iframe Hcell_lk Hsl_v
+                          · dsimp only
+                            iexists v, hv, vs_v
+                            iframe Hauth_lk Hpark_lk Hfrag_lk Hauth_v Hpark_v Hperm_v' Hgh Hpark_m
+                            ipureintro; exact ⟨hsend, hSemSend, hplain, rfl, hlen_v⟩
+                        · iexfalso
+                          iapply CancelableInvariant.own_one_l $$ Hown_v Hown_v_bad
+                      | _ => iintro H; iexfalso; iexact H
+                    | _ => iintro H; iexfalso; iexact H
+                  | _ => iintro H; iexfalso; iexact H
+                | _ => iintro H; iexfalso; iexact H
+              | _ => iintro H; iexfalso; iexact H
+            | _ => iintro H; iexfalso; iexact H
+          | _ => iintro H; iexfalso; iexact H
+        | _ => iintro H; iexfalso; iexact H
+      | _ => iintro H; iexfalso; iexact H
+    | _ => iintro H; iexfalso; iexact H
+  hSend _ mv aux _ γt γt' _ := by
+    cases mv with
+    | nat mid =>
+      cases aux with
+      | prod a1 b1 =>
+        cases a1 with
+        | nat cid_lk =>
+          cases b1 with
+          | nat cid_v =>
+            iintro ⟨%v, %hv, %vs_v, ⟨%hsend, %hSemSend, %hplain, %hvs, %hlen_v⟩,
+              Hauth_lk, Hpark_lk, Hfrag_lk, Hauth_v, Hpark_v, Hperm_v, Hgh, Hpark_m⟩
+            iexists v, hv, vs_v
+            iframe Hauth_lk Hpark_lk Hfrag_lk Hauth_v Hpark_v Hgh Hpark_m
+            isplit; · ipureintro; exact ⟨hsend, hSemSend, hplain, hvs, hlen_v⟩
+            iapply (unsafeCellPermSem_send hSemSend hplain) $$ Hperm_v
+          | _ => exact BI.entails_refl
+        | _ => exact BI.entails_refl
+      | _ => exact BI.entails_refl
+    | _ => exact BI.entails_refl
+  hSync _ _ _ _ _ _ _ _ := BI.entails_refl
+
+/-- Combined `SemAdtEnv` for `AtomicI32` and `Mutex<T>`. -/
+def atomicMutexAdtEnv {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF] :
+    LLBC.Iris.SemAdtEnv hlc GF
+  | s, args =>
+    if h : s = atomicI32Spec then
+      cast (congrArg (LLBC.Iris.SemAdtEntry hlc GF) h.symm) atomicSemAdtEntry
+    else match args with
+    | [(_, I_T)] =>
+      match s.typeArgs with
+      | .cons τ .nil =>
+        if hτ : s = mutexSpec τ then
+          cast (congrArg (LLBC.Iris.SemAdtEntry hlc GF) hτ.symm) (mutexSemAdtEntry τ I_T)
+        else
+          LLBC.Iris.SemAdtEntry.empty s
+      | _ => LLBC.Iris.SemAdtEntry.empty s
+    | _ => LLBC.Iris.SemAdtEntry.empty s
+
+theorem atomicMutexAdtEnv_wf {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF] :
+    LLBC.Iris.WellFormedSemAdtEnv (atomicMutexAdtEnv (hlc := hlc) (GF := GF)) :=
+  LLBC.Iris.WellFormedSemAdtEnv.ofEntries _
+
+@[simp]
+theorem evalAdtSpecSem_atomicI32 {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF] :
+    LLBC.Iris.evalAdtSpecSem (atomicMutexAdtEnv (hlc := hlc) (GF := GF)) atomicI32Spec =
+      atomicSemAdtEntry := by
+  rw [LLBC.Iris.evalAdtSpecSem_eq]
+  dsimp only [atomicMutexAdtEnv]
+  rw [dite_eq_left_of_eq_true (eq_true rfl)]
+  exact cast_eq _ _
+
+@[simp]
+theorem evalAdtSpecSem_mutex {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF] (τ : LLBC.Ty) :
+    LLBC.Iris.evalAdtSpecSem (atomicMutexAdtEnv (hlc := hlc) (GF := GF)) (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (atomicMutexAdtEnv (hlc := hlc) (GF := GF)) τ) := by
+  rw [LLBC.Iris.evalAdtSpecSem_eq]
+  dsimp only [atomicMutexAdtEnv, LLBC.Iris.evalTyListSem]
+  have hne : mutexSpec τ ≠ atomicI32Spec := by
+    intro h
+    have hname : ("Mutex" : String) = "AtomicI32" := congrArg LLBC.AdtSpec.name h
+    exact absurd hname (by decide)
+  rw [dite_eq_right_of_eq_false (eq_false hne)]
+  have hta : (mutexSpec τ).typeArgs = .cons τ .nil := rfl
+  rw [hta]
+  dsimp only [LLBC.Iris.evalTyListSem]
+  rw [dite_eq_left_of_eq_true (eq_true rfl)]
+  exact cast_eq _ _
+
+/-- Canonical `AtomicMutexGpreS GF` picked from `Nonempty (AtomicMutexGpreS GF)` so
+    `LinkedProg.adtEnv` (which only receives `[LLBCBaseGS hlc GF]`) agrees with the
+    instance used inside `pl_adequate_*_gen`. -/
+@[instance_reducible]
+noncomputable def chosenAtomicMutexGpreS (GF : BundledGFunctors)
+    (h : Nonempty (AtomicMutexGpreS GF)) : AtomicMutexGpreS GF :=
+  Classical.choice h
+
+/-- `SemAdtEnv` adapter for `LinkedProg.adtEnv`: dispatches to `atomicMutexAdtEnv` whenever
+    `AtomicMutexGpreS GF` is inhabited, and falls back to `SemAdtEnv.empty` otherwise. -/
+noncomputable def dynAtomicMutexAdtEnv {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] : LLBC.Iris.SemAdtEnv hlc GF :=
+  @dite _ (Nonempty (AtomicMutexGpreS GF)) (Classical.propDecidable _)
+    (fun h => @atomicMutexAdtEnv hlc GF _ (chosenAtomicMutexGpreS GF h))
+    (fun _ => LLBC.Iris.SemAdtEnv.empty)
+
+theorem dynAtomicMutexAdtEnv_wf {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] :
+    LLBC.Iris.WellFormedSemAdtEnv (dynAtomicMutexAdtEnv (hlc := hlc) (GF := GF)) := by
+  unfold dynAtomicMutexAdtEnv
+  by_cases h : Nonempty (AtomicMutexGpreS GF)
+  · rw [dite_eq_left_of_eq_true (eq_true h)]
+    exact @atomicMutexAdtEnv_wf hlc GF _ (chosenAtomicMutexGpreS GF h)
+  · rw [dite_eq_right_of_eq_false (eq_false h)]
+    exact LLBC.Iris.WellFormedSemAdtEnv.empty
+
+theorem dynAtomicMutexAdtEnv_eq {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] (h : Nonempty (AtomicMutexGpreS GF)) :
+    dynAtomicMutexAdtEnv (hlc := hlc) (GF := GF) =
+      @atomicMutexAdtEnv hlc GF _ (chosenAtomicMutexGpreS GF h) := by
+  unfold dynAtomicMutexAdtEnv
+  exact dite_eq_left_of_eq_true (eq_true h)
+
+end SemAdtEntries
+
+/-! ## Section 3: Part A — `AtomicI32` Externs, `MagicSpecs.ofAtomic`, and Soundness -/
+
+section AtomicI32Externs
+
+/-! ### `LLBC` Signatures, `PL` Implementations, and Typed `SpecE` `FnLean` Models -/
+
+@[reducible] def atomicNewSig : LLBC.FunSig :=
+  { name := "atomic_new", regions := [], params := [("n", .int)], retTy := .adt atomicI32Spec }
+
+@[reducible] def atomicIntoInnerSig : LLBC.FunSig :=
+  { name := "atomic_into_inner", regions := [], params := [("a", .adt atomicI32Spec)], retTy := .int }
+
+@[reducible] def atomicLoadSig : LLBC.FunSig :=
+  { name := "atomic_load", regions := [0], params := [("a", .ref 0 (.adt atomicI32Spec))], retTy := .int }
+
+@[reducible] def atomicStoreSig : LLBC.FunSig :=
+  { name := "atomic_store", regions := [0],
+    params := [("a", .ref 0 (.adt atomicI32Spec)), ("v", .int)], retTy := .unit }
+
+@[reducible] def atomicCasSig : LLBC.FunSig :=
+  { name := "atomic_cas", regions := [0],
+    params := [("a", .ref 0 (.adt atomicI32Spec)), ("expected", .int), ("desired", .int)],
+    retTy := .bool }
+
+@[reducible] def atomicNewPLDecl : PL.FunDecl :=
+  { name := "atomic_new"
+    params := ["n"]
+    locals := []
+    retVar := "ret"
+    retSz := 1
+    body := .seq (.assign (.var "ret") (.op (.copy (.var "n")))) .ret }
+
+@[reducible] def atomicIntoInnerPLDecl : PL.FunDecl :=
+  { name := "atomic_into_inner"
+    params := ["a"]
+    locals := []
+    retVar := "ret"
+    retSz := 1
+    body := .seq (.assign (.var "ret") (.op (.copy (.var "a")))) .ret }
+
+@[reducible] def atomicLoadPLDecl : PL.FunDecl :=
+  { name := "atomic_load"
+    params := ["a"]
+    locals := []
+    retVar := "ret"
+    retSz := 1
+    body := .seq (.atomicLoad (.var "ret") (.copy (.var "a"))) .ret }
+
+@[reducible] def atomicStorePLDecl : PL.FunDecl :=
+  { name := "atomic_store"
+    params := ["a", "v"]
+    locals := []
+    retVar := "ret"
+    retSz := 1
+    body :=
+      .seq (.atomicStore (.copy (.var "a")) (.copy (.var "v")))
+           (.seq (.assign (.var "ret") (.op (.lit .unit))) .ret) }
+
+@[reducible] def atomicCasPLDecl : PL.FunDecl :=
+  { name := "atomic_cas"
+    params := ["a", "expected", "desired"]
+    locals := []
+    retVar := "ret"
+    retSz := 1
+    body := .seq (.cas (.var "ret") (.copy (.var "a")) (.copy (.var "expected")) (.copy (.var "desired"))) .ret }
+
+def atomicNewFn : LLBCSharp.FnLean SpecE atomicNewSig.toSymbolicStub :=
+  fun n => LLBCSharp.SpecE.call "atomic" "new" [.lit (.int n)] (.data (.adt "AtomicI32" .nat))
+
+def atomicIntoInnerFn : LLBCSharp.FnLean SpecE atomicIntoInnerSig.toSymbolicStub :=
+  fun aid => LLBCSharp.SpecE.call "atomic" "into_inner" [.adt "AtomicI32" (.nat aid)] (.data .int)
+
+def atomicLoadFn : LLBCSharp.FnLean SpecE atomicLoadSig.toSymbolicStub :=
+  fun aid => LLBCSharp.SpecE.call "atomic" "load" [.adt "AtomicI32" (.nat aid)] (.data .int)
+
+def atomicStoreFn : LLBCSharp.FnLean SpecE atomicStoreSig.toSymbolicStub :=
+  fun x =>
+    LLBCSharp.SpecE.call "atomic" "store" [.adt "AtomicI32" (.nat x.1), .lit (.int x.2)] (.data .unit)
+
+def atomicCasFn : LLBCSharp.FnLean SpecE atomicCasSig.toSymbolicStub :=
+  fun x =>
+    LLBCSharp.SpecE.call "atomic" "cas"
+      [.adt "AtomicI32" (.nat x.1), .lit (.int x.2.1), .lit (.int x.2.2)] (.data .bool)
+
+@[reducible] def atomicNewExtern : ExternFun SpecE :=
+  { sig := atomicNewSig, plDecl := atomicNewPLDecl,
+    fSem := LLBCSharp.wrapFnToSem atomicNewSig.toSymbolicStub atomicNewFn }
+
+@[reducible] def atomicIntoInnerExtern : ExternFun SpecE :=
+  { sig := atomicIntoInnerSig, plDecl := atomicIntoInnerPLDecl,
+    fSem := LLBCSharp.wrapFnToSem atomicIntoInnerSig.toSymbolicStub atomicIntoInnerFn }
+
+@[reducible] def atomicLoadExtern : ExternFun SpecE :=
+  { sig := atomicLoadSig, plDecl := atomicLoadPLDecl,
+    fSem := LLBCSharp.wrapFnToSem atomicLoadSig.toSymbolicStub atomicLoadFn }
+
+@[reducible] def atomicStoreExtern : ExternFun SpecE :=
+  { sig := atomicStoreSig, plDecl := atomicStorePLDecl,
+    fSem := LLBCSharp.wrapFnToSem atomicStoreSig.toSymbolicStub atomicStoreFn }
+
+@[reducible] def atomicCasExtern : ExternFun SpecE :=
+  { sig := atomicCasSig, plDecl := atomicCasPLDecl,
+    fSem := LLBCSharp.wrapFnToSem atomicCasSig.toSymbolicStub atomicCasFn }
+
+def atomicExternFuns : List (ExternFun SpecE) :=
+  [atomicNewExtern, atomicIntoInnerExtern, atomicLoadExtern, atomicStoreExtern, atomicCasExtern]
+
+theorem atomicExternFuns_wf : ∀ ef ∈ atomicExternFuns, ef.WellFormed := by
+  intro ef hef
+  simp only [atomicExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
+  rcases hef with rfl | rfl | rfl | rfl | rfl <;> prove_extern_wf
+
+/-! ### `atomicMagicSpecs` (`ofHoareAll` for `new`/`into_inner`, `ofAtomic syncN` for `load`/`store`/`cas`) -/
+
+def atomicLifeHoare {GF : BundledGFunctors} [AtomicMutexGpreS GF] :
+    ∀ c : LLBCSharp.SpecCall, HoareMagicSpec GF SpecE c
+  | ⟨"atomic", "new", [.lit (.int n)], _, .data (.adt "AtomicI32" .nat)⟩ =>
+    { Idx := Unit
+      Pre _ := iprop(True)
+      Post _ (aid : Nat) := atomicModel aid n }
+  | ⟨"atomic", "into_inner", [.adt "AtomicI32" (.nat aid)], _, .data .int⟩ =>
+    { Idx := Int
+      Pre n := atomicModel aid n
+      Post n (r : Int) := iprop(⌜r = n⌝) }
+  | _ => { Idx := Empty, Pre e := e.elim, Post e _ := e.elim }
+
+def atomicAtomicSpec {GF : BundledGFunctors} [AtomicMutexGpreS GF] :
+    ∀ c : LLBCSharp.SpecCall, AtomicMagicSpec GF SpecE c
+  | ⟨"atomic", "load", [.adt "AtomicI32" (.nat aid)], _, .data .int⟩ =>
+    { Idx := Int
+      Pre n := atomicModel aid n
+      Post n (r : Int) := iprop(⌜r = n⌝ ∗ atomicModel aid n) }
+  | ⟨"atomic", "store", [.adt "AtomicI32" (.nat aid), .lit (.int v)], _, .data .unit⟩ =>
+    { Idx := Int
+      Pre old := atomicModel aid old
+      Post _ (_ : Unit) := atomicModel aid v }
+  | ⟨"atomic", "cas", [.adt "AtomicI32" (.nat aid), .lit (.int exp), .lit (.int des)], _, .data .bool⟩ =>
+    { Idx := Int
+      Pre cur := atomicModel aid cur
+      Post cur (b : Bool) :=
+        iprop(⌜b = decide (cur = exp)⌝ ∗ atomicModel aid (if cur = exp then des else cur)) }
+  | _ => { Idx := Empty, Pre e := e.elim, Post e _ := e.elim }
+
+def atomicLifeSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE :=
+  MagicSpecs.ofHoareAll atomicLifeHoare
+
+def atomicOpSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE :=
+  MagicSpecs.ofAtomic (fun _ => LLBC.Iris.syncN) atomicAtomicSpec
+
+def atomicMagicSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE where
+  run c M Ψ :=
+    if c.op = "new" ∨ c.op = "into_inner" then
+      atomicLifeSpecs.run c M Ψ
+    else
+      atomicOpSpecs.run c M Ψ
+  ne c M n _ _ h := by
+    split
+    · exact atomicLifeSpecs.ne c M n h
+    · exact atomicOpSpecs.ne c M n h
+  wand_fupd c M Ψ₁ Ψ₂ := by
+    split
+    · exact atomicLifeSpecs.wand_fupd c M Ψ₁ Ψ₂
+    · exact atomicOpSpecs.wand_fupd c M Ψ₁ Ψ₂
+  fupd_absorb c M Ψ := by
+    split
+    · exact atomicLifeSpecs.fupd_absorb c M Ψ
+    · exact atomicOpSpecs.fupd_absorb c M Ψ
+  mask_mono c _ _ hsub Ψ := by
+    split
+    · exact atomicLifeSpecs.mask_mono c hsub Ψ
+    · exact atomicOpSpecs.mask_mono c hsub Ψ
+
+/-! ### Shared Proof Helpers (`wp_callWrap_twp`, `AtomicI32` `own`/`shr`/`cinv` Helpers) -/
+
+private theorem wp_callWrap_twp {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [PL.Iris.PLGS hlc GF]
+    {lbs : List PL.BlockId} {retBlock : PL.BlockId} {retSz : Nat}
+    {e : PL.Iris.Expr} {Φ : PL.Iris.RtVal → IProp GF} :
+    ⊢@{IProp GF}
+      WP e @ st ; E [{ v, WP (PL.Iris.Expr.callWrap lbs retBlock retSz (.val v)) @ st ; E {{ Φ }} }] -∗
+      WP (PL.Iris.Expr.callWrap lbs retBlock retSz e) @ st ; E {{ Φ }} := by
+  iintro H
+  have hb : PL.Iris.Expr.callWrap lbs retBlock retSz e =
+      (PL.Iris.EctxItem.callWrap lbs retBlock retSz).fillItem e := rfl
+  rw [hb]
+  iapply (PL.Iris.wp_bind_fillItem (.callWrap lbs retBlock retSz))
+  iapply _root_.Iris.twp.to_wp
+  dsimp only [PL.Iris.EctxItem.fillItem]
+  iexact H
+
+private theorem shrValCells_atomicI32_elim {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF]
+    (hadt : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      atomicI32Spec = atomicSemAdtEntry)
+    {γt : LLBC.ThreadId} {q : Qp} {a : PL.Addr} {u : LLBC.Val} {aid : Nat}
+    (hp : LLBCSharp.IrisWP.ShrPlainValTy (.adt atomicI32Spec) u (.adt "AtomicI32" (.nat aid))) :
+    LLBC.Iris.shrValCells (GF := GF) γt q a u ⊢
+      ∃ (cid : LLBC.CellId) (γ_sh γ_a : GName),
+        ⌜u = .adtShr atomicI32Spec (.nat aid) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a)))⌝ ∗
+        CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid) γ_sh
+          (LLBC.Iris.P_pcell a .int cid γ_sh) ∗
+        CancelableInvariant.own γ_sh q ∗
+        CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ aid) γ_a (atomicSyncInv cid aid) ∗
+        CancelableInvariant.own γ_a q := by
+  obtain ⟨mv, shrAux, rfl, heq, _⟩ := hp.inv_adt
+  injection heq with _ hmv
+  subst hmv
+  dsimp only [LLBC.Iris.shrValCells]
+  rw [hadt]
+  cases shrAux with
+  | prod a1 b1 =>
+    cases a1 with
+    | nat cid =>
+      cases b1 with
+      | prod a2 b2 =>
+        cases a2 with
+        | nat γ_sh =>
+          cases b2 with
+          | nat γ_a =>
+            dsimp only [atomicSemAdtEntry]
+            iintro ⟨#Hc1, Ho1, #Hc2, Ho2⟩
+            iexists cid, γ_sh, γ_a
+            isplit; · ipureintro; rfl
+            iframe Hc1 Ho1 Hc2 Ho2
+          | _ => dsimp only [atomicSemAdtEntry]; iintro H; iexfalso; iexact H
+        | _ => dsimp only [atomicSemAdtEntry]; iintro H; iexfalso; iexact H
+      | _ => dsimp only [atomicSemAdtEntry]; iintro H; iexfalso; iexact H
+    | _ => dsimp only [atomicSemAdtEntry]; iintro H; iexfalso; iexact H
+  | _ => dsimp only [atomicSemAdtEntry]; iintro H; iexfalso; iexact H
+
+private theorem shrValCells_atomicI32_intro {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF]
+    (hadt : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      atomicI32Spec = atomicSemAdtEntry)
+    {γt : LLBC.ThreadId} {q : Qp} {a : PL.Addr} {aid : Nat} {cid : LLBC.CellId} {γ_sh γ_a : GName} :
+    (CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid) γ_sh
+        (LLBC.Iris.P_pcell a .int cid γ_sh) ∗
+      CancelableInvariant.own γ_sh q ∗
+      CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ aid) γ_a (atomicSyncInv cid aid) ∗
+      CancelableInvariant.own γ_a q) ⊢@{IProp GF}
+    LLBC.Iris.shrValCells (GF := GF) γt q a
+      (.adtShr atomicI32Spec (.nat aid) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a)))) := by
+  dsimp only [LLBC.Iris.shrValCells]
+  rw [hadt]
+  dsimp only [atomicSemAdtEntry]
+  iintro $
+
+private theorem atomic_cinvs_acc {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {E : CoPset} {a : PL.Addr} {cid : LLBC.CellId} {aid : Nat} {γ_sh γ_a : GName} {q : Qp}
+    (hsub : ↑LLBC.Iris.syncN ⊆ E) :
+    ⊢@{IProp GF}
+      CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid) γ_sh (LLBC.Iris.P_pcell a .int cid γ_sh) -∗
+      CancelableInvariant.own γ_sh q -∗
+      CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ aid) γ_a (atomicSyncInv cid aid) -∗
+      CancelableInvariant.own γ_a q ={E, E \ ↑LLBC.Iris.syncN}=∗
+      ∃ cur : Int,
+        (a ↦cell .lit (.int cur)) ∗ atomicAuth aid cur ∗
+        (∀ (n' : Int), (a ↦cell .lit (.int n')) -∗ atomicAuth aid n'
+          ={E \ ↑LLBC.Iris.syncN, E}=∗
+          CancelableInvariant.own γ_sh q ∗ CancelableInvariant.own γ_a q) := by
+  have hsub_a : ↑(LLBC.Iris.libSyncN .@ aid) ⊆ E :=
+    CoPset.subseteq_trans (nclose_subseteq _ _) (CoPset.subseteq_trans LLBC.Iris.libSyncN_sub_syncN hsub)
+  have hdisj_pa : (↑(LLBC.Iris.pcellN .@ cid) : CoPset) ## (↑(LLBC.Iris.libSyncN .@ aid) : CoPset) := by
+    have hns : (↑LLBC.Iris.pcellN : CoPset) ## (↑LLBC.Iris.libSyncN : CoPset) :=
+      LLBC.Iris.pcellN_disj_libSyncN
+    intro x ⟨hxp, hxa⟩
+    exact hns x ⟨nclose_subseteq _ _ x hxp, nclose_subseteq _ _ x hxa⟩
+  have hsub_p : ↑(LLBC.Iris.pcellN .@ cid) ⊆ E \ ↑(LLBC.Iris.libSyncN .@ aid) := fun x hx =>
+    LawfulSet.mem_diff.mpr
+      ⟨hsub x (LLBC.Iris.pcellN_cid_sub_syncN cid x hx),
+       fun hxa => hdisj_pa x ⟨hx, hxa⟩⟩
+  have hsub_sync : E \ ↑LLBC.Iris.syncN ⊆ (E \ ↑(LLBC.Iris.libSyncN .@ aid)) \ ↑(LLBC.Iris.pcellN .@ cid) := by
+    intro x hx
+    rcases LawfulSet.mem_diff.mp hx with ⟨hxE, hxS⟩
+    refine LawfulSet.mem_diff.mpr ⟨LawfulSet.mem_diff.mpr ⟨hxE, ?_⟩, ?_⟩
+    · intro hxa; exact hxS (LLBC.Iris.libSyncN_sub_syncN x (nclose_subseteq _ _ x hxa))
+    · intro hxp; exact hxS (LLBC.Iris.pcellN_cid_sub_syncN cid x hxp)
+  iintro #Hcinv_p Hown_p #Hcinv_a Hown_a
+  imod CancelableInvariant.acc hsub_a $$ Hcinv_a Hown_a with ⟨>Hbody_a, Hown_a, Hclose_a⟩
+  iunfold atomicSyncInv at Hbody_a
+  icases Hbody_a with ⟨%cur, Hfrag_c, Ha_auth⟩
+  imod (LLBC.Iris.pcell_atomic_acc (τ := .int) hsub_p) $$ Hcinv_p Hown_p Hfrag_c
+    with ⟨%hlen, Hsl, Hclose_p⟩
+  icases (PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int cur))).mp $$ Hsl with Hcell
+  imod fupd_mask_subseteq hsub_sync with Hback_sync
+  imodintro
+  iexists cur
+  iframe Hcell Ha_auth
+  iintro %n' Hcell' Ha_auth'
+  imod Hback_sync
+  icases (PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int n'))).mpr $$ Hcell' with Hsl'
+  have hlen_n' : ([PL.Cell.lit (.int n')] : PL.PLVal).length = LLBC.Ty.int.sizeof := rfl
+  imod Hclose_p $$ %([.lit (.int n')]) %hlen_n' Hsl' with ⟨Hfrag_c', Hown_p'⟩
+  imod Hclose_a $$ [Hfrag_c' Ha_auth'] with -
+  · inext; unfold atomicSyncInv; iexists n'; iframe Hfrag_c' Ha_auth'
+  imodintro
+  iframe Hown_p' Hown_a
+
+private theorem shrArg_atomicI32_elim {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF]
+    (hadt : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      atomicI32Spec = atomicSemAdtEntry)
+    {γt : LLBC.ThreadId} {ℓ_pl : LLBC.Loan} {F : LLBCSharp.IrisWP.PosFrac}
+    {v_in : LLBC.Val} {aid : Nat} {vs_a : PL.PLVal}
+    (hown_in : LLBCSharp.IrisWP.ShrPlainValTy (.adt atomicI32Spec) v_in (.adt "AtomicI32" (.nat aid))) :
+    LLBC.Iris.ownVal (GF := GF) γt (.borrowShr ℓ_pl) vs_a -∗
+    LLBCSharp.IrisWP.rawShrTok (GF := GF) γt ℓ_pl F.toShrFrac v_in -∗
+    ∃ (a : PL.Addr) (cid : LLBC.CellId) (γ_sh γ_a : GName) (q : Qp),
+      ⌜vs_a = [.ptr a] ∧
+        v_in = LLBC.Val.adtShr atomicI32Spec (.nat aid) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a)))⌝ ∗
+      CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid) γ_sh (LLBC.Iris.P_pcell a .int cid γ_sh) ∗
+      CancelableInvariant.own γ_sh q ∗
+      CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ aid) γ_a (atomicSyncInv cid aid) ∗
+      CancelableInvariant.own γ_a q ∗
+      ((CancelableInvariant.own γ_sh q -∗ CancelableInvariant.own γ_a q -∗
+        LLBCSharp.IrisWP.rawShrTok (GF := GF) γt ℓ_pl F.toShrFrac
+          (.adtShr atomicI32Spec (.nat aid) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a)))))) := by
+  unfold LLBC.Iris.ownVal LLBCSharp.IrisWP.rawShrTok
+  dsimp only [LLBC.Iris.HasValConcretizes]
+  iintro ⟨⟨%a, #Haddr, %hvs_a⟩, _⟩ ⟨%a_pl, Htok_frac, #Haddr_pl⟩
+  icases (LLBCSharp.IrisWP.shrLoanTokFrac_extract_uniform γt ℓ_pl F v_in) $$ Htok_frac with ⟨%q, Hshr_q, Hrem⟩
+  irevert Hshr_q; unfold LLBC.Iris.shrLoanTok; iintro ⟨%a', #Haddr', Hshr_cells⟩
+  icases LLBC.Iris.loanAddrTok_agree_wand $$ Haddr Haddr' with %ha_eq
+  subst ha_eq
+  icases (shrValCells_atomicI32_elim hadt hown_in) $$ Hshr_cells with
+    ⟨%cid, %γ_sh, %γ_a, %hv_eq, #Hcinv_p, Hown_p, #Hcinv_a, Hown_a⟩
+  iexists a, cid, γ_sh, γ_a, q
+  isplit; · ipureintro; exact ⟨hvs_a, hv_eq⟩
+  iframe Hcinv_p Hown_p Hcinv_a Hown_a
+  iintro Hown_p' Hown_a'
+  rw [← hv_eq]
+  iexists a
+  isplitr []
+  · iapply Hrem
+    iexists a
+    iframe Haddr'
+    rw [hv_eq]
+    iapply (shrValCells_atomicI32_intro hadt)
+    iframe Hcinv_p Hown_p' Hcinv_a Hown_a'
+  · iexact Haddr
+
+/-! ### `ExternFnBodySound` Theorems for All 5 `AtomicI32` Externs -/
+
+theorem atomicNew_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hadt_atomic : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) atomicI32Spec =
+      atomicSemAdtEntry)
+    (hfind : lp.fnEnv "atomic_new" = some atomicNewExtern.fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "atomic" → (MSpecs γt).run c M Ψ ⊢ atomicMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp atomicNewExtern := by
+  refine externFnBodySound_unary_plain' (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := atomicNewExtern) (fLean := atomicNewFn) hfind (hbody := ?_)
+  intro instGS γt E hsub i hi_fn hi_fd args vs_n v_n
+    hi_pls hi_ll hi_hvs hi_shr hp_n calleeEnv b_n localBlocks' retBlock hlb hlu
+  letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  change Int at args
+  unpack_callee_frame
+  cases hp_n
+  iintro _ _ Hown_n Hwp Hret_sz Hret_sl Hbn_sz Hbn_sl _
+  icases ownVal_lit_elim γt (.int args) vs_n $$ Hown_n with %hvs_n
+  subst hvs_n
+  irevert Hbn_sl; dsimp only [PL.compileLit]; iintro Hbn_sl
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_n, 0⟩ (.own 1) (.lit (.int args))).mp $$ Hbn_sl with Hbn_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot).mp $$ Hret_sl with Hret_c
+  irevert Hwp
+  dsimp only [atomicNewFn]
+  try erw [cast_eq]
+  erw [MagicSpecs.wpWith_specE_call]
+  have hwp_new : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicNewSig.toSymbolicStub res)) =
+      (fun r : Nat => i.Ψ_itree (.adt "AtomicI32" (.nat r), [])) := rfl
+  erw [hwp_new]
+  iintro Hwp
+  have hdom : (SpecCall.mk "atomic" "new" [.lit (.int args)] none
+      (.data (.adt "AtomicI32" .nat))).domain = "atomic" := rfl
+  ihave Hspec := hspec γt _ E (fun r : Nat => i.Ψ_itree (.adt "AtomicI32" (.nat r), [])) hdom $$ Hwp
+  irevert Hspec
+  dsimp only [atomicMagicSpecs, atomicLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show atomicLifeHoare ⟨"atomic", "new", [.lit (.int args)], none, .data (.adt "AtomicI32" .nat)⟩ =
+      { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (aid : Nat) => atomicModel aid args } from rfl]
+  simp only [true_or, ↓reduceIte]
+  iintro Hspec
+  iapply LLBC.Iris.lwp_of_wp
+  iapply _root_.Iris.fupd_wp
+  imod Hspec with ⟨%u_idx, -, Hpost⟩
+  imod (LLBC.Iris.pcell_alloc [.lit (.int args)]) with ⟨%cid, Hauth, Hfrag, Hpark⟩
+  imod (atomic_alloc args) with ⟨%aid, Ha_auth, Ha_mod⟩
+  imod Hpost $$ %aid Ha_mod with HΨ
+  imodintro
+  iapply (wp_callWrap_twp (lbs := [b_n]) (retBlock := retBlock) (retSz := 1))
+  dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_n, h_ret]
+  dsimp only
+  pl_steps
+  let v_ret_llbc : LLBC.Val := .adt atomicI32Spec (.nat aid) (.nat cid) [.lit (.int args)]
+  iapply (extern_post_plain v_ret_llbc (.adt "AtomicI32" (.nat aid))
+    (by rw [hi_fd]; rfl) (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl)
+    (by rw [hi_fd]; exact .plain rfl (.adt (s := atomicI32Spec) (mv := .nat aid) (.nat aid) rfl))
+    (by rw [hi_fd]; rfl)) $$ [Hauth Hpark Hfrag Ha_auth] [HΨ] []
+  · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
+    isplit; · ipureintro; exact ⟨rfl, rfl⟩
+    have hadt_gs : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+        atomicI32Spec = atomicSemAdtEntry := hadt_atomic
+    rw [hadt_gs]
+    dsimp only [atomicSemAdtEntry]
+    isplit; · ipureintro; rfl
+    iexists args
+    isplit; · ipureintro; rfl
+    iframe Hauth Hfrag Ha_auth
+    iexists 1; iexact Hpark
+  · imodintro; iexact HΨ
+  · rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub]; itrivial
+
+theorem atomicIntoInner_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hadt_atomic : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) atomicI32Spec =
+      atomicSemAdtEntry)
+    (hfind : lp.fnEnv "atomic_into_inner" = some atomicIntoInnerExtern.fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "atomic" → (MSpecs γt).run c M Ψ ⊢ atomicMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp atomicIntoInnerExtern := by
+  refine externFnBodySound_unary_plain' (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := atomicIntoInnerExtern) (fLean := atomicIntoInnerFn) hfind (hbody := ?_)
+  intro instGS γt E hsub i hi_fn hi_fd args vs_a v_a
+    hi_pls hi_ll hi_hvs hi_shr hp_a calleeEnv b_a localBlocks' retBlock hlb hlu
+  letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  change Nat at args
+  unpack_callee_frame
+  iintro _ _ Hown_a Hwp Hret_sz Hret_sl Hba_sz Hba_sl _
+  obtain ⟨mv, ownAux, vs', rfl, heq_mv, hmv, hlen_vs'⟩ := hp_a.inv_adt
+  injection heq_mv with _ hmv_eq
+  subst hmv_eq
+  rw [show LLBC.toModelVal atomicI32Spec.model args = .nat args from rfl] at hmv ⊢
+  irevert Hown_a
+  unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
+  have hadt_gs : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      atomicI32Spec = atomicSemAdtEntry := hadt_atomic
+  rw [hadt_gs]
+  cases ownAux with
+  | nat cid =>
+    dsimp only [atomicSemAdtEntry]
+    iintro ⟨⟨%hvs_a, -⟩, _, %n_phys, %hvs', Hauth, Hpark, Hfrag, Ha_auth⟩
+    subst hvs'; subst hvs_a
+    irevert Hwp
+    dsimp only [atomicIntoInnerFn]
+    erw [cast_eq, MagicSpecs.wpWith_specE_call]
+    have hwp_ii : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
+        atomicIntoInnerSig.toSymbolicStub res)) =
+        (fun r : Int => i.Ψ_itree (.lit (.int r), [])) := rfl
+    erw [hwp_ii]
+    iintro Hwp
+    have hdom : (SpecCall.mk "atomic" "into_inner"
+        [.adt "AtomicI32" (.nat args)] none (.data .int)).domain = "atomic" := rfl
+    ihave Hspec := hspec γt _ E (fun r : Int => i.Ψ_itree (.lit (.int r), [])) hdom $$ Hwp
+    irevert Hspec
+    dsimp only [atomicMagicSpecs, atomicLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+    simp only [or_true, ↓reduceIte]
+    erw [show atomicLifeHoare ⟨"atomic", "into_inner", [.adt "AtomicI32" (.nat args)], none, .data .int⟩ =
+        { Idx := Int, Pre := fun n => atomicModel args n, Post := fun n (r : Int) => iprop(⌜r = n⌝) } from rfl]
+    dsimp only
+    iintro Hspec
+    icases (PL.Iris.pointsToSlice_singleton ⟨b_a, 0⟩ (.own 1) (.lit (.int n_phys))).mp $$ Hba_sl
+      with Hba_c
+    icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot).mp $$ Hret_sl with Hret_c
+    iapply LLBC.Iris.lwp_of_wp
+    iapply _root_.Iris.fupd_wp
+    imod Hspec with ⟨%n_log, Hmod, Hpost⟩
+    icases atomic_agree $$ Ha_auth Hmod with %heq_n
+    subst heq_n
+    imod Hpost $$ %n_phys %rfl with HΨ
+    imodintro
+    iapply (wp_callWrap_twp (lbs := [b_a]) (retBlock := retBlock) (retSz := 1))
+    dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+      PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+    rw [h_a, h_ret]
+    dsimp only
+    pl_steps
+    iapply (extern_post_plain (.lit (.int n_phys)) (.lit (.int n_phys))
+      (by rw [hi_fd]; rfl) (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl)
+      (by rw [hi_fd]; exact .plain rfl (.int n_phys)) (by rw [hi_fd]; rfl)) $$ [] [HΨ] []
+    · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
+      isplit <;> ipureintro <;> first | rfl | trivial
+    · imodintro; iexact HΨ
+    · rw [hi_fd]; simp; itrivial
+  | _ => dsimp only [atomicSemAdtEntry]; iintro ⟨_, _, H⟩; iexfalso; iexact H
+
+theorem atomicLoad_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hadt_atomic : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) atomicI32Spec =
+      atomicSemAdtEntry)
+    (hfind : lp.fnEnv "atomic_load" = some atomicLoadExtern.fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "atomic" → (MSpecs γt).run c M Ψ ⊢ atomicMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp atomicLoadExtern := by
+  refine externFnBodySound_unary_shr' (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := atomicLoadExtern) (fLean := atomicLoadFn) hfind (hbody := ?_)
+    (hnb_in := rfl)
+  intro instGS γt E hsub i hi_fn hfd args ℓ_pl F q v_in a
+    hi_pls hi_ll hi_hvs hi_shr hp_in hsz_in calleeEnv b_a localBlocks' retBlock hlb hlu
+  letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  change Nat at args
+  unpack_callee_frame
+  iintro _ _ #Haddr Hshr_cells Hrem Hwp Hret_sz Hret_sl Hba_sz Hba_sl _
+  icases (shrValCells_atomicI32_elim hadt_atomic hp_in) $$ Hshr_cells with
+    ⟨%cid, %γ_sh, %γ_a, %hu_in_eq, #Hcinv_p, Hown_p, #Hcinv_a, Hown_a⟩
+  subst hu_in_eq
+  irevert Hwp
+  dsimp only [atomicLoadFn]
+  erw [cast_eq, MagicSpecs.wpWith_specE_call]
+  have hwp_ld : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicLoadSig.toSymbolicStub res)) =
+      (fun r : Int => i.Ψ_itree (.lit (.int r), [])) := rfl
+  erw [hwp_ld]
+  iintro Hwp
+  have hdom : (SpecCall.mk "atomic" "load" [.adt "AtomicI32" (.nat args)] none
+      (.data .int)).domain = "atomic" := rfl
+  ihave Hspec := hspec γt _ E (fun r : Int => i.Ψ_itree (.lit (.int r), [])) hdom $$ Hwp
+  irevert Hspec
+  dsimp only [atomicMagicSpecs, atomicOpSpecs, MagicSpecs.ofAtomic]
+  erw [show atomicAtomicSpec ⟨"atomic", "load", [.adt "AtomicI32" (.nat args)], none, .data .int⟩ =
+      { Idx := Int, Pre := fun n => atomicModel args n,
+        Post := fun n (r : Int) => iprop(⌜r = n⌝ ∗ atomicModel args n) } from rfl]
+  have hne_ops : ¬ (("load" : String) = "new" ∨ "load" = "into_inner") := by decide
+  simp only [hne_ops, ↓reduceIte]
+  iintro Hspec
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_a, 0⟩ (.own 1) (.ptr a)).mp $$ Hba_sl with Hba_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot).mp $$ Hret_sl with Hret_c
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_twp (lbs := [b_a]) (retBlock := retBlock) (retSz := 1))
+  dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_a, h_ret]
+  dsimp only
+  pl_steps
+  iapply _root_.Iris.twp.fupd_twp
+  imod Hspec with Hau
+  imodintro
+  iapply (_root_.Iris.twp.atomic (s := st) (E₁ := E) (E₂ := ∅))
+  imod (atomic_cinvs_acc hsub) $$ Hcinv_p Hown_p Hcinv_a Hown_a
+    with ⟨%cur_phys, Hcell, Ha_auth, Hclose_all⟩
+  imod Hau with ⟨%cur_log, Hmod, Hcommit⟩
+  icases atomic_agree $$ Ha_auth Hmod with %heq_cur
+  subst heq_cur
+  iapply _root_.Iris.fupd_intro
+  iapply (PL.Iris.twp_atomic_load (s := st) (E := ∅) (addr := a) (c := .lit (.int cur_phys)))
+    $$ Hcell
+  iintro Hcell'
+  imod Hcommit $$ %cur_phys [Hmod] with HΨ
+  · isplit; · ipureintro; rfl
+    · iexact Hmod
+  imod Hclose_all $$ %cur_phys Hcell' Ha_auth with ⟨Hown_p', Hown_a'⟩
+  imod HΨ
+  iapply _root_.Iris.fupd_intro
+  pl_steps
+  ihave Htok : shrLoanTokFrac γt ℓ_pl F.toShrFrac
+      (.adtShr atomicI32Spec (.nat args) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a))))
+      $$ [Hrem Hown_p' Hown_a']
+  · iapply Hrem; unfold LLBC.Iris.shrLoanTok; iexists a; iframe Haddr
+    iapply (shrValCells_atomicI32_intro hadt_atomic)
+    iframe Hcinv_p Hown_p' Hcinv_a Hown_a'
+  iapply (UnsafeAutomation.extern_post_plain (.lit (.int cur_phys)) (.lit (.int cur_phys))
+      (by rw [hfd]; rfl) (by rw [hfd]; rfl) rfl rfl (by rw [hfd]; rfl)
+      (by rw [hfd]; exact .plain rfl (.int _)) (by rw [hfd]; rfl)) $$ [] [HΨ]
+  · have hlit := ownVal_lit_intro (GF := GF) γt (.int cur_phys)
+    dsimp only [PL.compileLit] at hlit; iapply hlit
+  · imodintro; iexact HΨ
+  · rw [show i.fd.hasProjSig = Bool.false from by rw [hfd]; rfl]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [hfd]
+    dsimp only [atomicLoadSig, LLBC.FunSig.toSymbolicStub, List.map, List.zip,
+      List.zipWith_cons_cons, List.zipWith_nil_left]
+    rw [BI.BigSepL.bigSepL_singleton.to_eq]
+    dsimp only
+    simp_abs_interp
+    iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F _) $$ Haddr Htok
+
+theorem atomicStore_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hadt_atomic : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) atomicI32Spec =
+      atomicSemAdtEntry)
+    (hfind : lp.fnEnv "atomic_store" = some atomicStoreExtern.fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "atomic" → (MSpecs γt).run c M Ψ ⊢ atomicMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp atomicStoreExtern := by
+  refine externFnBodySound_binary_shr_plain' (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := atomicStoreExtern) (fLean := atomicStoreFn) hfind (hbody := ?_)
+    (hnb₀ := rfl)
+  intro instGS γt E hsub i hi_fn hfd aid_arg v_arg ℓ_pl F q v_a a vs_v v_v
+    hi_pls hi_ll hi_hvs hi_shr hp_a hsz_a hp_v calleeEnv b_a b_v localBlocks' retBlock hlb hlu
+  letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  change Nat at aid_arg
+  change Int at v_arg
+  unpack_callee_frame
+  cases hp_v
+  iintro _ _ #Haddr Hshr_cells Hrem Hown_v Hwp Hret_sz Hret_sl Hba_sz Hba_sl Hbv_sz Hbv_sl _
+  icases (shrValCells_atomicI32_elim hadt_atomic hp_a) $$ Hshr_cells with
+    ⟨%cid, %γ_sh, %γ_a, %hu_in_eq, #Hcinv_p, Hown_p, #Hcinv_a, Hown_a⟩
+  subst hu_in_eq
+  icases ownVal_lit_elim γt (.int v_arg) vs_v $$ Hown_v with %hvs_v
+  subst hvs_v
+  irevert Hwp
+  dsimp only [atomicStoreFn]
+  erw [cast_eq, MagicSpecs.wpWith_specE_call]
+  have hwp_st : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicStoreSig.toSymbolicStub res)) =
+      (fun _ : Unit => i.Ψ_itree (.lit .unit, [])) := rfl
+  erw [hwp_st]
+  iintro Hwp
+  have hdom : (SpecCall.mk "atomic" "store"
+      [.adt "AtomicI32" (.nat aid_arg), .lit (.int v_arg)] none
+      (.data .unit)).domain = "atomic" := rfl
+  ihave Hspec := hspec γt _ E (fun _ : Unit => i.Ψ_itree (.lit .unit, [])) hdom $$ Hwp
+  irevert Hspec
+  dsimp only [atomicMagicSpecs, atomicOpSpecs, MagicSpecs.ofAtomic]
+  erw [show atomicAtomicSpec ⟨"atomic", "store",
+        [.adt "AtomicI32" (.nat aid_arg), .lit (.int v_arg)], none, .data .unit⟩ =
+      { Idx := Int, Pre := fun old => atomicModel aid_arg old,
+        Post := fun _ (_ : Unit) => atomicModel aid_arg v_arg } from rfl]
+  have hne_ops : ¬ (("store" : String) = "new" ∨ "store" = "into_inner") := by decide
+  simp only [hne_ops, ↓reduceIte]
+  iintro Hspec
+  irevert Hbv_sl; dsimp only [PL.compileLit]; iintro Hbv_sl
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_a, 0⟩ (.own 1) (.ptr a)).mp $$ Hba_sl with Hba_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_v, 0⟩ (.own 1) (.lit (.int v_arg))).mp
+    $$ Hbv_sl with Hbv_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot).mp
+    $$ Hret_sl with Hret_c
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_twp (lbs := [b_a, b_v]) (retBlock := retBlock) (retSz := 1))
+  dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_a, h_v, h_ret]
+  dsimp only
+  pl_steps
+  iapply _root_.Iris.twp.fupd_twp
+  imod Hspec with Hau
+  imodintro
+  iapply (_root_.Iris.twp.atomic (s := st) (E₁ := E) (E₂ := ∅))
+  imod (atomic_cinvs_acc hsub) $$ Hcinv_p Hown_p Hcinv_a Hown_a
+    with ⟨%cur_phys, Hcell, Ha_auth, Hclose_all⟩
+  imod Hau with ⟨%old_log, Hmod, Hcommit⟩
+  icases atomic_agree $$ Ha_auth Hmod with %heq_cur
+  subst heq_cur
+  imod (atomic_update v_arg) $$ Ha_auth Hmod with ⟨Ha_auth', Hmod'⟩
+  iapply _root_.Iris.fupd_intro
+  iapply (PL.Iris.twp_atomic_store (s := st) (E := ∅) (addr := a)
+    (old_c := .lit (.int cur_phys)) (c := .lit (.int v_arg))) $$ Hcell
+  iintro Hcell'
+  imod Hcommit $$ %() Hmod' with HΨ
+  imod Hclose_all $$ %v_arg Hcell' Ha_auth' with ⟨Hown_p', Hown_a'⟩
+  imod HΨ
+  iapply _root_.Iris.fupd_intro
+  dsimp only
+  pl_steps
+  ihave Htok : shrLoanTokFrac γt ℓ_pl F.toShrFrac
+      (.adtShr atomicI32Spec (.nat aid_arg) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a))))
+      $$ [Hrem Hown_p' Hown_a']
+  · iapply Hrem; unfold LLBC.Iris.shrLoanTok; iexists a; iframe Haddr
+    iapply (shrValCells_atomicI32_intro hadt_atomic)
+    iframe Hcinv_p Hown_p' Hcinv_a Hown_a'
+  iapply (UnsafeAutomation.extern_post_plain (.lit .unit) (.lit .unit)
+      (by rw [hfd]; rfl) (by rw [hfd]; rfl) rfl rfl (by rw [hfd]; rfl)
+      (by rw [hfd]; exact .plain rfl .unit) (by rw [hfd]; rfl)) $$ [] [HΨ]
+  · have hlit := ownVal_lit_intro (GF := GF) γt .unit
+    dsimp only [PL.compileLit] at hlit; iapply hlit
+  · imodintro; iexact HΨ
+  · rw [show i.fd.hasProjSig = Bool.false from by rw [hfd]; rfl]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [hfd]
+    dsimp only [atomicStoreSig, LLBC.FunSig.toSymbolicStub, List.map, List.zip,
+      List.zipWith_cons_cons, List.zipWith_nil_left]
+    rw [BI.BigSepL.bigSepL_singleton.to_eq]
+    dsimp only
+    simp_abs_interp
+    iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F _) $$ Haddr Htok
+
+theorem atomicCas_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hadt_atomic : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) atomicI32Spec =
+      atomicSemAdtEntry)
+    (hfind : lp.fnEnv "atomic_cas" = some atomicCasExtern.fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "atomic" → (MSpecs γt).run c M Ψ ⊢ atomicMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp atomicCasExtern := by
+  refine externFnBodySound_ternary_shr_plain_plain' (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := atomicCasExtern) (fLean := atomicCasFn) hfind (hbody := ?_)
+    (hnb₀ := rfl)
+  intro _ γt E hsub i hi_fn hfd aid_arg exp_arg des_arg ℓ_pl F q v_a a vs_e vs_d v_e v_d
+    hi_pls hi_ll hi_hvs hi_shr hp_a hsz_a hp_e hp_d calleeEnv b_a b_e b_d localBlocks' retBlock hlb hlu
+  letI : LLBC.Iris.LLBCGS hlc GF := linkedProgGS lp
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  change Nat at aid_arg
+  change Int at exp_arg
+  change Int at des_arg
+  unpack_callee_frame
+  cases hp_e; cases hp_d
+  iintro _ _ #Haddr Hshr_cells Hrem Hown_e Hown_d Hwp Hret_sz Hret_sl Hba_sz Hba_sl Hbe_sz Hbe_sl Hbd_sz Hbd_sl _
+  icases (shrValCells_atomicI32_elim hadt_atomic hp_a) $$ Hshr_cells with
+    ⟨%cid, %γ_sh, %γ_a, %hu_in_eq, #Hcinv_p, Hown_p, #Hcinv_a, Hown_a⟩
+  subst hu_in_eq
+  icases ownVal_lit_elim γt (.int exp_arg) vs_e $$ Hown_e with %hvs_e
+  icases ownVal_lit_elim γt (.int des_arg) vs_d $$ Hown_d with %hvs_d
+  subst hvs_e; subst hvs_d
+  irevert Hwp
+  dsimp only [atomicCasFn]
+  erw [cast_eq, MagicSpecs.wpWith_specE_call]
+  have hwp_cas : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicCasSig.toSymbolicStub res)) =
+      (fun r : Bool => i.Ψ_itree (.lit (.bool r), [])) := rfl
+  erw [hwp_cas]
+  iintro Hwp
+  have hdom : (SpecCall.mk "atomic" "cas"
+      [.adt "AtomicI32" (.nat aid_arg), .lit (.int exp_arg), .lit (.int des_arg)] none
+      (.data .bool)).domain = "atomic" := rfl
+  ihave Hspec := hspec γt _ E (fun r : Bool => i.Ψ_itree (.lit (.bool r), [])) hdom $$ Hwp
+  irevert Hspec
+  dsimp only [atomicMagicSpecs, atomicOpSpecs, MagicSpecs.ofAtomic]
+  erw [show atomicAtomicSpec ⟨"atomic", "cas",
+        [.adt "AtomicI32" (.nat aid_arg), .lit (.int exp_arg), .lit (.int des_arg)],
+        none, .data .bool⟩ =
+      { Idx := Int, Pre := fun cur => atomicModel aid_arg cur,
+        Post := fun cur (b : Bool) =>
+          iprop(⌜b = decide (cur = exp_arg)⌝ ∗
+            atomicModel aid_arg (if cur = exp_arg then des_arg else cur)) } from rfl]
+  have hne_ops : ¬ (("cas" : String) = "new" ∨ "cas" = "into_inner") := by decide
+  simp only [hne_ops, ↓reduceIte]
+  iintro Hspec
+  irevert Hbe_sl Hbd_sl; dsimp only [PL.compileLit]; iintro Hbe_sl Hbd_sl
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_a, 0⟩ (.own 1) (.ptr a)).mp $$ Hba_sl with Hba_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_e, 0⟩ (.own 1) (.lit (.int exp_arg))).mp $$ Hbe_sl with Hbe_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_d, 0⟩ (.own 1) (.lit (.int des_arg))).mp $$ Hbd_sl with Hbd_c
+  icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot).mp $$ Hret_sl with Hret_c
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_twp (lbs := [b_a, b_e, b_d]) (retBlock := retBlock) (retSz := 1))
+  dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_a, h_expected, h_desired, h_ret]
+  dsimp only
+  pl_steps
+  iapply (_root_.Iris.twp.wand
+    (Φ := fun v : PL.Iris.RtVal => iprop(∃ b_res : Bool,
+      ⌜v = .val [.lit (.int (if b_res then 1 else 0))]⌝ ∗
+      CancelableInvariant.own γ_sh q ∗ CancelableInvariant.own γ_a q ∗
+      (|={E}=> i.Ψ_itree (.lit (.bool b_res), []))))) $$ [Hspec Hown_p Hown_a]
+  · iapply _root_.Iris.twp.fupd_twp
+    imod Hspec with Hau
+    imodintro
+    iapply (_root_.Iris.twp.atomic (s := st) (E₁ := E) (E₂ := ∅))
+    imod (atomic_cinvs_acc hsub) $$ Hcinv_p Hown_p Hcinv_a Hown_a
+      with ⟨%cur_phys, Hcell, Ha_auth, Hclose_all⟩
+    imod Hau with ⟨%cur_log, Hmod, Hcommit⟩
+    icases atomic_agree $$ Ha_auth Hmod with %heq_cur
+    subst heq_cur
+    by_cases hcas : cur_phys = exp_arg
+    · subst hcas
+      imod (atomic_update des_arg) $$ Ha_auth Hmod with ⟨Ha_auth', Hmod'⟩
+      iapply _root_.Iris.fupd_intro
+      iapply (PL.Iris.twp_cas_eq (s := st) (E := ∅) (addr := a)
+        (c := .lit (.int cur_phys)) (c_exp := .lit (.int cur_phys))
+        (c_des := .lit (.int des_arg)) rfl) $$ Hcell
+      iintro Hcell'
+      imod Hcommit $$ %true [Hmod'] with HΨ
+      · isplit; · ipureintro; simp
+        · simp only [↓reduceIte]; iexact Hmod'
+      imod Hclose_all $$ %des_arg Hcell' Ha_auth' with ⟨Hown_p', Hown_a'⟩
+      imodintro
+      iexists true
+      isplit; · ipureintro; rfl
+      iframe Hown_p' Hown_a' HΨ
+    · have hne_cell : PL.Cell.lit (.int cur_phys) ≠ PL.Cell.lit (.int exp_arg) := by
+        intro h; injection h with hl; exact hcas (by injection hl)
+      iapply _root_.Iris.fupd_intro
+      iapply (PL.Iris.twp_cas_ne (s := st) (E := ∅) (addr := a)
+        (c := .lit (.int cur_phys)) (c_exp := .lit (.int exp_arg))
+        (c_des := .lit (.int des_arg)) hne_cell) $$ Hcell
+      iintro Hcell'
+      imod Hcommit $$ %false [Hmod] with HΨ
+      · isplit; · ipureintro; simp [hcas]
+        · simp only [hcas, ↓reduceIte]; iexact Hmod
+      imod Hclose_all $$ %cur_phys Hcell' Ha_auth with ⟨Hown_p', Hown_a'⟩
+      imodintro
+      iexists false
+      isplit; · ipureintro; rfl
+      iframe Hown_p' Hown_a' HΨ
+  · iintro %v ⟨%b_res, %hv, Hown_p', Hown_a', HΨ⟩
+    subst hv
+    ihave Htok : shrLoanTokFrac γt ℓ_pl F.toShrFrac
+        (.adtShr atomicI32Spec (.nat aid_arg) (.prod (.nat cid) (.prod (.nat γ_sh) (.nat γ_a))))
+        $$ [Hrem Hown_p' Hown_a']
+    · iapply Hrem; unfold LLBC.Iris.shrLoanTok; iexists a; iframe Haddr
+      iapply (shrValCells_atomicI32_intro hadt_atomic)
+      iframe Hcinv_p Hown_p' Hcinv_a Hown_a'
+    cases b_res
+    · pl_steps
+      iapply (UnsafeAutomation.extern_post_plain (.lit (.bool false)) (.lit (.bool false))
+          (by rw [hfd]; rfl) (by rw [hfd]; rfl) rfl rfl (by rw [hfd]; rfl)
+          (by rw [hfd]; exact .plain rfl (.bool false)) (by rw [hfd]; rfl)) $$ [] [HΨ]
+      · have hlit := ownVal_lit_intro (GF := GF) γt (.bool false)
+        dsimp only [PL.compileLit] at hlit
+        simp only [Bool.false_eq_true, ↓reduceIte] at hlit ⊢
+        iapply hlit
+      · iexact HΨ
+      · rw [show i.fd.hasProjSig = Bool.false from by rw [hfd]; rfl]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        rw [hfd]
+        dsimp only [atomicCasSig, LLBC.FunSig.toSymbolicStub, List.map, List.zip,
+          List.zipWith_cons_cons, List.zipWith_nil_left]
+        rw [BI.BigSepL.bigSepL_singleton.to_eq]
+        dsimp only; simp_abs_interp
+        iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F _) $$ Haddr Htok
+    · pl_steps
+      iapply (UnsafeAutomation.extern_post_plain (.lit (.bool true)) (.lit (.bool true))
+          (by rw [hfd]; rfl) (by rw [hfd]; rfl) rfl rfl (by rw [hfd]; rfl)
+          (by rw [hfd]; exact .plain rfl (.bool true)) (by rw [hfd]; rfl)) $$ [] [HΨ]
+      · have hlit := ownVal_lit_intro (GF := GF) γt (.bool true)
+        dsimp only [PL.compileLit] at hlit
+        simp only [↓reduceIte] at hlit ⊢
+        iapply hlit
+      · iexact HΨ
+      · rw [show i.fd.hasProjSig = Bool.false from by rw [hfd]; rfl]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        rw [hfd]
+        dsimp only [atomicCasSig, LLBC.FunSig.toSymbolicStub, List.map, List.zip,
+          List.zipWith_cons_cons, List.zipWith_nil_left]
+        rw [BI.BigSepL.bigSepL_singleton.to_eq]
+        dsimp only; simp_abs_interp
+        iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F _) $$ Haddr Htok
+
+end AtomicI32Externs
+
+/-! ## Section 4: Part B — Reusable Spin-Locked `Mutex<T>` (`unsafe impl Sync`) -/
+
+section MutexExterns
+
+/-! ### `LLBC` Signatures, `PL` Implementations, and `SpecE` Models for `Mutex<T>` -/
+
+@[reducible] def mutexNewSig (τ : LLBC.Ty) (name : String := "mutex_new") : LLBC.FunSig :=
+  { name := name, regions := [], params := [("x", τ)], retTy := .adt (mutexSpec τ) }
+
+@[reducible] def mutexIntoInnerSig (τ : LLBC.Ty) (name : String := "mutex_into_inner") :
+    LLBC.FunSig :=
+  { name := name, regions := [], params := [("m", .adt (mutexSpec τ))], retTy := τ }
+
+@[reducible] def mutexCallbackSig (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar)
+    (τ_Env τ_R : LLBC.Ty) (cbName : String) : LLBC.FunSig :=
+  { name := cbName
+    regions := 0 :: rs_env
+    params := [("val", .refMut 0 τ), ("env", τ_Env)]
+    retTy := τ_R }
+
+@[reducible] def mutexWithLockSig (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar)
+    (τ_Env τ_R : LLBC.Ty) (name : String) : LLBC.FunSig :=
+  { name := name
+    regions := 0 :: rs_env
+    params := [("m", .ref 0 (.adt (mutexSpec τ))), ("env", τ_Env)]
+    retTy := τ_R
+    emitBack := Bool.false }
+
+def mutexNewPLDecl (τ : LLBC.Ty) (name : String := "mutex_new") : PL.FunDecl :=
+  { name := name
+    params := ["x"]
+    locals := []
+    retVar := "ret"
+    retSz := (mutexSpec τ).sizeof
+    body := .seq (.assign (.var "ret") (.op (.pair (.lit (.int 0)) (.copy (.var "x") τ.sizeof)))) .ret }
+
+def mutexIntoInnerPLDecl (τ : LLBC.Ty) (name : String := "mutex_into_inner") : PL.FunDecl :=
+  { name := name
+    params := ["m"]
+    locals := []
+    retVar := "ret"
+    retSz := τ.sizeof
+    body := .seq (.assign (.var "ret") (.op (.copy (.proj (.var "m") 1) τ.sizeof))) .ret }
+
+def mutexWithLockPLDecl (τ_Env τ_R : LLBC.Ty) (cbName name : String) : PL.FunDecl :=
+  { name := name
+    params := ["m", "env"]
+    locals := [("cas_ok", 1), ("v_ref", 1)]
+    retVar := "ret"
+    retSz := τ_R.sizeof
+    body :=
+      .seq
+        (.loop
+          (.seq
+            (.cas (.var "cas_ok") (.copy (.var "m") 1) (.lit (.int 0)) (.lit (.int 1)))
+            (.ite (.copy (.var "cas_ok") 1) (.brk 0) (.cont 0))))
+        (.seq
+          (.assign (.var "v_ref") (.rawPtr (.proj (.deref (.var "m")) 1)))
+          (.seq
+            (.call (.var "ret") cbName [.copy (.var "v_ref") 1, .copy (.var "env") τ_Env.sizeof])
+            (.seq
+              (.atomicStore (.copy (.var "m") 1) (.lit (.int 0)))
+              .ret))) }
+
+def mutexNewSem : LLBCSharp.FnSem SpecE
+  | [hv] =>
+    ITree.bind
+      (SpecE.call "mutex" "new" [hv] (.data (.adt "Mutex" .nat)))
+      (fun mid => .ret (.adt "Mutex" (.nat mid), []))
+  | _ => ITree.panic
+
+def mutexIntoInnerSem (τ : LLBC.Ty) : LLBCSharp.FnSem SpecE
+  | [LLBC.DataVal.adt "Mutex" (.nat mid)] =>
+    let τ_D := LLBC.eraseTyDataLLBC τ
+    ITree.bind
+      (SpecE.call "mutex" "into_inner" [.adt "Mutex" (.nat mid)] (.data τ_D))
+      (fun r => .ret (LLBC.toDataValD τ_D r, []))
+  | _ => ITree.panic
+
+def mutexWithLockSem (τ τ_Env : LLBC.Ty) (cb_sem : LLBCSharp.FnSem SpecE) :
+    LLBCSharp.FnSem SpecE
+  | [LLBC.DataVal.adt "Mutex" (.nat mid), hv_env] =>
+    let τ_D := LLBC.eraseTyDataLLBC τ
+    ITree.bind
+      (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
+      (fun hv_val =>
+        ITree.bind (cb_sem [LLBC.toDataValD τ_D hv_val, hv_env])
+          (fun (hv_ret, backs_cb) =>
+            match backs_cb with
+            | back_0 :: backs_env =>
+              ITree.bind (back_0 []) (fun outs_0 =>
+                match outs_0 with
+                | [hv_val'] =>
+                  ITree.bind
+                    (SpecE.call "mutex" "release"
+                      [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
+                    (fun _ =>
+                      .ret (hv_ret,
+                        if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                          LLBCSharp.IrisWP.unitBackITree :: backs_env
+                        else
+                          []))
+                | _ => ITree.panic)
+            | [] => ITree.panic))
+  | _ => ITree.panic
+
+@[reducible] def mutexNewExtern (τ : LLBC.Ty) (name : String := "mutex_new") : ExternFun SpecE :=
+  { sig := mutexNewSig τ name, plDecl := mutexNewPLDecl τ name, fSem := mutexNewSem }
+
+@[reducible] def mutexIntoInnerExtern (τ : LLBC.Ty) (name : String := "mutex_into_inner") :
+    ExternFun SpecE :=
+  { sig := mutexIntoInnerSig τ name, plDecl := mutexIntoInnerPLDecl τ name,
+    fSem := mutexIntoInnerSem τ }
+
+@[reducible] def mutexWithLockExtern (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar)
+    (τ_Env τ_R : LLBC.Ty) (cbName name : String) (cb_sem : LLBCSharp.FnSem SpecE) :
+    ExternFun SpecE :=
+  { sig := mutexWithLockSig τ rs_env τ_Env τ_R name
+    plDecl := mutexWithLockPLDecl τ_Env τ_R cbName name
+    fSem := mutexWithLockSem τ τ_Env cb_sem }
+
+theorem mutexNewExtern_wf (τ : LLBC.Ty) (name : String := "mutex_new") :
+    (mutexNewExtern τ name).WellFormed :=
+  ⟨⟨rfl, rfl, rfl, by
+    dsimp only [mutexNewExtern, mutexNewPLDecl, List.map]
+    decide⟩, List.nodup_nil⟩
+
+theorem mutexIntoInnerExtern_wf (τ : LLBC.Ty) (name : String := "mutex_into_inner") :
+    (mutexIntoInnerExtern τ name).WellFormed :=
+  ⟨⟨rfl, rfl, rfl, by
+    dsimp only [mutexIntoInnerExtern, mutexIntoInnerPLDecl, List.map]
+    decide⟩, List.nodup_nil⟩
+
+theorem mutexWithLockExtern_wf (τ : LLBC.Ty) {rs_env : List LLBC.RegionVar}
+    (τ_Env τ_R : LLBC.Ty) (cbName name : String) (cb_sem : LLBCSharp.FnSem SpecE)
+    (h0 : 0 ∉ rs_env) (hnodup : rs_env.Nodup) :
+    (mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem).WellFormed :=
+  ⟨⟨rfl, rfl, rfl, by
+    dsimp only [mutexWithLockExtern, mutexWithLockPLDecl, List.map]
+    decide⟩, List.nodup_cons.mpr ⟨h0, hnodup⟩⟩
+
+/-! ### `mutexMagicSpecs` (`ofHoareAll` for `new`/`into_inner`, `ofAtomic syncN` for `acquire`/`release`) -/
+
+def mutexLifeHoare {GF : BundledGFunctors} [AtomicMutexGpreS GF] :
+    ∀ c : LLBCSharp.SpecCall, HoareMagicSpec GF SpecE c
+  | ⟨"mutex", "new", [hv], _, .data (.adt "Mutex" .nat)⟩ =>
+    { Idx := Unit
+      Pre _ := iprop(True)
+      Post _ (mid : Nat) := mutexModel mid hv }
+  | ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], _, .data τ_D⟩ =>
+    { Idx := LLBC.DataVal
+      Pre hv := mutexModel mid hv
+      Post hv r := iprop(⌜LLBC.toDataValD τ_D r = hv⌝) }
+  | _ => { Idx := Empty, Pre e := e.elim, Post e _ := e.elim }
+
+def mutexAtomicSpec {GF : BundledGFunctors} [AtomicMutexGpreS GF] :
+    ∀ c : LLBCSharp.SpecCall, AtomicMagicSpec GF SpecE c
+  | ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], _, .data τ_D⟩ =>
+    { Idx := LLBC.DataVal
+      Pre hv := mutexModel mid hv
+      Post hv r := iprop(⌜LLBC.toDataValD τ_D r = hv⌝ ∗ mutexLocked mid) }
+  | ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv'], _, .data .unit⟩ =>
+    AtomicMagicSpec.mkSimple (mutexLocked mid) (fun _ => mutexModel mid hv')
+  | _ => { Idx := Empty, Pre e := e.elim, Post e _ := e.elim }
+
+def mutexLifeSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE :=
+  MagicSpecs.ofHoareAll mutexLifeHoare
+
+def mutexOpSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE :=
+  MagicSpecs.ofAtomic (fun _ => LLBC.Iris.syncN) mutexAtomicSpec
+
+def mutexMagicSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE where
+  run c M Ψ :=
+    if c.op = "new" ∨ c.op = "into_inner" then
+      mutexLifeSpecs.run c M Ψ
+    else
+      mutexOpSpecs.run c M Ψ
+  ne c M n _ _ h := by
+    split
+    · exact mutexLifeSpecs.ne c M n h
+    · exact mutexOpSpecs.ne c M n h
+  wand_fupd c M Ψ₁ Ψ₂ := by
+    split
+    · exact mutexLifeSpecs.wand_fupd c M Ψ₁ Ψ₂
+    · exact mutexOpSpecs.wand_fupd c M Ψ₁ Ψ₂
+  fupd_absorb c M Ψ := by
+    split
+    · exact mutexLifeSpecs.fupd_absorb c M Ψ
+    · exact mutexOpSpecs.fupd_absorb c M Ψ
+  mask_mono c _ _ hsub Ψ := by
+    split
+    · exact mutexLifeSpecs.mask_mono c hsub Ψ
+    · exact mutexOpSpecs.mask_mono c hsub Ψ
+
+/-- Combined `MagicSpecs GF SpecE` dispatching `"atomic"` → `atomicMagicSpecs` and
+    `"mutex"` → `mutexMagicSpecs`. Reusable in composite programs (`UnsafeSpawnAndScope`). -/
+def atomicMutexMagicSpecs {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] [AtomicMutexGpreS GF] : MagicSpecs GF SpecE :=
+  MagicSpecs.ofDomains fun d =>
+    if d = "atomic" then atomicMagicSpecs
+    else if d = "mutex" then mutexMagicSpecs
+    else MagicSpecs.empty
+
+/-! ### Shared `Mutex<T>` Ghost-State Unpacking and `cinv` Accessor -/
+
+theorem shrValCells_mutex_elim {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF] {τ : LLBC.Ty}
+    (hadt : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ))
+    {γt : LLBC.ThreadId} {q : Qp} {a : PL.Addr} {u : LLBC.Val} {mid : Nat}
+    (hp : LLBCSharp.IrisWP.ShrPlainValTy (.adt (mutexSpec τ)) u (.adt "Mutex" (.nat mid))) :
+    LLBC.Iris.shrValCells (GF := GF) γt q a u ⊢
+      ∃ (cid_lk cid_v : LLBC.CellId) (γ_sh_lk γ_sh_v γ_m : GName),
+        ⌜u = LLBC.Val.adtShr (mutexSpec τ) (.nat mid)
+          (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m))))) ∧
+          τ.isSend = Bool.true ∧
+          LLBC.Iris.IsSemSend τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)⌝ ∗
+        CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_lk) γ_sh_lk
+          (LLBC.Iris.P_pcell a .int cid_lk γ_sh_lk) ∗
+        CancelableInvariant.own γ_sh_lk q ∗
+        CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_v) γ_sh_v
+          (LLBC.Iris.P_pcell (a.shift 1) τ cid_v γ_sh_v) ∗
+        CancelableInvariant.own γ_sh_v q ∗
+        CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ mid) γ_m
+          (mutexSyncInv τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+            cid_lk cid_v mid γ_m γ_sh_v) ∗
+        CancelableInvariant.own γ_m q := by
+  obtain ⟨mv, shrAux, rfl, heq, _⟩ := hp.inv_adt
+  injection heq with _ hmv
+  subst hmv
+  dsimp only [LLBC.Iris.shrValCells]
+  rw [hadt]
+  cases shrAux with
+  | prod a1 b1 =>
+    cases a1 with
+    | nat cid_lk =>
+      cases b1 with
+      | prod a2 b2 =>
+        cases a2 with
+        | nat cid_v =>
+          cases b2 with
+          | prod a3 b3 =>
+            cases a3 with
+            | nat γ_sh_lk =>
+              cases b3 with
+              | prod a4 b4 =>
+                cases a4 with
+                | nat γ_sh_v =>
+                  cases b4 with
+                  | nat γ_m =>
+                    dsimp only [mutexSemAdtEntry]
+                    iintro ⟨⟨%hsend, %hSemSend⟩, #Hc_lk, Ho_lk, #Hc_v, Ho_v, #Hc_m, Ho_m⟩
+                    iexists cid_lk, cid_v, γ_sh_lk, γ_sh_v, γ_m
+                    isplit; · ipureintro; exact ⟨rfl, hsend, hSemSend⟩
+                    iframe Hc_lk Ho_lk Hc_v Ho_v Hc_m Ho_m
+                  | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+                | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+              | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+            | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+          | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+        | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+      | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+    | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+  | _ => dsimp only [mutexSemAdtEntry]; iintro H; iexfalso; iexact H
+
+theorem shrValCells_mutex_intro {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF] {τ : LLBC.Ty}
+    (hadt : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ))
+    {γt : LLBC.ThreadId} {q : Qp} {a : PL.Addr} {mid : Nat}
+    {cid_lk cid_v : LLBC.CellId} {γ_sh_lk γ_sh_v γ_m : GName} :
+    ⌜τ.isSend = Bool.true ∧
+      LLBC.Iris.IsSemSend τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)⌝ ∗
+    CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_lk) γ_sh_lk
+      (LLBC.Iris.P_pcell a .int cid_lk γ_sh_lk) ∗
+    CancelableInvariant.own γ_sh_lk q ∗
+    CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_v) γ_sh_v
+      (LLBC.Iris.P_pcell (a.shift 1) τ cid_v γ_sh_v) ∗
+    CancelableInvariant.own γ_sh_v q ∗
+    CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ mid) γ_m
+      (mutexSyncInv τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+        cid_lk cid_v mid γ_m γ_sh_v) ∗
+    CancelableInvariant.own γ_m q ⊢
+      LLBC.Iris.shrValCells (GF := GF) γt q a
+        (.adtShr (mutexSpec τ) (.nat mid)
+          (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m)))))) := by
+  dsimp only [LLBC.Iris.shrValCells]
+  rw [hadt]
+  dsimp only [mutexSemAdtEntry]
+  exact BI.entails_refl
+
+theorem shrArg_mutex_elim {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF] {τ : LLBC.Ty}
+    (hadt : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ))
+    {γt : LLBC.ThreadId} {ℓ_pl : LLBC.Loan} {F : LLBCSharp.IrisWP.PosFrac}
+    {v_in : LLBC.Val} {mid : Nat} {vs_m : PL.PLVal}
+    (hown_in : LLBCSharp.IrisWP.ShrPlainValTy (.adt (mutexSpec τ)) v_in (.adt "Mutex" (.nat mid))) :
+    LLBC.Iris.ownVal (GF := GF) γt (.borrowShr ℓ_pl) vs_m -∗
+    LLBCSharp.IrisWP.rawShrTok (GF := GF) γt ℓ_pl F.toShrFrac v_in -∗
+    ∃ (a : PL.Addr) (cid_lk cid_v : LLBC.CellId) (γ_sh_lk γ_sh_v γ_m : GName) (q : Qp),
+      ⌜vs_m = [.ptr a] ∧
+        v_in = LLBC.Val.adtShr (mutexSpec τ) (.nat mid)
+          (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m))))) ∧
+        τ.isSend = Bool.true ∧
+        LLBC.Iris.IsSemSend τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)⌝ ∗
+      CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_lk) γ_sh_lk
+        (LLBC.Iris.P_pcell a .int cid_lk γ_sh_lk) ∗
+      CancelableInvariant.own γ_sh_lk q ∗
+      CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_v) γ_sh_v
+        (LLBC.Iris.P_pcell (a.shift 1) τ cid_v γ_sh_v) ∗
+      CancelableInvariant.own γ_sh_v q ∗
+      CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ mid) γ_m
+        (mutexSyncInv τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+          cid_lk cid_v mid γ_m γ_sh_v) ∗
+      CancelableInvariant.own γ_m q ∗
+      ((CancelableInvariant.own γ_sh_lk q -∗
+        CancelableInvariant.own γ_sh_v q -∗
+        CancelableInvariant.own γ_m q -∗
+        LLBCSharp.IrisWP.rawShrTok (GF := GF) γt ℓ_pl F.toShrFrac
+          (.adtShr (mutexSpec τ) (.nat mid)
+            (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m)))))))) := by
+  unfold LLBC.Iris.ownVal LLBCSharp.IrisWP.rawShrTok
+  dsimp only [LLBC.Iris.HasValConcretizes]
+  iintro ⟨⟨%a, #Haddr, %hvs_m⟩, _⟩ ⟨%a_pl, Htok_frac, #Haddr_pl⟩
+  icases (LLBCSharp.IrisWP.shrLoanTokFrac_extract_uniform γt ℓ_pl F v_in) $$ Htok_frac with ⟨%q, Hshr_q, Hrem⟩
+  irevert Hshr_q; unfold LLBC.Iris.shrLoanTok; iintro ⟨%a', #Haddr', Hshr_cells⟩
+  icases LLBC.Iris.loanAddrTok_agree_wand $$ Haddr Haddr' with %ha_eq
+  subst ha_eq
+  icases (shrValCells_mutex_elim hadt hown_in) $$ Hshr_cells with
+    ⟨%cid_lk, %cid_v, %γ_sh_lk, %γ_sh_v, %γ_m, ⟨%hv_eq, %hsend, %hSemSend⟩,
+      #Hc_lk, Ho_lk, #Hc_v, Ho_v, #Hc_m, Ho_m⟩
+  iexists a, cid_lk, cid_v, γ_sh_lk, γ_sh_v, γ_m, q
+  isplit; · ipureintro; exact ⟨hvs_m, hv_eq, hsend, hSemSend⟩
+  iframe Hc_lk Ho_lk Hc_v Ho_v Hc_m Ho_m
+  iintro Ho_lk' Ho_v' Ho_m'
+  rw [← hv_eq]
+  iexists a
+  isplitr []
+  · iapply Hrem
+    iexists a
+    iframe Haddr'
+    rw [hv_eq]
+    iapply (shrValCells_mutex_intro hadt)
+    isplit; · ipureintro; exact ⟨hsend, hSemSend⟩
+    iframe Hc_lk Ho_lk' Hc_v Ho_v' Hc_m Ho_m'
+  · iexact Haddr
+
+theorem mutex_cinvs_lk_acc {hlc : HasLC} {E : CoPset} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF] {τ : LLBC.Ty}
+    (hsub : ↑LLBC.Iris.syncN ⊆ E)
+    {a : PL.Addr} {cid_lk cid_v : LLBC.CellId} {mid γ_sh_lk γ_sh_v γ_m : GName} {q_lk q_m : Qp} :
+    CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_lk) γ_sh_lk
+        (LLBC.Iris.P_pcell a .int cid_lk γ_sh_lk) -∗
+      CancelableInvariant.own γ_sh_lk q_lk -∗
+      CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ mid) γ_m
+        (mutexSyncInv τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+          cid_lk cid_v mid γ_m γ_sh_v) -∗
+      CancelableInvariant.own γ_m q_m ={E, E \ ↑LLBC.Iris.syncN}=∗
+      ∃ lk : Int,
+        CancelableInvariant.own γ_m q_m ∗
+        (a ↦cell .lit (.int lk)) ∗
+        (if lk = 0 then
+          ∃ (v : LLBC.Val) (hv : LLBC.DataVal) (γt_src : LLBC.ThreadId),
+            ⌜LLBC.OwnPlainValTyLLBC τ v hv⌝ ∗
+            unsafeCellPermSem (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+              γt_src cid_v v ∗
+            mutexGhost mid (1 : Qp).half (some hv) ∗
+            (∃ q_i : Qp, mutexPark mid 1 q_i)
+        else
+          ∃ q_p : Qp,
+            ⌜lk = 1⌝ ∗
+            mutexPark mid (1 : Qp).half q_p ∗
+            CancelableInvariant.own γ_m q_p ∗
+            CancelableInvariant.own γ_sh_v q_p) ∗
+        (∀ lk' : Int,
+          (a ↦cell .lit (.int lk')) -∗
+          (if lk' = 0 then
+            ∃ (v : LLBC.Val) (hv : LLBC.DataVal) (γt_src : LLBC.ThreadId),
+              ⌜LLBC.OwnPlainValTyLLBC τ v hv⌝ ∗
+              unsafeCellPermSem (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+                γt_src cid_v v ∗
+              mutexGhost mid (1 : Qp).half (some hv) ∗
+              (∃ q_i : Qp, mutexPark mid 1 q_i)
+          else
+            ∃ q_p : Qp,
+              ⌜lk' = 1⌝ ∗
+              mutexPark mid (1 : Qp).half q_p ∗
+              CancelableInvariant.own γ_m q_p ∗
+              CancelableInvariant.own γ_sh_v q_p) ={E \ ↑LLBC.Iris.syncN, E}=∗
+          CancelableInvariant.own γ_sh_lk q_lk) := by
+  have hsub_m : ↑(LLBC.Iris.libSyncN .@ mid) ⊆ E :=
+    CoPset.subseteq_trans (nclose_subseteq _ _) (CoPset.subseteq_trans LLBC.Iris.libSyncN_sub_syncN hsub)
+  have hdisj_pm : (↑(LLBC.Iris.pcellN .@ cid_lk) : CoPset) ## (↑(LLBC.Iris.libSyncN .@ mid) : CoPset) := by
+    have hns : (↑(LLBC.Iris.pcellN : CoPset) : CoPset) ## (↑(LLBC.Iris.libSyncN : CoPset) : CoPset) :=
+      LLBC.Iris.pcellN_disj_libSyncN
+    intro x ⟨hxp, hxm⟩
+    exact hns x ⟨nclose_subseteq _ _ x hxp, nclose_subseteq _ _ x hxm⟩
+  have hsub_p : ↑(LLBC.Iris.pcellN .@ cid_lk) ⊆ E \ ↑(LLBC.Iris.libSyncN .@ mid) := fun x hx =>
+    LawfulSet.mem_diff.mpr
+      ⟨hsub x (LLBC.Iris.pcellN_cid_sub_syncN cid_lk x hx),
+       fun hxm => hdisj_pm x ⟨hx, hxm⟩⟩
+  have hsub_sync : E \ ↑LLBC.Iris.syncN ⊆ (E \ ↑(LLBC.Iris.libSyncN .@ mid)) \ ↑(LLBC.Iris.pcellN .@ cid_lk) := by
+    intro x hx
+    rcases LawfulSet.mem_diff.mp hx with ⟨hxE, hxS⟩
+    refine LawfulSet.mem_diff.mpr ⟨LawfulSet.mem_diff.mpr ⟨hxE, ?_⟩, ?_⟩
+    · intro hxm; exact hxS (LLBC.Iris.libSyncN_sub_syncN x (nclose_subseteq _ _ x hxm))
+    · intro hxp; exact hxS (LLBC.Iris.pcellN_cid_sub_syncN cid_lk x hxp)
+  iintro #Hc_lk Ho_lk #Hc_m Ho_m
+  imod CancelableInvariant.acc hsub_m $$ Hc_m Ho_m with ⟨>Hbody_m, Ho_m, Hclose_m⟩
+  iunfold mutexSyncInv at Hbody_m
+  icases Hbody_m with (⟨Hfrag_lk, %v₀, %hv₀, %γt₀, %hpl₀, Hperm₀, Hgh₀, Hpark₀⟩ |
+      ⟨Hfrag_lk, %q_p₀, Hpark_p₀, Ho_m_p₀, Ho_v_p₀⟩)
+  · imod (LLBC.Iris.pcell_atomic_acc (τ := .int) hsub_p) $$ Hc_lk Ho_lk Hfrag_lk
+      with ⟨%hlen, Hsl, Hclose_p⟩
+    icases (PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int 0))).mp $$ Hsl with Hcell
+    imod fupd_mask_subseteq hsub_sync with Hback_sync
+    imodintro
+    iexists 0
+    iframe Ho_m
+    isplitl [Hcell]; · iexact Hcell
+    isplitl [Hperm₀ Hgh₀ Hpark₀]
+    · simp only [↓reduceIte]
+      iexists v₀, hv₀, γt₀; iframe Hperm₀ Hgh₀ Hpark₀; ipureintro; exact hpl₀
+    · iintro %lk' Hcell' Hbody'
+      imod Hback_sync
+      icases (PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int lk'))).mpr $$ Hcell' with Hsl'
+      have hlen' : ([PL.Cell.lit (PL.Lit.int lk')] : PL.PLVal).length = LLBC.Ty.int.sizeof := rfl
+      imod Hclose_p $$ %([.lit (.int lk')]) %hlen' Hsl' with ⟨Hfrag', Ho_lk'⟩
+      imod Hclose_m $$ [Hfrag' Hbody'] with -
+      · inext
+        unfold mutexSyncInv
+        by_cases h0 : lk' = 0
+        · subst h0
+          irevert Hbody'; simp only [↓reduceIte]; iintro Hbody'
+          ileft; iframe Hfrag' Hbody'
+        · irevert Hbody'; simp only [h0, ↓reduceIte]; iintro ⟨%q_p, %hlk1, Hpark_p, Ho_m_p, Ho_v_p⟩
+          subst hlk1
+          iright; iframe Hfrag'
+          iexists q_p; iframe Hpark_p Ho_m_p Ho_v_p
+      imodintro
+      iexact Ho_lk'
+  · imod (LLBC.Iris.pcell_atomic_acc (τ := .int) hsub_p) $$ Hc_lk Ho_lk Hfrag_lk
+      with ⟨%hlen, Hsl, Hclose_p⟩
+    icases (PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int 1))).mp $$ Hsl with Hcell
+    imod fupd_mask_subseteq hsub_sync with Hback_sync
+    imodintro
+    iexists 1
+    iframe Ho_m
+    isplitl [Hcell]; · iexact Hcell
+    isplitl [Hpark_p₀ Ho_m_p₀ Ho_v_p₀]
+    · have hne : ¬ ((1 : Int) = 0) := by decide
+      simp only [hne, ↓reduceIte]
+      iexists q_p₀; isplit; · ipureintro; trivial
+      iframe Hpark_p₀ Ho_m_p₀ Ho_v_p₀
+    · iintro %lk' Hcell' Hbody'
+      imod Hback_sync
+      icases (PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (.int lk'))).mpr $$ Hcell' with Hsl'
+      have hlen' : ([PL.Cell.lit (PL.Lit.int lk')] : PL.PLVal).length = LLBC.Ty.int.sizeof := rfl
+      imod Hclose_p $$ %([.lit (.int lk')]) %hlen' Hsl' with ⟨Hfrag', Ho_lk'⟩
+      imod Hclose_m $$ [Hfrag' Hbody'] with -
+      · inext
+        unfold mutexSyncInv
+        by_cases h0 : lk' = 0
+        · subst h0
+          irevert Hbody'; simp only [↓reduceIte]; iintro Hbody'
+          ileft; iframe Hfrag' Hbody'
+        · irevert Hbody'; simp only [h0, ↓reduceIte]; iintro ⟨%q_p, %hlk1, Hpark_p, Ho_m_p, Ho_v_p⟩
+          subst hlk1
+          iright; iframe Hfrag'
+          iexists q_p; iframe Hpark_p Ho_m_p Ho_v_p
+      imodintro
+      iexact Ho_lk'
+
+/-! ### `ExternFnBodySound` for `mutex_new` and `mutex_into_inner` -/
+
+theorem llbcShrLeaves_eq_nil_of_ownPlain :
+    ∀ {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal},
+      LLBCSharp.IrisWP.OwnPlainValTy τ v hv →
+      LLBCSharp.IrisWP.llbcShrLeaves τ v hv = []
+  | _, _, _, .bool _ => rfl
+  | _, _, _, .int _ => rfl
+  | _, _, _, .unit => rfl
+  | _, _, _, .rawPtr _ _ _ => rfl
+  | _, _, _, .unsafeCell _ => rfl
+  | _, _, _, .adt _ _ => rfl
+  | _, _, _, .pair h₀ h₁ => by
+      simp [LLBCSharp.IrisWP.llbcShrLeaves,
+        llbcShrLeaves_eq_nil_of_ownPlain h₀, llbcShrLeaves_eq_nil_of_ownPlain h₁]
+  | _, _, _, .left h _ => by simp [LLBCSharp.IrisWP.llbcShrLeaves, llbcShrLeaves_eq_nil_of_ownPlain h]
+  | _, _, _, .right h _ => by simp [LLBCSharp.IrisWP.llbcShrLeaves, llbcShrLeaves_eq_nil_of_ownPlain h]
+
+theorem llbcShrLeaves_eq_nil_of_hasBorrows {τ : LLBCSharp.Ty} {v : LLBC.Val}
+    {hv : LLBC.DataVal} (hnb : τ.hasBorrows = Bool.false)
+    (htm : LLBCSharp.IrisWP.TyMatchesLLBC τ v hv) :
+    LLBCSharp.IrisWP.llbcShrLeaves τ v hv = [] :=
+  llbcShrLeaves_eq_nil_of_ownPlain (tyMatchesLLBC_to_ownPlainValTy hnb htm)
+
+theorem llbcLoansAt_eq_nil_of_hasBorrows :
+    ∀ (r : LLBC.RegionVar) {τ : LLBCSharp.Ty} {v : LLBC.Val},
+      τ.hasBorrows = Bool.false →
+      LLBCSharp.IrisWP.llbcLoansAt r τ v = []
+  | r, .pair τ₀ τ₁, .pair v₀ v₁, hnb => by
+      simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
+      simp [LLBCSharp.IrisWP.llbcLoansAt,
+        llbcLoansAt_eq_nil_of_hasBorrows r hnb.1, llbcLoansAt_eq_nil_of_hasBorrows r hnb.2]
+  | _, .ref _ _, _, hnb => by simp [LLBCSharp.Ty.hasBorrows] at hnb
+  | _, .refMut _ _, _, hnb => by simp [LLBCSharp.Ty.hasBorrows] at hnb
+  | r, .bool, v, _ => by cases v <;> rfl
+  | r, .int, v, _ => by cases v <;> rfl
+  | r, .unit, v, _ => by cases v <;> rfl
+  | r, .sum _ _, v, _ => by cases v <;> rfl
+  | r, .rawPtr _, v, _ => by cases v <;> rfl
+  | r, .unsafeCell _, v, _ => by cases v <;> rfl
+  | r, .adt _, v, _ => by cases v <;> rfl
+  | r, .pair _ _, .lit _, _ => rfl
+  | r, .pair _ _, .bot _, _ => rfl
+  | r, .pair _ _, .left _ _, _ => rfl
+  | r, .pair _ _, .right _ _, _ => rfl
+  | r, .pair _ _, .loanMut _ _, _ => rfl
+  | r, .pair _ _, .loanShr _ _, _ => rfl
+  | r, .pair _ _, .loc _ _, _ => rfl
+  | r, .pair _ _, .ptr _, _ => rfl
+  | r, .pair _ _, .borrowMut _ _, _ => rfl
+  | r, .pair _ _, .borrowShr _, _ => rfl
+  | r, .pair _ _, .borrowRes _, _ => rfl
+  | r, .pair _ _, .rawPtr _ _, _ => rfl
+  | r, .pair _ _, .unsafeCell _ _ _, _ => rfl
+  | r, .pair _ _, .unsafeCellShr _ _ _, _ => rfl
+  | r, .pair _ _, .adt _ _ _ _, _ => rfl
+  | r, .pair _ _, .adtShr _ _ _, _ => rfl
+
+theorem mutexSpec_hasBorrows_eq (τ : LLBC.Ty) :
+    (mutexSpec τ).hasBorrows = τ.hasBorrows := by
+  simp [mutexSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows]
+
+theorem mutexSpec_hasMutBorrows (τ : LLBC.Ty)
+    (hnb : τ.hasBorrows = Bool.false) :
+    (LLBCSharp.Ty.adt (mutexSpec τ)).hasMutBorrows = Bool.false :=
+  LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by
+    dsimp only [LLBCSharp.Ty.hasBorrows]
+    rw [mutexSpec_hasBorrows_eq]
+    exact hnb)
+
+theorem mutexNew_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    {τ : LLBC.Ty} {name : String}
+    (hsend : τ.isSend = Bool.true) (hnb : τ.hasBorrows = Bool.false)
+    (hadt_mutex : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (lp.adtEnv (hlc := hlc) (GF := GF)) τ))
+    (hfind : lp.fnEnv name = some (mutexNewExtern τ name).fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "mutex" → (MSpecs γt).run c M Ψ ⊢ mutexMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp (mutexNewExtern τ name) := by
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := mutexNewExtern τ name) hfind
+    (hnb := (hasBorrows_toSymbolicTy τ).trans hnb) (hbody := ?_)
+  intro instGS γt E hsub i hi_fn hfd hv_x vs_x v_x
+    hi_pls hi_ll hhv_eq hi_shr htm_x calleeEnv b_x localBlocks' retBlock hlb hlu
+  letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  have hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false :=
+    (hasBorrows_toSymbolicTy τ).trans hnb
+  have hplain_x : LLBC.OwnPlainValTyLLBC τ v_x hv_x := by
+    have h := OwnPlainValTy.to_llbc.mp htm_x
+    rwa [toLLBCTy_toSymbolicTy τ] at h
+  unpack_callee_frame
+  iintro _ _ Hown_x Hwp Hret_sz Hret_sl Hbx_sz Hbx_sl _
+  unfold LLBC.Iris.ownVal
+  icases Hown_x with ⟨Hc_x, Hown_x⟩
+  ihave %hlen_vx := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_x
+  have hlen_x : vs_x.length = τ.sizeof := hlen_vx.trans hplain_x.sizeof_eq
+  have hne_x : vs_x ≠ [] := by
+    intro h; rw [h] at hlen_x
+    simp only [List.length_nil] at hlen_x
+    have hpos := τ.sizeof_pos; omega
+  have hne_rep : List.replicate (mutexSpec τ).sizeof PL.Cell.bot ≠ [] := by
+    intro h; have h1 := (mutexSpec τ).sizeof_pos
+    have h2 := congrArg List.length h; simp at h2; omega
+  have hlen_ret_vs : (PL.Cell.lit (.int 0) :: vs_x).length = (mutexSpec τ).sizeof := by
+    simp [LLBC.AdtSpec.sizeof, hlen_x, Nat.add_comm]
+  have hlen_ret_eq : (PL.Cell.lit (.int 0) :: vs_x).length =
+      (List.replicate (mutexSpec τ).sizeof PL.Cell.bot).length := by
+    simpa [List.length_replicate] using hlen_ret_vs
+  irevert Hwp
+  dsimp only [mutexNewSem]
+  erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+  erw [MagicSpecs.wpWith_specE_call]
+  iintro Hwp
+  have hdom : (SpecCall.mk "mutex" "new" [hv_x] none (.data (.adt "Mutex" .nat))).domain =
+      "mutex" := rfl
+  ihave Hspec := hspec γt _ E
+    (fun r : Nat => wpWith (MSpecs γt) E i.Φ_panic (.ret (.adt "Mutex" (.nat r), [])) i.Ψ_itree)
+    hdom $$ Hwp
+  irevert Hspec
+  dsimp only [mutexMagicSpecs, mutexLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexLifeHoare ⟨"mutex", "new", [hv_x], none, .data (.adt "Mutex" .nat)⟩ =
+      { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (mid : Nat) => mutexModel mid hv_x } from rfl]
+  simp only [_root_.true_or, ↓reduceIte]
+  iintro Hspec
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_twp (lbs := [b_x]) (retBlock := retBlock) (retSz := (mutexSpec τ).sizeof))
+  dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_x, h_ret]
+  dsimp only
+  pl_step; pl_step; pl_step
+  iapply (PL.Iris.twp_load hlen_x hne_x) $$ Hbx_sl
+  iintro Hbx_sl
+  pl_step; pl_step
+  iapply (PL.Iris.twp_store hne_rep hlen_ret_eq) $$ Hret_sl
+  iintro Hret_sl
+  dsimp only
+  pl_step
+  iapply _root_.Iris.fupd_wp
+  imod Hspec with ⟨%u_idx, -, Hpost⟩
+  imod (LLBC.Iris.pcell_alloc [.lit (.int 0)]) with ⟨%cid_lk, Hauth_lk, Hfrag_lk, Hpark_lk⟩
+  imod (LLBC.Iris.pcell_alloc vs_x) with ⟨%cid_v, Hauth_v, Hfrag_v, Hpark_v⟩
+  imod (mutex_alloc hv_x) with ⟨%mid, Hgh_m, Hmod_m, Hpark_m⟩
+  imod Hpost $$ %mid Hmod_m with Hwp_ret
+  irevert Hwp_ret
+  rw [LeanDev.ITree.Iris.wpWith_ret]
+  iintro HΨ
+  imod HΨ
+  imodintro
+  pl_steps
+  let v_ret_llbc : LLBC.Val :=
+    .adt (mutexSpec τ) (.nat mid) (.prod (.nat cid_lk) (.nat cid_v)) (.lit (.int 0) :: vs_x)
+  have hplain_ret : LLBC.OwnPlainValTyLLBC (.adt (mutexSpec τ)) v_ret_llbc (.adt "Mutex" (.nat mid)) :=
+    .adt (s := mutexSpec τ) (mv := .nat mid) (.nat mid) hlen_ret_vs
+  have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC
+      (LLBCSharp.toSymbolicTy (.adt (mutexSpec τ))) v_ret_llbc (.adt "Mutex" (.nat mid)) :=
+    .plain
+      (by simpa [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, mutexSpec,
+        LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows] using hnb)
+      (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr hplain_ret)
+  have hll_ret : v_ret_llbc.isLLBC = Bool.true := hplain_ret.to_ownPlainValLLBC.isLLBC
+  have hol_ret : v_ret_llbc.hasOuterLoan = Bool.false := hplain_ret.to_ownPlainValLLBC.hasOuterLoan_false
+  have hsz_ret : v_ret_llbc.sizeof = (LLBCSharp.Ty.adt (mutexSpec τ)).sizeof := hplain_ret.sizeof_eq
+  have hmut_x : (LLBCSharp.toSymbolicTy τ).hasMutBorrows = Bool.false :=
+    hasMutBorrows_false_of_hasBorrows_false hnb_sym
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  have hmut_m : (LLBCSharp.Ty.adt (mutexSpec τ)).hasMutBorrows = Bool.false :=
+    mutexSpec_hasMutBorrows τ hnb
+  have hno_mut : i.fd.hasMutSignature = Bool.false := by
+    rw [hfd]
+    dsimp only [mutexNewExtern, mutexNewSig, LLBC.FunSig.toSymbolicStub]
+    simp only [LLBCSharp.FunDecl.hasMutSignature, List.map, List.any,
+      LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+    have h1 : (mutexSpec τ).hasMutBorrowsIn (mutexSpec τ).allRegions = Bool.false := hmut_m
+    rw [hmut_x, h1]
+  iapply (extern_post_plain v_ret_llbc (.adt "Mutex" (.nat mid))
+    hno_mut
+    (by rw [hfd]; exact hlen_ret_vs) hll_ret hol_ret (by rw [hfd]; exact hsz_ret)
+    (by rw [hfd]; exact htm_ret) (by rw [hfd]; rfl))
+    $$ [Hc_x Hown_x Hauth_lk Hpark_lk Hfrag_lk Hauth_v Hpark_v Hfrag_v Hgh_m Hpark_m] [HΨ] []
+  · iunfold LLBC.Iris.ownVal
+    iunfold LLBC.Iris.HasValConcretizes
+    isplit; · ipureintro; exact ⟨rfl, hlen_ret_vs⟩
+    dsimp only [v_ret_llbc]
+    iunfold LLBC.Iris.ownValCellsNoAddr
+    have hadt_gs : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+        (mutexSpec τ) =
+        mutexSemAdtEntry τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ) :=
+      hadt_mutex
+    rw [hadt_gs]
+    dsimp only [mutexSemAdtEntry]
+    isplit; · ipureintro; exact hlen_ret_vs
+    iexists v_x, hv_x, vs_x
+    isplit; · ipureintro; exact ⟨hsend, LLBC.Iris.evalTySem_send hsend, hplain_x, rfl, hlen_x⟩
+    iframe Hauth_lk Hfrag_lk Hauth_v Hgh_m
+    isplitl [Hpark_lk]; · iexists 1; iexact Hpark_lk
+    isplitl [Hpark_v]; · iexists 1; iexact Hpark_v
+    isplitl [Hc_x Hown_x Hfrag_v]
+    · unfold unsafeCellPermSem
+      iexists vs_x; iframe Hfrag_v
+      iapply (LLBC.Iris.evalTySem_own_iff_ownVal hplain_x).mpr
+      iunfold LLBC.Iris.ownVal; iframe Hc_x Hown_x
+    · iexists 1; iexact Hpark_m
+  · imodintro; iexact HΨ
+  · have hno_proj : i.fd.hasProjSig = Bool.false := by
+      rw [hfd]
+      simp only [LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasProjSig, List.map, List.any, LLBCSharp.toSymbolicTy,
+        LLBCSharp.Ty.hasProjTy, Bool.or_false]
+      rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb_sym,
+        mutexSpec_hasBorrows_eq, hnb]
+    simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+    rw [hfd]
+    dsimp only [LLBC.FunSig.toSymbolicStub, List.zip_nil_left, List.map_nil]
+    iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
+
+theorem mutexIntoInner_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    {τ : LLBC.Ty} {name : String}
+    (hnb : τ.hasBorrows = Bool.false)
+    (hadt_mutex : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (lp.adtEnv (hlc := hlc) (GF := GF)) τ))
+    (hfind : lp.fnEnv name = some (mutexIntoInnerExtern τ name).fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "mutex" → (MSpecs γt).run c M Ψ ⊢ mutexMagicSpecs.run c M Ψ) :
+    ExternFnBodySound st MSpecs lp (mutexIntoInnerExtern τ name) := by
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := MSpecs) (ef := mutexIntoInnerExtern τ name) hfind
+    (hnb := by simpa [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, mutexSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows] using hnb)
+    (hbody := ?_)
+  intro instGS γt E hsub i hi_fn hfd hv_m vs_m v_m
+    hi_pls hi_ll hhv_eq hi_shr htm_m calleeEnv b_m localBlocks' retBlock hlb hlu
+  letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  have hplain_m : LLBC.OwnPlainValTyLLBC (.adt (mutexSpec τ)) v_m hv_m := by
+    have h := OwnPlainValTy.to_llbc.mp htm_m
+    rwa [toLLBCTy_toSymbolicTy (.adt (mutexSpec τ))] at h
+  unpack_callee_frame
+  iintro _ _ Hown_m Hwp Hret_sz Hret_sl Hbm_sz Hbm_sl _
+  cases hplain_m with
+  | @adt _ mv ownAux vs' hmv hlen =>
+    cases hmv with
+    | nat mid =>
+      irevert Hown_m
+      unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
+      have hadt_gs : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+          (mutexSpec τ) =
+          mutexSemAdtEntry τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ) :=
+        hadt_mutex
+      rw [hadt_gs]
+      cases ownAux with
+      | prod a1 b1 =>
+        cases a1 with
+        | nat cid_lk =>
+          cases b1 with
+          | nat cid_v =>
+            dsimp only [mutexSemAdtEntry]
+            iintro ⟨⟨%hvs_m, -⟩, _, %v_v, %hv_v, %vs_v, ⟨%hsend, %hSemSend, %hplain_v, %hvs', %hlen_v⟩,
+              Hauth_lk, Hpark_lk, Hfrag_lk, Hauth_v, Hpark_v, Hperm_v, Hgh_m, Hpark_m⟩
+            subst hvs'
+            subst hvs_m
+            unfold unsafeCellPermSem
+            icases Hperm_v with ⟨%vs_v', Hfrag_v, Hown_T⟩
+            icases LLBC.Iris.pcellAuth_frag_agree $$ Hauth_v Hfrag_v with %heq_vs
+            injection heq_vs with heq_vs'
+            subst heq_vs'
+            have hne_v : vs_v ≠ [] := by
+              intro h; rw [h] at hlen_v
+              simp only [List.length_nil] at hlen_v
+              have hpos := τ.sizeof_pos; omega
+            have hne_rep : List.replicate τ.sizeof PL.Cell.bot ≠ [] := by
+              intro h; have h1 := τ.sizeof_pos
+              have h2 := congrArg List.length h; simp at h2; omega
+            have hlen_rep_eq : vs_v.length = (List.replicate τ.sizeof PL.Cell.bot).length := by
+              simpa [List.length_replicate] using hlen_v
+            irevert Hwp
+            dsimp only [mutexIntoInnerSem]
+            erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+            erw [MagicSpecs.wpWith_specE_call]
+            iintro Hwp
+            let τ_D := LLBC.eraseTyDataLLBC τ
+            have hdom : (SpecCall.mk "mutex" "into_inner"
+                [.adt "Mutex" (.nat mid)] none (.data τ_D)).domain = "mutex" := rfl
+            ihave Hspec := hspec γt _ E
+              (fun r : LLBC.eraseDataTy τ_D =>
+                wpWith (MSpecs γt) E i.Φ_panic (.ret (LLBC.toDataValD τ_D r, [])) i.Ψ_itree)
+              hdom $$ Hwp
+            irevert Hspec
+            dsimp only [mutexMagicSpecs, mutexLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+            erw [show mutexLifeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+                { Idx := LLBC.DataVal, Pre := fun hv => mutexModel mid hv,
+                  Post := fun hv r => iprop(⌜LLBC.toDataValD τ_D r = hv⌝) } from rfl]
+            simp only [_root_.or_true, ↓reduceIte]
+            iintro Hspec
+            icases (BIBase.BiEntails.of_eq
+                (PL.Iris.pointsToSlice_cons ⟨b_m, 0⟩ (.own 1) (.lit (.int 0)) vs_v)).mp $$ Hbm_sl
+              with ⟨Hcell_lk, Hsl_v⟩
+            iapply LLBC.Iris.lwp_of_wp
+            iapply (wp_callWrap_twp (lbs := [b_m]) (retBlock := retBlock) (retSz := τ.sizeof))
+            dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+              PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+            rw [h_m, h_ret]
+            dsimp only
+            pl_step; pl_step; pl_step; pl_step
+            iapply (PL.Iris.twp_load hlen_v hne_v) $$ Hsl_v
+            iintro Hsl_v
+            iapply (PL.Iris.twp_store hne_rep hlen_rep_eq) $$ Hret_sl
+            iintro Hret_sl
+            dsimp only
+            pl_step
+            iapply _root_.Iris.fupd_wp
+            imod Hspec with ⟨%hv_log, Hmod, Hpost⟩
+            icases mutexGhost_agree $$ Hgh_m Hmod with %heq_hv
+            injection heq_hv with heq_hv'
+            subst heq_hv'
+            obtain ⟨r_raw, hr_eq⟩ := ownPlainValTyLLBC_exists_raw hplain_v
+            imod Hpost $$ %r_raw %hr_eq with Hwp_ret
+            irevert Hwp_ret
+            rw [LeanDev.ITree.Iris.wpWith_ret]
+            iintro HΨ
+            imod HΨ
+            imodintro
+            ihave Hbm_sl' : ⟨b_m, 0⟩ ↦slice{.own 1} (.lit (.int 0) :: vs_v) $$ [Hcell_lk Hsl_v]
+            · rw [PL.Iris.pointsToSlice_cons]; dsimp only [PL.Addr.shift]; iframe Hcell_lk Hsl_v
+            pl_steps
+            have hplain_sym := (@LLBCSharp.IrisWP.OwnPlainValTy.to_llbc
+              (LLBCSharp.toSymbolicTy τ) v_v hv_v).mpr (by rwa [toLLBCTy_toSymbolicTy τ])
+            have hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false :=
+              (hasBorrows_toSymbolicTy τ).trans hnb
+            have hmut_ret : (LLBCSharp.toSymbolicTy τ).hasMutBorrows = Bool.false :=
+              hasMutBorrows_false_of_hasBorrows_false hnb_sym
+            have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy τ) v_v hv_v :=
+              .plain hnb_sym hplain_sym
+            have hll_ret : v_v.isLLBC = Bool.true := hplain_v.to_ownPlainValLLBC.isLLBC
+            have hol_ret : v_v.hasOuterLoan = Bool.false := hplain_v.to_ownPlainValLLBC.hasOuterLoan_false
+            have hsz_sym : (LLBCSharp.toSymbolicTy τ).sizeof = τ.sizeof := sizeof_toSymbolicTy τ
+            have hsz_ret : v_v.sizeof = (LLBCSharp.toSymbolicTy τ).sizeof :=
+              hplain_v.sizeof_eq.trans hsz_sym.symm
+            have hlen_v_sym : vs_v.length = (LLBCSharp.toSymbolicTy τ).sizeof :=
+              hlen_v.trans hsz_sym.symm
+            have hleaves_ret : LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ) v_v hv_v = [] :=
+              llbcShrLeaves_eq_nil_of_ownPlain hplain_sym
+            have hmut_m : (LLBCSharp.Ty.adt (mutexSpec τ)).hasMutBorrows = Bool.false :=
+              mutexSpec_hasMutBorrows τ hnb
+            have hno_mut : i.fd.hasMutSignature = Bool.false := by
+              rw [hfd]
+              dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub]
+              simp only [LLBCSharp.FunDecl.hasMutSignature, List.map, List.any,
+                LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+              have h1 : (mutexSpec τ).hasMutBorrowsIn (mutexSpec τ).allRegions = Bool.false := hmut_m
+              rw [hmut_ret, h1]
+            iapply (extern_post_plain v_v hv_v
+              hno_mut
+              (by rw [hfd]; exact hlen_v_sym) hll_ret hol_ret (by rw [hfd]; exact hsz_ret)
+              (by rw [hfd]; exact htm_ret) (by rw [hfd]; exact hleaves_ret))
+              $$ [Hown_T] [HΨ] []
+            · iapply (LLBC.Iris.evalTySem_own_iff_ownVal hplain_v).mp $$ Hown_T
+            · imodintro; rw [hr_eq]; iexact HΨ
+            · have hno_proj : i.fd.hasProjSig = Bool.false := by
+                rw [hfd]
+                simp only [LLBC.FunSig.toSymbolicStub,
+                  LLBCSharp.FunDecl.hasProjSig, List.map, List.any, LLBCSharp.toSymbolicTy,
+                  LLBCSharp.Ty.hasProjTy, Bool.or_false]
+                rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb_sym,
+                  mutexSpec_hasBorrows_eq, hnb]
+              simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+              rw [hfd]
+              dsimp only [LLBC.FunSig.toSymbolicStub, List.zip_nil_left, List.map_nil]
+              iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
+          | _ => dsimp only [mutexSemAdtEntry]; iintro ⟨_, _, H⟩; iexfalso; iexact H
+        | _ => dsimp only [mutexSemAdtEntry]; iintro ⟨_, _, H⟩; iexfalso; iexact H
+      | _ => dsimp only [mutexSemAdtEntry]; iintro ⟨_, _, H⟩; iexfalso; iexact H
+
+/-! ### Spin-Loop Helper and `ExternFnBodySound` for `mutex_with_lock_<cb>` -/
+
+theorem wp_mutex_spin_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [AtomicMutexGpreS GF]
+    {τ : LLBC.Ty} (hsub : ↑LLBC.Iris.syncN ⊆ E)
+    {b_m b_cas : PL.BlockId} {a : PL.Addr} {cid_lk cid_v : LLBC.CellId}
+    {mid γ_sh_lk γ_sh_v γ_m : GName} {q : Qp}
+    (Φ_after : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ) → IProp GF) :
+    let loopBody : PL.Iris.Expr :=
+      .seq
+        (.store (.val (.val [.ptr ⟨b_cas, 0⟩]))
+          (.cas (.load (.val (.val [.ptr ⟨b_m, 0⟩])) 1)
+            (.val (.val [.lit (.int 0)])) (.val (.val [.lit (.int 1)]))))
+        (.ite (.load (.val (.val [.ptr ⟨b_cas, 0⟩])) 1)
+          (.val (.eff (.brk 0))) (.val (.eff (.cont 0))));
+    ⊢@{IProp GF}
+      CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_lk) γ_sh_lk
+        (LLBC.Iris.P_pcell a .int cid_lk γ_sh_lk) -∗
+      CancelableInvariant.cinv (LLBC.Iris.libSyncN .@ mid) γ_m
+        (mutexSyncInv τ (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+          cid_lk cid_v mid γ_m γ_sh_v) -∗
+      (⟨b_m, 0⟩ ↦cell .ptr a) -∗
+      (∃ c_cas : PL.Cell, ⟨b_cas, 0⟩ ↦cell c_cas) -∗
+      CancelableInvariant.own γ_sh_lk q -∗
+      CancelableInvariant.own γ_sh_v q -∗
+      CancelableInvariant.own γ_m q -∗
+      (|={E \ ↑LLBC.Iris.syncN, ∅}=>
+        ∃ hv_log : LLBC.DataVal,
+          mutexModel mid hv_log ∗
+          (∀ r : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ),
+            (⌜LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r = hv_log⌝ ∗ mutexLocked mid)
+              ={∅, E \ ↑LLBC.Iris.syncN}=∗ |={E}=> Φ_after r)) -∗
+      WP (PL.Iris.Expr.loop loopBody loopBody) @ st; E {{ w,
+        ∃ (r : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ)) (v : LLBC.Val) (hv : LLBC.DataVal)
+          (γt_src : LLBC.ThreadId),
+          ⌜w = .val [.lit .unit] ∧ LLBC.OwnPlainValTyLLBC τ v hv ∧
+            LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r = hv⌝ ∗
+          (⟨b_m, 0⟩ ↦cell .ptr a) ∗
+          (⟨b_cas, 0⟩ ↦cell PL.Cell.true) ∗
+          CancelableInvariant.own γ_sh_lk q ∗
+          CancelableInvariant.own γ_sh_v q.half ∗
+          CancelableInvariant.own γ_m q.half ∗
+          mutexPark mid (1 : Qp).half q.half ∗
+          unsafeCellPermSem (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
+            γt_src cid_v v ∗
+          Φ_after r }} := by
+  intro loopBody
+  iintro #Hc_lk #Hc_m Hbm_c Hbcas_c Ho_lk Ho_v Ho_m Hau
+  iloeb as IH
+  icases Hbcas_c with ⟨%c_cas, Hbcas_c⟩
+  dsimp only [loopBody]; pl_steps
+  iapply _root_.Iris.wp_atomic
+  imod (mutex_cinvs_lk_acc (τ := τ) hsub) $$ Hc_lk Ho_lk Hc_m Ho_m
+    with ⟨%lk_val, Ho_m, Hcell_lk, Hbody, Hclose_lk⟩
+  by_cases hlk : lk_val = 0
+  · subst hlk
+    simp only [↓reduceIte]
+    icases Hbody with ⟨%v, %hv, %γt_src, %hplain, Hperm_v, Hgh_m, %q_i, Hpark_m⟩
+    imod Hau with ⟨%hv_log, Hmod, Hcommit⟩
+    icases mutexGhost_agree $$ Hgh_m Hmod with %heq_hv
+    injection heq_hv with heq_hv'
+    subst heq_hv'
+    ihave Hgh_full : mutexGhost (GF := GF) mid 1 (some hv) $$ [Hgh_m Hmod]
+    · have hcomb := mutexGhost_combine (GF := GF) (mid := mid)
+        (q₁ := (1 : Qp).half) (q₂ := (1 : Qp).half) (st := some hv)
+      rw [Qp.half_add_half] at hcomb
+      iapply hcomb; iframe Hgh_m Hmod
+    imod (mutexGhost_update none) $$ Hgh_full with Hlocked
+    imod (mutexPark_update (q_old := q_i) (q_new := q.half)) $$ Hpark_m
+      with ⟨Hpark_inv, Hpark_keep⟩
+    isplit_half Ho_v with Ho_v_inv Ho_v_keep
+    isplit_half Ho_m with Ho_m_inv Ho_m_keep
+    imodintro
+    iapply (PL.Iris.wp_cas_eq (s := st) (E := ∅) (addr := a)
+      (c := .lit (.int 0)) (c_exp := .lit (.int 0)) (c_des := .lit (.int 1)) rfl) $$ Hcell_lk
+    iintro !> Hcell_lk'
+    obtain ⟨r_raw, hr_eq⟩ := ownPlainValTyLLBC_exists_raw hplain
+    imod Hcommit $$ %r_raw [Hlocked] with HΦ
+    · isplit; · ipureintro; exact hr_eq
+      · iexact Hlocked
+    imod Hclose_lk $$ %1 Hcell_lk' [Hpark_inv Ho_m_inv Ho_v_inv]
+      with Ho_lk'
+    · have hne1 : ¬ ((1 : Int) = 0) := by decide
+      simp only [hne1, ↓reduceIte]
+      iexists q.half
+      isplit; · ipureintro; trivial
+      iframe Hpark_inv Ho_m_inv Ho_v_inv
+    imod HΦ
+    imodintro
+    pl_steps
+    iapply PL.Iris.wp_loop_brk_zero
+    iintro !>
+    iexists r_raw, v, hv, γt_src
+    isplit; · ipureintro; exact ⟨rfl, hplain, hr_eq⟩
+    iframe Hbm_c Hbcas_c Ho_lk' Ho_v_keep Ho_m_keep Hpark_keep Hperm_v HΦ
+  · have hne_cell : PL.Cell.lit (.int lk_val) ≠ PL.Cell.lit (.int 0) := by
+      intro h; injection h with hl; exact hlk (by injection hl)
+    iapply (_root_.Iris.fupd_mask_intro LawfulSet.empty_subset)
+    iintro Hmask
+    iapply (PL.Iris.wp_cas_ne (s := st) (E := ∅) (addr := a)
+      (c := .lit (.int lk_val)) (c_exp := .lit (.int 0)) (c_des := .lit (.int 1)) hne_cell)
+      $$ Hcell_lk
+    iintro !> Hcell_lk'
+    imod Hmask
+    imod Hclose_lk $$ %lk_val Hcell_lk' [Hbody] with Ho_lk'
+    · simp only [hlk, ↓reduceIte]
+      iexact Hbody
+    imodintro
+    pl_steps
+    iapply PL.Iris.wp_loop_cont_zero
+    iintro !>
+    iapply IH $$ Hbm_c [Hbcas_c] Ho_lk' Ho_v Ho_m Hau
+    · iexists PL.Cell.false; iexact Hbcas_c
+
+theorem tyMatchesLLBC_sizeof_eq
+    {τ : LLBCSharp.Ty} {v_llbc : LLBC.Val} {hv : LLBC.DataVal}
+    (h : LLBCSharp.IrisWP.TyMatchesLLBC τ v_llbc hv) : v_llbc.sizeof = τ.sizeof :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.sizeof_eq h
+
+theorem shrTokAt_eq_nil_of_shrTokMatch {ρ : LLBCSharp.RegionVar} :
+    ∀ {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
+      {ls : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBC.DataVal)},
+      LLBCSharp.IrisWP.ShrTokMatch xs ls →
+      (∀ l ∈ ls, l.1 ≠ ρ) →
+      (∀ l ∈ ls, l.2.2.1.hasRef = Bool.false) →
+      LLBCSharp.IrisWP.shrTokAt ρ xs = []
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, hsm, _, _ => by simp at hsm
+  | _ :: _, [], hsm, _, _ => by simp at hsm
+  | (r_x, ℓ_pl, q, u_pl) :: xs, (r_l, ℓ_leaf, τ', hv') :: ls, hsm, hne, hno => by
+      have href : τ'.hasRef = Bool.false := hno _ (.head ls)
+      simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, href, Bool.false_eq_true, ↓reduceIte] at hsm
+      rcases hsm with ⟨h1, _, _, _, hrest⟩
+      dsimp only [LLBCSharp.IrisWP.shrTokAt, List.filter]
+      have hl : r_l ≠ ρ := hne _ (.head ls)
+      have hbeq : (r_x == ρ) = false := by
+        rw [h1]; exact beq_false_of_ne hl
+      rw [hbeq]
+      exact shrTokAt_eq_nil_of_shrTokMatch hrest
+        (fun l' hl' => hne l' (.tail _ hl'))
+        (fun l' hl' => hno l' (.tail _ hl'))
+
+theorem llbcShrLeaves_hasRef_false_of_hasProjTy_false :
+    ∀ {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal},
+      τ.hasProjTy = Bool.false →
+      ∀ l ∈ LLBCSharp.IrisWP.llbcShrLeaves τ v hv, l.2.2.1.hasRef = Bool.false
+  | .bool, _, _, _, _, hl | .int, _, _, _, _, hl | .unit, _, _, _, _, hl
+  | .rawPtr _, _, _, _, _, hl | .unsafeCell _, _, _, _, _, hl | .adt _, _, _, _, _, hl => by
+      simp [LLBCSharp.IrisWP.llbcShrLeaves] at hl
+  | .pair τ₀ τ₁, v, hv, hproj, l, hl => by
+      cases v <;> cases hv <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.mem_append,
+        List.not_mem_nil] at hl
+      rcases hl with hl | hl
+      · simp only [LLBCSharp.Ty.hasProjTy, Bool.or_eq_false_iff] at hproj
+        exact llbcShrLeaves_hasRef_false_of_hasProjTy_false hproj.1 l hl
+      · simp only [LLBCSharp.Ty.hasProjTy, Bool.or_eq_false_iff] at hproj
+        exact llbcShrLeaves_hasRef_false_of_hasProjTy_false hproj.2 l hl
+  | .sum τ₀ τ₁, v, hv, hproj, l, hl => by
+      simp only [LLBCSharp.Ty.hasProjTy, Bool.or_eq_false_iff] at hproj
+      cases v <;> cases hv <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.not_mem_nil] at hl
+      · exact llbcShrLeaves_hasRef_false_of_hasProjTy_false
+          (LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hproj.1) l hl
+      · exact llbcShrLeaves_hasRef_false_of_hasProjTy_false
+          (LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hproj.2) l hl
+  | .ref _ τ', v, hv, hproj, l, hl => by
+      dsimp only [LLBCSharp.Ty.hasProjTy] at hproj
+      cases v <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.mem_singleton,
+        List.not_mem_nil] at hl
+      subst hl
+      exact LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hproj
+  | .refMut _ τ_in, v, hv, hproj, l, hl => by
+      dsimp only [LLBCSharp.Ty.hasProjTy] at hproj
+      have href := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hproj
+      cases v <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, href, Bool.false_eq_true,
+        ↓reduceIte, List.not_mem_nil] at hl
+
+theorem shrTokAt_cons_ne {ρ₀ ρ : LLBCSharp.RegionVar} (hne : ρ₀ ≠ ρ)
+    (x : LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)
+    (xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)) :
+    LLBCSharp.IrisWP.shrTokAt ρ ((ρ₀, x) :: xs) = LLBCSharp.IrisWP.shrTokAt ρ xs := by
+  dsimp only [LLBCSharp.IrisWP.shrTokAt, List.filter]
+  rw [beq_false_of_ne hne]
+
+theorem llbcLoansAt_refMut_ne {ρ ρ' : LLBC.RegionVar} (hne : ρ' ≠ ρ)
+    {τ : LLBCSharp.Ty}
+    {ℓ : LLBC.Loan} {v : LLBC.Val} :
+    LLBCSharp.IrisWP.llbcLoansAt ρ (.refMut ρ' τ) (.borrowMut ℓ v) = [] := by
+  dsimp only [LLBCSharp.IrisWP.llbcLoansAt]
+  rw [beq_false_of_ne hne]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+
+theorem rawShrTokBag_cons {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    (γt : LLBC.ThreadId) (ℓ : LLBC.Loan) (q : LLBCSharp.IrisWP.ShrFrac) (u : LLBC.Val)
+    (xs : List (LLBC.Loan × LLBCSharp.IrisWP.ShrFrac × LLBC.Val)) :
+    LLBCSharp.IrisWP.rawShrTokBag (GF := GF) γt ((ℓ, q, u) :: xs) =
+      iprop(LLBCSharp.IrisWP.rawShrTok γt ℓ q u ∗ LLBCSharp.IrisWP.rawShrTokBag γt xs) := rfl
+
+theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [AtomicMutexGpreS GF]
+    {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    {τ : LLBC.Ty} {rs_env : List LLBC.RegionVar} {τ_Env τ_R : LLBC.Ty}
+    {cbName name : String} {cb_sem : LLBCSharp.FnSem SpecE}
+    (hnb : τ.hasBorrows = Bool.false)
+    (hret_nb : τ_R.hasBorrows = Bool.false)
+    (h0_notin : 0 ∉ rs_env)
+    (hrs_wf : rs_env = [] ∨ (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.true)
+    (henv_no0 : ∀ v hv,
+      LLBCSharp.IrisWP.llbcLoansAt 0 (LLBCSharp.toSymbolicTy τ_Env) v = [] ∧
+      ∀ l ∈ LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v hv, l.1 ≠ 0)
+    {cb_locals : List (LLBCSharp.Var × LLBCSharp.Ty)} {cb_retVar : LLBCSharp.Var}
+    {cb_body : LLBCSharp.Stmt}
+    (hcb_fd : lp.toSymbolicProg.find? (·.name == cbName) =
+      some { (mutexCallbackSig τ rs_env τ_Env τ_R cbName).toSymbolicStub with
+        locals := cb_locals, retVar := cb_retVar, body := cb_body })
+    (hcb_sem : lp.fnEnv cbName = some cb_sem)
+    (hadt_mutex : LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) (mutexSpec τ) =
+      mutexSemAdtEntry τ (LLBC.Iris.evalTySem (lp.adtEnv (hlc := hlc) (GF := GF)) τ))
+    (hfind : lp.fnEnv name = some (mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem).fSem)
+    (hspec : ∀ γt c M Ψ, c.domain = "mutex" → (MSpecs γt).run c M Ψ ⊢ mutexMagicSpecs.run c M Ψ)
+    (henv_noproj : (LLBCSharp.toSymbolicTy τ_Env).hasProjTy = Bool.false := by rfl) :
+    ExternFnBodySound st MSpecs lp (mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem) := by
+  refine externFnBodySound_of_fSem (hlc := hlc) (st := st) (GF := GF)
+    (ef := mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem) hfind ?_
+  intro instGS γt E hsub i _ hfd hlen_ll hlen_hv htm hshr
+  letI := instGS
+  dsimp only [mutexWithLockExtern, mutexWithLockSig, LLBC.FunSig.toSymbolicStub, List.length]
+    at hlen_ll hlen_hv
+  have hlen_pls : i.arg_pls.length = 2 := by
+    simpa [hfd, mutexWithLockExtern, mutexWithLockSig] using i.hlen_pls
+  obtain ⟨vs_m, vs_env, hvs_eq⟩ := list_exists_2_of_len_eq hlen_pls
+  obtain ⟨v_m, v_env, hv_eq⟩ := list_exists_2_of_len_eq hlen_ll
+  obtain ⟨hv_m, hv_env, hhv_eq⟩ := list_exists_2_of_len_eq hlen_hv
+  rw [hv_eq, hhv_eq] at htm hshr
+  dsimp only [mutexWithLockExtern, mutexWithLockSig, LLBC.FunSig.toSymbolicStub,
+    List.map, LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left] at htm hshr
+  cases htm with
+  | cons htm_m htm_rest =>
+    cases htm_rest with
+    | cons htm_env _ =>
+      cases htm_m with
+      | plain hnb_bad _ => cases hnb_bad
+      | shrProj hnb_bad _ _ =>
+        dsimp only [LLBCSharp.Ty.hasBorrows] at hnb_bad
+        rw [mutexSpec_hasBorrows_eq, hnb] at hnb_bad
+        cases hnb_bad
+      | @shr _ _ ℓ_m _ hnb_m =>
+        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          LLBCSharp.IrisWP.llbcShrLeaves] at hshr
+        rcases hx : i.shrArgs with _ | ⟨s_m, shr_env⟩
+        · rw [hx] at hshr; simp at hshr
+        · rw [hx] at hshr
+          rcases s_m with ⟨ρ_s, ℓ_s, F, u_m⟩
+          have hnb_m_adt : (LLBCSharp.Ty.adt (mutexSpec τ)).hasBorrows = Bool.false := by
+            dsimp only [LLBCSharp.Ty.hasBorrows]
+            rw [mutexSpec_hasBorrows_eq, hnb]
+          have href_m_adt : (LLBCSharp.Ty.adt (mutexSpec τ)).hasRef = Bool.false := rfl
+          simp only [List.singleton_append, LLBCSharp.IrisWP.ShrTokMatch_cons_cons,
+            href_m_adt, hnb_m_adt, Bool.false_eq_true, ↓reduceIte] at hshr
+          rcases hshr with ⟨hρ_eq, hℓ_eq, hown_m_shr, hsz_m, hshr_env⟩
+          subst hρ_eq; subst ℓ_s
+          have hmv_m := hown_m_shr.inv_adt
+          rcases hmv_m with ⟨mv_m, shrAux_m, rfl, heq_hv_m, hmv_ty_m⟩
+          subst heq_hv_m
+          cases hmv_ty_m with
+          | nat mid =>
+            rw [hvs_eq, hv_eq]
+            dsimp only [List.zip, List.zipWith]
+            iintro #Hprog #HAll ⟨⟨%hll_m, Hown_m⟩, ⟨%hll_env, Hown_env⟩, _⟩ Hshr_bag Hwp
+              %calleeEnv %paramBlocks %localBlocks' %retBlock ⟨%hpb, %hlb, %hlu⟩
+            rcases paramBlocks with _ | ⟨b_m, _ | ⟨b_env, _ | _⟩⟩ <;> try cases hpb
+            rcases localBlocks' with _ | ⟨b_cas, _ | ⟨b_vref, _ | _⟩⟩ <;> try cases hlb
+            simp only [List.zipWith, List.map]
+            iintro Hret_sz Hret_sl Hown
+            have hm : calleeEnv "m" = some b_m := by
+              simpa [mutexWithLockExtern, mutexWithLockPLDecl, PL.Iris.lookupVarBlock] using hlu "m"
+            have henv : calleeEnv "env" = some b_env := by
+              simpa [mutexWithLockExtern, mutexWithLockPLDecl, PL.Iris.lookupVarBlock] using hlu "env"
+            have hcas : calleeEnv "cas_ok" = some b_cas := by
+              simpa [mutexWithLockExtern, mutexWithLockPLDecl, PL.Iris.lookupVarBlock] using hlu "cas_ok"
+            have hvref : calleeEnv "v_ref" = some b_vref := by
+              simpa [mutexWithLockExtern, mutexWithLockPLDecl, PL.Iris.lookupVarBlock] using hlu "v_ref"
+            have hret : calleeEnv "ret" = some retBlock := by
+              simpa [mutexWithLockExtern, mutexWithLockPLDecl, PL.Iris.lookupVarBlock] using hlu "ret"
+            irevert Hshr_bag
+            rw [rawShrTokBag_cons]
+            iintro ⟨Hshr_m, Hshr_env⟩
+            icases (shrArg_mutex_elim hadt_mutex hown_m_shr) $$ Hown_m Hshr_m with
+              ⟨%a, %cid_lk, %cid_v, %γ_sh_lk, %γ_sh_v, %γ_m, %q,
+                ⟨%hvs_m, %hu_m_eq, _, %hSemSend⟩,
+                #Hcinv_lk, Hown_lk, #Hcinv_v, Hown_v, #Hcinv_m, Hown_m, Hrepack⟩
+            subst hvs_m
+            injection hu_m_eq with _ _ hu_m_eq'
+            subst hu_m_eq'
+            irevert Hown
+            simp only [mutexWithLockPLDecl, List.cons_append, List.nil_append, List.zipWith, List.map,
+              List.replicate, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+            iintro ⟨Hbm_sz, Hbm_sl, Hbenv_sz, Hbenv_sl, Hbcas_sz, Hbcas_sl, Hbvref_sz, Hbvref_sl, _⟩
+            icases (PL.Iris.pointsToSlice_singleton ⟨b_m, 0⟩ (.own 1) (.ptr a)).mp $$ Hbm_sl with Hbm_c
+            icases (PL.Iris.pointsToSlice_singleton ⟨b_cas, 0⟩ (.own 1) .bot).mp $$ Hbcas_sl with Hbcas_c
+            icases (PL.Iris.pointsToSlice_singleton ⟨b_vref, 0⟩ (.own 1) .bot).mp $$ Hbvref_sl with Hbvref_c
+            iunfold LLBC.Iris.ownVal at Hown_env
+            icases Hown_env with ⟨Hc_env, Hno_env⟩
+            ihave %hlen_v_env := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_env
+            have hlen_env : vs_env.length = τ_Env.sizeof :=
+              hlen_v_env.trans ((tyMatchesLLBC_sizeof_eq htm_env).trans (sizeof_toSymbolicTy τ_Env))
+            have hne_env : vs_env ≠ [] := by
+              intro h; rw [h] at hlen_env
+              simp only [List.length_nil] at hlen_env
+              have hpos := τ_Env.sizeof_pos; omega
+            have hne_rep_r : List.replicate τ_R.sizeof PL.Cell.bot ≠ [] := by
+              intro h; have h1 := τ_R.sizeof_pos
+              have h2 := congrArg List.length h; simp at h2; omega
+            let τ_D := LLBC.eraseTyDataLLBC τ
+            let Φ_after : LLBC.eraseDataTy τ_D → IProp GF := fun hv_val =>
+              LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+                (ITree.bind (cb_sem [LLBC.toDataValD τ_D hv_val, hv_env])
+                  (fun (hv_ret, backs_cb) =>
+                    match backs_cb with
+                    | back_0 :: backs_env =>
+                      ITree.bind (back_0 []) (fun outs_0 =>
+                        match outs_0 with
+                        | [hv_val'] =>
+                          ITree.bind
+                            (SpecE.call "mutex" "release"
+                              [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
+                            (fun _ =>
+                              .ret (hv_ret,
+                                if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                                  LLBCSharp.IrisWP.unitBackITree :: backs_env
+                                else
+                                  []))
+                        | _ => ITree.panic)
+                    | [] => ITree.panic))
+                i.Ψ_itree
+            irevert Hwp
+            rw [hhv_eq]
+            dsimp only [mutexWithLockExtern, mutexWithLockSem]
+            erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+            erw [MagicSpecs.wpWith_specE_call]
+            iintro Hwp
+            have hdom_acq : (SpecCall.mk "mutex" "acquire"
+                [.adt "Mutex" (.nat mid)] none (.data τ_D)).domain = "mutex" := rfl
+            ihave Hspec_acq := hspec γt _ E Φ_after hdom_acq $$ Hwp
+            irevert Hspec_acq
+            dsimp only [mutexMagicSpecs, mutexOpSpecs, MagicSpecs.ofAtomic]
+            erw [show mutexAtomicSpec ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+                { Idx := LLBC.DataVal, Pre := fun hv => mutexModel mid hv,
+                  Post := fun hv r => iprop(⌜LLBC.toDataValD τ_D r = hv⌝ ∗ mutexLocked mid) } from rfl]
+            have hne_acq : ¬ (("acquire" : String) = "new" ∨ "acquire" = "into_inner") := by decide
+            simp only [hne_acq, ↓reduceIte]
+            iintro Hspec_acq
+            unfold LLBC.Iris.LWP
+            iintro Hth
+            iapply _root_.Iris.fupd_wp
+            imod Hspec_acq with Hau_acq
+            imodintro
+            have hfill_cw : ∀ e',
+                PL.Iris.Expr.callWrap [b_m, b_env, b_cas, b_vref] retBlock τ_R.sizeof e' =
+                (PL.Iris.EctxItem.callWrap [b_m, b_env, b_cas, b_vref] retBlock τ_R.sizeof).fillItem e' :=
+              fun _ => rfl
+            rw [hfill_cw]
+            iapply (PL.Iris.wp_bind_fillItem (.callWrap [b_m, b_env, b_cas, b_vref] retBlock τ_R.sizeof))
+            dsimp only [mutexWithLockPLDecl, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+              PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace, List.map]
+            rw [hm, henv, hcas, hvref, hret]
+            dsimp only
+            iapply PL.Iris.wp_seq
+            ihave Hloop := wp_mutex_spin_loop (τ := τ) (st := st) (E := E) hsub Φ_after
+              $$ Hcinv_lk Hcinv_m Hbm_c [Hbcas_c] Hown_lk Hown_v Hown_m Hau_acq
+            · iexists PL.Cell.bot; iexact Hbcas_c
+            iapply _root_.Iris.wp_wand $$ Hloop
+            iintro %w_loop ⟨%r_raw, %v_v, %hv_v, %γt_src, ⟨%hw_loop, %hplain_v, %hr_eq⟩,
+              Hbm_c, Hbcas_c, Hown_lk, Hown_v_keep, Hown_m_keep, Hpark_keep, Hperm_v, Hwp_cb⟩
+            subst hw_loop
+            dsimp only
+            pl_steps
+            rw [show [PL.Iris.Expr.val (.val [.ptr (a.shift 1)]), PL.Iris.Expr.val (.val vs_env)] =
+                PL.Iris.EctxItem.valExprs [[.ptr (a.shift 1)], vs_env] from rfl]
+            have hsub_pv : ↑(LLBC.Iris.pcellN .@ cid_v) ⊆ E :=
+              CoPset.subseteq_trans (LLBC.Iris.pcellN_cid_sub_syncN cid_v) hsub
+            unfold unsafeCellPermSem
+            icases Hperm_v with ⟨%vs_v, Hfrag_v, Hown_T_src⟩
+            ihave Hown_T : (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ).own
+                γt v_v vs_v $$ [Hown_T_src]
+            · iapply hSemSend hv_v v_v vs_v γt_src γt hplain_v $$ Hown_T_src
+            iapply _root_.Iris.fupd_wp
+            imod (LLBC.Iris.pcell_checkout (q := q.half) hsub_pv) $$ Hcinv_v Hown_v_keep Hfrag_v
+              with ⟨%hlen_v_chk, Hsl_v, Hfrag_none, Hpark_v_keep, Hown_v_half⟩
+            imod (LLBC.Iris.loanAddrTok_alloc (a.shift 1)) with ⟨%ℓ_v, #Haddr_v⟩
+            imodintro
+            -- Note: `Hown_T` has `vs_v`, while `Hsl_v` has `vs_v_chk`. Wait: `pcell_checkout` needs `pcellFrag cid_v (some vs_v)`, so `vs_v_chk = vs_v`!
+            -- Wait: let's check `pcell_checkout`'s return list: it quantifies nothing new; it returns `(a_v ↦slice vs_v)` directly!
+            let idx_cb : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg :=
+              { fnName := cbName
+                fd := { (mutexCallbackSig τ rs_env τ_Env τ_R cbName).toSymbolicStub with
+                  locals := cb_locals, retVar := cb_retVar, body := cb_body }
+                hfd := hcb_fd
+                arg_pls := [[.ptr (a.shift 1)], vs_env]
+                arg_llbcs := [.borrowMut ℓ_v v_v, v_env]
+                arg_hvs := [hv_v, hv_env]
+                shrArgs := shr_env
+                hlen_pls := rfl
+                Φ_panic := i.Φ_panic
+                Ψ_itree := fun (hv_ret, backs_cb) =>
+                  LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+                    (match backs_cb with
+                    | back_0 :: backs_env =>
+                      ITree.bind (back_0 []) (fun outs_0 =>
+                        match outs_0 with
+                        | [hv_val'] =>
+                          ITree.bind
+                            (SpecE.call "mutex" "release"
+                              [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
+                            (fun _ =>
+                              .ret (hv_ret,
+                                if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                                  LLBCSharp.IrisWP.unitBackITree :: backs_env
+                                else
+                                  []))
+                        | _ => ITree.panic)
+                    | [] => ITree.panic)
+                    i.Ψ_itree }
+            ihave HProg := HAll $$ %γt %E []
+            · ipureintro; exact hsub
+            iunfold LLBCSharp.IrisWP.ProgFnSpecs at HProg
+            iunfold LLBC.Iris.LAllFnSpecs at HProg
+            iunfold LLBC.Iris.LWP at HProg
+            ihave Hcb_call := HProg $$ %idx_cb [Hown_T Hsl_v Hc_env Hno_env Hshr_env Hwp_cb] Hth
+            · unfold LLBCSharp.IrisWP.funSpecPre
+              iexists cb_sem
+              have hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false :=
+                (hasBorrows_toSymbolicTy τ).trans hnb
+              have hplain_sym_v := (@LLBCSharp.IrisWP.OwnPlainValTy.to_llbc
+                (LLBCSharp.toSymbolicTy τ) v_v hv_v).mpr (by rwa [toLLBCTy_toSymbolicTy τ])
+              have href_sym : (LLBCSharp.toSymbolicTy τ).hasRef = Bool.false :=
+                LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_sym
+              have hleaves_v : LLBCSharp.IrisWP.llbcShrLeaves
+                  (.refMut 0 (LLBCSharp.toSymbolicTy τ)) (.borrowMut ℓ_v v_v) hv_v = [] := by
+                simp only [LLBCSharp.IrisWP.llbcShrLeaves, href_sym, Bool.false_eq_true, ↓reduceIte]
+              have htm_cb : List.Forall₂
+                  (fun p v_hv => LLBCSharp.IrisWP.TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+                  idx_cb.fd.params (idx_cb.arg_llbcs.zip idx_cb.arg_hvs) := by
+                dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, List.map,
+                  LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left]
+                exact .cons (.mut hnb_sym hplain_sym_v) (.cons htm_env .nil)
+              have hshr_cb : LLBCSharp.IrisWP.ShrTokMatch idx_cb.shrArgs
+                  ((idx_cb.fd.params.zip (idx_cb.arg_llbcs.zip idx_cb.arg_hvs)).flatMap
+                    fun q => LLBCSharp.IrisWP.llbcShrLeaves q.1.2 q.2.1 q.2.2) := by
+                simp only [idx_cb, LLBC.FunSig.toSymbolicStub, List.map,
+                  LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left,
+                  List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_v, List.nil_append]
+                exact hshr_env
+              isplit
+              · ipureintro
+                exact ⟨hcb_sem, rfl, rfl, htm_cb, hshr_cb⟩
+              isplitl [Hown_T Hsl_v Hc_env Hno_env]
+              · dsimp only [idx_cb, List.zip, List.zipWith]
+                iapply BI.BigSepL.bigSepL_cons.mpr
+                isplitl [Hown_T Hsl_v]
+                · isplit
+                  · ipureintro; simp [LLBC.Val.isLLBC, hplain_v.to_ownPlainValLLBC.isLLBC]
+                  · iunfold LLBC.Iris.ownVal
+                    iunfold LLBC.Iris.HasValConcretizes
+                    isplitl []
+                    · iexists (a.shift 1)
+                      isplit
+                      · iexact Haddr_v
+                      · ipureintro; rfl
+                    iunfold LLBC.Iris.ownValCellsNoAddr
+                    iexists (a.shift 1)
+                    isplit
+                    · iexact Haddr_v
+                    iapply (LLBC.Iris.ownValCells_iff_ownVal hplain_v.to_ownPlainValLLBC.hasOuterLoan_false).mpr
+                    iexists vs_v; iframe Hsl_v
+                    iapply (LLBC.Iris.evalTySem_own_iff_ownVal hplain_v).mp $$ Hown_T
+                · iapply BI.BigSepL.bigSepL_cons.mpr
+                  isplitl [Hc_env Hno_env]
+                  · isplit; · ipureintro; exact hll_env
+                    · iunfold LLBC.Iris.ownVal; iframe Hc_env Hno_env
+                  · iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
+              isplitl [Hshr_env]
+              · dsimp only [idx_cb]; iexact Hshr_env
+              · iintro !>
+                irevert Hwp_cb
+                dsimp only [Φ_after, idx_cb]
+                rw [hr_eq]
+                erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+                iintro Hwp_cb
+                iexact Hwp_cb
+            irevert Hcb_call
+            dsimp only [LLBCSharp.IrisWP.funSpecFn, LLBCSharp.IrisWP.funSpecArgs, idx_cb]
+            iintro Hcb_call
+            iapply _root_.Iris.wp_wand $$ Hcb_call
+            iintro %w_call ⟨Hth, Hpost_cb⟩
+            cases w_call with
+            | eff eff =>
+              cases eff with
+              | panic =>
+                irevert Hpost_cb
+                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb]
+                iintro Hpanic
+                iapply _root_.Iris.fupd_wp
+                imod Hpanic
+                imodintro
+                rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
+                    (.val (.eff .panic)) =
+                    (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store (.val (.eff .panic)) from rfl]
+                iapply (PL.Iris.wp_bubble_eff (Ki := .storeR _) rfl)
+                iintro !>
+                dsimp only
+                iintro !>
+                iapply PL.Iris.wp_callWrap_panic
+                iintro !>
+                iframe Hth
+                dsimp only
+                imodintro; iexact Hpanic
+              | ret | brk _ | cont _ =>
+                irevert Hpost_cb
+                dsimp only [LLBCSharp.IrisWP.funSpecPost]
+                iintro Hbad; iexfalso; iexact Hbad
+            | val vs_ret =>
+              irevert Hpost_cb
+              dsimp only [LLBCSharp.IrisWP.funSpecPost]
+              iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %shrRets,
+                ⟨%hlen_ret, %hll_ret, %hol_ret, %hsz_ret, %htm_ret, %hlen_b, %hsm_ret⟩,
+                Hown_ret, Hraw_ret, Hfupd_tup, Hconc_list⟩
+              have hcb_mut : idx_cb.fd.hasMutSignature = Bool.true := by
+                dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+                  List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+                simp only [Bool.true_or, Bool.false_or]
+              rw [hcb_mut] at hlen_b
+              dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, List.length] at hlen_b
+              rcases backHVs with _ | ⟨back_0, backs_env⟩
+              · simp at hlen_b
+              irevert Hfupd_tup Hconc_list
+              have hcb_noproj : idx_cb.fd.hasProjSig = Bool.false := by
+                dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub,
+                  LLBCSharp.FunDecl.hasProjSig]
+                simp only [List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+                  Bool.or_false]
+                rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false
+                    ((hasBorrows_toSymbolicTy τ_R).trans hret_nb),
+                  (hasBorrows_toSymbolicTy τ).trans hnb, henv_noproj]
+                rfl
+              rw [hcb_mut, hcb_noproj]
+              simp only [↓reduceIte, Bool.false_eq_true, LLBC.FunSig.toSymbolicStub, List.zip_cons_cons]
+              iintro Hfupd_tup Hconc_list
+              icases BI.BigSepL.bigSepL_cons.mp $$ Hconc_list with ⟨Hconc_0, Hconc_env⟩
+              iunfold LLBCSharp.IrisWP.ConcreteAbsInterpG at Hconc_0
+              icases Hconc_0 with ⟨-, Hconc_0_b⟩
+              have hret_nb_sym : (LLBCSharp.toSymbolicTy τ_R).hasBorrows = Bool.false :=
+                (hasBorrows_toSymbolicTy τ_R).trans hret_nb
+              have hret_loans0 : ∀ ρ,
+                  LLBCSharp.IrisWP.llbcLoansAt ρ (LLBCSharp.toSymbolicTy τ_R) v_ret_llbc = [] :=
+                fun ρ => llbcLoansAt_eq_nil_of_hasBorrows ρ hret_nb_sym
+              dsimp only [mutexCallbackSig, LLBC.FunSig.toSymbolicStub] at hlen_ret hsz_ret htm_ret hsm_ret
+              have hshrRets_nil : shrRets = [] := by
+                have hleaves := llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
+                rw [hleaves] at hsm_ret
+                exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm_ret
+              subst hshrRets_nil
+              have henv_0 := henv_no0 v_env hv_env
+              have hcb_in_loans0 :
+                  (([( "val", LLBCSharp.Ty.refMut 0 (LLBCSharp.toSymbolicTy τ)),
+                      ("env", LLBCSharp.toSymbolicTy τ_Env)].zip [.borrowMut ℓ_v v_v, v_env]).flatMap
+                    fun q => LLBCSharp.IrisWP.llbcLoansAt 0 q.1.2 q.2) = [(ℓ_v, LLBCSharp.toSymbolicTy τ)] := by
+                simp only [List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons, List.flatMap_nil,
+                  List.append_nil, LLBCSharp.IrisWP.llbcLoansAt, beq_self_eq_true, ↓reduceIte, henv_0.1]
+              have hcb_shr0 : LLBCSharp.IrisWP.shrTokAt 0 shr_env = [] :=
+                shrTokAt_eq_nil_of_shrTokMatch hshr_env henv_0.2
+                  (llbcShrLeaves_hasRef_false_of_hasProjTy_false henv_noproj)
+              have hshr_nil0 : LLBCSharp.IrisWP.shrTokAt (0 : LLBC.RegionVar) ([] : List _) = [] := rfl
+              irevert Hconc_0_b
+              dsimp only [List.map, LLBCSharp.toSymbolicTy]
+              rw [hret_loans0 0, hcb_in_loans0, hshr_nil0, hcb_shr0]
+              iintro Hconc_0_b
+              iapply _root_.Iris.fupd_wp
+              imod Hfupd_tup
+              irevert Hfupd_tup
+              erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+              iintro Hwp_back0
+              imod Hconc_0_b $$ %(@List.nil LLBC.DataVal) %i.Φ_panic
+                %(fun outs_0 => LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+                  (match outs_0 with
+                  | [hv_val'] =>
+                    ITree.bind
+                      (SpecE.call "mutex" "release"
+                        [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
+                      (fun _ =>
+                        .ret (hv_ret,
+                          if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                            LLBCSharp.IrisWP.unitBackITree :: backs_env
+                          else
+                            []))
+                  | _ => ITree.panic)
+                  i.Ψ_itree)
+                %rfl Hwp_back0 [] []
+                with ⟨%retHVs, %hlen_outs, Hwp_rel, Hborr_0, -⟩
+              · unfold LLBCSharp.IrisWP.absMutLoanInputs; ipureintro; trivial
+              · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
+              rcases retHVs with _ | ⟨hv_val', _ | _⟩ <;> try (simp at hlen_outs)
+              iunfold LLBCSharp.IrisWP.absMutBorrowOutputs at Hborr_0
+              icases Hborr_0 with ⟨⟨%v_out, Hmut_out, %hplain_out_sym⟩, -⟩
+              have hplain_out : LLBC.OwnPlainValTyLLBC τ v_out hv_val' := by
+                have h := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hplain_out_sym
+                rwa [toLLBCTy_toSymbolicTy τ] at h
+              ihave Hv_cells :
+                  (LLBC.Iris.loanAddrTok ℓ_v (a.shift 1)) ∗ LLBC.Iris.ownValCells γt (a.shift 1) v_out
+                  $$ [Hmut_out]
+              · iapply (LLBC.Iris.mutLoanTok_addr_equiv).mp
+                isplitl []
+                · iexact Haddr_v
+                · irevert Hmut_out; dsimp only [id]; iintro Hmut_out; iexact Hmut_out
+              icases Hv_cells with ⟨-, Hv_cells⟩
+              icases (LLBC.Iris.ownValCells_iff_ownVal hplain_out.to_ownPlainValLLBC.hasOuterLoan_false).mp
+                $$ Hv_cells with ⟨%vs_out, Hsl_out, Hown_out⟩
+              iunfold LLBC.Iris.ownVal at Hown_out
+              icases Hown_out with ⟨Hc_out, Hno_out⟩
+              ihave %hlen_out_cells := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_out
+              have hlen_out : vs_out.length = τ.sizeof := hlen_out_cells.trans hplain_out.sizeof_eq
+              ihave Hown_out_ty :
+                  (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ).own
+                    γt v_out vs_out $$ [Hc_out Hno_out]
+              · iapply (LLBC.Iris.evalTySem_own_iff_ownVal hplain_out).mpr
+                iunfold LLBC.Iris.ownVal; iframe Hc_out Hno_out
+              imod (LLBC.Iris.pcell_checkin (q := q.half) hsub_pv)
+                $$ Hcinv_v %hlen_out Hsl_out Hfrag_none Hpark_v_keep Hown_v_half
+                with ⟨Hfrag_v', Hown_v'⟩
+              irevert Hwp_rel
+              dsimp only
+              erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+              erw [MagicSpecs.wpWith_specE_call]
+              iintro Hwp_rel
+              have hdom_rel : (SpecCall.mk "mutex" "release"
+                  [.adt "Mutex" (.nat mid), hv_val'] none (.data .unit)).domain = "mutex" := rfl
+              ihave Hspec_rel := hspec γt _ E
+                (fun _ : Unit => LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+                  (.ret (hv_ret,
+                    if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                      LLBCSharp.IrisWP.unitBackITree :: backs_env
+                    else
+                      []))
+                  i.Ψ_itree)
+                hdom_rel $$ Hwp_rel
+              irevert Hspec_rel
+              dsimp only [mutexMagicSpecs, mutexOpSpecs, MagicSpecs.ofAtomic]
+              erw [show mutexAtomicSpec ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv_val'], none, .data .unit⟩ =
+                  AtomicMagicSpec.mkSimple (mutexLocked mid) (fun _ => mutexModel mid hv_val') from rfl]
+              have hne_rel : ¬ (("release" : String) = "new" ∨ "release" = "into_inner") := by decide
+              simp only [hne_rel, ↓reduceIte]
+              iintro Hspec_rel
+              imod Hspec_rel with Hau_rel
+              imodintro
+              have hlen_ret_eq : (List.replicate τ_R.sizeof PL.Cell.bot).length = vs_ret.length := by
+                rw [List.length_replicate, hlen_ret, sizeof_toSymbolicTy τ_R]
+              iapply (PL.Iris.wp_store hne_rep_r hlen_ret_eq.symm) $$ Hret_sl
+              iintro !> Hret_sl
+              dsimp only
+              pl_steps
+              iapply _root_.Iris.wp_atomic
+              imod (mutex_cinvs_lk_acc (τ := τ) hsub) $$ Hcinv_lk Hown_lk Hcinv_m Hown_m_keep
+                with ⟨%lk_val, Hown_m_keep, Hcell_lk, Hbody, Hclose_lk⟩
+              by_cases hlk : lk_val = 0
+              · subst hlk
+                simp only [↓reduceIte]
+                icases Hbody with ⟨%v_b, %hv_b, %γt_b, -, -, -, %q_i, Hpark_bad⟩
+                iexfalso
+                iapply mutexPark_one_l $$ Hpark_bad Hpark_keep
+              · simp only [hlk, ↓reduceIte]
+                icases Hbody with ⟨%q_p, %hlk1, Hpark_inv, Ho_m_inv, Ho_v_inv⟩
+                subst hlk1
+                icases mutexPark_agree $$ Hpark_inv Hpark_keep with %hq_eq
+                subst hq_eq
+                ihave Hpark_full : mutexPark (GF := GF) mid 1 q.half $$ [Hpark_inv Hpark_keep]
+                · have hcomb := mutexPark_combine (GF := GF) (mid := mid)
+                    (q_f1 := (1 : Qp).half) (q_f2 := (1 : Qp).half) (q_p := q.half)
+                  rw [Qp.half_add_half] at hcomb
+                  iapply hcomb; iframe Hpark_inv Hpark_keep
+                icombine_half Ho_m_inv Hown_m_keep as Ho_m_full
+                icombine_half Hown_v' Ho_v_inv as Ho_v_full
+                imod Hau_rel with ⟨%_, Hlocked_au, Hcommit_rel⟩
+                irevert Hlocked_au
+                dsimp only [AtomicMagicSpec.mkSimple, mutexLocked]
+                iintro Hlocked_au
+                imod (mutexGhost_update (some hv_val')) $$ Hlocked_au with Hmod_full
+                icases mutexGhost_split $$ Hmod_full with ⟨Hmod_inv, Hmod_au⟩
+                imodintro
+                iapply (PL.Iris.wp_atomic_store (s := st) (E := ∅) (addr := a)
+                  (old_c := .lit (.int 1)) (c := .lit (.int 0))) $$ Hcell_lk
+                iintro !> Hcell_lk'
+                imod Hcommit_rel $$ %() [Hmod_au] with HΦ_rel
+                · iexact Hmod_au
+                imod Hclose_lk $$ %0 Hcell_lk' [Hfrag_v' Hown_out_ty Hmod_inv Hpark_full]
+                  with Hown_lk'
+                · simp only [↓reduceIte]
+                  iexists v_out, hv_val', γt
+                  isplit; · ipureintro; exact hplain_out
+                  isplitl [Hfrag_v' Hown_out_ty]
+                  · iunfold unsafeCellPermSem; iexists vs_out; iframe Hfrag_v' Hown_out_ty
+                  iframe Hmod_inv
+                  iexists q.half; iexact Hpark_full
+                imod HΦ_rel
+                imodintro
+                repeat (first | iapply _root_.Iris.BI.later_intro | pl_step)
+                ihave Hshr_m_back := Hrepack $$ Hown_lk' Ho_v_full Ho_m_full
+                irevert HΦ_rel
+                rw [LeanDev.ITree.Iris.wpWith_ret]
+                iintro HΦ_rel
+                let u_m_out : LLBC.Val :=
+                  .adtShr (mutexSpec τ) (.nat mid)
+                    (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m)))))
+                have hmut_wl : (mutexWithLockSig τ rs_env τ_Env τ_R name).toSymbolicStub.hasMutSignature =
+                    (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows := by
+                  dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+                    List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+                  have hmut_m : (mutexSpec τ).hasMutBorrowsIn (mutexSpec τ).allRegions = Bool.false :=
+                    mutexSpec_hasMutBorrows τ hnb
+                  rw [hasMutBorrows_false_of_hasBorrows_false hret_nb_sym, hmut_m]
+                  simp only [Bool.false_or, Bool.or_false]
+                have hloans_0_wl :
+                    ([(("m", LLBCSharp.Ty.ref 0 (.adt (mutexSpec τ))), LLBC.Val.borrowShr ℓ_m),
+                      (("env", LLBCSharp.toSymbolicTy τ_Env), v_env)].flatMap
+                      fun q => LLBCSharp.IrisWP.llbcLoansAt 0 q.1.2 q.2) = [] := by
+                  simp only [List.flatMap_cons, List.flatMap_nil,
+                    List.append_nil, LLBCSharp.IrisWP.llbcLoansAt, henv_0.1]
+                have hshr_0_wl : LLBCSharp.IrisWP.shrTokAt 0 ((0, ℓ_m, F, u_m_out) :: shr_env) =
+                    [(ℓ_m, F.toShrFrac, u_m_out)] := by
+                  dsimp only [LLBCSharp.IrisWP.shrTokAt, List.filter]
+                  simp only [beq_self_eq_true, List.map_cons]
+                  exact (List.cons.injEq _ _ _ _).mpr ⟨rfl, hcb_shr0⟩
+                have hwl_noproj : (mutexWithLockSig τ rs_env τ_Env τ_R name).toSymbolicStub.hasProjSig = Bool.false := by
+                  dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig]
+                  simp only [List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+                    LLBCSharp.Ty.hasBorrows, Bool.or_false]
+                  rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hret_nb_sym,
+                    mutexSpec_hasBorrows_eq, hnb, henv_noproj]
+                  rfl
+                iframe Hth
+                rw [hfd]
+                dsimp only [mutexWithLockExtern]
+                rw [hmut_wl, hwl_noproj]
+                simp only [Bool.false_eq_true, ↓reduceIte]
+                dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub,
+                  LLBCSharp.toSymbolicTy, List.length]
+                iexists v_ret_llbc, hv_ret,
+                  (if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                    LLBCSharp.IrisWP.unitBackITree :: backs_env
+                  else
+                    []),
+                  []
+                have hlen_ret_sym : vs_ret.length = (LLBCSharp.toSymbolicTy τ_R).sizeof := hlen_ret
+                isplit
+                · ipureintro
+                  refine ⟨hlen_ret_sym, hll_ret, hol_ret, hsz_ret, htm_ret, ?_, hsm_ret⟩
+                  cases hmb : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows
+                  · rfl
+                  · simp only [List.length_cons, ↓reduceIte] at hlen_b ⊢; omega
+                isplitl [Hown_ret]; · iexact Hown_ret
+                isplitl [Hraw_ret]; · dsimp only [List.map]; iexact Hraw_ret
+                isplitl [HΦ_rel]
+                · irevert HΦ_rel
+                  cases hmb' : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows <;>
+                    simp only [↓reduceIte, Bool.false_eq_true] <;>
+                    iintro HΦ_rel <;> iexact HΦ_rel
+                have hshr_wl_nil : LLBCSharp.IrisWP.shrTokAt (0 : LLBC.RegionVar) ([] : List _) = [] := rfl
+                rw [hv_eq, hx]
+                dsimp only [List.map, LLBCSharp.toSymbolicTy]
+                by_cases hmb : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.true
+                · simp only [hmb, ↓reduceIte, List.zip_cons_cons]
+                  iapply BI.BigSepL.bigSepL_cons.mpr
+                  isplitl [Hshr_m_back]
+                  · simp only [List.zip_nil_left, Bool.not_false]
+                    rw [hret_loans0 0, hloans_0_wl, hshr_wl_nil, hshr_0_wl]
+                    letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+                    irevert Hshr_m_back; unfold LLBCSharp.IrisWP.rawShrTok
+                    iintro ⟨%a_m_out, Htok_m, #Haddr_m_out⟩
+                    iapply (concreteAbsInterpG_shr_keep γt E ℓ_m a_m_out F _) $$ Haddr_m_out Htok_m
+                  · iapply (BI.BigSepL.bigSepL_mono (l := rs_env.zip backs_env) fun {k p} hget => ?_) $$ Hconc_env
+                    have hp_mem : p ∈ rs_env.zip backs_env := List.mem_of_getElem? hget
+                    have hp1_in : p.1 ∈ rs_env := (List.of_mem_zip hp_mem).1
+                    have hp1_ne0 : p.1 ≠ 0 := fun heq => h0_notin (heq ▸ hp1_in)
+                    have hcb_loans_p :
+                        ([(("val", LLBCSharp.Ty.refMut 0 (LLBCSharp.toSymbolicTy τ)), LLBC.Val.borrowMut ℓ_v v_v),
+                          (("env", LLBCSharp.toSymbolicTy τ_Env), v_env)].flatMap
+                          fun q => LLBCSharp.IrisWP.llbcLoansAt p.1 q.1.2 q.2) =
+                        LLBCSharp.IrisWP.llbcLoansAt p.1 (LLBCSharp.toSymbolicTy τ_Env) v_env := by
+                      simp only [List.flatMap_cons, List.flatMap_nil,
+                        List.append_nil, llbcLoansAt_refMut_ne hp1_ne0.symm, List.nil_append]
+                    have hwl_loans_p :
+                        ([(("m", LLBCSharp.Ty.ref 0 (.adt (mutexSpec τ))), LLBC.Val.borrowShr ℓ_m),
+                          (("env", LLBCSharp.toSymbolicTy τ_Env), v_env)].flatMap
+                          fun q => LLBCSharp.IrisWP.llbcLoansAt p.1 q.1.2 q.2) =
+                        LLBCSharp.IrisWP.llbcLoansAt p.1 (LLBCSharp.toSymbolicTy τ_Env) v_env := by
+                      simp only [List.flatMap_cons, List.flatMap_nil,
+                        List.append_nil, LLBCSharp.IrisWP.llbcLoansAt, List.nil_append]
+                    iintro Hc_p
+                    simp only [List.zip_nil_left, Bool.not_false]
+                    rw [hret_loans0 p.1, hwl_loans_p, shrTokAt_cons_ne (Ne.symm hp1_ne0)]
+                    irevert Hc_p
+                    rw [hcb_loans_p]
+                    iintro Hc_p; iexact Hc_p
+                · have hmb_false : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false :=
+                    Bool.eq_false_iff.mpr hmb
+                  have hrs_nil : rs_env = [] := by
+                    rcases hrs_wf with h | h
+                    · exact h
+                    · rw [hmb_false] at h; cases h
+                  subst hrs_nil
+                  simp only [hmb_false, Bool.false_eq_true, ↓reduceIte, List.map, List.zip_cons_cons,
+                    List.zip_nil_left]
+                  iapply BI.BigSepL.bigSepL_singleton.mpr
+                  dsimp only [Prod.fst, Prod.snd]
+                  simp only [Bool.not_false]
+                  rw [hret_loans0 0, hloans_0_wl, hshr_wl_nil, hshr_0_wl]
+                  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+                  irevert Hshr_m_back; unfold LLBCSharp.IrisWP.rawShrTok
+                  iintro ⟨%a_m_out, Htok_m, #Haddr_m_out⟩
+                  iapply (concreteAbsInterpG_shr_keep γt E ℓ_m a_m_out F _) $$ Haddr_m_out Htok_m
+
+end MutexExterns
+
+end LeanDev.LLBC.MutexLib
