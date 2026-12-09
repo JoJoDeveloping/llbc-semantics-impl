@@ -17,8 +17,10 @@ witnesses (both positive and negative trait-bound rejections) for three polymorp
    and instantiating cleanly at both `T = Int` and interior-mutable `T = Cell<Int>`.
 3. **Multi-Type-Parameter Polymorphism (`pairSwapGenDecl`)**:
    `fn pair_swap<T, U>(p : (T, U)) -> (U, T)` — polymorphic over two unconstrained, potentially
-   borrow-bearing type parameters `<T, U>`, instantiating at `(Int, Cell<Int>)`,
-   `(&'2 Int, &'3 Int)`, and `(MutexGuard<'2, Int>, &'3 Int)`.
+   borrow-bearing type parameters `<T, U>`, instantiating and lowering via `SubstTop` at
+   `(Int, Cell<Int>)`, `(Option<&'2 Int>, Option<&'3 Int>)`, and
+   `(MutexGuard<'2, Int>, Option<&'3 Int>)` (where `.adt` / `.sum` heads satisfy
+   `SubstInstSig.flatTvarShapeOk`).
 -/
 
 namespace LeanDev.LLBCSharp.Generic.PolyShowcase
@@ -1088,25 +1090,84 @@ theorem pairSwapGen_borrowChecksGen :
 def θ_int_cellInt : TySubst :=
   fun i => if i == 0 then .int else .adt (LLBC.CellLib.cellSpec .int)
 
-def θ_shr2_shr3 : TySubst :=
-  fun i => if i == 0 then .ref 2 .int else .ref 3 .int
+def θ_optShr2_optShr3 : TySubst :=
+  fun i => if i == 0 then .sum (.ref 2 .int) .unit else .sum (.ref 3 .int) .unit
 
-def θ_mg2_shr3 : TySubst :=
-  fun i => if i == 0 then .adt (LLBC.MutexGuardLib.mutexGuardSpec 2 .int) else .ref 3 .int
+def θ_mg2_optShr3 : TySubst :=
+  fun i => if i == 0 then .adt (LLBC.MutexGuardLib.mutexGuardSpec 2 .int) else .sum (.ref 3 .int) .unit
 
 theorem validTySubst_pairSwap_int_cellInt :
     ValidTySubst pairSwapGenDecl.tyParams pairSwapGenDecl.regions θ_int_cellInt :=
   validTySubstBool_sound (by decide)
 
-theorem validTySubst_pairSwap_shr2_shr3 :
-    ValidTySubst pairSwapGenDecl.tyParams pairSwapGenDecl.regions θ_shr2_shr3 :=
+theorem validTySubst_pairSwap_optShr2_optShr3 :
+    ValidTySubst pairSwapGenDecl.tyParams pairSwapGenDecl.regions θ_optShr2_optShr3 :=
   validTySubstBool_sound (by decide)
 
-theorem validTySubst_pairSwap_mg2_shr3 :
-    ValidTySubst pairSwapGenDecl.tyParams pairSwapGenDecl.regions θ_mg2_shr3 :=
+theorem validTySubst_pairSwap_mg2_optShr3 :
+    ValidTySubst pairSwapGenDecl.tyParams pairSwapGenDecl.regions θ_mg2_optShr3 :=
   validTySubstBool_sound (by decide)
 
-/-! ## Section 4: Hint-Index Definitional Alignment Checks for `SubstTop` -/
+/-! ## Section 4: Hint-Index Definitional Alignment & Shared `FunDeclFlatSubstWF` Decidable Checker -/
+
+def funDeclFlatSubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
+  (gfd.tyParams.map TyParamDecl.id).Nodup &&
+  gfd.tyParams.all (fun tp => tp.noBorrows || tp.implicitRegion.isSome) &&
+  gfd.tyParams.all (fun tp => !tp.noBorrows || tp.implicitRegion.isNone) &&
+  gfd.tyParams.all (fun tp => match tp.implicitRegion with
+    | none => true | some r_tp => !gfd.regions.contains r_tp) &&
+  gfd.tyParams.all (fun tp => gfd.tyParams.all (fun tp' =>
+    (tp'.id == tp.id) || !tp.implicitRegion.isSome || (tp'.implicitRegion != tp.implicitRegion))) &&
+  gfd.tyParams.all (fun tp => tp.noBorrows ||
+    SubstInstSig.flatTvarShapeOk false (LLBCSharp.toSymbolicTy (θ tp.id))) &&
+  gfd.params.all (fun p => tvarIn gfd.tyParams p.2) &&
+  tvarIn gfd.tyParams gfd.retTy &&
+  gfd.params.all (fun p => explicitRegsIn gfd.regions p.2) &&
+  explicitRegsIn gfd.regions gfd.retTy &&
+  gfd.params.all (fun p => noMutAroundBorrows gfd.tyParams θ p.2) &&
+  noMutAroundBorrows gfd.tyParams θ gfd.retTy &&
+  gfd.params.all (fun p => adtTyArgsNoBorrows gfd.tyParams p.2) &&
+  adtTyArgsNoBorrows gfd.tyParams gfd.retTy &&
+  gfd.outlives.isEmpty &&
+  gfd.tyParams.all (fun tp => tp.noBorrows ||
+    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty)
+
+theorem funDeclFlatSubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
+    (hval : ValidTySubst gfd.tyParams gfd.regions θ)
+    (hb : funDeclFlatSubstWFBool gfd θ = true := by decide) :
+    FunDeclFlatSubstWF gfd θ := by
+  simp only [funDeclFlatSubstWFBool, Bool.and_eq_true, decide_eq_true_eq,
+    List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
+    beq_iff_eq, bne_iff_ne] at hb
+  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
+    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩
+  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_⟩
+  · intro tp htp hnb
+    rcases h1 tp htp with hnb_t | his
+    · cases hnb.symm.trans hnb_t
+    · exact Option.isSome_iff_exists.mp his
+  · intro tp htp hnb
+    rcases h2 tp htp with hnb_f | hnone
+    · cases hnb.symm.trans hnb_f
+    · exact Option.isNone_iff_eq_none.mp hnone
+  · intro tp htp r_tp hr hmem
+    have htp3 := h3 tp htp
+    have hmc : gfd.regions.contains r_tp = true := List.contains_iff_mem.mpr hmem
+    rw [hr] at htp3; dsimp only at htp3; rw [hmc] at htp3; cases htp3
+  · intro tp htp tp' htp' hne his heq
+    rcases h4 tp htp tp' htp' with (h1 | h1) | h2
+    · exact hne h1
+    · exact Bool.false_ne_true (h1.symm.trans his)
+    · exact h2 heq
+  · intro tp htp hnb
+    rcases h5 tp htp with hnb_t | hsh
+    · cases hnb.symm.trans hnb_t
+    · exact hsh
+  · intro tp htp hnb hbor
+    rcases h15 tp htp with (h1 | h1) | h1
+    · cases hnb.symm.trans h1
+    · cases hbor.symm.trans h1
+    · exact h1
 
 theorem dupCopyFinalHint_type_ok :
     FinalHint dupCopyGenDecl dupCopyGenDeriv.absIdsOf dupCopyGenDeriv.A_extOf

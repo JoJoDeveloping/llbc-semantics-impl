@@ -578,13 +578,16 @@ def collectFinalStepsDag? (fd : FunDecl) (Ω₀ : State) :
     match resolved? with
     | some (Ω₁, prepSteps, Ω_prep) =>
       let st1 := prepSteps ++ solveStateRelSteps Ω_prep Ω₁
-      let steps :=
+      let steps? :=
         match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ with
-        | some _ => st1
+        | some _ => some st1
         | none =>
-          prepSteps ++ clearVarsToTargetBotSteps Ω₁ Ω_prep ++
+          let st2 := prepSteps ++ clearVarsToTargetBotSteps Ω₁ Ω_prep ++
             solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω_prep) Ω₁
-      (collectFinalStepsDag? fd Ω₀ rest).map (some steps :: ·)
+          (stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st2 Ω₁).map fun _ => st2
+      match steps? with
+      | some steps => (collectFinalStepsDag? fd Ω₀ rest).map (some steps :: ·)
+      | none => none
     | none => none
   | _ :: _ => none
 

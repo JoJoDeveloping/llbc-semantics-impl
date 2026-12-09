@@ -1,5 +1,5 @@
 import LeanDev.LinkedProgNested
-import LeanDev.Elab.CompileLLBC
+import LeanDev.LLBCSharp.Basic.CongrFnEnv
 
 /-!
 # Wrapper Adequacy Theorems for `LinkedProgNested` (`LeanDev/LinkedProgNestedAdequacy.lean`)

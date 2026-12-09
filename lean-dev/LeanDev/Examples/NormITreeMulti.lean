@@ -1,5 +1,6 @@
 import Lean
 import LeanDev.ITree.Iris.Tactics
+import LeanDev.Elab.CompileLLBC
 import LeanDev.LinkedProgNestedAdequacy
 
 /-!

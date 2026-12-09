@@ -3744,11 +3744,15 @@ def collectFinalSteps? (fd : FunDecl) (Ω₀ : State) :
     match finalFlatStateAuto? fd Ω₀ Ω' with
     | some (_, Ω₁) =>
       let st1 := solveStateRelSteps Ω' Ω₁
-      let steps :=
+      let steps? :=
         match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ with
-        | some _ => st1
-        | none => clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
-      (collectFinalSteps? fd Ω₀ rest).map (some steps :: ·)
+        | some _ => some st1
+        | none =>
+          let st2 := clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
+          (stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st2 Ω₁).map fun _ => st2
+      match steps? with
+      | some steps => (collectFinalSteps? fd Ω₀ rest).map (some steps :: ·)
+      | none => none
     | none => none
   | _ :: _ => none
 
@@ -3760,11 +3764,15 @@ def collectFinalStepsNested? (fd : FunDecl) (Ω₀ : State) :
     match fd.finalNestedStateAuto? Ω₀ Ω' with
     | some (_, Ω₁) =>
       let st1 := solveStateRelSteps Ω' Ω₁
-      let steps :=
+      let steps? :=
         match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ with
-        | some _ => st1
-        | none => clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
-      (collectFinalStepsNested? fd Ω₀ rest).map (some steps :: ·)
+        | some _ => some st1
+        | none =>
+          let st2 := clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
+          (stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st2 Ω₁).map fun _ => st2
+      match steps? with
+      | some steps => (collectFinalStepsNested? fd Ω₀ rest).map (some steps :: ·)
+      | none => none
     | none => none
   | _ :: _ => none
 

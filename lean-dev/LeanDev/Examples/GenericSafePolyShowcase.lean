@@ -5,6 +5,7 @@ import LeanDev.Examples.Utils.BorrowCheck
 import LeanDev.Examples.Utils.EvalStmt
 import LeanDev.Examples.Utils.ReorgAndStateRel
 import LeanDev.Examples.NormITreeLhs
+import LeanDev.Examples.NormITreeMulti
 import LeanDev.LinkedProgNestedAdequacy
 import LeanDev.UnsafeAutomation
 import LeanDev.ITree.Iris.Tactics
@@ -43,6 +44,7 @@ open LeanDev.LLBCSharp
 open LeanDev.LLBCSharp.Generic
 open LeanDev.LLBCSharp.Generic.Decls
 open LeanDev.LLBCSharp.Generic.PolyShowcase
+open LeanDev.LLBC.NormITreeMulti
 open LeanDev.LLBC.UnsafeCellLib
 open LeanDev.LLBC.CellLib
 open LeanDev.LLBC.GenericSafeExterns
@@ -69,65 +71,6 @@ private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
       ((synthesizeFunSemITree? noPol prog fnEnv fd fuel).get hsome) :=
   borrowChecksSafeNested_of_flat_compiled
     (borrowChecksSem_of_synthesizeFunSemITree? (Option.some_get hsome).symm)
-
-private def funDeclFlatSubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
-  (gfd.tyParams.map TyParamDecl.id).Nodup &&
-  gfd.tyParams.all (fun tp => tp.noBorrows || tp.implicitRegion.isSome) &&
-  gfd.tyParams.all (fun tp => !tp.noBorrows || tp.implicitRegion.isNone) &&
-  gfd.tyParams.all (fun tp => match tp.implicitRegion with
-    | none => true | some r_tp => !gfd.regions.contains r_tp) &&
-  gfd.tyParams.all (fun tp => gfd.tyParams.all (fun tp' =>
-    (tp'.id == tp.id) || !tp.implicitRegion.isSome || (tp'.implicitRegion != tp.implicitRegion))) &&
-  gfd.tyParams.all (fun tp => tp.noBorrows ||
-    SubstInstSig.flatTvarShapeOk false (LLBCSharp.toSymbolicTy (θ tp.id))) &&
-  gfd.params.all (fun p => tvarIn gfd.tyParams p.2) &&
-  tvarIn gfd.tyParams gfd.retTy &&
-  gfd.params.all (fun p => explicitRegsIn gfd.regions p.2) &&
-  explicitRegsIn gfd.regions gfd.retTy &&
-  gfd.params.all (fun p => noMutAroundBorrows gfd.tyParams θ p.2) &&
-  noMutAroundBorrows gfd.tyParams θ gfd.retTy &&
-  gfd.params.all (fun p => adtTyArgsNoBorrows gfd.tyParams p.2) &&
-  adtTyArgsNoBorrows gfd.tyParams gfd.retTy &&
-  gfd.outlives.isEmpty &&
-  gfd.tyParams.all (fun tp => tp.noBorrows ||
-    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty)
-
-private theorem funDeclFlatSubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
-    (hval : ValidTySubst gfd.tyParams gfd.regions θ)
-    (hb : funDeclFlatSubstWFBool gfd θ = true := by decide) :
-    FunDeclFlatSubstWF gfd θ := by
-  simp only [funDeclFlatSubstWFBool, Bool.and_eq_true, decide_eq_true_eq,
-    List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
-    beq_iff_eq, bne_iff_ne] at hb
-  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
-    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩
-  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_⟩
-  · intro tp htp hnb
-    rcases h1 tp htp with hnb_t | his
-    · cases hnb.symm.trans hnb_t
-    · exact Option.isSome_iff_exists.mp his
-  · intro tp htp hnb
-    rcases h2 tp htp with hnb_f | hnone
-    · cases hnb.symm.trans hnb_f
-    · exact Option.isNone_iff_eq_none.mp hnone
-  · intro tp htp r_tp hr hmem
-    have htp3 := h3 tp htp
-    have hmc : gfd.regions.contains r_tp = true := List.contains_iff_mem.mpr hmem
-    rw [hr] at htp3; dsimp only at htp3; rw [hmc] at htp3; cases htp3
-  · intro tp htp tp' htp' hne his heq
-    rcases h4 tp htp tp' htp' with (h1 | h1) | h2
-    · exact hne h1
-    · exact Bool.false_ne_true (h1.symm.trans his)
-    · exact h2 heq
-  · intro tp htp hnb
-    rcases h5 tp htp with hnb_t | hsh
-    · cases hnb.symm.trans hnb_t
-    · exact hsh
-  · intro tp htp hnb hbor
-    rcases h15 tp htp with (h1 | h1) | h1
-    · cases hnb.symm.trans h1
-    · cases hbor.symm.trans h1
-    · exact h1
 
 private def stateRelValidSimpleBool (tps : List TyParamDecl) (θ : TySubst) :
     {Ω_l Ω_r : GState} → StateRelGen tps Ω_l Ω_r → Bool
@@ -233,35 +176,6 @@ private theorem pickReorgBack_valid_of_find_some {tps : List TyParamDecl}
     · rename_i h_eq; rw [h_eq] at hfind; cases hfind; rfl
     · rename_i h_none; rw [h_none] at hfind; cases hfind
   exact hpr.symm ▸ hv
-
-private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
-    {absIds : List LLBCSharp.AbsId}
-    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
-    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
-    {paramVals : List GVal} {Ω₀ Ω' Ω₁ : GState}
-    (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
-    (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
-    (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')], p.1 = .panic ∨ ∃ Ω₁', p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
-    {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁}
-    (hopt : finalHint Ω' = some ⟨Ω₁, hf⟩) :
-    synthExitContsFlat (E := E) finalHint θ rem remE hinit hexit =
-      [synthStateRelGenITree false (fun _ => 0) gfd.tyParams θ (finalSymRelOf hf)
-        (LLBCSharp.finalContITree (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
-          (SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)))] := by
-  dsimp only [synthExitContsFlat, pickFinalRet]
-  simp only [List.attach_cons, List.attach_nil, List.map_cons, List.map_nil]
-  rw [pickFinal_some hopt]
-
-private theorem list_find?_eq_none_of_not_mem_map {α : Type _} {xs : List α} {f : α → String}
-    {nm : String} (hnot : nm ∉ xs.map f) :
-    xs.find? (fun x => f x == nm) = none := by
-  rw [List.find?_eq_none]
-  intro x hx heq
-  exact hnot (List.mem_map.mpr ⟨x, hx, by simpa using heq⟩)
 
 private theorem foldr_insert_get?_prop (f : GVal → LLBCSharp.Val)
     (P : LLBCSharp.Val → Prop) (env : List (LLBCSharp.Ident × GVal))
@@ -414,82 +328,6 @@ private theorem wp_cellGet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
   rw [wpWith_ret]; imodintro
   iapply HQ $$ Hmod'
 
-private def pure2LinkedProg (callee : SafeFunDecl) (mainFd : LLBC.FunDecl)
-    (f_sem_callee f_sem_main : FnSem EmptyE) : LinkedProgNested EmptyE :=
-  { externFuns := []
-    safeFuns := [callee, SafeFunDecl.ofDecl mainFd]
-    safeFnEnv := fun nm =>
-      if nm == callee.decl.name then some f_sem_callee
-      else if nm == mainFd.name then some f_sem_main
-      else none }
-
-private theorem pure2_adequate_of_wp
-    (callee : SafeFunDecl) (mainFd : LLBC.FunDecl)
-    (f_sem_callee : FnSem EmptyE)
-    (mainSem : FnEnv EmptyE → FnSem EmptyE)
-    (n : Int)
-    (hcallee_wf : funDeclNestedSigWF callee.toSymbolicFunDecl = true)
-    (hmain_wf : funDeclNestedSigWF (SafeFunDecl.ofDecl mainFd).toSymbolicFunDecl = true)
-    (hne : callee.decl.name ≠ mainFd.name)
-    (hcalled : (SafeFunDecl.ofDecl mainFd).toSymbolicFunDecl.body.calledFuns = [callee.decl.name])
-    (hbc_callee :
-      let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
-      let lp := pure2LinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv callee.toSymbolicFunDecl f_sem_callee)
-    (hbc_main :
-      let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
-      BorrowChecksSafeNested
-        (pure2LinkedProg callee mainFd f_sem_callee (mainSem baseEnv)).toSymbolicProg
-        baseEnv (SafeFunDecl.ofDecl mainFd).toSymbolicFunDecl (mainSem baseEnv))
-    (hparams : mainFd.sig.params = [] := by rfl)
-    (hnb : (toSymbolicTy mainFd.sig.retTy).hasBorrows = false := by rfl)
-    (hout : mainFd.sig.outlives = [] := by rfl)
-    (hwp : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
-      ⊢@{IProp LLBC.Iris.LLBCS}
-        ITree.Iris.wp MagicSpecs.empty ⊤
-          (mainSem (fun nm => if nm == callee.decl.name then some f_sem_callee else none) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
-    let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
-    let lp := pure2LinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
-    _root_.Iris.ProgramLogic.adequate .NotStuck
-      (PL.Iris.Expr.call mainFd.name [])
-      (initPLProgRtState lp.toPLProg)
-      (fun v _ => v = .val [.lit (.int n)]) := by
-  intro baseEnv lp
-  have hnd : (lp.allSigs.map (·.name)).Nodup := by
-    simp [lp, pure2LinkedProg, LinkedProgNested.allSigs, LLBC.FunDecl.sig, hne]
-  have hwf_safe : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = true := by
-    intro fd hfd
-    simp only [lp, pure2LinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
-    rcases hfd with rfl | rfl <;> assumption
-  have hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem := by
-    intro fd hfd
-    simp only [lp, pure2LinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
-    rcases hfd with rfl | rfl
-    · exact ⟨f_sem_callee, by simp [lp, pure2LinkedProg, LinkedProgNested.fnEnv], hbc_callee⟩
-    · refine ⟨mainSem baseEnv, by simp [lp, pure2LinkedProg, LinkedProgNested.fnEnv, hne.symm], ?_⟩
-      refine _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_) hbc_main
-      rw [hcalled] at hmem
-      simp only [List.mem_singleton] at hmem
-      subst hmem
-      simp [lp, pure2LinkedProg, LinkedProgNested.fnEnv, baseEnv]
-  have hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
-      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) :=
-    fun [_] => safeFnBodySoundNestedProp_of_stage1b _ (fun _ h => nomatch h) hwf_safe hbc
-  refine pl_adequate_lit_of_linkedProgNested_wp_gen (GF := LLBC.Iris.LLBCS) (lp := lp)
-    hnd (fun _ h => nomatch h) hbc (.int n)
-    (sig := mainFd.sig)
-    (by simp [lp, LinkedProgNested.findSig?, pure2LinkedProg, LinkedProgNested.allSigs, LLBC.FunDecl.sig, hne])
-    hparams hnb (f_sem := mainSem baseEnv)
-    (by simp [lp, pure2LinkedProg, LinkedProgNested.fnEnv, hne.symm])
-    (fun [_] _ => ?_) hout
-  imodintro; iexists (fun _ => MagicSpecs.empty)
-  isplitl []
-  · ipureintro; exact ⟨hsafe, fun _ h => nomatch h⟩
-  · exact @hwp _
-
 /-! ## Section 1: `dup_copy_int_adequate` (`dup_copy<Int>(21) -> (21, 21)`, returns `42`) -/
 
 def dupCopyIntSafeDecl : SafeFunDecl := substGFunDecl θ_int dupCopyGenDecl
@@ -530,7 +368,7 @@ def mainDupCopyIntSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
 
 noncomputable def dupCopyIntLP : LinkedProgNested EmptyE :=
   let baseEnv : FnEnv EmptyE := fun nm => if nm == "dup_copy" then some fSemDupCopyInt else none
-  pure2LinkedProg dupCopyIntSafeDecl mainDupCopyIntDecl fSemDupCopyInt (mainDupCopyIntSem baseEnv)
+  multiCallerLinkedProg dupCopyIntSafeDecl mainDupCopyIntDecl fSemDupCopyInt (mainDupCopyIntSem baseEnv)
 
 private theorem dupCopy_borrowChecksSafeNested {E : Effect}
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv E) (θ : TySubst)
@@ -576,7 +414,7 @@ theorem dup_copy_int_adequate :
       (PL.Iris.Expr.call "main_dup_copy_int" [])
       (initPLProgRtState dupCopyIntLP.toPLProg)
       (fun v _ => v = .val [.lit (.int 42)]) := by
-  refine pure2_adequate_of_wp dupCopyIntSafeDecl mainDupCopyIntDecl
+  refine multiCaller_adequate_of_wp dupCopyIntSafeDecl mainDupCopyIntDecl
     fSemDupCopyInt mainDupCopyIntSem 42
     (by decide) (by decide) (by decide) (by decide)
     dupCopyInt_hbc (borrowChecksSafeNested_of_synthSome rfl) (hwp := fun [_] => ?_)
@@ -632,7 +470,7 @@ def mainDupCopyPairSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
 
 noncomputable def dupCopyPairLP : LinkedProgNested EmptyE :=
   let baseEnv : FnEnv EmptyE := fun nm => if nm == "dup_copy" then some fSemDupCopyPair else none
-  pure2LinkedProg dupCopyPairSafeDecl mainDupCopyPairDecl fSemDupCopyPair (mainDupCopyPairSem baseEnv)
+  multiCallerLinkedProg dupCopyPairSafeDecl mainDupCopyPairDecl fSemDupCopyPair (mainDupCopyPairSem baseEnv)
 
 private theorem dupCopyPair_hbc :
     BorrowChecksSafeNested dupCopyPairLP.toSymbolicProg dupCopyPairLP.fnEnv
@@ -651,7 +489,7 @@ theorem dup_copy_pair_adequate :
       (PL.Iris.Expr.call "main_dup_copy_pair" [])
       (initPLProgRtState dupCopyPairLP.toPLProg)
       (fun v _ => v = .val [.lit (.int 64)]) := by
-  refine pure2_adequate_of_wp dupCopyPairSafeDecl mainDupCopyPairDecl
+  refine multiCaller_adequate_of_wp dupCopyPairSafeDecl mainDupCopyPairDecl
     fSemDupCopyPair mainDupCopyPairSem 64
     (by decide) (by decide) (by decide) (by decide)
     dupCopyPair_hbc (borrowChecksSafeNested_of_synthSome rfl) (hwp := fun [_] => ?_)
@@ -1339,13 +1177,6 @@ theorem pair_swap_int_cell_adequate :
 
 /-! ## Section 6: `pair_swap_opt_shr2_adequate` (`pair_swap<Option<&'2 Int>, Option<&'3 Int>>`, returns `73`) -/
 
-def θ_optShr2_optShr3 : TySubst :=
-  fun i => if i == 0 then .sum (.ref 2 .int) .unit else .sum (.ref 3 .int) .unit
-
-theorem validTySubst_pairSwap_optShr2_optShr3 :
-    ValidTySubst pairSwapGenDecl.tyParams pairSwapGenDecl.regions θ_optShr2_optShr3 :=
-  validTySubstBool_sound (by decide)
-
 def pairSwapOptShr2SafeDecl : SafeFunDecl := substGFunDecl θ_optShr2_optShr3 pairSwapGenDecl
 
 noncomputable def fSemPairSwapOptShr2 : FnSem EmptyE :=
@@ -1405,7 +1236,7 @@ def mainPairSwapOptShr2Sem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
 
 noncomputable def pairSwapOptShr2LP : LinkedProgNested EmptyE :=
   let baseEnv : FnEnv EmptyE := fun nm => if nm == "pair_swap" then some fSemPairSwapOptShr2 else none
-  pure2LinkedProg pairSwapOptShr2SafeDecl mainPairSwapOptShr2Decl
+  multiCallerLinkedProg pairSwapOptShr2SafeDecl mainPairSwapOptShr2Decl
     fSemPairSwapOptShr2 (mainPairSwapOptShr2Sem baseEnv)
 
 private theorem pairSwapOptShr2_hbc :
@@ -1425,7 +1256,7 @@ theorem pair_swap_opt_shr2_adequate :
       (PL.Iris.Expr.call "main_pair_swap_opt_shr2" [])
       (initPLProgRtState pairSwapOptShr2LP.toPLProg)
       (fun v _ => v = .val [.lit (.int 73)]) := by
-  refine pure2_adequate_of_wp pairSwapOptShr2SafeDecl mainPairSwapOptShr2Decl
+  refine multiCaller_adequate_of_wp pairSwapOptShr2SafeDecl mainPairSwapOptShr2Decl
     fSemPairSwapOptShr2 mainPairSwapOptShr2Sem 73
     (by decide) (by decide) (by decide) (by decide)
     pairSwapOptShr2_hbc (borrowChecksSafeNested_of_synthSome rfl) (hwp := fun [_] => ?_)

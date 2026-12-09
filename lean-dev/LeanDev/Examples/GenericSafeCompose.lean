@@ -1,5 +1,6 @@
 import LeanDev.LLBCSharp.Generic.ComposeGenDeriv
 import LeanDev.LLBCSharp.Generic.GenDerivs
+import LeanDev.LLBCSharp.Generic.PolyShowcaseGenDerivs
 import LeanDev.Examples.GenericSafeExterns
 import LeanDev.Examples.Utils.BorrowCheck
 import LeanDev.Examples.Utils.EvalStmt
@@ -32,6 +33,7 @@ open LeanDev.LLBCSharp
 open LeanDev.LLBCSharp.IrisWP
 open LeanDev.LLBCSharp.Generic
 open LeanDev.LLBCSharp.Generic.Decls
+open LeanDev.LLBCSharp.Generic.PolyShowcase
 open LeanDev.LLBC.UnsafeCellLib
 open LeanDev.LLBC.CellLib
 open LeanDev.LLBC.MutexGuardLib
@@ -84,65 +86,6 @@ private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
   | some sem =>
     exact borrowChecksSafeNested_of_flat_compiled
       (borrowChecksSem_of_synthesizeFunSemITree? h)
-
-private def funDeclFlatSubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
-  (gfd.tyParams.map TyParamDecl.id).Nodup &&
-  gfd.tyParams.all (fun tp => tp.noBorrows || tp.implicitRegion.isSome) &&
-  gfd.tyParams.all (fun tp => !tp.noBorrows || tp.implicitRegion.isNone) &&
-  gfd.tyParams.all (fun tp => match tp.implicitRegion with
-    | none => true | some r_tp => !gfd.regions.contains r_tp) &&
-  gfd.tyParams.all (fun tp => gfd.tyParams.all (fun tp' =>
-    (tp'.id == tp.id) || !tp.implicitRegion.isSome || (tp'.implicitRegion != tp.implicitRegion))) &&
-  gfd.tyParams.all (fun tp => tp.noBorrows ||
-    SubstInstSig.flatTvarShapeOk false (LLBCSharp.toSymbolicTy (θ tp.id))) &&
-  gfd.params.all (fun p => tvarIn gfd.tyParams p.2) &&
-  tvarIn gfd.tyParams gfd.retTy &&
-  gfd.params.all (fun p => explicitRegsIn gfd.regions p.2) &&
-  explicitRegsIn gfd.regions gfd.retTy &&
-  gfd.params.all (fun p => noMutAroundBorrows gfd.tyParams θ p.2) &&
-  noMutAroundBorrows gfd.tyParams θ gfd.retTy &&
-  gfd.params.all (fun p => adtTyArgsNoBorrows gfd.tyParams p.2) &&
-  adtTyArgsNoBorrows gfd.tyParams gfd.retTy &&
-  gfd.outlives.isEmpty &&
-  gfd.tyParams.all (fun tp => tp.noBorrows ||
-    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty)
-
-private theorem funDeclFlatSubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
-    (hval : ValidTySubst gfd.tyParams gfd.regions θ)
-    (hb : funDeclFlatSubstWFBool gfd θ = true := by decide) :
-    FunDeclFlatSubstWF gfd θ := by
-  simp only [funDeclFlatSubstWFBool, Bool.and_eq_true, decide_eq_true_eq,
-    List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
-    beq_iff_eq, bne_iff_ne] at hb
-  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
-    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩
-  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_⟩
-  · intro tp htp hnb
-    rcases h1 tp htp with hnb_t | his
-    · cases hnb.symm.trans hnb_t
-    · exact Option.isSome_iff_exists.mp his
-  · intro tp htp hnb
-    rcases h2 tp htp with hnb_f | hnone
-    · cases hnb.symm.trans hnb_f
-    · exact Option.isNone_iff_eq_none.mp hnone
-  · intro tp htp r_tp hr hmem
-    have htp3 := h3 tp htp
-    have hmc : gfd.regions.contains r_tp = true := List.contains_iff_mem.mpr hmem
-    rw [hr] at htp3; dsimp only at htp3; rw [hmc] at htp3; cases htp3
-  · intro tp htp tp' htp' hne his heq
-    rcases h4 tp htp tp' htp' with (h1 | h1) | h2
-    · exact hne h1
-    · exact Bool.false_ne_true (h1.symm.trans his)
-    · exact h2 heq
-  · intro tp htp hnb
-    rcases h5 tp htp with hnb_t | hsh
-    · cases hnb.symm.trans hnb_t
-    · exact hsh
-  · intro tp htp hnb hbor
-    rcases h15 tp htp with (h1 | h1) | h1
-    · cases hnb.symm.trans h1
-    · cases hbor.symm.trans h1
-    · exact h1
 
 private def mergeConcreteValidBool (tps : List TyParamDecl) (θ : TySubst)
     (Ω_l : GState) (A₀ A₁ A_out : GRegionAbs) : Bool :=
@@ -311,28 +254,6 @@ private theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List 
     dsimp only [stateRelValidBool] at h
     rw [hA_c] at h
     simpa [decide_eq_true_eq] using h
-
-private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
-    {absIds : List LLBCSharp.AbsId}
-    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
-    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
-    {paramVals : List GVal} {Ω₀ Ω' Ω₁ : GState}
-    (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
-    (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
-    (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')], p.1 = .panic ∨ ∃ Ω₁', p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
-    {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁}
-    (hopt : finalHint Ω' = some ⟨Ω₁, hf⟩) :
-    synthExitContsFlat (E := E) finalHint θ rem remE hinit hexit =
-      [synthStateRelGenITree false (fun _ => 0) gfd.tyParams θ (finalSymRelOf hf)
-        (LLBCSharp.finalContITree (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
-          (SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)))] := by
-  dsimp only [synthExitContsFlat, pickFinalRet]
-  simp only [List.attach_cons, List.attach_nil, List.map_cons, List.map_nil]
-  rw [pickFinal_some hopt]
 
 private def applyIdTwiceCallValidBool (prog : LLBCSharp.Prog) (θ : TySubst) : Bool :=
   let tps := applyIdTwiceGenDecl.tyParams
@@ -1098,47 +1019,6 @@ private theorem mainIdTwiceOptShrInt_hbc :
     rw [hall fn hmem]; decide
   exact mkThreeFunLP_fnEnv_eq_base rfl rfl hne
 
-private theorem fSemIdOptShrInt_wp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF]
-    (MSpec : MagicSpecs GF SpecE) (dv : LLBCSharp.DataVal)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ backs, Q (dv, backs)) -∗
-      wpWith MSpec ⊤ iprop(False) (fSemIdOptShrInt [dv]) Q := by
-  iintro HQ
-  unfold fSemIdOptShrInt synthGenFnSemFlat
-  dsimp only [Decls.idGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
-    GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
-    GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton Decls.idFinalHint (θ_optShrInt 2) [] [] _ _
-    Decls.idFinalHint_exit]
-  dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
-    finalSymRelOf, synthStateRelGenITree]
-  step_wp_itree
-  iapply HQ
-
-private theorem fSemApplyIdTwiceOptShrInt_wp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF]
-    (MSpec : MagicSpecs GF SpecE) (dv : LLBCSharp.DataVal)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ backs, Q (dv, backs)) -∗
-      wpWith MSpec ⊤ iprop(False) (fSemApplyIdTwiceOptShrInt [dv]) Q := by
-  iintro HQ
-  unfold fSemApplyIdTwiceOptShrInt synthGenFnSemFlat
-  dsimp only [applyIdTwiceGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
-    GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
-    GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton applyIdTwiceFinalHint (θ_optShrInt 2) [] [] _ _
-    applyIdTwiceFinalHint_exit]
-  dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
-    finalSymRelOf, synthStateRelGenITree]
-  step_wp_itree
-  mg_wp_step_later
-  mg_wp_step_later
-  step_wp_itree
-  iapply HQ
-
 theorem id_twice_opt_shr_int_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_twice_opt_shr_int" [])
@@ -1297,47 +1177,6 @@ private theorem mainIdTwiceCell_hbc :
       decide
     rcases hall fn hmem with rfl | rfl | rfl | rfl <;> decide
   exact mkThreeFunLP_fnEnv_eq_base rfl rfl hne
-
-private theorem fSemIdCell_wp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF]
-    (MSpec : MagicSpecs GF SpecE) (cid : Nat)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ backs, Q (.adt "Cell" (.nat cid), backs)) -∗
-      wpWith MSpec ⊤ iprop(False) (fSemIdCell [.adt "Cell" (.nat cid)]) Q := by
-  iintro HQ
-  unfold fSemIdCell synthGenFnSemFlat
-  dsimp only [Decls.idGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
-    GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
-    GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton Decls.idFinalHint Decls.θ_cellInt [] [] _ _
-    Decls.idFinalHint_exit]
-  dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
-    finalSymRelOf, synthStateRelGenITree]
-  step_wp_itree
-  iapply HQ
-
-private theorem fSemApplyIdTwiceCell_wp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF]
-    (MSpec : MagicSpecs GF SpecE) (cid : Nat)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ backs, Q (.adt "Cell" (.nat cid), backs)) -∗
-      wpWith MSpec ⊤ iprop(False) (fSemApplyIdTwiceCell [.adt "Cell" (.nat cid)]) Q := by
-  iintro HQ
-  unfold fSemApplyIdTwiceCell synthGenFnSemFlat
-  dsimp only [applyIdTwiceGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
-    GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
-    GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton applyIdTwiceFinalHint Decls.θ_cellInt [] [] _ _
-    applyIdTwiceFinalHint_exit]
-  dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
-    finalSymRelOf, synthStateRelGenITree]
-  step_wp_itree
-  mg_wp_step_later
-  mg_wp_step_later
-  step_wp_itree
-  iapply HQ
 
 private theorem wp_main_id_twice_cell {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] [CellGpreS GF]
@@ -1543,49 +1382,6 @@ private theorem mainIdTwiceMutexGuard_hbc :
         x = "guard_deref_mut" ∨ x = "guard_drop" ∨ x = "mutex_into_inner" := by decide
     rcases hall fn hmem with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
   exact mkThreeFunLP_fnEnv_eq_base rfl rfl hne
-
-private theorem fSemIdMutexGuard_wp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF]
-    (MSpec : MagicSpecs GF SpecE) (mid mgid : Nat)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ backs, Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs)) -∗
-      wpWith MSpec ⊤ iprop(False)
-        (fSemIdMutexGuard [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
-  iintro HQ
-  unfold fSemIdMutexGuard synthGenFnSemFlat
-  dsimp only [Decls.idGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
-    GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
-    GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton Decls.idFinalHint (Decls.θ_mutexGuardInt 2) [] [] _ _
-    Decls.idFinalHint_exit]
-  dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
-    finalSymRelOf, synthStateRelGenITree]
-  step_wp_itree
-  iapply HQ
-
-private theorem fSemApplyIdTwiceMutexGuard_wp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF]
-    (MSpec : MagicSpecs GF SpecE) (mid mgid : Nat)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ backs, Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs)) -∗
-      wpWith MSpec ⊤ iprop(False)
-        (fSemApplyIdTwiceMutexGuard [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
-  iintro HQ
-  unfold fSemApplyIdTwiceMutexGuard synthGenFnSemFlat
-  dsimp only [applyIdTwiceGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
-    GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
-    GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton applyIdTwiceFinalHint (Decls.θ_mutexGuardInt 2) [] [] _ _
-    applyIdTwiceFinalHint_exit]
-  dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
-    finalSymRelOf, synthStateRelGenITree]
-  step_wp_itree
-  mg_wp_step_later
-  mg_wp_step_later
-  step_wp_itree
-  iapply HQ
 
 private theorem wp_main_id_twice_mutex_guard {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] [CellGpreS GF]

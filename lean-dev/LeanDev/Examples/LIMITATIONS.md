@@ -767,13 +767,26 @@ retains eight explicit architectural boundaries:
             where `&'1 mut MutexGuard<'0, &'b mut Int>` fails `ProjInput`.
             Lifting this requires relaxing `.adt` `flatMut` across TCB
             `LLBC/Syntax.lean`, `LLBCSharp/Basic/Syntax.lean`, and `OwnVal`.
-5.  **Flat-only scope of `SubstTopExpand{,Fanout}`**:
+5.  **Flat-only scope of `SubstTopExpand{,Fanout}` & bare-`.tvar`
+    `flatTvarShapeOk` on bare `&'a T`**:
     -   Reference-expanding substitution (`expandRefMut = true` in
         [`SubstTopExpand.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpand.lean)
         and
         [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean))
-        covers flat Stage 1a generic derivations without `.callSymbolic`,
-        `.endAbstraction*`, `.splitPendingMutBorrow`, or `.mergeAbs*`.
+        expands `.refMut` on flat Stage 1a generic derivations without
+        `.callSymbolic`, `.endAbstraction*`, `.splitPendingMutBorrow`, or
+        `.mergeAbs*`.
+    -   For non-expanding lowering (`expandRefMut = false`), bare `.tvar`
+        parameter/return positions outside `&'ρ mut T` require
+        `SubstInstSig.flatTvarShapeOk false` (`!τ.hasBorrows || τ.isSymProjHead`
+        in
+        [`SubstInstSig.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstInstSig.lean)
+        and `SubstInitFinalDag.tvarSymProjOk`), where `Ty.isSymProjHead` holds
+        on `.adt` and `.sum` heads (e.g., `MutexGuard<'2, Int>`,
+        `Option<&'2 Int>` in `pair_swap` and `apply_id_twice`), whereas bare
+        `&'2 Int` lowers under `&'ρ mut T` (`swap<'0, &'2 Int>`,
+        `choose<'0, &'2 Int>`, `f_mut2<'0, '1, &'2 Int>`) rather than bare
+        top-level `T`.
 6.  **Remaining `ValidTySubst` / `ValidTySubstMulti` / `ValidTyInstGen`
     conjuncts**:
     -   [`ValidTySubst`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/Syntax.lean)
