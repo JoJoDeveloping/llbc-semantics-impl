@@ -2804,26 +2804,6 @@ private theorem tyMatches_adt_guard_refMut_int_inv {ρ b : LLBC.RegionVar}
     obtain ⟨ρ', b', rfl⟩ := mutexGuardSpec_refMut_int_eq_of_eqUpToRegions heq
     exact ⟨ρ', b', _, _, rfl, hlen⟩
 
-private theorem tyMatches_mutProj_guard_refMut_int_inv {ρ_m ρ b : LLBC.RegionVar}
-    {v : LLBC.Val} {x : Nat × Nat}
-    (h : LLBCSharp.IrisWP.TyMatchesLLBC (.refMut ρ_m (.adt (mutexGuardSpec ρ (.refMut b .int)))) v
-      (.adt "MutexGuard" (.prod (.nat x.1) (.nat x.2)))) :
-    ∃ (ℓ : LLBC.Loan) (ρ' b' : LLBC.RegionVar) (ownAux : LLBC.ModelVal) (vs : PL.PLVal),
-      v = .borrowMut ℓ (.adt (mutexGuardSpec ρ' (.refMut b' .int)) (.prod (.nat x.1) (.nat x.2)) ownAux vs) ∧
-      vs.length = (mutexGuardSpec ρ' (.refMut b' .int)).sizeof := by
-  cases h with
-  | plain hnb _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | «mut» hnb _ => simp [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows] at hnb
-  | mutProj _ _ hsym =>
-    cases hsym with
-    | adt heq _ hlen _ =>
-      obtain ⟨ρ', b', rfl⟩ := mutexGuardSpec_refMut_int_eq_of_eqUpToRegions heq
-      exact ⟨_, ρ', b', _, _, rfl, hlen⟩
-
-private theorem cast_tuple_pair_borrow {α β : Type} (h : α = β) (args : α) :
-    args = cast h.symm (cast h args) := by
-  subst h; rfl
-
 /-- `ITree` semantic model for `mutex_new` at `τ = .refMut b .int`. -/
 def mutexBorrowNewSem (b : LLBC.RegionVar) : LLBCSharp.FnSem SpecE
   | [hv_x] =>

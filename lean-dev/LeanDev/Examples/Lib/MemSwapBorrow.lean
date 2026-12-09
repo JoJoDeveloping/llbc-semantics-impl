@@ -17,8 +17,10 @@ keeping all of `LLBC/*` and `MemSwap.lean` untouched:
 3. `memSwapBorrowSem τ`: Stage 1a/2b DAG `FnSem` returning `[b_main0, b_main1]` plus
    `[b_pipe_c, b_main_c]` per `c ∈ memSwapBorrowInnerRegs τ` (`ins.reverse` in `pipe_c`,
    `ins` in `main_c`).
-4. `memSwapBorrowExternOf`, `memSwapBorrowExternOf_wellFormed` /
-   `memSwapBorrowExternOf_wellFormedDag`, and `memSwapBorrowExternOf_externFnBodySound` /
+4. `memSwapBorrowExternOf`, `memSwapBorrowExternOf_wellFormed_flat` /
+   `memSwapBorrowExternOf_wellFormedDag_refMut`, and
+   `memSwapBorrowExternOf_externFnBodySound_flat` /
+   `memSwapBorrowExternOf_externFnBodySound_refMut` /
    `memSwapBorrowExternOf_externFnBodySound_refMutInt` against `ExternFnBodySoundNested`
    for borrow-free `τ` and mutable-reference payloads `τ = &'b mut τ_in` (`τ = &'b mut Int`).
 -/
