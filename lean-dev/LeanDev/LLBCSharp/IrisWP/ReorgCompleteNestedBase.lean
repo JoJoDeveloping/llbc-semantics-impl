@@ -102,20 +102,21 @@ def SplitPendingSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
         (p.containsLoan ℓ = Bool.true ∨
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true))) →
-    noShrPipeSymB R_reg v_gb = Bool.true →
     (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true →
     NestedReorgBaseWF Ω ρ → CtxWF ctx →
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
         (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k ρ) Φ -∗
       LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
-        ⌜NestedReorgBaseWF (Ω₂.updateAbs pipeId
+        ⌜NestedReorgBaseWF ((Ω₂.updateAbs pipeId
           (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-          (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ' ∧ CtxWF ctx'⌝ ∗
+          (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+            pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ' ∧ CtxWF ctx'⌝ ∗
         OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx'
-          (Ω₂.updateAbs pipeId
+          ((Ω₂.updateAbs pipeId
             (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-            (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ' S_sym_ext ∗
+            (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+              pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ' S_sym_ext ∗
         LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ') Φ)
 
 /-- Hook signature for `ReorgITreeM.expandSymRefMutNested` over `OwnStateNestedBaseFrameAt`
@@ -204,7 +205,6 @@ def SplitPendingMultiSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.
             ∃ t ∈ targets, ∃ ℓ' τ' R',
               AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true))) →
-    noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true →
     (∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true) →
     (∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
       ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) →
@@ -375,15 +375,15 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
     exact hendAbsNested hsub hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hwf hctx
   | splitPendingMutBorrow =>
     rename_i hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe
+      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe
     exact hsplitPending hsub hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe hwf hctx
+      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe hwf hctx
   | splitPendingMutBorrowMulti =>
     rename_i htargets_ne htargets_nd htargets_disj hloan hloanAbs hbor hnotInBor hnotInAbs
-      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hnoShrPipe
+      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend
       htargetNoOverlap hnoPendNestedBor
     exact hsplitMulti hsub htargets_ne htargets_nd htargets_disj hloan hloanAbs hbor hnotInBor hnotInAbs
-      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hnoShrPipe
+      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend
       htargetNoOverlap hnoPendNestedBor hwf hctx
   | seq _ _ ih₁ ih₂ =>
     iintro Hfr Hwp

@@ -1735,7 +1735,10 @@ def applyReorgSplitPendingMutITree {E : Effect} {R_eff : Type}
         match Ω₂.findAbs? absId with
         | some A_outer' =>
           let A_pipe' : RegionAbs :=
-            { A_pipe with vals := A_pipe.vals ++ pipe_vals, projs := pre_p ++ suf_p ++ pipe_projs }
+            { A_pipe with
+              vals := A_pipe.vals ++ pipe_vals
+              projs := pre_p ++ suf_p ++ pipe_projs
+              noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb }
           fun ρ =>
             match ρ.getBack absId, ρ.getBack pipeId with
             | some backOuter, some backPipe =>
@@ -1770,6 +1773,17 @@ structure SplitPendingTarget where
   suf_p : List AbsProj
   deriving DecidableEq, Repr
 
+/-- Whether type `τ` contains no `.adt s` with a shared-kind region argument in `R`. -/
+def noShrAdtIn (R : List RegionVar) : Ty → Bool
+  | .adt s =>
+    (List.range s.regionArgs.length).all fun idx =>
+      match s.regionArgs[idx]?, s.regionBackModels[idx]? with
+      | some ρ, some none => !R.contains ρ
+      | _, _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => noShrAdtIn R τ₀ && noShrAdtIn R τ₁
+  | .ref _ τ | .refMut _ τ => noShrAdtIn R τ
+  | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => Bool.true
+
 /-- Stage 2b DAG structural well-formedness predicate for `v_gb` at type `τ` under split
     region set `R`: relaxes `flatMut → nestedMutShapeOk` for depth ≥ 3 nested mutable borrows. -/
 def SplitPendingArgOKDag (R : List RegionVar) : Val → Ty → Bool
@@ -1782,10 +1796,10 @@ def SplitPendingArgOKDag (R : List RegionVar) : Val → Ty → Bool
       (τ_r == τ') &&
       (τ_r.hasBorrows == Bool.false ||
         match τ' with
-        | .refMut ρ' _ => R.contains ρ' && τ_r.hasBorrows && τ_r.nestedMutShapeOk && !τ_r.hasShrBorrows
+        | .refMut ρ' _ => R.contains ρ' && τ_r.hasBorrows && !τ_r.hasShrBorrows && τ_r.nestedMutShapeOk
         | _ => Bool.false)
   | .borrowMut _ w, .refMut ρ' τ' =>
-      R.contains ρ' && τ'.nestedMutShapeOk && SplitPendingArgOKDag R w τ'
+      R.contains ρ' && τ'.nestedMutShapeOk && noShrAdtIn R τ' && SplitPendingArgOKDag R w τ'
   | .symB _ τ_s, τ' =>
       (τ_s == τ') && (τ_s.containsAnyRegion R || !τ_s.hasShrBorrows)
   | .left w τ₁_v, .sum τ₀ τ₁ =>
@@ -1919,7 +1933,8 @@ def updateAbsListMulti (Ω : State) (targets : List SplitPendingTarget)
         let (_, pipe_vals, pipe_projs) := splitPendingByTyDag t.R_reg v_gb τ_in
         { A with
           vals := A.vals ++ pipe_vals
-          projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+          projs := t.pre_p ++ t.suf_p ++ pipe_projs
+          noPureShr := A.noPureShr || !noShrPipeSymB t.R_reg v_gb }
       | none => A }
 
 /-- Continuation transformer for `ReorgITreeM.splitPendingMutBorrowMulti` (0 `.later`s). -/
@@ -1945,7 +1960,10 @@ def applyReorgSplitPendingMultiITree {E : Effect} {R_eff : Type}
                 | some A_pipe, some backPipe =>
                   let (_, pipe_vals, pipe_projs) := splitPendingByTyDag t.R_reg v_gb τ_in
                   let A_pipe' : RegionAbs :=
-                    { A_pipe with vals := A_pipe.vals ++ pipe_vals, projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+                    { A_pipe with
+                      vals := A_pipe.vals ++ pipe_vals
+                      projs := t.pre_p ++ t.suf_p ++ pipe_projs
+                      noPureShr := A_pipe.noPureShr || !noShrPipeSymB t.R_reg v_gb }
                   let backPipe' : BackClosure E := fun pipeInVals =>
                     ITree.bind (backPipe pipeInVals) fun pipeOutVals =>
                       let oldOutTable := A_pipe.allOutSlotData.zip pipeOutVals
@@ -2449,12 +2467,12 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
           (p.containsLoan ℓ = Bool.true ∨
             ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true)))
-      (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true := by decide)
       (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by decide) :
       ReorgCoreI m Ω
-        (Ω₂.updateAbs pipeId
-          (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-          (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2))
+        ((Ω₂.updateAbs pipeId
+            (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+            (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+          pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb))
   | splitPendingMutBorrowMulti {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ_in : Ty} {v_gb : Val}
       {targets : List SplitPendingTarget}
@@ -2486,7 +2504,6 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
               ∃ t ∈ targets, ∃ ℓ' τ' R',
                 AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
                 p.containsLoan ℓ' = Bool.true)))
-      (hnoShrPipe : noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true := by decide)
       (htargetNoOverlap : ∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true)
       (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
@@ -2669,12 +2686,12 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
           (p.containsLoan ℓ = Bool.true ∨
             ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true)))
-      (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true := by decide)
       (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by decide) :
       ReorgITreeM m Ω
-        (Ω₂.updateAbs pipeId
-          (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-          (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2))
+        ((Ω₂.updateAbs pipeId
+            (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+            (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+          pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb))
         k (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k)
   | splitPendingMutBorrowMulti {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ_in : Ty} {v_gb : Val}
@@ -2707,7 +2724,6 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
               ∃ t ∈ targets, ∃ ℓ' τ' R',
                 AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
                 p.containsLoan ℓ' = Bool.true)))
-      (hnoShrPipe : noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true := by decide)
       (htargetNoOverlap : ∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true)
       (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
@@ -2752,10 +2768,10 @@ theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : Stat
     exact .endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP huniq
   | endAbstractionNested hm hA hnl hwaits hrel hrelP _ huniq =>
     exact .endAbstractionNested hm hA hnl hwaits hrel hrelP huniq
-  | splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hwp =>
-    exact .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hwp
-  | splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hns hnoov hnpb =>
-    exact .splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hns hnoov hnpb
+  | splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hwp =>
+    exact .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hwp
+  | splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hnoov hnpb =>
+    exact .splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hnoov hnpb
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none => exact .none
   | congr _ _ ih => exact ih
@@ -3300,7 +3316,7 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
       (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
         intro _; first | exact .refl _ | decide | assumption)
       (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
-      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee := by decide)
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee)) := by decide)
       (houtlives : fd.outlives = [] := by decide) :
       SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
@@ -3321,7 +3337,7 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
         intro _; first | exact .refl _ | decide | assumption)
       (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag)
       (hedge_call : As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag)
-      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee := by decide) :
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := by decide) :
       SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
   | expandSymSum {Ω Ω_mid₀ Ω_mid₁ : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}

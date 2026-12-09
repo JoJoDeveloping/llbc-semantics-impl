@@ -3335,7 +3335,7 @@ theorem InitSymDag.stateProjWF {fd : FunDecl} {absIds pipeIds : List AbsId}
     (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true)
@@ -3426,7 +3426,7 @@ theorem InitSymDag.stateProjWF {fd : FunDecl} {absIds pipeIds : List AbsId}
             (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
             (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
             (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-            (noPureShr := !fd.isPureShrCallee) hr
+            (noPureShr := fd.hasMutSignature || !fd.isPureShrCallee) hr
           rw [← hA_in, ← FunDecl.initSymState_abs (fd := fd) (paramVals := paramVals) (A_in := A_in)] at hmemA
           have hamo := (atMostOneLoanMut_iff.mp (hpwf.uniqueLoanMut ℓ)).2.2.1
           have hleA := absSumCnt_mem_le_ns (f := Val.countLoanMut ℓ) hmemA
@@ -3524,7 +3524,7 @@ theorem InitSymDag.stateProjWF {fd : FunDecl} {absIds pipeIds : List AbsId}
             (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
             (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
             (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-            (noPureShr := !fd.isPureShrCallee) hr
+            (noPureShr := fd.hasMutSignature || !fd.isPureShrCallee) hr
           rw [← hA_in, ← FunDecl.initSymState_abs (fd := fd) (paramVals := paramVals) (A_in := A_in)] at hmemA
           have hamo := (atMostOneBorrowMut_iff.mp (hpwf.uniqueBorrowMut ℓ)).2.2.1
           have hleA := absSumCnt_mem_le_ns (f := Val.countBorrowMut ℓ) hmemA
@@ -3702,7 +3702,7 @@ theorem InitSymDag.extSymCtxPin {fd : FunDecl} {absIds pipeIds : List AbsId}
     (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
@@ -3744,7 +3744,7 @@ theorem InitSymDag.extSymCtxPin {fd : FunDecl} {absIds pipeIds : List AbsId}
       (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
       (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
       (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-      (noPureShr := !fd.isPureShrCallee) hr_fd
+      (noPureShr := fd.hasMutSignature || !fd.isPureShrCallee) hr_fd
     exact ⟨_, by rw [FunDecl.initSymState_abs, hA_in]; exact hmemA,
       p.τ, [r], List.mem_append_left _ hpb_mem⟩
   · intro A hA pr hpr hpl hne
@@ -3804,7 +3804,7 @@ theorem InitSymDag.absNoNestedRef {fd : FunDecl} {absIds pipeIds : List AbsId}
     (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hnodupRegions : fd.regions.Nodup)
     {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
@@ -6134,7 +6134,7 @@ theorem InitSymDag.nestedReorgBaseWF {Eff : LeanDev.ITree.Effect.{0}}
     (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true)
@@ -6265,7 +6265,8 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
       (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.toSymbolicFunDecl.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fun _ _ => [])
+        (fd.toSymbolicFunDecl.hasMutSignature || !fd.toSymbolicFunDecl.isPureShrCallee))
     (hnodupVars : (fd.toSymbolicFunDecl.retVar ::
       (List.map Prod.fst fd.toSymbolicFunDecl.params ++
         List.map Prod.fst fd.toSymbolicFunDecl.locals)).Nodup)
@@ -6428,7 +6429,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
       (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
       (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
       (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-      (noPureShr := !fd_sym.isPureShrCallee) hr
+      (noPureShr := fd_sym.hasMutSignature || !fd_sym.isPureShrCallee) hr
     have hmA' : _ ∈ A_in := hA_in ▸ hmA
     have hvo : Val.loanShr e.ℓ_out e.v_in ∈ ((A_ext e.ρ).1 ++ (A_out_params e.ρ).1) :=
       List.mem_append_right _ ((hb.out_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩))
@@ -6469,7 +6470,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
               (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
               (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
               (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-              (noPureShr := !fd_sym.isPureShrCallee) hr
+              (noPureShr := fd_sym.hasMutSignature || !fd_sym.isPureShrCallee) hr
             refine ⟨_, hA_in ▸ hmA, .loanShr e.ℓ_out e.v_in,
               List.mem_append_right _ ((hb.out_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩)),
               by simp [Val.containsLoanShr]⟩
@@ -6515,7 +6516,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
       (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
       (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
       (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-      (noPureShr := !fd_sym.isPureShrCallee) (hmut_regs m hm)
+      (noPureShr := fd_sym.hasMutSignature || !fd_sym.isPureShrCallee) (hmut_regs m hm)
     have hme := (hb.ext_mem m.ρ (.borrowMut m.ℓ_ext (.ignored m.τ))).mpr (.inr ⟨m, hm, rfl, rfl⟩)
     refine ⟨_, hA_in ▸ hmA, List.mem_append_left _ hme, fun B hB => ?_⟩
     rw [hA_in] at hB
@@ -6553,7 +6554,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
       (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
       (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
       (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-      (noPureShr := !fd_sym.isPureShrCallee) (hshr_regs e he)
+      (noPureShr := fd_sym.hasMutSignature || !fd_sym.isPureShrCallee) (hshr_regs e he)
     have hee := (hb.ext_mem e.ρ (.borrowShr e.ℓ_ext e.τ)).mpr (.inl ⟨e, he, rfl, rfl⟩)
     refine ⟨_, hA_in ▸ hmA, List.mem_append_left _ hee, fun B hB => ?_⟩
     rw [hA_in] at hB
@@ -6729,7 +6730,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
         (pProjs := fun ρ => P_ext ρ ++ P_out_params ρ)
         (mVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
         (mProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-        (noPureShr := !fd.toSymbolicFunDecl.isPureShrCallee)
+        (noPureShr := fd.toSymbolicFunDecl.hasMutSignature || !fd.toSymbolicFunDecl.isPureShrCallee)
         hlenAbs hlenPipe hnodupAbs hnodupRegions
       rw [← hA_in] at hdag_ctx
       exact hdag_ctx (by simpa only [Ω₀, State.AllUniqueAbs, FunDecl.initSymState_abs] using hpwf.allUniqueAbs))
@@ -6745,7 +6746,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
     hb hlenAbs hlenPipe hnodupAbs hnodupRegions hmut_regs hshr_regs
     (fun m hm => (hmap_m m hm).1.trans (hmap_m m hm).2.1.symm)
     (fun e he => ⟨(hmap_s e he).1.trans (hmap_s e he).2.1.symm, (hmap_s e he).2.2.2.2.1.trans (hmap_s e he).2.2.2.2.2.1.symm⟩)
-    hS_eq (noPureShr := !fd_sym.isPureShrCallee) (fun id hid => hbacks_ρ id (by rw [← hA_in] at hid; exact hid))).2 $$ Hghost'
+    hS_eq (noPureShr := fd_sym.hasMutSignature || !fd_sym.isPureShrCallee) (fun id hid => hbacks_ρ id (by rw [← hA_in] at hid; exact hid))).2 $$ Hghost'
   ihave Hblks_sp := (PL.Iris.ownBlocks_append _ _).mp $$ Hblks
   icases Hblks_sp with ⟨Hblks_p, Hblks_l⟩
   have hrp := register_param_blocks_ns (GF := GF) (γt := γt) (E := E) hb_len_pls hl_len_pls

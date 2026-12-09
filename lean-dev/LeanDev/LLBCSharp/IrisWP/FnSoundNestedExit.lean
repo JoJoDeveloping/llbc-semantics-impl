@@ -2657,7 +2657,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
     (hA_in : A_in = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
       fd.outerRegionsOfInner (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (_hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) :
@@ -2694,7 +2694,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
       fd.outerRegionsOfInner (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
       hnodupRegions (fun _ h => (List.mem_filter.mp h).1) (hnodupRegions.filter _)
-      hlenAbs hlenPipe hnodupAbs (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)).1
+      hlenAbs hlenPipe hnodupAbs (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)).1
   refine ⟨⟨hall, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
   · -- NoMixedLoans
     intro ℓ hshr

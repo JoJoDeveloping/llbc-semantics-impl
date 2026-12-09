@@ -2420,7 +2420,7 @@ theorem reorgGen_splitPendingMutBorrow_subst_core (tps : List TyParamDecl) (θ :
     (by simpa [substGHole_insideAbs hclean_bor] using hnotInAbs)
     hborTy_c hcanSplit_c hupd₁_c hupd₂_c ?_
     (substGStateWith_uniqueAbsIn false (fun _ => 0) tps θ hclean_loan huniqLoan)
-    hsplitOK_c hnoOtherPend_c hnoShr_c hnoOverlap_c hnoPendNested_c
+    hsplitOK_c hnoOtherPend_c hnoOverlap_c hnoPendNested_c
   intro tc htc
   simp only [List.mem_map] at htc
   rcases htc with ⟨t, ht, rfl⟩
@@ -2737,10 +2737,10 @@ theorem reorgCoreI_to_reorgITreeM {E : LeanDev.ITree.Effect} {R : Type} {m : LLB
         (LLBCSharp.BindShrReleasesITree.nil k) huq⟩
     · obtain ⟨k_shr, hbind⟩ := hshr _ shrPairs k hem
       exact ⟨_, LLBCSharp.ReorgITreeM.endAbstractionNested hm hA hnl hw hrel hrelP hbind huq⟩
-  | _, _, .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpd hul hup hsp hno hns hw, k =>
-    ⟨_, LLBCSharp.ReorgITreeM.splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpd hul hup hsp hno hns hw⟩
-  | _, _, .splitPendingMutBorrowMulti htne htnd htd hloan hla hbor hnb hna hbt hv hu₁ hu₂ hps hul hsp hno hns htn hnpn, k =>
-    ⟨_, LLBCSharp.ReorgITreeM.splitPendingMutBorrowMulti htne htnd htd hloan hla hbor hnb hna hbt hv hu₁ hu₂ hps hul hsp hno hns htn hnpn⟩
+  | _, _, .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpd hul hup hsp hno hw, k =>
+    ⟨_, LLBCSharp.ReorgITreeM.splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpd hul hup hsp hno hw⟩
+  | _, _, .splitPendingMutBorrowMulti htne htnd htd hloan hla hbor hnb hna hbt hv hu₁ hu₂ hps hul hsp hno htn hnpn, k =>
+    ⟨_, LLBCSharp.ReorgITreeM.splitPendingMutBorrowMulti htne htnd htd hloan hla hbor hnb hna hbt hv hu₁ hu₂ hps hul hsp hno htn hnpn⟩
   | _, _, .seq h₁ h₂, k => by
     obtain ⟨k₁, h₂'⟩ := reorgCoreI_to_reorgITreeM hshr h₂ k
     obtain ⟨k₂, h₁'⟩ := reorgCoreI_to_reorgITreeM hshr h₁ k₁

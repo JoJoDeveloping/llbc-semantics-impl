@@ -42,7 +42,7 @@ def FunDecl.initAbsDag (fd : FunDecl) : List RegionAbs :=
     (fun ρ => fd.extPipeDag ρ ++ fd.outParamPipeDag ρ)
     (fun ρ => (fd.extAbsDag ρ).1 ++ (fd.outParamAbsDag ρ).1)
     (fun ρ => (fd.extAbsDag ρ).2 ++ (fd.outParamAbsDag ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
 
 /-- Construct the canonical initial symbolic parameter values and state `(paramVals, Ω₀)`
     for a Stage 2b DAG signature (`fd.nestedInnerRegionsDag ≠ [] ∨ fd.outlives ≠ []`). -/
@@ -335,7 +335,7 @@ def FunDecl.finalDagAbsList (fd : FunDecl) (A_ext : RegionVar → List Val × Li
       (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
       (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
         (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
 
 /-- Construct the target `FinalSymDag.mk` return value and post-state `(v_out, Ω₁)`
     for a Stage 2b DAG returning branch `Ω'` starting from `Ω₀`, extracting `pipeLinks`

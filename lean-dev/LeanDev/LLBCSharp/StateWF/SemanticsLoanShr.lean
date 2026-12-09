@@ -1085,8 +1085,8 @@ theorem ReorgITreeM.preserves_loanShr {E : LeanDev.ITree.Effect} {R : Type}
         simp [State.removeWaitsOnAll, absSumCnt, List.map_map, Function.comp_def]
       simpa [ha] using hz_p.2
   | @splitPendingMutBorrow Ω_cur Ω₁ Ω₂ h_loan h_borrow pipeId A_pipe ℓ τ_in v_gb R_reg
-      _ _ _ hloan hloanAbs hbor hnotInBor hnotInAbs _ hvalid hupd₁ hupd₂ hpipe _ huniqLoan huniqPipe
-      _ _ _ _ =>
+      pre_p suf_p _ hloan hloanAbs hbor hnotInBor hnotInAbs _ hvalid hupd₁ hupd₂ hpipe _ huniqLoan huniqPipe
+      _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
       · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs
@@ -1139,14 +1139,30 @@ theorem ReorgITreeM.preserves_loanShr {E : LeanDev.ITree.Effect} {R : Type}
       eq_of_beq (List.find?_some (p := fun A : RegionAbs => A.absId == pipeId) hpipe)
     have hA' : Ω₂.findAbs? A_pipe.absId = some A_pipe := hself ▸ hpipe
     have huniq' : Ω₂.UniqueAbsAt A_pipe.absId := hself ▸ huniqPipe
-    refine ⟨?_, ?_, ?_⟩
-    · unfold State.AllUniqueAbs; rw [State.abs_map_absId_updateAbs]; exact hall₂
-    · rw [← hself]
-      exact hu₂.of_updateAbs_le hA' huniq' hpipe_cnt
-    · rw [← hself]
-      exact hz₂.of_updateAbs_le hA' huniq' hpipe_clean
+    have hsum_nps : ∀ (Ω_x : State) (f : Val → Nat),
+        absSumCnt f (Ω_x.updateAbsNoPureShr pipeId
+          (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)).abs =
+        absSumCnt f Ω_x.abs := by
+      intro Ω_x f
+      simp only [State.updateAbsNoPureShr, absSumCnt, List.map_map, Function.comp_def]
+      congr 1
+      refine List.map_congr_left fun A _ => by split <;> rfl
+    have hu₃ : (Ω₂.updateAbs pipeId (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+        (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).UniqueLoanShr := by
+      rw [← hself]; exact hu₂.of_updateAbs_le hA' huniq' hpipe_cnt
+    have hz₃ : (Ω₂.updateAbs pipeId (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+        (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).LoanShrClean := by
+      rw [← hself]; exact hz₂.of_updateAbs_le hA' huniq' hpipe_clean
+    refine ⟨?_, fun ℓ' => ?_, ⟨hz₃.1, ?_⟩⟩
+    · unfold State.AllUniqueAbs
+      rw [State.abs_map_absId_updateAbsNoPureShr, State.abs_map_absId_updateAbs]
+      exact hall₂
+    · rcases hu₃ ℓ' with ⟨h1, h2, h3, h4⟩
+      exact ⟨h1, h2, by simpa [hsum_nps, List.append_assoc] using h3,
+        fun ⟨a, b⟩ => h4 ⟨a, by simpa [hsum_nps, List.append_assoc] using b⟩⟩
+    · simpa [hsum_nps, List.append_assoc] using hz₃.2
   | @splitPendingMutBorrowMulti Ω_cur Ω₁ Ω₂ h_loan h_borrow ℓ τ_in v_gb targets _ _ _ _
-      hloan hloanAbs hbor hnotInBor hnotInAbs _ hvalid hupd₁ hupd₂ _ huniqLoan _ _ _ _ _ =>
+      hloan hloanAbs hbor hnotInBor hnotInAbs _ hvalid hupd₁ hupd₂ _ huniqLoan _ _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
       · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs

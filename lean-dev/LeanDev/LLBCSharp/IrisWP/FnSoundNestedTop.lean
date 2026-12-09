@@ -3825,11 +3825,12 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG {hlc : HasLC} {GF : BundledGFunctor
     (hchild_shr_extract :
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ⊢
         ([∗list] cid ∈ outerWaits, ctx₁.remAbsShr cid id_p) ∗
-        extraShrEval (edgesExtraShrIns edges id_p)) :
+        extraShrEval (edgesExtraShrIns edges id_p))
+    (noPureShr : Bool := Bool.false) :
     let pipe_r : RegionAbs :=
       { absId := id_p, regions := [r], vals := links_r.flatMap InternalLink.pipeVals,
         projs := A_ext_pipe_r ++ links_r.flatMap (InternalLink.pipeProjs r), waitsOn := outerWaits,
-        edgeOutTys := pipeEdgeOutTys, noPureShr := Bool.false }
+        edgeOutTys := pipeEdgeOutTys, noPureShr := noPureShr }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ FracMap.empty FracMap.empty pipe_r
         (edgesExtraOuts edges id_p) (edgesExtraIns edges id_p)
         (edgesExtraShrOuts edges id_p) (edgesExtraShrIns edges id_p) ⊢
@@ -3837,7 +3838,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG {hlc : HasLC} {GF : BundledGFunctor
         ConcreteAbsInterpPipeG γt E resBor resLoan remAbs outerChildEdge
           remAbsShr outerChildEdgeShr r
           pendingLoansIn outerParents [] remTysLen (normalizeBackIn pipeInTys v_back)
-          (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   intro pipe_r
   have hmut_valid : ∀ l ∈ ls_mut, (l.dataTy r).isSome = Bool.true := fun l hl =>
     hlinksValid l (hlinks_eq ▸ List.mem_append_left _ hl)
@@ -4060,6 +4061,8 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG {hlc : HasLC} {GF : BundledGFunctor
   isplit
   · icases BI.and_elim_l $$ Hinterp with Hshr_pure
     iintro %hpure Hpend_shr Hchild_shr
+    have ⟨_, hpure_m⟩ := (Bool.and_eq_true _ _).mp hpure
+    have hnp_f : noPureShr = Bool.false := by cases noPureShr <;> simp_all
     have hpend_shr_in' : concretePendingProjShrInputs γt resBor r pendingLoansIn ⊢
         absPendingProjShrInputs γt ctx₁ pipe_r.projs := by
       rw [hpipe_projs]
@@ -4108,7 +4111,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG {hlc : HasLC} {GF : BundledGFunctor
     ihave Hch_shr_abs : absChildOutShrInputs ctx₁ pipe_r.absId pipe_r.waitsOn $$ [Hrem_waits_shr]
     · iapply absChildOutShrInputs_iff_bigSepL.mpr; iexact Hrem_waits_shr
     let emp_ls : List Loan := []
-    imod Hshr_pure $$ %⟨hpure, rfl⟩ %emp_ls %⟨.nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
+    imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %emp_ls %⟨.nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
         [] Hraw Hpsh [] Hpend_shr_abs Hch_shr_abs Hex_shr_in with
         ⟨%ls_out, %_, _Hshr_out, _Hpso, _Hpend_out, Hrem_shr_out, Hextra_shr_out⟩
     · iapply hshr_emp; ipureintro; trivial
@@ -4800,12 +4803,13 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG {hlc : HasLC} {GF : BundledGF
     (hcls_cov : ∀ w ∈ A_out_ret_vals ++ A_ext_vals ++ links_r.flatMap InternalLink.mainVals,
       ∀ ℓ, w.containsLoanShr ℓ = Bool.true → ℓ ∈ regionPoolInLs shrs_ret paramShrs_flat r)
     (hlinks_align : projMutIn = [] ∨ ls_mut = [])
-    (hlinks_sym_pure : ls_sym = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false) :
+    (hlinks_sym_pure : ls_sym = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
+    (noPureShr : Bool := Bool.false) :
     let main_r : RegionAbs :=
       { absId := id_m, regions := [r],
         vals := A_out_ret_vals ++ A_ext_vals ++ links_r.flatMap InternalLink.mainVals,
         projs := A_out_ret_projs ++ A_ext_projs ++ links_r.flatMap (InternalLink.mainProjs r),
-        waitsOn := [id_p], edgeOutTys := mainEdgeOutTys, noPureShr := Bool.false }
+        waitsOn := [id_p], edgeOutTys := mainEdgeOutTys, noPureShr := noPureShr }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ q_req f_out main_r
         (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m)
         (edgesExtraShrOuts edges id_m) (edgesExtraShrIns edges id_m) ∗
@@ -4814,7 +4818,8 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG {hlc : HasLC} {GF : BundledGF
       ∃ v_back : BackClosure Eff, ⌜ρ₁.getBack id_m = some v_back⌝ ∗
         ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r loansIn projMutIn projShrIn remTysLen
           borrowsOut projMutOut projShrOut
-          (shrTokAt r shrRets) (shrTokAt r shrArgs) v_back (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (shrTokAt r shrRets) (shrTokAt r shrArgs) v_back
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   intro main_r
   have hmut_valid : ∀ l ∈ ls_mut, (l.dataTy r).isSome = Bool.true := fun l hl =>
     hlinksValid l (hlinks_eq ▸ List.mem_append_left _ hl)
@@ -5015,6 +5020,8 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG {hlc : HasLC} {GF : BundledGF
   isplit
   · icases BI.and_elim_l $$ Hinterp with Hshr_pure
     iintro %hpure Hraw_in Hpshr_in Hrem_shr
+    have ⟨_, hpure_m⟩ := (Bool.and_eq_true _ _).mp hpure
+    have hnp_f : noPureShr = Bool.false := by cases noPureShr <;> simp_all
     rcases hlinks_sym_pure with hsym_nil | hpure_false
     · have hmain_projs_eq : main_r.projs = A_out_ret_projs ++ A_ext_projs := by
         dsimp only [main_r]
@@ -5054,7 +5061,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG {hlc : HasLC} {GF : BundledGF
         · ipureintro; trivial
       ihave Hex_shr_in : extraShrEval (edgesExtraShrIns edges id_m) $$ [Hextra_shr_pipe]
       · iapply hex_shr_pipe_to_main; iexact Hextra_shr_pipe
-      imod Hshr_pure $$ %⟨hpure, rfl⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
+      imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
         %⟨regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r, fun ℓ hq => by
           have hcon := hdom_req ℓ hq
           dsimp only [RegionAbs.containsLoanShr, main_r] at hcon
@@ -5083,7 +5090,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG {hlc : HasLC} {GF : BundledGF
           · iexact Hraw_param
           · iexact Hraw_sym_out
         · iexact Hpshr_out'
-    · rw [hpure_false] at hpure; cases hpure
+    · rw [hpure_false] at hpure_m; cases hpure_m
   · icases BI.and_elim_r $$ Hinterp with Hfull
     iintro %mainIns %Φ_panic %Ψ %hlen_in Hwp Hloans_in Hpmut_in Hrem Hrem_shr Hraw_in Hpshr_in
     irevert Hrem_shr; rw [hremShr_def]; iintro ⟨Hrem_shr_pipe, Hextra_shr_pipe⟩
@@ -5427,12 +5434,13 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG {hlc : HasLC} {GF : Bundled
     (hdisj_A_shr : ∀ w ∈ A_out_ret_vals ++ A_ext_vals,
       ∀ e ∈ paramShrs_flat, e.ρ = r → w.containsLoanShr e.ℓ_ext = Bool.false)
     (hcls_cov : ∀ w ∈ A_out_ret_vals ++ A_ext_vals,
-      ∀ ℓ, w.containsLoanShr ℓ = Bool.true → ℓ ∈ regionPoolInLs shrs_ret paramShrs_flat r) :
+      ∀ ℓ, w.containsLoanShr ℓ = Bool.true → ℓ ∈ regionPoolInLs shrs_ret paramShrs_flat r)
+    (noPureShr : Bool := Bool.false) :
     let outer_r : RegionAbs :=
       { absId := id_m, regions := [r],
         vals := A_out_ret_vals ++ A_ext_vals,
         projs := A_out_ret_projs ++ A_ext_projs,
-        waitsOn := [], edgeOutTys := outerEdgeOutTys, noPureShr := Bool.false }
+        waitsOn := [], edgeOutTys := outerEdgeOutTys, noPureShr := noPureShr }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ q_req f_out outer_r
         (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m)
         (edgesExtraShrOuts edges id_m) (edgesExtraShrIns edges id_m) ∗
@@ -5441,7 +5449,8 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG {hlc : HasLC} {GF : Bundled
       ∃ v_back : BackClosure Eff, ⌜ρ₁.getBack id_m = some v_back⌝ ∗
         ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge outerChildEdgeShr r waitingInners
           loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
-          (shrTokAt r shrRets) (shrTokAt r shrArgs) 0 v_back (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (shrTokAt r shrRets) (shrTokAt r shrArgs) 0 v_back
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   intro outer_r
   have hregionLoanMut : regionAbsLoanMutTys outer_r =
       (muts_ret.filter (·.ρ == r)).map fun m => (m.ℓ_ret, m.τ) := by
@@ -5542,6 +5551,8 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG {hlc : HasLC} {GF : Bundled
   isplit
   · icases BI.and_elim_l $$ Hinterp with Hshr_pure
     iintro %hpure Hraw_in Hpshr_in
+    have ⟨_, hpure_m⟩ := (Bool.and_eq_true _ _).mp hpure
+    have hnp_f : noPureShr = Bool.false := by cases noPureShr <;> simp_all
     icases (rawShrTokBag_perm (γt := γt) hshr_perm_in).mp $$ Hraw_in with Hraw_in'
     icases (rawShrTokBag_append _ _).mp $$ Hraw_in' with ⟨Hraw_ret, Hraw_sym⟩
     ihave ⟨Hreq, Hrem_shr⟩ : shrTokBag γt L S q_req (regionPoolInLs shrs_ret paramShrs_flat r) ∗
@@ -5570,7 +5581,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG {hlc : HasLC} {GF : Bundled
         · obtain ⟨σ, τ, rfl⟩ := hprojs_ret_only p h1; exact ⟨σ, τ, Or.inl rfl⟩
         · obtain ⟨σ, τ, rfl⟩ := hprojs_ext_only p h2; exact ⟨σ, τ, Or.inr rfl⟩)
     have hpshr_ch : absChildOutShrInputs (GF := GF) ctx₁ outer_r.absId outer_r.waitsOn = iprop(emp) := rfl
-    imod Hshr_pure $$ %⟨hpure, rfl⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
+    imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
       %⟨regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r, fun ℓ hq => by
         have hcon := hdom_req ℓ hq
         dsimp only [RegionAbs.containsLoanShr, outer_r] at hcon

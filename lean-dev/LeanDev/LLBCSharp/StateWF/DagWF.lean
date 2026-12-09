@@ -775,7 +775,7 @@ theorem InitSymDag.pendingProjSlotWF {fd : FunDecl} {absIds : List AbsId}
     have hprops := buildDagAbsList_pendingProjSlot_props fd.regions fd.nestedInnerRegionsDag
       absIds pipeIds fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) P_ext P_out_params
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
       (fun ρ _ p hp => by
         rcases List.mem_append.mp hp with h₁ | h₂
         · exact hext.main_no_pending ρ p h₁
@@ -1096,7 +1096,7 @@ private theorem splitPendingByTyDag_projs_pendingBorrows_spec (R_sub R_all : Lis
         rcases hok with ⟨heq, hrest⟩
         subst heq
         simp only [Ty.hasBorrows, Bool.true_beq, Bool.false_or, Bool.and_eq_true] at hrest
-        exact ⟨rfl, hrest.1.2, by simp [Val.containsLoanMut]⟩
+        exact ⟨rfl, hrest.2, by simp [Val.containsLoanMut]⟩
       · cases hp
     | _ => simp [splitPendingByTyDag] at hp
   | left w _ ih =>

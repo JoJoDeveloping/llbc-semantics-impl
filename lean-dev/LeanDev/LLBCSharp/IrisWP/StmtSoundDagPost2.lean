@@ -1076,7 +1076,7 @@ theorem funSpecPostNested_to_dag_branch {γt : LLBC.ThreadId} {E : CoPset} {prog
                   outerParents
                   (llbcDagPendingBorrowsAt r i.fd.retTy v_ret_llbc)
                   (i.fd.remSlotTysFor r).length
-                  b_pipe (!i.fd.emitBack) ∗
+                  b_pipe (!i.fd.emitBack && !i.fd.hasMutSignature) ∗
                 ConcreteAbsInterpDagMainG γt E resBor resLoan remAbs outerChildEdge outlEdge
                   remAbsShr outerChildEdgeShr outlEdgeShr r Bool.true
                   (llbcLoansAt r i.fd.retTy v_ret_llbc)
@@ -1094,7 +1094,7 @@ theorem funSpecPostNested_to_dag_branch {γt : LLBC.ThreadId} {E : CoPset} {prog
                     llbcDagAdtShrSlotsAt r q.1.2 q.2)
                   nestOutTargets outlOutTargets
                   (shrTokAt r shrRets) (shrTokAt r i.shrArgs)
-                  b_main (!i.fd.emitBack))
+                  b_main (!i.fd.emitBack && !i.fd.hasMutSignature))
             | _ => iprop(False)
           else
             match entry.2.2 with
@@ -1111,7 +1111,7 @@ theorem funSpecPostNested_to_dag_branch {γt : LLBC.ThreadId} {E : CoPset} {prog
                   ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
                   nestOutTargets outlOutTargets
                   (shrTokAt r shrRets) (shrTokAt r i.shrArgs)
-                  b_main (!i.fd.emitBack)
+                  b_main (!i.fd.emitBack && !i.fd.hasMutSignature)
             | _ => iprop(False))) := by
   have hfl_f : i.fd.isStage1aFlatSig = Bool.false :=
     FunDecl.isStage1aFlatSig_false_of_isStage1bNested2Sig hns2

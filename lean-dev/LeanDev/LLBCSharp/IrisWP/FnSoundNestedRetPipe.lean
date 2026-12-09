@@ -500,11 +500,12 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     (hchild_shr_extract :
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ⊢
         ([∗list] cid ∈ outerWaits, ctx₁.remAbsShr cid id_p) ∗
-        extraShrEval (edgesExtraShrIns edges id_p)) :
+        extraShrEval (edgesExtraShrIns edges id_p))
+    (noPureShr : Bool := Bool.false) :
     let pipe_r : RegionAbs :=
       { absId := id_p, regions := [r], vals := links_r.flatMap InternalLink.pipeVals,
         projs := A_ret_pipe_r ++ A_ext_pipe_r ++ links_r.flatMap (InternalLink.pipeProjs r),
-        waitsOn := outerWaits, edgeOutTys := pipeEdgeOutTys, noPureShr := Bool.false }
+        waitsOn := outerWaits, edgeOutTys := pipeEdgeOutTys, noPureShr := noPureShr }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ FracMap.empty FracMap.empty pipe_r
         (edgesExtraOuts edges id_p) (edgesExtraIns edges id_p)
         (edgesExtraShrOuts edges id_p) (edgesExtraShrIns edges id_p) ⊢
@@ -515,7 +516,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
           (normalizeBackIn pipeInTys (fun ins =>
             LeanDev.ITree.ITree.bind (v_back (ins.take nPendIn)) fun outs =>
               .ret (outs.drop nRem ++ outs.take nRem)))
-          (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   intro pipe_r
   have hmut_valid : ∀ l ∈ ls_mut, (l.dataTy r).isSome = Bool.true := fun l hl =>
     hlinksValid l (hlinks_eq ▸ List.mem_append_left _ hl)
@@ -737,6 +738,8 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
   isplit
   · icases BI.and_elim_l $$ Hfull with Hshr_pure
     iintro %hpure Hpend_shr_in Hchild_shr
+    have ⟨_, hpure_m⟩ := (Bool.and_eq_true _ _).mp hpure
+    have hnp_f : noPureShr = Bool.false := by cases noPureShr <;> simp_all
     have hpshr_abs_nil : absProjShrInputs (GF := GF) γt S_sym pipe_r.projs = iprop(emp) := by
       rw [hpipe_projs]
       have hskip : ∀ ps, absProjShrInputs (GF := GF) γt S_sym (A_ret_pipe_r ++ A_ext_pipe_r ++ ps) =
@@ -797,7 +800,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     ihave Hch_shr_abs : absChildOutShrInputs ctx₁ pipe_r.absId pipe_r.waitsOn $$ [Hrem_waits_shr]
     · iapply absChildOutShrInputs_iff_bigSepL_rp.mpr; iexact Hrem_waits_shr
     let emp_ls : List Loan := []
-    imod Hshr_pure $$ %⟨hpure, rfl⟩ %emp_ls %⟨.nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
+    imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %emp_ls %⟨.nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
       [] Hraw Hpsh [] Hpend_shr_abs Hch_shr_abs Hex_shr_in with
         ⟨%ls_out, _, _Hshr_out, _Hpso, Hpend_shr_out, Hrem_shr_out, Hextra_shr_out⟩
     · iapply hshr_emp; ipureintro; trivial

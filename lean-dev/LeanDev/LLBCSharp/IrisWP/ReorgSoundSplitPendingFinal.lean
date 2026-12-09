@@ -2522,7 +2522,6 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     (hm : SplitPendingValMatch R_reg L S_sym v_gb τ_in v_tpl dv_v)
     (hctxWF : UniversalNestedCtxWF ctx₀)
     (hsub_keys : ∀ ℓ₁ ∈ outerNestedLoanIds R_reg v_gb τ_in, ℓ₁ ∈ keys)
-    (hpure_or_noShr : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false ∨ noShrPipeSymB R_reg v_gb = Bool.true)
     (hnoDupPipeProj : ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 →
       (SlotKey.symProj σ R) ∉ A_pipe.projBorrowsData.map Prod.fst)
     (hnoOtherPend_pipe : ∀ p ∈ pre_p ++ suf_p,
@@ -2538,7 +2537,8 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     (hnd_out : A_pipe.allOutSlotData.Nodup)
     (_hnd_out' : ({ A_pipe with
       vals := A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1,
-      projs := pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2 } : RegionAbs).allOutSlotData.Nodup)
+      projs := pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2,
+      noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb } : RegionAbs).allOutSlotData.Nodup)
     (hwaitsPipe : absId ∈ A_pipe.waitsOn)
     (hback' : ∃ oldBack, ρ.getBack A_pipe.absId = some oldBack ∧
       ρ'.getBack A_pipe.absId = some (fun pipeInVals =>
@@ -2546,7 +2546,8 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
         let pipe_projs := (splitPendingByTy R_reg v_gb τ_in).2.2
         let A_pipe' : RegionAbs := { A_pipe with
           vals := A_pipe.vals ++ pipe_vals,
-          projs := pre_p ++ suf_p ++ pipe_projs }
+          projs := pre_p ++ suf_p ++ pipe_projs,
+          noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb }
         LeanDev.ITree.ITree.bind (oldBack pipeInVals) fun pipeOutVals =>
           let oldOutTable := A_pipe.allOutSlotData.zip pipeOutVals
           let dv_pending := match giveBackDataTy? R_reg τ_in with
@@ -2560,7 +2561,8 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     let pipe_projs := (splitPendingByTy R_reg v_gb τ_in).2.2
     let A_pipe' : RegionAbs := { A_pipe with
       vals := A_pipe.vals ++ pipe_vals,
-      projs := pre_p ++ suf_p ++ pipe_projs }
+      projs := pre_p ++ suf_p ++ pipe_projs,
+      noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb }
     let P : List DataVal → IProp GF := fun _ =>
       iprop(∃ v_full shr_full,
         ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full ∧
@@ -2736,11 +2738,14 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
   · ipureintro; intro ℓ'; rw [hbr_A]; exact hbr_old ℓ'
   isplit
   · iintro %hpure %ls_in %hls_in Hbag Hraw_in Hpsh_in Hpsi Hpp_sh Hch_sh HexShr_in
-    rcases hpure_or_noShr with hfalse | hno_shr
-    · rw [hfalse] at hpure; cases hpure.1
+    have hnp_split := Bool.or_eq_false_iff.mp hpure.2
+    have hA_np : A_pipe.noPureShr = Bool.false := hnp_split.1
+    have hno_shr : noShrPipeSymB R_reg v_gb = Bool.true := by simpa using hnp_split.2
+    have hpure_old : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A_pipe.noPureShr = Bool.false :=
+      ⟨hpure.1, hA_np⟩
     icases (extraShrEval_append extraShrIn_pipe [(absId, iprop(emp))]).mp $$ HexShr_in with ⟨HexShr_old, _⟩
     icases BI.and_elim_l $$ Hinterp_both with Hsh_fn
-    ihave Hsh_res := Hsh_fn $$ %hpure %ls_in %hls_in Hbag Hraw_in Hpsh_in [Hpsi] [Hpp_sh] [Hch_sh] HexShr_old
+    ihave Hsh_res := Hsh_fn $$ %hpure_old %ls_in %hls_in Hbag Hraw_in Hpsh_in [Hpsi] [Hpp_sh] [Hch_sh] HexShr_old
     · iapply hpshIn_eq.1; iexact Hpsi
     · iapply hppshIn_eq.1; iexact Hpp_sh
     · iexact Hch_sh
@@ -3657,14 +3662,14 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true)))
     (hsplitOK : SplitPendingArgOK R_reg v_gb τ_in = Bool.true)
-    (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true)
     (hwaitsPipe : absId ∈ A_pipe.waitsOn)
     (hnoDupPipeProj : ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 →
       (SlotKey.symProj σ R) ∉ A_pipe.projBorrowsData.map Prod.fst)
     (hctxWF : UniversalNestedCtxWF ctx) :
-    let Ω_fin := Ω₂.updateAbs pipeId
+    let Ω_fin := ((Ω₂.updateAbs pipeId
       (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2);
+      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+      pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb));
     ⊢ OwnStateNestedFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic
         (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k ρ) Φ -∗
@@ -3757,7 +3762,8 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
   let pipe_projs := (splitPendingByTy R_reg v_gb τ_in).2.2
   let A_pipe' : RegionAbs := { A_pipe with
     vals := A_pipe.vals ++ pipe_vals,
-    projs := pre_p ++ suf_p ++ pipe_projs }
+    projs := pre_p ++ suf_p ++ pipe_projs,
+    noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb }
   iintro Hframe Hwp
   irevert Hframe; dsimp only [OwnStateNestedFrameAt]
   iintro ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, %hExt, Hst⟩
@@ -3853,8 +3859,14 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
       have hΩfin_eq : stateValSymBs Ω_fin = stateValSymBs ((Ω.set id_b v_rb₁).updateAbsVals absId (A_outer.vals.set idx v_rl')) := by
         have hfm_congr : ∀ {α β : Type} (l : List α) (f g : α → List β), (∀ x ∈ l, f x = g x) → l.flatMap f = l.flatMap g := by
           intro α β l f g h; induction l with | nil => rfl | cons x xs ih => simp [h x (.head _), ih fun y hy => h y (.tail _ hy)]
-        dsimp only [Ω_fin, stateValSymBs, State.updateAbs]
-        congr 1; rw [List.flatMap_map]; refine hfm_congr _ _ _ fun B hB => ?_
+        dsimp only [Ω_fin, stateValSymBs, State.updateAbsNoPureShr, State.updateAbs]
+        congr 1; rw [List.flatMap_map, List.flatMap_map]
+        refine hfm_congr _ _ _ fun B hB => ?_
+        have hnps_vals : ∀ C : RegionAbs,
+            (if (C.absId == pipeId) = Bool.true then
+              { C with noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb } else C).vals = C.vals :=
+          fun C => by split <;> rfl
+        rw [hnps_vals]
         by_cases h : B.absId = pipeId
         · have hBA := abs_eq_of_nodup (by simpa [State.AllUniqueAbs] using hwf.allUniqueAbs) (by
             dsimp only [State.updateAbsVals, State.set] at hB
@@ -3926,7 +3938,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
       rw [hroot]; exact List.contains_iff_mem.mpr hwaitsPipe
     have hwf' := nestedReorgWF_preserves_splitPendingMutBorrow hwf hloan hia_loan hbor hnotInBor hnotInAbs hborTy hvalid
       hupd₁ hupd₂ hroot hfind_outer hpipe habs_ne_pipe hpending huniqLoan huniqPipe hnoOtherPend hsplitOK
-      hnoShrPipe hwaits_bool hnoDupPipeProj hvars_ρ
+      hwaits_bool hnoDupPipeProj hvars_ρ
     have hchild_outer_waits : ∀ c ∈ A_outer.waitsOn, Ω.edgeChildTysOf c A_outer.absId = ctx.edgeChildTys c A_outer.absId := by
       intro c hc
       obtain ⟨C, hC_mem, hC_id⟩ := hwf.waitsTargetsExist A_outer hA_outer_mem c hc
@@ -3951,15 +3963,17 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
       allInSlotData_nodup ctx.edgeChildTys (hwf.inSlotNodup A_outer hA_outer_mem)
         (hwf.pendingInSlotNodup A_outer hA_outer_mem) (hwf.waitsNodup A_outer hA_outer_mem)
     have hA_outer'_mem : A_outer' ∈ Ω_fin.abs := by
-      dsimp only [Ω_fin, State.updateAbs]
+      dsimp only [Ω_fin, State.updateAbsNoPureShr, State.updateAbs]
       have hmem₂ : A_outer' ∈ ((Ω.set id_b v_rb₁).updateAbsVals absId (A_outer.vals.set idx v_rl')).abs :=
         List.mem_of_find?_eq_some hfind_outer'
-      refine List.mem_map.mpr ⟨A_outer', hmem₂, ?_⟩
       have hid_o' : A_outer'.absId = absId := hA_outer_id
-      simp [hid_o', beq_false_of_ne habs_ne_pipe]
+      exact List.mem_map.mpr ⟨A_outer', List.mem_map.mpr ⟨A_outer', hmem₂, by simp [hid_o', beq_false_of_ne habs_ne_pipe]⟩,
+        by simp [hid_o', beq_false_of_ne habs_ne_pipe]⟩
     have hA_pipe'_mem : A_pipe' ∈ Ω_fin.abs := by
-      dsimp only [Ω_fin, State.updateAbs]
-      refine List.mem_map.mpr ⟨A_pipe, List.mem_of_find?_eq_some hpipe, ?_⟩
+      dsimp only [Ω_fin, State.updateAbsNoPureShr, State.updateAbs]
+      refine List.mem_map.mpr ⟨{ A_pipe with vals := A_pipe.vals ++ pipe_vals, projs := pre_p ++ suf_p ++ pipe_projs },
+        List.mem_map.mpr ⟨A_pipe, List.mem_of_find?_eq_some hpipe, by
+          dsimp only [pipe_vals, pipe_projs]; simp [hAp_id]⟩, ?_⟩
       dsimp only [A_pipe', pipe_vals, pipe_projs]
       simp [hAp_id]
     have hnd_in_outer' : (A_outer'.allInSlotData ctx.edgeChildTys).Nodup :=
@@ -4294,7 +4308,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           · exfalso; exact hdisj_b ⟨⟨id_b, v_rb, hget_b, by omega⟩, by omega⟩
         omega
     ihave HA_pipe' := splitPendingPipe hpending hsplitOK hm_gb hctxWF (fun _ h => h)
-      (.inr hnoShrPipe) hnoDupPipeProj hnoOtherPend_pipe huniq_b_gb huniq_s_gb huniq_l_gb hno_ℓ_gb
+      hnoDupPipeProj hnoOtherPend_pipe huniq_b_gb huniq_s_gb huniq_l_gb hno_ℓ_gb
       huniq_b_disj hnd_in_pipe hnd_out_pipe hnd_out_pipe' hwaitsPipe hback_pipe' $$ HA_pipe_tr
     have hrest_eo : ∀ B ∈ Ω.abs, B.absId ≠ A_outer.absId → B.absId ≠ A_pipe.absId →
         edgesExtraOuts edges' B.absId = edgesExtraOuts edges B.absId := fun B _ hno _ =>
@@ -4338,8 +4352,8 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     have hΩ_fin_abs_eq : Ω_fin.abs =
         ((Ω.abs.map fun B => if B.absId == A_outer.absId then A_outer' else B).map fun B =>
           if B.absId == A_pipe.absId then A_pipe' else B) := by
-      dsimp only [Ω_fin, State.updateAbs, State.updateAbsVals, State.set]
-      rw [hA_outer_id, hAp_id, List.map_map, List.map_map]
+      dsimp only [Ω_fin, State.updateAbsNoPureShr, State.updateAbs, State.updateAbsVals, State.set]
+      rw [hA_outer_id, hAp_id, List.map_map, List.map_map, List.map_map]
       apply List.map_congr_left; intro B hB
       dsimp only [Function.comp_def]
       by_cases hb1 : B.absId = absId
@@ -4521,7 +4535,15 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
         unfold State.AllUniqueAbs; rw [State.abs_map_absId_update hupd₂]; exact hall₁
       have hf₃ : Ω_fin.findSharedLoanVal? ℓ' =
           ((Ω.set id_b v_rb₁).updateAbsVals absId (A_outer.vals.set idx v_rl')).findSharedLoanVal? ℓ' := by
-        dsimp only [Ω_fin, State.findSharedLoanVal?, State.updateAbs]
+        dsimp only [Ω_fin, State.findSharedLoanVal?, State.updateAbsNoPureShr, State.updateAbs]
+        have hgo_nps : ∀ xs : List RegionAbs,
+            (xs.map fun A => if (A.absId == pipeId) = true then
+              { A with noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb } else A).findSome?
+              (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ')) =
+            xs.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ')) := by
+          intro xs; induction xs with
+          | nil => rfl
+          | cons B Bs ih => rw [List.map_cons, List.findSome?_cons, List.findSome?_cons, ih]; congr 1; split <;> rfl
         have hgo : ∀ xs : List RegionAbs, (∀ B ∈ xs, B ∈ ((Ω.set id_b v_rb₁).updateAbsVals absId (A_outer.vals.set idx v_rl')).abs) →
             (xs.map fun A => if (A.absId == pipeId) = true then
               { A with vals := A_pipe.vals ++ pipe_vals, projs := pre_p ++ suf_p ++ pipe_projs } else A).findSome?
@@ -4542,7 +4564,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
               rw [hBA]
               simp [hAp_id, List.findSome?_append, hnone]
             · simp [beq_false_of_ne hB]
-        exact congrArg (fun z => _ <|> z) (hgo _ fun _ h => h)
+        exact congrArg (fun z => _ <|> z) ((hgo_nps _).trans (hgo _ fun _ h => h))
       exact hf₃.trans (hf₂.trans hf₁)
     have hproj_dom' : ∀ B ∈ Ω_fin.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
         ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by

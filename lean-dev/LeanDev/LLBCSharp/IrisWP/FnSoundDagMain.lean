@@ -865,8 +865,8 @@ theorem mutBeforeSymProjDag_split :
         ls = ls_mut ++ ls_sym ∧
         (∀ l ∈ ls_mut, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
           (τ.hasBorrows = Bool.false ∨
-            (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true ∧ τ.hasShrBorrows = Bool.false))) ∧
-        (∀ l ∈ ls_sym, ∃ σ τ, l = .symProj σ τ ∧ τ.hasShrBorrows = Bool.false)
+            (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true))) ∧
+        (∀ l ∈ ls_sym, ∃ σ τ, l = .symProj σ τ)
   | [], _ => ⟨[], [], rfl, nofun, nofun⟩
   | .mutLoan ℓ τ :: rest, h => by
     simp only [InternalLink.mutBeforeSymProjDag, Bool.and_eq_true, Bool.or_eq_true,
@@ -875,24 +875,21 @@ theorem mutBeforeSymProjDag_split :
     refine ⟨.mutLoan ℓ τ :: ls_m, ls_s, rfl, fun l hl => ?_, hs⟩
     rcases List.mem_cons.mp hl with rfl | hl'
     · refine ⟨ℓ, τ, rfl, ?_⟩
-      rcases h.1 with hnb | ⟨hsh, hns⟩
+      rcases h.1 with hnb | hns
       · exact .inl hnb
       · cases hb : τ.hasBorrows
         · exact .inl rfl
-        · exact .inr ⟨rfl, hsh, hns⟩
+        · exact .inr ⟨rfl, hns⟩
     · exact hm l hl'
   | .symProj σ τ :: rest, h => by
-    simp only [InternalLink.mutBeforeSymProjDag, Bool.and_eq_true, Bool.not_eq_true',
-      List.all_eq_true] at h
+    simp only [InternalLink.mutBeforeSymProjDag, List.all_eq_true] at h
     refine ⟨[], .symProj σ τ :: rest, rfl, nofun, fun l hl => ?_⟩
     rcases List.mem_cons.mp hl with rfl | hl'
-    · exact ⟨σ, τ, rfl, h.1⟩
-    · have h1 := h.2 l hl'
+    · exact ⟨σ, τ, rfl⟩
+    · have h1 := h l hl'
       cases l with
       | mutLoan _ _ => cases h1
-      | symProj σ' τ' =>
-        simp only [Bool.not_eq_true'] at h1
-        exact ⟨σ', τ', rfl, h1⟩
+      | symProj σ' τ' => exact ⟨σ', τ', rfl⟩
 
 noncomputable def remLinkAtomDag {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan) (S_sym : SymCtx) (r : RegionVar)
@@ -2823,18 +2820,17 @@ private theorem mutBeforeSymProjDag_all_symProj_of_append :
     ∀ {ls₀ ls₁ : List InternalLink},
       InternalLink.mutBeforeSymProjDag (ls₀ ++ ls₁) = Bool.true →
       (∃ l ∈ ls₀, ∃ σ τ, l = .symProj σ τ) →
-      ∀ l ∈ ls₁, ∃ σ τ, l = .symProj σ τ ∧ τ.hasShrBorrows = Bool.false
+      ∀ l ∈ ls₁, ∃ σ τ, l = .symProj σ τ
   | [], _, _, ⟨_, hm, _⟩ => by cases hm
   | .symProj _ _ :: rest, ls₁, hord, _ => by
     rw [List.cons_append] at hord
     dsimp only [InternalLink.mutBeforeSymProjDag] at hord
-    obtain ⟨_, hrest⟩ := Bool.and_eq_true _ _ |>.mp hord
-    rw [List.all_eq_true] at hrest
+    rw [List.all_eq_true] at hord
     intro l hl
-    have hl' := hrest l (List.mem_append_right _ hl)
+    have hl' := hord l (List.mem_append_right _ hl)
     cases l with
     | mutLoan _ _ => simp at hl'
-    | symProj σ τ => exact ⟨σ, τ, rfl, Bool.eq_false_iff.mpr (by simpa using hl')⟩
+    | symProj σ τ => exact ⟨σ, τ, rfl⟩
   | .mutLoan _ _ :: rest, ls₁, hord, ⟨l, hm, hsym⟩ => by
     rw [List.cons_append] at hord
     dsimp only [InternalLink.mutBeforeSymProjDag] at hord
@@ -2915,7 +2911,7 @@ theorem outlInEdges_extract_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
       rw [heq_rs, List.filterMap_append]
       have hnil_s : ls_sym.filterMap linkMutSlot? = [] := by
         rw [List.filterMap_eq_nil_iff]
-        intro l hl; obtain ⟨_, _, rfl, _⟩ := hsym_rs l hl; rfl
+        intro l hl; obtain ⟨_, _, rfl⟩ := hsym_rs l hl; rfl
       rw [hnil_s, List.append_nil]
     have hmut_fm_len : (ls_mut.filterMap linkMutSlot?).length = ls_mut.length := by
       clear hflat_ord hord hlen hlen_drop heq_rs hsym_rs hvalid_rs hm_len hrs_len hmut_le_take hmut_fm hvalid_mut hvalid_sym
@@ -2943,28 +2939,27 @@ theorem outlInEdges_extract_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
         | mutLoan _ τ =>
           dsimp only [List.cons_append, InternalLink.mutBeforeSymProjDag] at hflat_ord
           exact ih ((Bool.and_eq_true _ _).mp hflat_ord).2
-        | symProj _ τ =>
+        | symProj _ _ =>
           dsimp only [List.cons_append, InternalLink.mutBeforeSymProjDag] at hflat_ord
-          have hall := ((Bool.and_eq_true _ _).mp hflat_ord).2
-          rw [List.all_eq_true] at hall
+          rw [List.all_eq_true] at hflat_ord
           have hsub : ∀ l' ∈ rest.flatMap (fun rs' => outlLinks (rs', r)),
-              ∃ σ' τ', l' = .symProj σ' τ' ∧ τ'.hasShrBorrows = Bool.false := fun l' hl' => by
-            have hb := hall l' (List.mem_append_right _ hl')
+              ∃ σ' τ', l' = .symProj σ' τ' := fun l' hl' => by
+            have hb := hflat_ord l' (List.mem_append_right _ hl')
             cases l' with
             | mutLoan _ _ => simp at hb
-            | symProj σ' τ' => exact ⟨σ', τ', rfl, Bool.eq_false_iff.mpr (by simpa using hb)⟩
-          clear hall hflat_ord ih ls
+            | symProj σ' τ' => exact ⟨σ', τ', rfl⟩
+          clear hflat_ord ih ls
           generalize hrest_eq : (rest.flatMap fun rs' => outlLinks (rs', r)) = ls_rest
           rw [hrest_eq] at hsub
           clear hrest_eq
           induction ls_rest with
           | nil => rfl
           | cons l' ls' _ =>
-            obtain ⟨σ', τ', rfl, hns⟩ := hsub l' (.head _)
-            simp only [InternalLink.mutBeforeSymProjDag, hns, Bool.not_false, Bool.true_and, List.all_eq_true]
+            obtain ⟨σ', τ', rfl⟩ := hsub l' (.head _)
+            simp only [InternalLink.mutBeforeSymProjDag, List.all_eq_true]
             intro q hq
-            obtain ⟨σ'', τ'', rfl, hqns⟩ := hsub q (.tail _ hq)
-            simp [hqns]
+            obtain ⟨σ'', τ'', rfl⟩ := hsub q (.tail _ hq)
+            rfl
     iintro ⟨Hhd, Htl⟩
     have Hhd_split : remLinksResDag (GF := GF) γt L S_sym rs (outlLinks (rs, r)) (cvs.take (outlLinks (rs, r)).length) ⊢
         (∃ nis₀ : List (LLBC.Val × ShrList),
@@ -2981,7 +2976,7 @@ theorem outlInEdges_extract_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
         (remLinksResDag_to_absMutLoanInputsNested (S_sym := S_sym) (r := rs) (fun l hl =>
           ⟨_, _, (hmut_rs l hl).choose_spec.choose_spec.1⟩))
         (remLinksResDag_to_absProjInputs (L := L) (fun l hl =>
-          ⟨_, _, (hsym_rs l hl).choose_spec.choose_spec.1⟩) hvalid_sym)
+          ⟨_, _, (hsym_rs l hl).choose_spec.choose_spec⟩) hvalid_sym)
     icases Hhd_split $$ Hhd with ⟨⟨%nis₀, Hmut₀⟩, ⟨Hpm₀, Hps₀⟩⟩
     icases (outlInEdges_extract_rem rest (cvs.drop (outlLinks (rs, r)).length) hord_rest
         (fun q hq => hord q (.tail _ hq)) (fun q hq => hvalid q (.tail _ hq)) hlen_drop) $$ Htl
@@ -3017,14 +3012,14 @@ theorem outlInEdges_extract_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
         ⟨l₀, heq_rs ▸ List.mem_append_right _ (hsym_cons ▸ .head _),
           (hsym_rs l₀ (hsym_cons ▸ .head _)).choose,
           (hsym_rs l₀ (hsym_cons ▸ .head _)).choose_spec.choose,
-          (hsym_rs l₀ (hsym_cons ▸ .head _)).choose_spec.choose_spec.1⟩
+          (hsym_rs l₀ (hsym_cons ▸ .head _)).choose_spec.choose_spec⟩
       have hrest_mut_nil :
           (rest.flatMap fun rs' => (outlLinks (rs', r)).filterMap linkMutSlot?) = [] := by
         rw [List.flatMap_eq_nil_iff]
         intro rs' hrs'
         rw [List.filterMap_eq_nil_iff]
         intro q hq
-        obtain ⟨_, _, rfl, _⟩ := hall_rest q (List.mem_flatMap.mpr ⟨rs', hrs', hq⟩)
+        obtain ⟨_, _, rfl⟩ := hall_rest q (List.mem_flatMap.mpr ⟨rs', hrs', hq⟩)
         rfl
       have htake_mut : cvs.take ((ls_mut.filterMap linkMutSlot?).length) =
           (cvs.take (outlLinks (rs, r)).length).take ls_mut.length := by
@@ -3072,7 +3067,7 @@ theorem outlInEdges_extract_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
       isplitl [Hmut₀]; · iexact Hmut₀
       isplitl [Hpm₀ Hpm_tl']
       · have hsym_slot_len_aux : ∀ (ls : List InternalLink),
-            (∀ l ∈ ls, ∃ σ τ, l = .symProj σ τ ∧ τ.hasShrBorrows = Bool.false) →
+            (∀ l ∈ ls, ∃ σ τ, l = .symProj σ τ) →
             (∀ l ∈ ls, (l.dataTy rs).isSome = Bool.true) →
             ((ls.flatMap (InternalLink.mainProjs rs)).filterMap AbsProj.projLoansSlotData?).length = ls.length := by
           intro ls
@@ -3081,7 +3076,7 @@ theorem outlInEdges_extract_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
           | cons l ls ih =>
             intro hs hv_all
             have hv := hv_all l (.head _)
-            obtain ⟨σ, τ, rfl, _⟩ := hs l (.head _)
+            obtain ⟨σ, τ, rfl⟩ := hs l (.head _)
             dsimp only [InternalLink.dataTy] at hv
             obtain ⟨dty, hdty⟩ := Option.isSome_iff_exists.mp hv
             simp [InternalLink.mainProjs, AbsProj.projLoansSlotData?, hdty,
@@ -3122,7 +3117,7 @@ theorem outlOutTargets_pack_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
     rw [filterMap_flatMap_eq, heq_all, List.filterMap_append]
     have hnil_s : ls_sym.filterMap linkMutSlot? = [] := by
       rw [List.filterMap_eq_nil_iff]
-      intro l hl; obtain ⟨_, _, rfl, _⟩ := hsym_all l hl; rfl
+      intro l hl; obtain ⟨_, _, rfl⟩ := hsym_all l hl; rfl
     rw [hnil_s, List.append_nil]
   have hp_eq : allProjs = ls_sym.flatMap (InternalLink.pipeProjs r) := by
     dsimp only [allProjs]
@@ -3161,11 +3156,9 @@ theorem outlOutTargets_pack_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
       List.drop_append_of_le_length (Nat.le_refl _), List.drop_of_length_le (Nat.le_refl _), List.nil_append] at hstep2
     refine BI.entails_trans ?_ hstep2
     exact BI.sep_mono
-      (absMutBorrowOutputsNested_to_remLinksResDag fun l hl => by
-        obtain ⟨ℓ, τ, h1, h2⟩ := hmut_all l hl
-        exact ⟨ℓ, τ, h1, by rcases h2 with ha | hb; exact .inl ha; exact .inr ⟨hb.1, hb.2.1⟩⟩)
+      (absMutBorrowOutputsNested_to_remLinksResDag fun l hl => hmut_all l hl)
       (absProjOutputs_to_remLinksResDag
-        (fun l hl => ⟨_, _, (hsym_all l hl).choose_spec.choose_spec.1⟩)
+        (fun l hl => ⟨_, _, (hsym_all l hl).choose_spec.choose_spec⟩)
         (fun l hl => hvalid_all l (heq_all ▸ List.mem_append_right _ hl)))
   have hsplit_rem : ∀ (rs : List RegionVar) (cvs : List DataVal),
       (∀ rl ∈ rs, ∀ l ∈ outlLinks (r, rl), (l.dataTy r).isSome = Bool.true) →
@@ -3207,7 +3200,7 @@ theorem outlOutTargets_pack_rem {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
     induction ls_sym with
     | nil => rfl
     | cons l ls ih =>
-      obtain ⟨σ, τ, rfl, _⟩ := hsym_all l (.head _)
+      obtain ⟨σ, τ, rfl⟩ := hsym_all l (.head _)
       simp [InternalLink.pipeProjs, ih (fun q hq => hsym_all q (.tail _ hq))]
   have hcvs_all_len : (cvsMut ++ cvsSym).length =
       (outRegions.map fun rl => (outlLinks (r, rl)).length).sum := by
@@ -3362,11 +3355,12 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
     (hchild_shr_extract :
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ⊢
         ([∗list] cid ∈ outerWaits, ctx₁.remAbsShr cid id_p) ∗
-        extraShrEval (edgesExtraShrIns edges id_p)) :
+        extraShrEval (edgesExtraShrIns edges id_p))
+    {noPureShr : Bool} :
     let pipe_r : RegionAbs :=
       { absId := id_p, regions := [r], vals := links_r.flatMap InternalLink.pipeVals,
         projs := A_ret_pipe_r ++ A_ext_pipe_r ++ links_r.flatMap (InternalLink.pipeProjs r),
-        waitsOn := outerWaits, edgeOutTys := pipeEdgeOutTys, noPureShr := Bool.false }
+        waitsOn := outerWaits, edgeOutTys := pipeEdgeOutTys, noPureShr := noPureShr }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ FracMap.empty FracMap.empty pipe_r
         (edgesExtraOuts edges id_p) (edgesExtraIns edges id_p)
         (edgesExtraShrOuts edges id_p) (edgesExtraShrIns edges id_p) ⊢
@@ -3377,7 +3371,7 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
           (normalizeBackIn pipeInTys (fun ins =>
             LeanDev.ITree.ITree.bind (v_back (ins.take nPendIn)) fun outs =>
               .ret (outs.drop nRem ++ outs.take nRem)))
-          (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   intro pipe_r
   have hmut_valid : ∀ l ∈ ls_mut, (l.dataTy r).isSome = Bool.true := fun l hl =>
     hlinksValid l (hlinks_eq ▸ List.mem_append_left _ hl)
@@ -3603,6 +3597,8 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
   isplit
   · icases BI.and_elim_l $$ Hfull with Hshr_pure
     iintro %hpure Hpend_shr_in Hchild_shr
+    have ⟨_hnp_not, hpure_m⟩ := (Bool.and_eq_true _ _).mp hpure
+    have hnp_f : noPureShr = Bool.false := by cases noPureShr <;> simp_all
     have hpshr_abs_nil : absProjShrInputs (GF := GF) γt S_sym pipe_r.projs = iprop(emp) := by
       rw [hpipe_projs]
       have hskip : ∀ ps, absProjShrInputs (GF := GF) γt S_sym (A_ret_pipe_r ++ A_ext_pipe_r ++ ps) =
@@ -3668,7 +3664,7 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
     ihave Hch_shr_abs : absChildOutShrInputs ctx₁ pipe_r.absId pipe_r.waitsOn $$ [Hrem_waits_shr]
     · iapply absChildOutShrInputs_iff_bigSepL_dag.mpr; iexact Hrem_waits_shr
     let emp_ls : List Loan := []
-    imod Hshr_pure $$ %⟨hpure, rfl⟩ %emp_ls %⟨.nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
+    imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %emp_ls %⟨.nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
       [] Hraw Hpsh [] Hpend_shr_abs Hch_shr_abs Hex_shr_in with
         ⟨%ls_out, _, _Hshr_out, _Hpso, Hpend_shr_out, Hrem_shr_out, Hextra_shr_out⟩
     · iapply hshr_emp; ipureintro; trivial
@@ -4928,7 +4924,8 @@ private def mkDagMainRegionAbs
     (outlInRegs outlOutRegs : List RegionVar)
     (A_out_ret_vals : List Val) (A_out_ret_projs : List AbsProj)
     (A_ext_vals : List Val) (A_ext_projs : List AbsProj)
-    (waits : List AbsId) (mainEdgeOutTys : List (AbsId × List DataTy)) : RegionAbs :=
+    (waits : List AbsId) (mainEdgeOutTys : List (AbsId × List DataTy))
+    (noPureShr : Bool := Bool.false) : RegionAbs :=
   { absId := id_m, regions := [r],
     vals := A_out_ret_vals ++ A_ext_vals ++ pipeLinks_r.flatMap InternalLink.mainVals ++
       (outlInRegs.flatMap fun rs => (outlLinks (rs, r)).flatMap InternalLink.mainVals) ++
@@ -4936,7 +4933,7 @@ private def mkDagMainRegionAbs
     projs := A_out_ret_projs ++ A_ext_projs ++ pipeLinks_r.flatMap (InternalLink.mainProjs r) ++
       (outlInRegs.flatMap fun rs => (outlLinks (rs, r)).flatMap (InternalLink.mainProjs rs)) ++
       (outlOutRegs.flatMap fun rl => (outlLinks (r, rl)).flatMap (InternalLink.pipeProjs r)),
-    waitsOn := waits, edgeOutTys := mainEdgeOutTys, noPureShr := Bool.false }
+    waitsOn := waits, edgeOutTys := mainEdgeOutTys, noPureShr := noPureShr }
 
 private theorem dagMain_hnD_in {r : RegionVar} {fd : FunDecl} {loansIn : List (LLBC.Loan × Ty)}
     (hloans_tys : (loansIn.map fun p => eraseTyData p.2) = fd.retTy.directMutDataTysAt r) :
@@ -5079,7 +5076,7 @@ private theorem dagMain_outl_in_len_split {outlLinks : RegionVar × RegionVar �
     have hfm_m : ((outlLinks (rs, r)).filterMap linkMutSlot?).length = lsm.length := by
       rw [heq_rs, List.filterMap_append]
       have hs0 : lss.filterMap linkMutSlot? = [] := by
-        rw [List.filterMap_eq_nil_iff]; intro l hl; obtain ⟨_, _, rfl, _⟩ := hs_rs l hl; rfl
+        rw [List.filterMap_eq_nil_iff]; intro l hl; obtain ⟨_, _, rfl⟩ := hs_rs l hl; rfl
       rw [hs0, List.append_nil]; clear heq_rs hs0 hs_rs ih houtl_in_ord
       induction lsm with
       | nil => rfl
@@ -5091,7 +5088,7 @@ private theorem dagMain_outl_in_len_split {outlLinks : RegionVar × RegionVar �
       rw [hm0, List.nil_append]; clear heq_rs hm0 hm_rs ih houtl_in_ord
       induction lss with
       | nil => rfl
-      | cons l ls ihl => obtain ⟨σ, τ, rfl, _⟩ := hs_rs l (.head _); simp [InternalLink.mainProjs, ihl fun q hq => hs_rs q (.tail _ hq)]
+      | cons l ls ihl => obtain ⟨σ, τ, rfl⟩ := hs_rs l (.head _); simp [InternalLink.mainProjs, ihl fun q hq => hs_rs q (.tail _ hq)]
     rw [show (outlLinks (rs, r)).length = lsm.length + lss.length by rw [heq_rs, List.length_append], hfm_m, hfm_s]
     have ih' := ih (fun q hq => houtl_in_ord q (.tail _ hq))
     omega
@@ -5112,7 +5109,7 @@ private theorem dagMain_outl_out_len_split {outlLinks : RegionVar × RegionVar �
     have hfm_m : ((outlLinks (r, rl)).filterMap linkMutSlot?).length = lsm.length := by
       rw [heq_rl, List.filterMap_append]
       have hs0 : lss.filterMap linkMutSlot? = [] := by
-        rw [List.filterMap_eq_nil_iff]; intro l hl; obtain ⟨_, _, rfl, _⟩ := hs_rl l hl; rfl
+        rw [List.filterMap_eq_nil_iff]; intro l hl; obtain ⟨_, _, rfl⟩ := hs_rl l hl; rfl
       rw [hs0, List.append_nil]; clear heq_rl hs0 hs_rl ih houtl_out_ord
       induction lsm with
       | nil => rfl
@@ -5124,7 +5121,7 @@ private theorem dagMain_outl_out_len_split {outlLinks : RegionVar × RegionVar �
       rw [hm0, List.nil_append]; clear heq_rl hm0 hm_rl ih houtl_out_ord
       induction lss with
       | nil => rfl
-      | cons l ls ihl => obtain ⟨σ, τ, rfl, _⟩ := hs_rl l (.head _); simp [InternalLink.pipeProjs, ihl fun q hq => hs_rl q (.tail _ hq)]
+      | cons l ls ihl => obtain ⟨σ, τ, rfl⟩ := hs_rl l (.head _); simp [InternalLink.pipeProjs, ihl fun q hq => hs_rl q (.tail _ hq)]
     rw [show (outlLinks (r, rl)).length = lsm.length + lss.length by rw [heq_rl, List.length_append], hfm_m, hfm_s]
     have ih' := ih (fun q hq => houtl_out_ord q (.tail _ hq))
     omega
@@ -5136,8 +5133,9 @@ private theorem dagMain_regionLoanMut {outlLinks : RegionVar × RegionVar → Li
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts_ret : List RetMutLeaf}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5191,8 +5189,9 @@ private theorem dagMain_regionBorrowMut {outlLinks : RegionVar × RegionVar → 
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts : List InitMutLeaf}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5241,8 +5240,9 @@ private theorem dagMain_numLoans {L : Loan → LLBC.Loan} {outlLinks : RegionVar
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts_ret : List RetMutLeaf} {loansIn : List (LLBC.Loan × Ty)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5266,8 +5266,9 @@ private theorem dagMain_numBorrows {outlLinks : RegionVar × RegionVar → List 
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts : List InitMutLeaf} {borrowsOut : List (LLBC.Loan × Ty)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5360,8 +5361,9 @@ private theorem dagMain_projLoans_len {outlLinks : RegionVar × RegionVar → Li
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {projMutIn : List (Ty × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5390,8 +5392,9 @@ private theorem dagMain_projBor_len {outlLinks : RegionVar × RegionVar → List
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {projMutOut : List (Ty × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5422,8 +5425,9 @@ private theorem dagMain_pendLoans_nil {outlLinks : RegionVar × RegionVar → Li
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5458,8 +5462,9 @@ private theorem dagMain_pendBor_nil {outlLinks : RegionVar × RegionVar → List
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5495,8 +5500,9 @@ private theorem dagMain_childOut_nil {GF : BundledGFunctors} {ctx₁ : NestedRes
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hwait_nil : ∀ w ∈ waits, ctx₁.edgeChildTys w id_m = []) :
     main_r.childOutSlotData ctx₁.edgeChildTys = [] := by
   dsimp only [RegionAbs.childOutSlotData]; rw [hmain_r]; dsimp only [mkDagMainRegionAbs]
@@ -5509,8 +5515,9 @@ private theorem dagMain_projs_loans_borrows {outlLinks : RegionVar × RegionVar 
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5540,8 +5547,9 @@ private theorem dagMain_hallIn_len {GF : BundledGFunctors} {ctx₁ : NestedResCt
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts_ret : List RetMutLeaf}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn : List (Ty × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5579,8 +5587,9 @@ private theorem dagMain_hallOut_len {outlLinks : RegionVar × RegionVar → List
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts : List InitMutLeaf}
     {borrowsOut : List (LLBC.Loan × Ty)} {projMutOut : List (Ty × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5614,8 +5623,9 @@ private theorem dagMain_numIn {L : Loan → LLBC.Loan} {outlLinks : RegionVar ×
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts_ret : List RetMutLeaf}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn : List (Ty × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5645,8 +5655,9 @@ private theorem dagMain_numOut {outlLinks : RegionVar × RegionVar → List Inte
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs} {muts : List InitMutLeaf}
     {borrowsOut : List (LLBC.Loan × Ty)} {projMutOut : List (Ty × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -5680,8 +5691,9 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     {shrs_ret : List RetShrLeaf} {paramShrs_flat : List InitShrLeaf}
     {fracsAbsReq : AbsId → FracMap} {f_pool q_req f_out : FracMap}
     {outlInEdges nestOutTargets outlOutTargets : List (RegionVar × Nat)}
@@ -5742,7 +5754,7 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
       absProjShrInputs γt S_sym A_out_ret_projs)
     (hpshr_out : absProjShrOutputs (GF := GF) γt S_sym A_ext_projs ⊢
       rawShrTokBag γt shrSymOut ∗ concreteProjShr γt r projShrOut)
-    (hlinks_shr_in : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
+    (hlinks_shr_in : noPureShr = Bool.false → LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
       ⊢ absProjShrInputs (GF := GF) γt S_sym (ls_sym_p.flatMap (InternalLink.mainProjs r)) ∗
         absProjShrInputs (GF := GF) γt S_sym
           (outlInRegs.flatMap fun rs => (outlLinks (rs, r)).flatMap (InternalLink.mainProjs rs))) :
@@ -5767,7 +5779,7 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
         (regionPoolInLs shrs_ret paramShrs_flat r) ∗
       rawShrTokBag γt rawHeld ∗
       projShrHeld ∗
-      ⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ ∗
+      ⌜(!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) = Bool.true⌝ ∗
       rawShrTokBag γt shrIn ∗
       concreteProjShr γt r projShrIn ∗
       (if isInner then remAbsShr r else iprop(emp)) ∗
@@ -5779,7 +5791,7 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
         ([∗list] p ∈ outlOutTargets, dagOutlEdgeShr ctx₁ edges regions absIds r p.1) := by
   subst hmain_r
   let main_r := mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-    A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys
+    A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr
   let outlInProjs := outlInRegs.flatMap fun rs => (outlLinks (rs, r)).flatMap (InternalLink.mainProjs rs)
   let outlOutProjs := outlOutRegs.flatMap fun rl => (outlLinks (r, rl)).flatMap (InternalLink.pipeProjs r)
   have hmain_projs_assoc : main_r.projs =
@@ -5789,6 +5801,8 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
     absPendingProjShrInputs_nil_dag main_r.projs
       (dagMain_projs_loans_borrows rfl hpipe_links_eq hpipe_mut_l hpipe_sym_l hprojs_ret_only hprojs_ext_only)
   iintro ⟨Hshr_pure, Hpool, Hraw, Hpsh, %hpure, Hraw_in, Hpshr_in, Hrem_shr, Houtl_shr⟩
+  have ⟨_hnp_not, hpure_m⟩ := (Bool.and_eq_true _ _).mp hpure
+  have hnp_f : noPureShr = Bool.false := by cases noPureShr <;> simp_all
   icases (rawShrTokBag_perm (γt := γt) hshr_perm_in).mp $$ Hraw_in with Hraw_in'
   icases (rawShrTokBag_append _ _).mp $$ Hraw_in' with ⟨Hraw_ret, Hraw_sym⟩
   ihave ⟨Hreq, Hrem_shr_pool⟩ : shrTokBag γt L S q_req (regionPoolInLs shrs_ret paramShrs_flat r) ∗
@@ -5801,7 +5815,7 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
   ihave ⟨Hpshr_pipe, Hpshr_outl⟩ :
       absProjShrInputs (GF := GF) γt S_sym (ls_sym_p.flatMap (InternalLink.mainProjs r)) ∗
       absProjShrInputs (GF := GF) γt S_sym outlInProjs $$ []
-  · exact hlinks_shr_in hpure
+  · exact hlinks_shr_in hnp_f hpure_m
   ihave Hpshr_abs : absProjShrInputs γt S_sym main_r.projs $$ [Hpshr_abs_ret Hpshr_pipe Hpshr_outl]
   · rw [hmain_projs_assoc]
     iapply (absProjShrInputs_append A_out_ret_projs _).mpr
@@ -5829,7 +5843,7 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
   · iapply Houtl_shr_map; iexact Houtl_shr
   have hmain_id : main_r.absId = id_m := by dsimp only [main_r, mkDagMainRegionAbs]
   have hmain_waits : main_r.waitsOn = waits := by dsimp only [main_r, mkDagMainRegionAbs]
-  have hnoPure : main_r.noPureShr = Bool.false := by dsimp only [main_r, mkDagMainRegionAbs]
+  have hnoPure : main_r.noPureShr = noPureShr := by dsimp only [main_r, mkDagMainRegionAbs]
   ihave ⟨Hch_shr_abs, Hex_shr_in⟩ :
       absChildOutShrInputs ctx₁ main_r.absId main_r.waitsOn ∗
       extraShrEval (edgesExtraShrIns edges id_m) $$ [Hrem_shr_w Houtl_shr']
@@ -5838,7 +5852,7 @@ private theorem main_entry_pureShr_arm_dag {hlc : HasLC} {GF : BundledGFunctors}
     iapply (dagMainWaitsShr_extract isInner hid_m.symm hwaits_eq hnd_waits hcov_edges hpipe_cons)
     iframe Hrem_shr_w Houtl_shr'
   irevert Hshr_pure; rw [hmain_id, hmain_waits, hnoPure]; iintro Hshr_pure
-  imod Hshr_pure $$ %⟨hpure, rfl⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
+  imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
     %⟨regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r, fun ℓ hq => by
       have hcon := hdom_req ℓ hq
       dsimp only [RegionAbs.containsLoanShr] at hcon
@@ -6112,8 +6126,9 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     {muts_ret : List RetMutLeaf}
     {shrs_ret : List RetShrLeaf} {paramShrs_flat : List InitShrLeaf}
     {fracsAbsReq : AbsId → FracMap} {f_pool q_req f_out : FracMap}
@@ -6143,7 +6158,7 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
     (hpmut_tys : (projMutIn.map fun p => giveBackDataTy [r] p.1) =
       fd.retTy.projMutDataTysAt r ++ (if isInner then fd.retTy.nestedMutInnerDataTysAtDag r else []))
     (hfind_m : Ω₁.findAbs? id_m = some (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys))
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr))
     (hfind_p : isInner = Bool.true →
       ((Ω₁.findAbs? id_p).map (fun A => A.borrowsMutData.length)).getD 0 = ls_mut_p.length)
     (hprojs_ret_only : ∀ p ∈ A_out_ret_projs, ∃ σ τ, p = .projLoans σ τ [r])
@@ -6286,7 +6301,7 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
           (retShrFold (shrs_ret.filter (·.ρ == r)))).sub q_req) (regionPoolInLs shrs_ret paramShrs_flat r) := by
   subst hmain_r
   let main_r := mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-    A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys
+    A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr
   let nDirect := loansIn.length
   let direct := mainIns.take nDirect
   let pmut_all := (mainIns.drop nDirect).take projMutIn.length
@@ -6733,8 +6748,9 @@ private theorem main_entry_full_out_bm_only_dag {hlc : HasLC} {GF : BundledGFunc
     {muts : List InitMutLeaf} {borrowsOut : List (LLBC.Loan × Ty)}
     {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
     {outVals mainOuts : List DataVal}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -6747,7 +6763,7 @@ private theorem main_entry_full_out_bm_only_dag {hlc : HasLC} {GF : BundledGFunc
     (hresBor_out : ∀ m ∈ muts, ∀ v shr, ctx₁.resBor m.ℓ_ext v shr ⊢ resBor m.ℓ_pl v shr)
     (hmain_child_nil : ctx₁.childTys id_m = [])
     (hallOut_eq : outVals.length = (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-        A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys).allOutSlotData.length +
+        A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr).allOutSlotData.length +
       (ctx₁.childTys id_m).length)
     (hlen_outVals : outVals.length = borrowsOut.length +
       (outlOutRegs.flatMap fun rl => (outlLinks (r, rl)).filterMap linkMutSlot?).length +
@@ -6802,8 +6818,9 @@ private theorem main_entry_full_out_proj_only_dag {hlc : HasLC} {GF : BundledGFu
     {main_r : RegionAbs}
     {muts : List InitMutLeaf} {borrowsOut : List (LLBC.Loan × Ty)} {projMutOut : List (Ty × LLBC.Val)}
     {outVals mainOuts : List DataVal}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -6916,8 +6933,9 @@ private theorem main_entry_full_out_res_shr_dag {hlc : HasLC} {GF : BundledGFunc
     {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
     {mainIns : List DataVal} {nestedIns nis_pipe nis_outl : List (LLBC.Val × ShrList)}
     {ls_out : List Loan}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hreq_disj_ext : ∀ e ∈ paramShrs_flat, e.ρ = r → q_req e.ℓ_ext = none)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
@@ -6943,7 +6961,7 @@ private theorem main_entry_full_out_res_shr_dag {hlc : HasLC} {GF : BundledGFunc
       isNestedMutSlot p.2).length = nestedIns.length)
     (htake_perm_loans : (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r mainIns).take
         (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-          A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys).numLoansMut =
+          A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr).numLoansMut =
       mainIns.take loansIn.length ++
         ((mainIns.drop (loansIn.length + projMutIn.length)).take remPipeLen).take ls_mut_p.length ++
         (mainIns.drop (loansIn.length + projMutIn.length + remPipeLen)).take
@@ -7017,8 +7035,9 @@ private theorem main_entry_full_out_perm_dag {GF : BundledGFunctors}
     {remPipeLen : Nat} {outlInEdges nestOutTargets : List (RegionVar × Nat)}
     {nestInners : List RegionVar}
     {mainIns outVals : List DataVal}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
       (τ.hasBorrows = Bool.false ∨ (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true)))
@@ -7034,7 +7053,7 @@ private theorem main_entry_full_out_perm_dag {GF : BundledGFunctors}
       fd.retTy.projMutDataTysAt r ++ (if isInner then fd.retTy.nestedMutInnerDataTysAtDag r else []))
     (hbor_mut : borrowsOut = (muts.filter (·.ρ == r)).map fun m => (m.ℓ_pl, m.τ))
     (hfind_m : Ω₁.findAbs? id_m = some (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys))
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr))
     (hmain_child_nil : ctx₁.childTys id_m = [])
     (hnD_out : borrowsOut.length = ((fd.params.map Prod.snd).flatMap (fun τ => τ.directMutDataTysAt r)).length)
     (hnP_out : ((fd.params.map Prod.snd).flatMap (fun τ => τ.projMutDataTysAt r)).length +
@@ -7047,7 +7066,7 @@ private theorem main_entry_full_out_perm_dag {GF : BundledGFunctors}
     (hlen_in : mainIns.length = loansIn.length + projMutIn.length +
       (if isInner then remPipeLen else 0) + (outlInEdges.map Prod.snd).sum)
     (hallOut_eq : outVals.length = (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-        A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys).allOutSlotData.length +
+        A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr).allOutSlotData.length +
       (ctx₁.childTys id_m).length) :
     let nNestOutTarget := (nestOutTargets.map Prod.snd).sum
     let outlOutMutSlots := outlOutRegs.flatMap fun rl => (outlLinks (r, rl)).filterMap linkMutSlot?
@@ -7334,8 +7353,9 @@ private theorem main_entry_full_out_res_inst_dag {hlc : HasLC} {GF : BundledGFun
     {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
     {mainIns : List DataVal} {nestedIns nis_pipe nis_outl : List (LLBC.Val × ShrList)}
     {ls_out : List Loan}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hreq_disj_ext : ∀ e ∈ paramShrs_flat, e.ρ = r → q_req e.ℓ_ext = none)
     (hpipe_links_eq : pipeLinks_r = ls_mut_p ++ ls_sym_p)
     (hpipe_mut_l : ∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
@@ -7361,7 +7381,7 @@ private theorem main_entry_full_out_res_inst_dag {hlc : HasLC} {GF : BundledGFun
       isNestedMutSlot p.2).length = nestedIns.length)
     (htake_perm_loans : (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r mainIns).take
         (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-          A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys).numLoansMut =
+          A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr).numLoansMut =
       mainIns.take loansIn.length ++
         ((mainIns.drop (loansIn.length + projMutIn.length)).take remPipeLen).take ls_mut_p.length ++
         (mainIns.drop (loansIn.length + projMutIn.length + remPipeLen)).take
@@ -7398,8 +7418,9 @@ private theorem main_entry_pureShr_wrap_dag {hlc : HasLC} {GF : BundledGFunctors
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     {shrs_ret : List RetShrLeaf} {paramShrs_flat : List InitShrLeaf}
     {fracsAbsReq : AbsId → FracMap} {f_pool q_req f_out : FracMap}
     {projShrIn : List (Ty × LLBC.Val)}
@@ -7460,7 +7481,7 @@ private theorem main_entry_pureShr_wrap_dag {hlc : HasLC} {GF : BundledGFunctors
       absProjShrInputs γt S_sym A_out_ret_projs)
     (hpshr_out : absProjShrOutputs (GF := GF) γt S_sym A_ext_projs ⊢
       rawShrTokBag γt shrSymOut ∗ concreteProjShr γt r projShrOut)
-    (hlinks_shr_in : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
+    (hlinks_shr_in : noPureShr = Bool.false → LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
       ⊢ absProjShrInputs (GF := GF) γt S_sym (ls_sym_p.flatMap (InternalLink.mainProjs r)) ∗
         absProjShrInputs (GF := GF) γt S_sym
           (outlInRegs.flatMap fun rs => (outlLinks (rs, r)).flatMap (InternalLink.mainProjs rs))) :
@@ -7485,7 +7506,7 @@ private theorem main_entry_pureShr_wrap_dag {hlc : HasLC} {GF : BundledGFunctors
         (regionPoolInLs shrs_ret paramShrs_flat r) ∗
       rawShrTokBag γt rawHeld ∗
       projShrHeld) ⊢
-    (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
+    (⌜(!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) = Bool.true⌝ -∗
       rawShrTokBag γt shrIn -∗
       concreteProjShr γt r projShrIn -∗
       (if isInner then remAbsShr r else iprop(emp)) -∗
@@ -7522,8 +7543,9 @@ private theorem main_entry_combine_dag {hlc : HasLC} {GF : BundledGFunctors}
     {A_ext_vals : List Val} {A_ext_projs : List AbsProj}
     {waits : List AbsId} {mainEdgeOutTys : List (AbsId × List DataTy)}
     {main_r : RegionAbs}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     {shrs_ret : List RetShrLeaf} {paramShrs_flat : List InitShrLeaf}
     {fracsAbsReq : AbsId → FracMap} {f_pool q_req f_out : FracMap}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
@@ -7557,7 +7579,7 @@ private theorem main_entry_combine_dag {hlc : HasLC} {GF : BundledGFunctors}
           (regionPoolInLs shrs_ret paramShrs_flat r) ∗
         rawShrTokBag γt rawHeld ∗
         projShrHeld) ⊢
-      (⌜LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true⌝ -∗
+      (⌜(!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) = Bool.true⌝ -∗
         rawShrTokBag γt shrIn -∗
         concreteProjShr γt r projShrIn -∗
         (if isInner then remAbsShr r else iprop(emp)) -∗
@@ -7674,7 +7696,7 @@ private theorem main_entry_combine_dag {hlc : HasLC} {GF : BundledGFunctors}
             LeanDev.ITree.ITree.bind
               (v_back (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r ins))
               fun outs => .ret (permMainDagOut fd Ω₁ id_m r ins outs)))
-          (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   iintro ⟨Hentry, Hpool⟩
   icases ownAbsEntryNested_extract_qreq_dom_dag $$ Hentry with ⟨Hentry, %hdom_req_m⟩
   have hreq_disj_ext : ∀ e ∈ paramShrs_flat, e.ρ = r → q_req e.ℓ_ext = none := fun e he her => by
@@ -7732,8 +7754,9 @@ theorem main_entry_to_ConcreteAbsInterpDagMainG {hlc : HasLC} {GF : BundledGFunc
     {remPipeLen : Nat} {outlInEdges nestOutTargets outlOutTargets : List (RegionVar × Nat)}
     {nestInners : List RegionVar}
     {shrIn shrSymIn shrOut shrSymOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
+    {noPureShr : Bool}
     (hmain_r : main_r = mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys)
+      A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr)
     (hpipe :
       (pipeLinks_r = ls_mut_p ++ ls_sym_p) ∧
       (∀ l ∈ ls_mut_p, ∃ ℓ τ, l = .mutLoan ℓ τ ∧
@@ -7836,7 +7859,7 @@ theorem main_entry_to_ConcreteAbsInterpDagMainG {hlc : HasLC} {GF : BundledGFunc
       absProjShrInputs γt S_sym A_out_ret_projs)
     (hpshr_out : absProjShrOutputs (GF := GF) γt S_sym A_ext_projs ⊢
       rawShrTokBag γt shrSymOut ∗ concreteProjShr γt r projShrOut)
-    (hlinks_shr_in : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
+    (hlinks_shr_in : noPureShr = Bool.false → LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
       ⊢ absProjShrInputs (GF := GF) γt S_sym (ls_sym_p.flatMap (InternalLink.mainProjs r)) ∗
         absProjShrInputs (GF := GF) γt S_sym
           (outlInRegs.flatMap fun rs => (outlLinks (rs, r)).flatMap (InternalLink.mainProjs rs))) :
@@ -7860,7 +7883,7 @@ theorem main_entry_to_ConcreteAbsInterpDagMainG {hlc : HasLC} {GF : BundledGFunc
             LeanDev.ITree.ITree.bind
               (v_back (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r ins))
               fun outs => .ret (permMainDagOut fd Ω₁ id_m r ins outs)))
-          (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   obtain ⟨hpipe_links_eq, hpipe_mut_l, hpipe_sym_l, hpipe_valid, hpipe_tys_eq, hpipe_rem_len, hpipe_not_inner⟩ := hpipe
   obtain ⟨houtl_in_edges, houtl_in_flat_ord, houtl_in_ord, houtl_in_valid, _houtl_in_tys,
     houtl_out_targets, houtl_out_flat_ord, houtl_out_ord, houtl_out_valid,
@@ -7909,11 +7932,11 @@ theorem main_entry_to_ConcreteAbsInterpDagMainG {hlc : HasLC} {GF : BundledGFunc
           Houtl_pshr Hrem_shr Houtl_shr Hraw_in Hpshr_in
       · imodintro
         have hallOut_eq' : outVals.length = (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-            A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys).allOutSlotData.length +
+            A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr).allOutSlotData.length +
           (ctx₁.childTys id_m).length := by rw [hmain_r] at hallOut_eq; exact hallOut_eq
         have htake_perm_loans' : (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r mainIns).take
             (mkDagMainRegionAbs outlLinks r id_m pipeLinks_r outlInRegs outlOutRegs
-              A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys).numLoansMut =
+              A_out_ret_vals A_out_ret_projs A_ext_vals A_ext_projs waits mainEdgeOutTys noPureShr).numLoansMut =
           mainIns.take loansIn.length ++
             ((mainIns.drop (loansIn.length + projMutIn.length)).take remPipeLen).take ls_mut_p.length ++
             (mainIns.drop (loansIn.length + projMutIn.length + remPipeLen)).take

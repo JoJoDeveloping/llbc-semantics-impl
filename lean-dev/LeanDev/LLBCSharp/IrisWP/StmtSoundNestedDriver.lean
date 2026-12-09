@@ -3376,7 +3376,7 @@ def CallNestedSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     ((v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty) →
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTys →
-    (∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee) →
+    (∀ A ∈ As, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee))) →
     fd.outlives = [] →
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
@@ -3403,7 +3403,7 @@ def CallDagSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
     As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
-    (∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee) →
+    (∀ A ∈ As, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) →
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)

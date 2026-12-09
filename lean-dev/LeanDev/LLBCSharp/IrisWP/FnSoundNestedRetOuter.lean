@@ -185,12 +185,13 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     (hdisj_A_shr : ∀ w ∈ A_out_ret_vals ++ A_ext_vals,
       ∀ e ∈ paramShrs_flat, e.ρ = r → w.containsLoanShr e.ℓ_ext = Bool.false)
     (hcls_cov : ∀ w ∈ A_out_ret_vals ++ A_ext_vals,
-      ∀ ℓ, w.containsLoanShr ℓ = Bool.true → ℓ ∈ regionPoolInLs shrs_ret paramShrs_flat r) :
+      ∀ ℓ, w.containsLoanShr ℓ = Bool.true → ℓ ∈ regionPoolInLs shrs_ret paramShrs_flat r)
+    (noPureShr : Bool := Bool.false) :
     let outer_r : RegionAbs :=
       { absId := id_m, regions := [r],
         vals := A_out_ret_vals ++ A_ext_vals,
         projs := A_out_ret_projs ++ A_ext_projs,
-        waitsOn := [], edgeOutTys := outerEdgeOutTys, noPureShr := Bool.false }
+        waitsOn := [], edgeOutTys := outerEdgeOutTys, noPureShr := noPureShr }
     OwnAbsEntryNested (GF := GF) γt E L S S_sym ρ₁ ctx₁ q_req f_out outer_r
         (edgesExtraOuts edges id_m) (edgesExtraIns edges id_m)
         (edgesExtraShrOuts edges id_m) (edgesExtraShrIns edges id_m) ∗
@@ -201,7 +202,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
           loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
           (shrTokAt r shrRets) (shrTokAt r shrArgs) childTysLen
           (fun ins => LeanDev.ITree.ITree.bind (v_back ins) fun outs => .ret (outs ++ childOf ins))
-          (LeanDev.ITree.Iris.pureShrM GF Eff) := by
+          (!noPureShr && LeanDev.ITree.Iris.pureShrM GF Eff) := by
   intro outer_r
   iintro H
   ihave Hbase := (outer_entry_to_ConcreteAbsInterpOuterNestedG
@@ -232,7 +233,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     hprojs_ret_only hprojs_ext_only hpmut_in hpshr_in hpmut_out hpshr_out
     hshr_perm_in hshr_perm_out hreq_le hout_sum
     hLS_ret hnd_ret hLS_ext hnd_ext hdisj_ri
-    hret_proj_len hext_proj_len hdisj_A_shr hcls_cov) $$ H
+    hret_proj_len hext_proj_len hdisj_A_shr hcls_cov noPureShr) $$ H
   icases Hbase with ⟨%v_back, %hv_back, Hconc⟩
   iexists v_back
   isplitl []

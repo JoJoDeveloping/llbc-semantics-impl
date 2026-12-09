@@ -3339,7 +3339,7 @@ def reorgSplitPendingMutHoleITree? {E : Effect} {R : Type} (Ω : State)
               | .pendingProjBorrows ℓp τp R_reg => if ℓp == ℓ && τp == τ_in then some R_reg else none
               | _ => none) with
           | some R_reg =>
-            if SplitPendingArgOK R_reg v_gb τ_in && noShrPipeSymB R_reg v_gb then
+            if SplitPendingArgOK R_reg v_gb τ_in then
               let split := splitPendingByTy R_reg v_gb τ_in
               let (pre_p, suf_p) := splitAtAbsProj (.pendingProjBorrows ℓ τ_in R_reg) A_pipe.projs
               match Ω₁.update h_loan split.1 with
@@ -3352,7 +3352,8 @@ def reorgSplitPendingMutHoleITree? {E : Effect} {R : Type} (Ω : State)
                     if (match h_loan.root with
                          | .abs absId _ => A_pipe₂.waitsOn.contains absId
                          | _ => Bool.true) then
-                      some (Ω₂.updateAbs pipeId (A_pipe₂.vals ++ split.2.1) (pre_p ++ suf_p ++ split.2.2),
+                      some ((Ω₂.updateAbs pipeId (A_pipe₂.vals ++ split.2.1) (pre_p ++ suf_p ++ split.2.2)).updateAbsNoPureShr
+                          pipeId (A_pipe₂.noPureShr || !noShrPipeSymB R_reg v_gb),
                         fun k => applyReorgSplitPendingMutITree Ω h_loan h_bor pipeId ℓ τ_in R_reg pre_p suf_p k)
                     else none
                   else none
@@ -3385,9 +3386,7 @@ theorem reorgITree_of_reorgSplitPendingMutHoleITree? {E : Effect} {R : Type}
   split at h <;> try contradiction
   rename_i R_reg _
   split at h <;> try contradiction
-  rename_i hsplitCond
-  simp only [Bool.and_eq_true] at hsplitCond
-  rcases hsplitCond with ⟨hsplitOK, hnoShrPipe⟩
+  rename_i hsplitOK
   split at h <;> try contradiction
   rename_i Ω₂ hupd₂
   split at h <;> try contradiction
@@ -3402,12 +3401,12 @@ theorem reorgITree_of_reorgSplitPendingMutHoleITree? {E : Effect} {R : Type}
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     exact .splitPendingMutBorrow hloan hla hbor hnb hna ⟨hbt, hfm⟩ hv hupd₁ hupd₂
       hpipe₂ hprojs hul huniq₂ hsplitOK (splitPendingNoOtherPend_of_bool hnoOther)
-      hnoShrPipe (by simp [hroot])
+      (by simp [hroot])
   · rename_i absId_r idx_r hwaits
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     exact .splitPendingMutBorrow hloan hla hbor hnb hna ⟨hbt, hfm⟩ hv hupd₁ hupd₂
       hpipe₂ hprojs hul huniq₂ hsplitOK (splitPendingNoOtherPend_of_bool hnoOther)
-      hnoShrPipe (by simpa [hroot, List.contains_eq_mem] using hwaits)
+      (by simpa [hroot, List.contains_eq_mem] using hwaits)
 
 def reorgSplitPendingMutMultiITree? {E : Effect} {R : Type} (Ω : State)
     (ℓ : Loan) (_childTys : AbsId → List DataTy := fun _ => []) :
@@ -3454,7 +3453,7 @@ theorem reorgITree_of_reorgSplitPendingMutMultiITree? {E : Effect} {R : Type}
     (of_decide_eq_true hnd) (targetsDisjoint_of_bool hdisj)
     hloan hla hbor hnb hna ⟨hbt, hnm⟩ hv hupd₁ hupd₂
     (splitPendingPipes_of_bool hpipes) hul hsplitOK
-    (splitPendingNoOtherPendMulti_of_bool hnoOther) hnoShrPipe
+    (splitPendingNoOtherPendMulti_of_bool hnoOther)
     (fun t ht => List.all_eq_true.mp htno t ht)
     (noPendNestedBor_of_bool hnpb)
 

@@ -647,7 +647,7 @@ private theorem containsLoan_splitPendingByTyDag_multi {targets : List SplitPend
     cases τ with
     | refMut ρ' τ' =>
       simp only [SplitPendingArgOKDag, Bool.and_eq_true] at hsplit
-      have hmemAll := hsplit.1.1
+      have hmemAll := hsplit.1.1.1
       simp only [Val.containsLoan, Bool.or_eq_true, beq_iff_eq] at hcl
       rcases hcl with rfl | hwc
       · obtain ⟨t, ht, hρ⟩ := List.mem_flatMap.mp (List.contains_iff_mem.mp hmemAll)
@@ -1108,7 +1108,6 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
             ∃ t ∈ targets, ∃ ℓ' τ' R',
               AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true)))
-    (hnoShrPipe : noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true)
     (htargetNoOverlap : ∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true)
     (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in,
       ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true))
@@ -1214,7 +1213,7 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
     exact ⟨A_pipe, hfp₀, hfp₂, List.mem_of_find?_eq_some hfp₀, hAp_id, hne, hprojs, hwaits'⟩
   have hbase_fin_ρ := splitPendingMutBorrowMulti_preserves_nestedReorgBaseWF (m := .llbcSharp) (k := k)
     hwf htargets_ne htargets_nd htargets_disj hloan hia_loan hbor hnotInBor hnotInAbs hborTy hvalid
-    hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hnoShrPipe htargetNoOverlap hnoPendNestedBor
+    hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend htargetNoOverlap hnoPendNestedBor
   have hnoDupPipeProj : ∀ t ∈ targets, ∀ A_pipe, Ω₂.findAbs? t.pipeId = some A_pipe →
       ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 →
         (SlotKey.symProj σ R) ∉ A_pipe.projBorrowsData.map Prod.fst :=
@@ -1226,7 +1225,10 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
     else match targets.find? (fun t => t.pipeId == B.absId) with
       | some t =>
         let (_, pipe_vals, pipe_projs) := splitPendingByTyDag t.R_reg v_gb τ_in
-        { B with vals := B.vals ++ pipe_vals, projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+        { B with
+          vals := B.vals ++ pipe_vals,
+          projs := t.pre_p ++ t.suf_p ++ pipe_projs,
+          noPureShr := B.noPureShr || !noShrPipeSymB t.R_reg v_gb }
       | none => B
   iintro Hframe Hwp
   irevert Hframe; dsimp only [OwnStateNestedBaseFrameAt]
@@ -1792,7 +1794,11 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
         subst B
         let pipe_vals := (splitPendingByTyDag t.R_reg v_gb τ_in).2.1
         let pipe_projs := (splitPendingByTyDag t.R_reg v_gb τ_in).2.2
-        let A_pipe' : RegionAbs := { A_pipe with vals := A_pipe.vals ++ pipe_vals, projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+        let A_pipe' : RegionAbs := {
+          A_pipe with
+          vals := A_pipe.vals ++ pipe_vals,
+          projs := t.pre_p ++ t.suf_p ++ pipe_projs,
+          noPureShr := A_pipe.noPureShr || !noShrPipeSymB t.R_reg v_gb }
         have hB'_eq : absUpdateFn A_pipe = A_pipe' := by
           dsimp only [absUpdateFn]; simp [hb_abs, hf, A_pipe', pipe_vals, pipe_projs]
         have hA_pipe'_id : A_pipe'.absId = A_pipe.absId := rfl
@@ -1858,7 +1864,7 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
           simpa [edges', newEdges, hf] using edgesExtraShrIns_append_targets edges absId targets P htargets_nd A_pipe.absId
         rw [hB'_eq, hA_pipe'_id, heo_B, hei_B, heso_B, hesi_B]
         exact BI.wand_entails (splitPendingPipeMulti (γOf := γOf) hsubR hpending hsplitOK
-          (htargetNoOverlap t ht) hm_gb hctxWF (fun _ h => h) (fun _ h => h) hnoShrPipe
+          (htargetNoOverlap t ht) hm_gb hctxWF (fun _ h => h) (fun _ h => h)
           (hnoDupPipeProj t ht A_pipe hfp₂) hnoOtherPend_pipe huniq_b_gb huniq_s_gb huniq_l_gb
           hno_ℓ_gb huniq_b_disj hnd_in_pipe hnd_out_pipe hnd_out_pipe' hwaits_t hback_pipe')
     have hnodup_fin : (Ω_fin.abs.map RegionAbs.absId).Nodup := hbase_fin_ρ.wf.allUniqueAbs
@@ -2016,7 +2022,8 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
             (xs.map fun A => (match targets.find? (fun t => t.pipeId == A.absId) with
               | some t =>
                 { A with vals := A.vals ++ (splitPendingByTyDag t.R_reg v_gb τ_in).2.1,
-                         projs := t.pre_p ++ t.suf_p ++ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 }
+                         projs := t.pre_p ++ t.suf_p ++ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2,
+                         noPureShr := A.noPureShr || !noShrPipeSymB t.R_reg v_gb }
               | none => A)).findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ')) =
             xs.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ')) := by
           intro xs; induction xs with

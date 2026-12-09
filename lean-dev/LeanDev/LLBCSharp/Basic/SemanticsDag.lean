@@ -1448,24 +1448,27 @@ theorem FunDecl.nestedInnerRegionsDag_sub (fd : FunDecl) :
 theorem InitSym.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
-    ∀ A ∈ Ω₀.abs, A.noPureShr = !fd.isPureShrCallee := by
+    ∀ A ∈ Ω₀.abs, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee)) := by
   cases h with
-  | mk _ _ _ _ _ _ hA_in _ _ _ _ _ =>
+  | mk _ _ _ _ _ _ hA_in _ _ hnested _ _ =>
     subst hA_in
     intro A hA
     rw [FunDecl.initSymState_abs, List.mem_map] at hA
     obtain ⟨⟨_, _⟩, _, rfl⟩ := hA
-    rfl
+    simp [hnested]
   | mkNested _ _ _ _ _ _ _ _ _ hA_in _ _ _ =>
     subst hA_in
     intro A hA
     rw [FunDecl.initSymState_abs] at hA
+    have hnested : fd.nestedInnerRegions ≠ [] := by assumption
+    have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
+    rw [hne]
     exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
 
 theorem InitSymDag.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
-    ∀ A ∈ Ω₀.abs, A.noPureShr = !fd.isPureShrCallee := by
+    ∀ A ∈ Ω₀.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := by
   cases h with
   | mk _ _ _ _ _ _ _ _ _ hA_in _ _ _ =>
     subst hA_in
@@ -1476,24 +1479,27 @@ theorem InitSymDag.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
 theorem FinalSym.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
     (h : FinalSym fd absIds A_ext Ω₀ Ω' Ω_fin) :
-    ∀ A ∈ Ω_fin.abs, A.noPureShr = !fd.isPureShrCallee := by
+    ∀ A ∈ Ω_fin.abs, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee)) := by
   cases h with
-  | mk _ _ hA_sig _ _ =>
+  | mk _ _ hA_sig hnested _ =>
     subst hA_sig
     intro A hA
     rw [FunDecl.finalSymState_abs, List.mem_map] at hA
     obtain ⟨⟨_, _⟩, _, rfl⟩ := hA
-    rfl
+    simp [hnested]
   | mkNested _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
     subst hA_sig
     intro A hA
     rw [FunDecl.finalSymState_abs] at hA
+    have hnested : fd.nestedInnerRegions ≠ [] := by assumption
+    have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
+    rw [hne]
     exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
 
 theorem FinalSymDag.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
     (h : FinalSymDag fd absIds A_ext Ω₀ Ω' Ω_fin) :
-    ∀ A ∈ Ω_fin.abs, A.noPureShr = !fd.isPureShrCallee := by
+    ∀ A ∈ Ω_fin.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := by
   cases h with
   | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
     subst hA_sig
@@ -1556,10 +1562,10 @@ theorem InitSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
       fd.outerRegionsOfInnerDag fd.outlives
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
     A_in.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (A_in.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ A_in, A.noPureShr = !fd.isPureShrCallee) ∧
+    (∀ A ∈ A_in, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ A_in, ∀ w ∈ A.waitsOn, ∃ B ∈ A_in, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ A_in, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ A_in, ∀ cid ∈ P.consumers, ∃ C ∈ A_in, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
@@ -1571,26 +1577,26 @@ theorem InitSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
     fd.outerRegionsOfInnerDag fd.outlives
     (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
     (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     hnodupRegions hndNi hsub
   have hnd := (buildDagAbsList_nodup_absId fd.regions fd.nestedInnerRegionsDag absIds pipeIds
     fd.outerRegionsOfInnerDag fd.outlives
     (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
     (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     hnodupRegions hsub hndNi hlenAbs hlenPipe hnodupAbs).1
   have hnps : ∀ A ∈ buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee),
-      A.noPureShr = !fd.isPureShrCallee :=
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee),
+      A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) :=
     fun A hA => mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
   have hrank := buildDagAbsList_waitsOn_ranked_of_ws fd.regions (fd.params.map Prod.snd) fd.retTy
     absIds pipeIds fd.outlives
     (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
     (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     hnodupRegions hlenAbs hlenPipe hnodupAbs hwsDag hsub
   have houter_eq : fd.outerRegionsOfInnerDag = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy :=
     outerRegionsOfInnerDag_eq_tys fd.params fd.retTy
@@ -1601,7 +1607,7 @@ theorem InitSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
     (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
     (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
     (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-    (noPureShr := !fd.isPureShrCallee)
+    (noPureShr := (fd.hasMutSignature || !fd.isPureShrCallee))
     hlenAbs hlenPipe hnodupAbs hnodupRegions hndNi hsub
   exact ⟨hlen, hnd, hnps, hrank.1, hrank.2, hmatch.1, hmatch.2.1⟩
 
@@ -1610,7 +1616,7 @@ theorem InitSymDag.abs_spec {fd : FunDecl} {absIds : List AbsId}
     (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
     Ω₀.abs.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (Ω₀.abs.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ Ω₀.abs, A.noPureShr = !fd.isPureShrCallee) ∧
+    (∀ A ∈ Ω₀.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ Ω₀.abs, ∀ w ∈ A.waitsOn, ∃ B ∈ Ω₀.abs, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ Ω₀.abs, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ Ω₀.abs, ∀ cid ∈ P.consumers, ∃ C ∈ Ω₀.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
@@ -1732,10 +1738,10 @@ theorem FinalSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
           (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
           (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
             (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
-        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
     A_sig.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (A_sig.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ A_sig, A.noPureShr = !fd.isPureShrCallee) ∧
+    (∀ A ∈ A_sig, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ A_sig, ∀ w ∈ A.waitsOn, ∃ B ∈ A_sig, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ A_sig, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ A_sig, ∀ cid ∈ P.consumers, ∃ C ∈ A_sig, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
@@ -1760,20 +1766,20 @@ theorem FinalSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
       (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ))
   have hlen := buildDagAbsList_length fd.regions fd.nestedInnerRegionsDag absIds pipeIds
     fd.outerRegionsOfInnerDag fd.outlives pv pp mv mp
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     hnodupRegions hndNi hsub
   have hnd := (buildDagAbsList_nodup_absId fd.regions fd.nestedInnerRegionsDag absIds pipeIds
     fd.outerRegionsOfInnerDag fd.outlives pv pp mv mp
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     hnodupRegions hsub hndNi hlenAbs hlenPipe hnodupAll).1
   have hnps : ∀ A ∈ buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives pv pp mv mp
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee),
-      A.noPureShr = !fd.isPureShrCallee :=
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee),
+      A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) :=
     fun A hA => mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
   have hrank := buildDagAbsList_waitsOn_ranked_of_ws fd.regions (fd.params.map Prod.snd) fd.retTy
     absIds pipeIds fd.outlives pv pp mv mp
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     hnodupRegions hlenAbs hlenPipe hnodupAll hwsDag hsub
   have houter_eq : fd.outerRegionsOfInnerDag = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy :=
     outerRegionsOfInnerDag_eq_tys fd.params fd.retTy
@@ -1782,7 +1788,7 @@ theorem FinalSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
     (outerOf := fd.outerRegionsOfInnerDag) (outlives := fd.outlives)
     (pipeVals := pv) (pipeProjs := pp) (mainVals := mv) (mainProjs := mp)
     (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-    (noPureShr := !fd.isPureShrCallee)
+    (noPureShr := (fd.hasMutSignature || !fd.isPureShrCallee))
     hlenAbs hlenPipe hnodupAll hnodupRegions hndNi hsub
   exact ⟨hlen, hnd, hnps, hrank.1, hrank.2, hmatch.1, hmatch.2.1⟩
 
@@ -1794,7 +1800,7 @@ theorem FinalSymDag.abs_spec {fd : FunDecl} {absIds : List AbsId}
     (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true) :
     Ω_fin.abs.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (Ω_fin.abs.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ Ω_fin.abs, A.noPureShr = !fd.isPureShrCallee) ∧
+    (∀ A ∈ Ω_fin.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ Ω_fin.abs, ∀ w ∈ A.waitsOn, ∃ B ∈ Ω_fin.abs, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ Ω_fin.abs, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ Ω_fin.abs, ∀ cid ∈ P.consumers, ∃ C ∈ Ω_fin.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧

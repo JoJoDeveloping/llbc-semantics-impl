@@ -2059,7 +2059,10 @@ private theorem absSumCnt_updateAbsListMulti_aux (cnt : Val → Nat) (v_gb : Val
         match ts.find? (fun t => t.pipeId == A.absId) with
         | some t =>
           let (_, pipe_vals, pipe_projs) := splitPendingByTyDag t.R_reg v_gb τ_in
-          { A with vals := A.vals ++ pipe_vals, projs := t.pre_p ++ t.suf_p ++ pipe_projs }
+          { A with
+            vals := A.vals ++ pipe_vals
+            projs := t.pre_p ++ t.suf_p ++ pipe_projs
+            noPureShr := A.noPureShr || !noShrPipeSymB t.R_reg v_gb }
         | none => A) =
       absSumCnt cnt As + (ts.map fun t => listSumCnt cnt (splitPendingByTyDag t.R_reg v_gb τ_in).2.1).sum := by
   induction As generalizing ts with
@@ -2099,13 +2102,19 @@ private theorem absSumCnt_updateAbsListMulti_aux (cnt : Val → Nat) (v_gb : Val
           match ts.find? (fun u => u.pipeId == B.absId) with
           | some u =>
             let (_, pipe_vals, pipe_projs) := splitPendingByTyDag u.R_reg v_gb τ_in
-            { B with vals := B.vals ++ pipe_vals, projs := u.pre_p ++ u.suf_p ++ pipe_projs }
+            { B with
+              vals := B.vals ++ pipe_vals
+              projs := u.pre_p ++ u.suf_p ++ pipe_projs
+              noPureShr := B.noPureShr || !noShrPipeSymB u.R_reg v_gb }
           | none => B) =
           As.map (fun B =>
             match ts'.find? (fun u => u.pipeId == B.absId) with
             | some u =>
               let (_, pipe_vals, pipe_projs) := splitPendingByTyDag u.R_reg v_gb τ_in
-              { B with vals := B.vals ++ pipe_vals, projs := u.pre_p ++ u.suf_p ++ pipe_projs }
+              { B with
+                vals := B.vals ++ pipe_vals
+                projs := u.pre_p ++ u.suf_p ++ pipe_projs
+                noPureShr := B.noPureShr || !noShrPipeSymB u.R_reg v_gb }
             | none => B) := by
         refine List.map_congr_left fun B hB => ?_
         have hB_ne : B.absId ≠ t.pipeId := fun he => hnd_As.1 ⟨B, hB, he.trans htid⟩
@@ -3104,7 +3113,6 @@ theorem splitPendingMutBorrowMulti_preserves_nestedReorgBaseWF
             ∃ t ∈ targets, ∃ ℓ' τ' R',
               AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true)))
-    (hnoShrPipe : noShrPipeSymB (targets.flatMap SplitPendingTarget.R_reg) v_gb = Bool.true)
     (htargetNoOverlap : ∀ t ∈ targets, SplitPendingTargetNoOverlap t.R_reg v_gb τ_in = Bool.true)
     (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in,
       ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
@@ -3114,7 +3122,7 @@ theorem splitPendingMutBorrowMulti_preserves_nestedReorgBaseWF
   have hreorg : ReorgITreeM (E := Eff) (R := R) m Ω Ω_out
       k (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k) :=
     .splitPendingMutBorrowMulti htargets_ne htargets_nd htargets_disj hloan hloanAbs hbor hnotInBor hnotInAbs
-      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hnoShrPipe htargetNoOverlap hnoPendNestedBor
+      hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend htargetNoOverlap hnoPendNestedBor
   have hpipes' : ∀ t ∈ targets, ∃ A_pipe, Ω₂.findAbs? t.pipeId = some A_pipe ∧ Ω₂.UniqueAbsAt t.pipeId :=
     fun t ht => let ⟨A, h1, h2, _⟩ := hpipes t ht; ⟨A, h1, h2⟩
   have hpipes_projs : ∀ t ∈ targets, ∃ A_pipe,

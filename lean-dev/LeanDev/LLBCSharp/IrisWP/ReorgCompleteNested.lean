@@ -319,20 +319,21 @@ theorem splitPendingMutBorrow_nested_sound {R : Type} {γt : LLBC.ThreadId} {E :
         (p.containsLoan ℓ = Bool.true ∨
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true)))
-    (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true)
     (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
     (hwf : NestedReorgBaseWF Ω ρ) (hctx : NestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
         (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k ρ) Φ -∗
       LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
-        ⌜NestedReorgBaseWF (Ω₂.updateAbs pipeId
+        ⌜NestedReorgBaseWF ((Ω₂.updateAbs pipeId
           (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-          (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ' ∧ NestedCtxWF ctx'⌝ ∗
+          (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+            pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ' ∧ NestedCtxWF ctx'⌝ ∗
         OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx'
-          (Ω₂.updateAbs pipeId
+          ((Ω₂.updateAbs pipeId
             (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-            (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ' S_sym_ext ∗
+            (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+              pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ' S_sym_ext ∗
         LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ') Φ) := by
   have habsNoNestedRef : ∀ B ∈ Ω.abs, ∀ w ∈ B.vals, nestedAbsValNoNestedRef w = Bool.true :=
     fun B hB w hw => by rw [absValNoNestedRef_eq_nestedAbsValNoNestedRef]; exact hwf.absNoNestedRef B hB w hw
@@ -343,14 +344,14 @@ theorem splitPendingMutBorrow_nested_sound {R : Type} {γt : LLBC.ThreadId} {E :
   have hwf_n := nestedReorgBaseWF_to_nestedReorgWF hwf habsNoNestedRef hslot.inSlotNodup hslot.outSlotNodup
   have hbase_fin := splitPendingMutBorrow_preserves_nestedReorgBaseWF (m := .llbcSharp)
     (k := k) hwf hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-    hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe hsplitTy
+    hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe hsplitTy
   have hwaitsPipe' : absId ∈ A_pipe.waitsOn := by
     have hw := hwaitsPipe; rw [hroot] at hw; exact List.contains_iff_mem.mp hw
   exact reorg_nested_LUpd
     (fun _ hwf' => { hbase_fin with symWT := nestedReorgWF_to_stateSymWT hwf' })
     (reorg_splitPendingMutBorrow_sound (R := R) (k := k) hwf_n hloan hloanAbs hroot hbor hnotInBor
       hnotInAbs hborTy hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hnoOtherPend hsplitOK
-      hnoShrPipe hwaitsPipe' hnoDupPipeProj hctx)
+      hwaitsPipe' hnoDupPipeProj hctx)
 
 /-- Unconditional Stage 1b & Stage 2b `ReorgITreeM` soundness theorem covering all 13 constructors
     plus `seq`/`none`/`congr`. -/

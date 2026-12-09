@@ -81,6 +81,105 @@ private theorem PartialStateWF.of_removeWaitsOnAll {Ω : State} (h : PartialStat
         fun cnt hz => ⟨hz.1, by simp [State.removeWaitsOnAll, absSumCnt, List.map_map, Function.comp_def]; exact hz.2⟩
       exact ⟨τ_ref, hiz _ hl, hiz _ hb⟩⟩
 
+private theorem PartialStateWF.of_updateAbsNoPureShr {Ω : State} (h : PartialStateWF Ω)
+    (absId : AbsId) (b : Bool) :
+    PartialStateWF (Ω.updateAbsNoPureShr absId b) := by
+  have hall : (Ω.updateAbsNoPureShr absId b).AllUniqueAbs := by
+    have := h.allUniqueAbs; unfold State.AllUniqueAbs at this ⊢
+    rwa [State.abs_map_absId_updateAbsNoPureShr]
+  have hm_vals : ∀ {B' : RegionAbs}, B' ∈ (Ω.updateAbsNoPureShr absId b).abs →
+      ∃ B ∈ Ω.abs, B'.vals = B.vals := fun hB' => by
+    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+    exact ⟨B, hB, by split <;> rfl⟩
+  have hnoM : (Ω.updateAbsNoPureShr absId b).NoMixedLoans := fun ℓ hshr => by
+    have hshr₀ : Ω.containsLoanShr ℓ := by
+      rcases hshr with ⟨id, v, hg, hc⟩ | ⟨B', hB', hc⟩
+      · exact .inl ⟨id, v, hg, hc⟩
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        exact .inr ⟨B, hB, by split at hc <;> exact hc⟩
+    obtain ⟨hlm, hbm⟩ := h.noMixedLoans ℓ hshr₀
+    refine ⟨fun hc => hlm ?_, fun hc => hbm ?_⟩
+    · rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', hv⟩
+      · exact .inl ⟨id, v, hg, hv⟩
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        exact .inr ⟨B, hB, by split at hv <;> exact hv⟩
+    · rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', hv⟩
+      · exact .inl ⟨id, v, hg, hv⟩
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        exact .inr ⟨B, hB, by split at hv <;> exact hv⟩
+  have ha : ∀ (cnt : Val → Nat),
+      absSumCnt cnt (Ω.updateAbsNoPureShr absId b).abs = absSumCnt cnt Ω.abs := fun cnt => by
+    simp only [State.updateAbsNoPureShr, absSumCnt]
+    congr 1
+    rw [List.map_map]
+    refine List.map_congr_left fun A _ => ?_
+    dsimp only [Function.comp_def]
+    split <;> rfl
+  have hamo : ∀ (cnt : Val → Nat),
+      AtMostOneOf cnt Ω → AtMostOneOf cnt (Ω.updateAbsNoPureShr absId b) := fun cnt ⟨h1, h2, h3, h4⟩ =>
+    ⟨h1, h2, by simpa [ha cnt] using h3, fun ⟨a, c⟩ => h4 ⟨a, by simpa [ha cnt] using c⟩⟩
+  refine ⟨hall, hnoM,
+    fun σ => (atMostOneSym_iff).mpr (hamo _ ((atMostOneSym_iff).mp (h.uniqueSym σ))),
+    fun ℓ => (atMostOneLoanMut_iff).mpr (hamo _ ((atMostOneLoanMut_iff).mp (h.uniqueLoanMut ℓ))),
+    fun ℓ => (atMostOneBorrowMut_iff).mpr (hamo _ ((atMostOneBorrowMut_iff).mp (h.uniqueBorrowMut ℓ))),
+    ⟨h.noStackedLoanShr.1, fun B' hB' v hv => by
+      obtain ⟨B, hB, hveq⟩ := hm_vals hB'
+      exact h.noStackedLoanShr.2 B hB v (hveq ▸ hv)⟩,
+    h.envIsEnvVal,
+    fun ℓ => by
+      obtain ⟨τ_ref, hl, hb⟩ := h.sharedLoansTyped ℓ
+      have hiz : ∀ (cnt : Val → Nat), IsZeroOf cnt Ω → IsZeroOf cnt (Ω.updateAbsNoPureShr absId b) :=
+        fun cnt hz => ⟨hz.1, by simpa [ha cnt] using hz.2⟩
+      exact ⟨τ_ref, hiz _ hl, hiz _ hb⟩⟩
+
+private theorem StateProjWF.of_updateAbsNoPureShr {Ω : State} (h : StateProjWF Ω)
+    (absId : AbsId) (b : Bool) :
+    StateProjWF (Ω.updateAbsNoPureShr absId b) := by
+  have hm : ∀ {B' : RegionAbs}, B' ∈ (Ω.updateAbsNoPureShr absId b).abs →
+      ∃ B ∈ Ω.abs, B'.vals = B.vals ∧ B'.projs = B.projs := fun hB' => by
+    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+    exact ⟨B, hB, by split <;> rfl, by split <;> rfl⟩
+  have hsb : ∀ s, s ∈ stateValSymBs (Ω.updateAbsNoPureShr absId b) → s ∈ stateValSymBs Ω := fun s hs => by
+    rcases mem_stateValSymBs_iff.mp hs with ⟨id, v, hg, hc⟩ | ⟨B', hB', v, hv, hc⟩
+    · exact mem_stateValSymBs_iff.mpr (.inl ⟨id, v, hg, hc⟩)
+    · obtain ⟨B, hB, hveq, _⟩ := hm hB'
+      exact mem_stateValSymBs_iff.mpr (.inr ⟨B, hB, v, hveq ▸ hv, hc⟩)
+  have hst : ∀ s t, StateSymBType (Ω.updateAbsNoPureShr absId b) s t → StateSymBType Ω s t := by
+    intro s t hc
+    rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', v, hv, hcv⟩
+    · exact .inl ⟨id, v, hg, hv⟩
+    · obtain ⟨B, hB, hveq, _⟩ := hm hB'; exact .inr ⟨B, hB, v, hveq ▸ hv, hcv⟩
+  refine {
+    inSlotNodup := fun B' hB' => by
+      obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+      have hi := h.inSlotNodup B hB
+      split <;> exact hi
+    outSlotNodup := fun B' hB' => by
+      obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+      have ho := h.outSlotNodup B hB
+      split <;> exact ho
+    noProjBorrowsInValSymBs := fun B' hB' s t R hpb hs => by
+      obtain ⟨B, hB, _, hpeq⟩ := hm hB'
+      exact h.noProjBorrowsInValSymBs B hB s t R (hpeq ▸ hpb) (hsb s hs)
+    projLoansEqUpToRegions := fun B' hB' s t hsym t' R hpl => by
+      obtain ⟨B, hB, _, hpeq⟩ := hm hB'
+      exact h.projLoansEqUpToRegions B hB s t (hst s t hsym) t' R (hpeq ▸ hpl)
+    projLoansRefRegionMatch := fun B' hB' s t hsym t' R hpl => by
+      obtain ⟨B, hB, _, hpeq⟩ := hm hB'
+      exact h.projLoansRefRegionMatch B hB s t (hst s t hsym) t' R (hpeq ▸ hpl)
+    noRefInRef := fun s t hsym => h.noRefInRef s t (hst s t hsym)
+    projLoanRegionsNodup := fun s => by
+      have heq : ((Ω.updateAbsNoPureShr absId b).abs.flatMap fun B =>
+          (B.projs.filter fun p => p.isProjLoans && (p.symId == s)).flatMap AbsProj.regions) =
+          (Ω.abs.flatMap fun B =>
+          (B.projs.filter fun p => p.isProjLoans && (p.symId == s)).flatMap AbsProj.regions) := by
+        simp only [State.updateAbsNoPureShr, List.flatMap_map]
+        congr 1
+        funext B
+        split <;> rfl
+      simpa [heq] using h.projLoanRegionsNodup s
+  }
+
 private theorem StateProjWF.of_removeWaitsOnAll {Ω : State} (h : StateProjWF Ω) (aid : AbsId) :
     StateProjWF (Ω.removeWaitsOnAll aid) := by
   have hm : ∀ {B' : RegionAbs}, B' ∈ (Ω.removeWaitsOnAll aid).abs →
@@ -3336,18 +3435,20 @@ theorem splitPendingMutBorrow_preserves_nestedReorgBaseWF
         (p.containsLoan ℓ = Bool.true ∨
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true)))
-    (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true)
     (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
     (hsplitTy : SplitPendingSymBMatchesTy v_gb τ_in = Bool.true) :
-    NestedReorgBaseWF (Ω₂.updateAbs pipeId
+    NestedReorgBaseWF ((Ω₂.updateAbs pipeId
       (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ := by
+      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+      pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ := by
+  let Ω_mid := Ω₂.updateAbs pipeId
+    (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+    (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)
   have hreorg : ReorgITreeM (E := Eff) (R := R) m Ω
-      (Ω₂.updateAbs pipeId (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-        (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2))
+      (Ω_mid.updateAbsNoPureShr pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb))
       k (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k) :=
     .splitPendingMutBorrow hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe
+      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe
   obtain ⟨_, hu', hclean'⟩ := hreorg.preserves_loanShr hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   obtain ⟨hebl', hshr'⟩ := hreorg.preserves_borrowsHaveLoan hwf.uniqueLoanShr
     hwf.envBorrowsHaveLoan hwf.sharedLoansBorrowsHaveLoan
@@ -3401,21 +3502,35 @@ theorem splitPendingMutBorrow_preserves_nestedReorgBaseWF
       · exact hvs_anr w hw₁
     · simp only [hBe, Bool.false_eq_true, ↓reduceIte] at hw
       exact han₂ B₀ hB₀ w hw
+  have hproj' := splitPendingMutBorrow_preserves_stateProjWF hwf.wf.allUniqueAbs hwf.wf.uniqueSym
+    hwf.projWF hloan hloanAbs hbor hnotInAbs hvalid hupd₁ hupd₂ hpipe hpending
+    huniqLoan huniqPipe hwf'.uniqueLoanMut hwf'.uniqueBorrowMut hsplitTy
+  have hsym_out : StateSymWT
+      (Ω_mid.updateAbsNoPureShr pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ :=
+    fun σ' τ' hc => by
+      apply hsym' σ' τ'
+      rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', v, hv, hcv⟩
+      · exact .inl ⟨id, v, hg, hv⟩
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        exact .inr ⟨B, hB, v, (by split at hv <;> exact hv), hcv⟩
+  have han_out' : ∀ B' ∈ (Ω_mid.updateAbsNoPureShr pipeId
+        (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)).abs,
+      ∀ w ∈ B'.vals, absValNoNestedRef w = Bool.true := fun B' hB' w hw => by
+    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+    exact han_out B hB w (by split at hw <;> exact hw)
   exact {
-    wf := hwf'
+    wf := hwf'.of_updateAbsNoPureShr _ _
     uniqueLoanShr := hu'
     loanShrClean := hclean'
     envBorrowsHaveLoan := hebl'
     sharedLoansBorrowsHaveLoan := hshr'
-    symWT := hsym'
-    projWF := splitPendingMutBorrow_preserves_stateProjWF hwf.wf.allUniqueAbs hwf.wf.uniqueSym
-      hwf.projWF hloan hloanAbs hbor hnotInAbs hvalid hupd₁ hupd₂ hpipe hpending
-      huniqLoan huniqPipe hwf'.uniqueLoanMut hwf'.uniqueBorrowMut hsplitTy
+    symWT := hsym_out
+    projWF := hproj'.of_updateAbsNoPureShr _ _
     waitsOnWF := hreorg.preserves_waitsOnWF hwf.waitsOnWF
     pendingProjWF := ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF (E := Eff) (R := R) (_k := k)
       hloan hloanAbs hbor hnotInAbs hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwf.pendingProjWF
     pendingProjSlotWF := hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF
-    absNoNestedRef := han_out
+    absNoNestedRef := han_out'
   }
 
 end SplitPendingMutBorrowWF

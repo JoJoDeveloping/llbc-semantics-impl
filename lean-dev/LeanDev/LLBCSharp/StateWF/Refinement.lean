@@ -862,7 +862,7 @@ theorem ReorgITreeM.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R :
       exact hrel.to_containsLoanShr (State.containsLoanShr_of_findSharedLoanVal? hw₀)
   | @splitPendingMutBorrow Ω₀ Ω₁ Ω₂ h_loan h_borrow pipeId A_pipe ℓ τ_in v_gb R_reg
       pre_p suf_p _ hloan hloanAbs hbor _ hnotInAbs _ hvalid hupd₁ hupd₂ hpipe _
-      huniqLoan huniqPipe _ _ _ _ =>
+      huniqLoan huniqPipe _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
       · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs
@@ -880,10 +880,10 @@ theorem ReorgITreeM.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R :
         (fun _ hf _ => by rw [hloanAbs] at hf; cases hf)
         (fun _ _ => by simp [Val.treeSum, fLoanShr])
     intro id w ℓ' hid hb
-    rcases hno₂ id w ℓ' (by simpa [State.updateAbs, State.get?] using hid) hb with
+    rcases hno₂ id w ℓ' (by simpa [State.updateAbsNoPureShr, State.updateAbs, State.get?] using hid) hb with
         ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
-    · exact .inl ⟨id', v', by simpa [State.updateAbs, State.get?] using hg', hc'⟩
-    · refine .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, ?_⟩
+    · exact .inl ⟨id', v', by simpa [State.updateAbsNoPureShr, State.updateAbs, State.get?] using hg', hc'⟩
+    · refine .inr ⟨_, List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, rfl⟩, ?_⟩
       by_cases he : (B.absId == pipeId) = Bool.true
       · have hBA := eq_of_find?_of_countP_le_one hpipe huniqPipe hB he; subst hBA
         simp only [he, ↓reduceIte, RegionAbs.containsLoanShr] at hc' ⊢
@@ -891,7 +891,7 @@ theorem ReorgITreeM.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R :
         exact List.any_eq_true.mpr ⟨z, List.mem_append_left _ hz, hzc⟩
       · simp [Bool.eq_false_iff.mpr he, hc']
   | @splitPendingMutBorrowMulti Ω₀ Ω₁ Ω₂ h_loan h_borrow ℓ τ_in v_gb targets _ _ _ _
-      hloan hloanAbs hbor _ hnotInAbs _ hvalid hupd₁ hupd₂ _ huniqLoan _ _ _ _ _ =>
+      hloan hloanAbs hbor _ hnotInAbs _ hvalid hupd₁ hupd₂ _ huniqLoan _ _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
       · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs
@@ -3042,7 +3042,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {E : LeanDev.ITree.
       · exact .inr ⟨B, List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr he]⟩, hc⟩
   | @splitPendingMutBorrow Ω₀ Ω₁ Ω₂ h_loan h_borrow pipeId A_pipe ℓ τ_in v_gb R_reg
       pre_p suf_p _ hloan hloanAbs hbor _ hnotInAbs _ hvalid hupd₁ hupd₂ hpipe _
-      huniqLoan huniqPipe _ _ _ _ =>
+      huniqLoan huniqPipe _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
       · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs
@@ -3073,7 +3073,8 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {E : LeanDev.ITree.
     have hany₂ : Ω₂.AnyBorInLoanShr ℓ' := by
       rcases hany' with hE | ⟨B', hB', z, hz, hzb⟩
       · exact .inl hE
-      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+      · obtain ⟨B_mid, hB_mid, rfl⟩ := List.mem_map.mp hB'
+        obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB_mid
         by_cases he : (B.absId == pipeId) = Bool.true
         · have hBA := eq_of_find?_of_countP_le_one hpipe huniqPipe hB he; subst hBA
           simp only [he, ↓reduceIte] at hz
@@ -3085,7 +3086,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {E : LeanDev.ITree.
           exact .inr ⟨B, hB, z, hz, hzb⟩
     rcases hshr₂ ℓ' hany₂ with hE | ⟨B, hB, hc⟩
     · exact .inl hE
-    · refine .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, ?_⟩
+    · refine .inr ⟨_, List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, rfl⟩, ?_⟩
       by_cases he : (B.absId == pipeId) = Bool.true
       · have hBA := eq_of_find?_of_countP_le_one hpipe huniqPipe hB he; subst hBA
         simp only [he, ↓reduceIte, RegionAbs.containsLoanShr] at hc ⊢
@@ -3093,7 +3094,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {E : LeanDev.ITree.
         exact List.any_eq_true.mpr ⟨z, List.mem_append_left _ hz, hzc⟩
       · simp [Bool.eq_false_iff.mpr he, hc]
   | @splitPendingMutBorrowMulti Ω₀ Ω₁ Ω₂ h_loan h_borrow ℓ τ_in v_gb targets _ _ _ _
-      hloan hloanAbs hbor _ hnotInAbs _ hvalid hupd₁ hupd₂ _ huniqLoan _ _ _ _ _ =>
+      hloan hloanAbs hbor _ hnotInAbs _ hvalid hupd₁ hupd₂ _ huniqLoan _ _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
       · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs

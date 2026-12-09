@@ -661,7 +661,8 @@ private theorem svg_valid (τ : LLBC.Ty)
       · -- svg_step1: mutex_lock #1
         conv => whnf
         refine ⟨⟨rfl, trivial⟩, hno_b, hno_ns, (mutexLockSigOf τ "mutex_lock").toSymbolicStub, hlock,
-          rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+          rfl, rfl, rfl, rfl, rfl, (fun h => by dsimp only [LLBCSharp.FunDecl.nestedInnerRegions] at h; exact absurd hchild_lock.1 h),
+          fun r _ => explicitRegScoped_svg τ ht_hb r,
           by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
           ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
           ?_, hno_er _, ?_, ?_,
@@ -698,7 +699,8 @@ private theorem svg_valid (τ : LLBC.Ty)
         · -- svg_step2: mutex_lock #2
           conv => whnf
           refine ⟨⟨rfl, trivial⟩, hno_b, hno_ns, (mutexLockSigOf τ "mutex_lock").toSymbolicStub, hlock,
-            rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+            rfl, rfl, rfl, rfl, rfl, (fun h => by dsimp only [LLBCSharp.FunDecl.nestedInnerRegions] at h; exact absurd hchild_lock.1 h),
+            fun r _ => explicitRegScoped_svg τ ht_hb r,
             by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
             ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
             ?_, hno_er _, ?_, ?_,
@@ -745,7 +747,7 @@ private theorem svg_valid (τ : LLBC.Ty)
           · -- svg_step4: guard_deref_mut #1
             conv => whnf
             refine ⟨⟨rfl, trivial⟩, hno_b, hno_ns, (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub, hderef,
-              rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+              rfl, rfl, rfl, rfl, rfl, (fun _ => rfl), fun r _ => explicitRegScoped_svg τ ht_hb r,
               by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
               ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
               ?_, hno_er _, ?_, ?_, hchild_deref.2.1, hchild_deref.2.2⟩
@@ -796,7 +798,7 @@ private theorem svg_valid (τ : LLBC.Ty)
             · -- svg_step6: guard_deref_mut #2
               conv => whnf
               refine ⟨⟨rfl, trivial⟩, hno_b, hno_ns, (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub, hderef,
-                rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+                rfl, rfl, rfl, rfl, rfl, (fun _ => rfl), fun r _ => explicitRegScoped_svg τ ht_hb r,
                 by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                 ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                 ?_, hno_er _, ?_, ?_, hchild_deref.2.1, hchild_deref.2.2⟩
@@ -861,7 +863,8 @@ private theorem svg_valid (τ : LLBC.Ty)
               · -- svg_step7: mem_swap
                 conv => whnf
                 refine ⟨⟨rfl, rfl, trivial⟩, hno_b, hno_ns, (memSwapSigOf τ "mem_swap").toSymbolicStub, hswap,
-                  rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+                  rfl, rfl, rfl, rfl, rfl, (fun h => by dsimp only [LLBCSharp.FunDecl.nestedInnerRegions] at h; exact absurd hchild_swap.1 h),
+                  fun r _ => explicitRegScoped_svg τ ht_hb r,
                   by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                   ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                   ?_, hno_er _, ?_, ?_,
@@ -956,7 +959,8 @@ private theorem svg_valid (τ : LLBC.Ty)
                 · -- svg_step9: guard_drop #1
                   conv => whnf
                   refine ⟨⟨rfl, trivial⟩, hno_b, hno_ns, (guardDropSigOf τ "guard_drop").toSymbolicStub, hdrop,
-                    rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+                    rfl, rfl, rfl, rfl, rfl, (fun h => by dsimp only [LLBCSharp.FunDecl.nestedInnerRegions] at h; exact absurd hchild_drop.1 h),
+                    fun r _ => explicitRegScoped_svg τ ht_hb r,
                     by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                     ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                     ?_, hno_er _, ?_, ?_,
@@ -1030,7 +1034,8 @@ private theorem svg_valid (τ : LLBC.Ty)
                   · -- svg_step10: guard_drop #2
                     conv => whnf
                     refine ⟨⟨rfl, trivial⟩, hno_b, hno_ns, (guardDropSigOf τ "guard_drop").toSymbolicStub, hdrop,
-                      rfl, rfl, rfl, rfl, rfl, fun r _ => explicitRegScoped_svg τ ht_hb r,
+                      rfl, rfl, rfl, rfl, rfl, (fun h => by dsimp only [LLBCSharp.FunDecl.nestedInnerRegions] at h; exact absurd hchild_drop.1 h),
+                      fun r _ => explicitRegScoped_svg τ ht_hb r,
                       by decide, by decide, by decide, fun _ _ ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                       ?_, by decide, fun ρ _ => explicitRegScoped_svg τ ht_hb ρ,
                       ?_, hno_er _, ?_, ?_,

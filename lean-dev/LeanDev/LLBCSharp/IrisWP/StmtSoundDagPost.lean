@@ -832,12 +832,13 @@ theorem dag_hdag_As
       (buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
         (outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy) fd.outlives
         pipeVals pipeProjs mainVals mainProjs
-        pipeChildTys outerEdgeTys outlEdgeTys (!fd.isPureShrCallee)).map
+        pipeChildTys outerEdgeTys outlEdgeTys (fd.hasMutSignature || !fd.isPureShrCallee)).map
         (fun A => A.edgeOutTys.map Prod.snd) =
       fd.callExpectedEdgeTysDag) :
     let outerOf := outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy
     let As := buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds outerOf fd.outlives
-      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlEdgeTys (!fd.isPureShrCallee)
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlEdgeTys
+      (fd.hasMutSignature || !fd.isPureShrCallee)
     let ctx' := callDagCtxExt ctx resBor resLoan remAbs outerChildEdge outlEdge
       remAbsShr outerChildEdgeShr outlEdgeShr L' fd absIds pipeIds dirBorLoans nestEmpLoans muts
     ∀ B ∈ As,
@@ -855,7 +856,7 @@ theorem dag_hdag_As
     (outerOf := outerOf) (outlives := fd.outlives)
     (pipeVals := pipeVals) (pipeProjs := pipeProjs) (mainVals := mainVals) (mainProjs := mainProjs)
     (pipeChildTys := pipeChildTys) (outerEdgeTys := outerEdgeTys) (outlivesEdgeTys := outlEdgeTys)
-    (noPureShr := !fd.isPureShrCallee) hlenA hlenP hnd_ids hndR hndNI hsub
+    (noPureShr := fd.hasMutSignature || !fd.isPureShrCallee) hlenA hlenP hnd_ids hndR hndNI hsub
   have hcons_nd_B : B.consumers.Nodup := buildDagAbsList_consumers_nodup hlenA hlenP hnd_ids hndR hndNI hB
   have hcons_eq : ctx'.consumers B.absId = B.consumers := by
     rcases buildDagAbsList_mem_cases hB with ⟨r, _, hni, rfl⟩ | ⟨ρ, _, rfl⟩
@@ -1628,7 +1629,7 @@ theorem concreteAbsInterpDagPipeG_to_ownAbsEntry
         (lookupDagAbsId? mainPairs)
       let pendBor := muts.filter fun m => isNestedMutSlot m.τ && m.τ.containsRegion r
       A_pipe = RegionAbs.mk id_pipe [r] [] (P_in_r ++ pendBor.map (fun m => .pendingProjBorrows m.ℓ_out m.τ [r]))
-        pipeWaits [(id_main, fd.remSlotTysFor r)] (!fd.isPureShrCallee))
+        pipeWaits [(id_main, fd.remSlotTysFor r)] (fd.hasMutSignature || !fd.isPureShrCallee))
     (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → A_pipe.noPureShr = Bool.false → pureShr = Bool.true)
     (hback_p : ρ_abs.getBack A_pipe.absId = some b_pipe)
     (hqreq_pipe : fracsReq' A_pipe.absId = FracMap.empty)

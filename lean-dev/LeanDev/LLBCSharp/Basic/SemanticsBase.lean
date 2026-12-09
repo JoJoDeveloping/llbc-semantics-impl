@@ -2108,23 +2108,21 @@ def dataTy (ρ : RegionVar) : InternalLink → Option DataTy
   | .symProj _ τ => giveBackDataTy? [ρ] τ
 
 /-- Decidable check that `links` consists of `.mutLoan _ τ` (`!τ.hasBorrows`)
-    followed by `.symProj _ τ` (`!τ.hasShrBorrows`). -/
+    followed by `.symProj _ τ`. -/
 def mutBeforeSymProj : List InternalLink → Bool
   | [] => Bool.true
   | .mutLoan _ τ :: rest => !τ.hasBorrows && mutBeforeSymProj rest
-  | .symProj _ τ :: rest =>
-    !τ.hasShrBorrows &&
-    rest.all (fun | .symProj _ τ' => !τ'.hasShrBorrows | _ => Bool.false)
+  | .symProj _ _ :: rest =>
+    rest.all (fun | .symProj _ _ => Bool.true | _ => Bool.false)
 
-/-- DAG generalization of `mutBeforeSymProj`: allows nested mutable links (`τ.nestedMutShapeOk && !τ.hasShrBorrows`,
+/-- DAG generalization of `mutBeforeSymProj`: allows nested mutable links (`τ.nestedMutShapeOk`,
     e.g. `pipe_'b → main_'b` in depth-3 `set_mut3`) before `.symProj` links. -/
 def mutBeforeSymProjDag : List InternalLink → Bool
   | [] => Bool.true
   | .mutLoan _ τ :: rest =>
-      (!τ.hasBorrows || (τ.nestedMutShapeOk && !τ.hasShrBorrows)) && mutBeforeSymProjDag rest
-  | .symProj _ τ :: rest =>
-      !τ.hasShrBorrows &&
-      rest.all (fun | .symProj _ τ' => !τ'.hasShrBorrows | _ => Bool.false)
+      (!τ.hasBorrows || τ.nestedMutShapeOk) && mutBeforeSymProjDag rest
+  | .symProj _ _ :: rest =>
+      rest.all (fun | .symProj _ _ => Bool.true | _ => Bool.false)
 
 end InternalLink
 
@@ -2177,7 +2175,7 @@ inductive InitSym (fd : FunDecl) :
         fd.outerRegionsOfInner
         (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
         (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-        (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+        (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by decide)
@@ -2208,7 +2206,7 @@ inductive InitSymDag (fd : FunDecl) (absIds : List AbsId)
         fd.outerRegionsOfInnerDag fd.outlives
         (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
         (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true := by decide) :
@@ -2256,7 +2254,7 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
         (fun ρ => A_out_ret_pipe ρ ++ A_ext_pipe ρ ++ (links ρ).flatMap (InternalLink.pipeProjs ρ))
         (fun ρ => (A_out_ret_main ρ).1 ++ (A_ext ρ).1 ++ (links ρ).flatMap InternalLink.mainVals)
         (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
-        (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
+        (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
 /-- Stage 2b General DAG `Final` judgment (`buildDagAbsList`), kept separate from `FinalSym`. -/
@@ -2328,7 +2326,7 @@ inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
             (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
             (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
               (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
-          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee)) :
+          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
       FinalSymDag fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
 /-! ## Stage 1b Compatibility & Disjointness Lemmas -/

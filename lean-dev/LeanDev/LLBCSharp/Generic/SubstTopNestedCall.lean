@@ -44,6 +44,7 @@ theorem symEvalStmtGen_callSymbolic_lower_gen {E : Effect} {R : Type} {prog : LL
     (hfd_retTy : fd.retTy = substGTySym θ (mapRegionsGTy regMap (substGTyGen tyInst sig.retTy)))
     (hfd_outlives : fd.outlives = [])
     (hfd_pure : fd.isPureShrCallee = (sig.pureShrOk && !sig.emitBack))
+    (hfd_nested_pure : fd.nestedInnerRegions ≠ [] → fd.isPureShrCallee = false)
     (hargs : EvalArgsGen tps Ω₀ args argVals Ω_n)
     (htys_args : (substGState tps θ Ω₀).envTypesPreserved (substGState tps θ Ω_n) = Bool.true)
     (hinst : GInstSig tps sig tyInst regMap Ω_n argVals v_out newAbs Ω_abs)
@@ -147,10 +148,18 @@ theorem symEvalStmtGen_callSymbolic_lower_gen {E : Effect} {R : Type} {prog : LL
     exact (hmeta A hA).2
   have hnoPureShr_call : ∀ A ∈ newAbs.filterMap (substGRegionAbs? tps θ
       ((newAbs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId)),
-      A.noPureShr = !fd.isPureShrCallee := by
+      A.noPureShr =
+        (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+         else (fd.hasMutSignature || !fd.isPureShrCallee)) := by
     intro A hA
-    rw [hfd_pure]
-    exact (hmeta A hA).1
+    have ha : A.noPureShr = !fd.isPureShrCallee := by
+      rw [hfd_pure]
+      exact (hmeta A hA).1
+    by_cases hne : fd.nestedInnerRegions = []
+    · simp [hne, ha]
+    · have hp := hfd_nested_pure hne
+      rw [ha, hp]
+      simp [hne]
   rw [← hfd_params, ← hfd_regs, ← hfd_retTy] at hinst_c
   have hargs_c' : LLBCSharp.EvalArgs .llbcSharp (substGState tps θ Ω₀)
       (args.map (substGOperandSym θ)) (argVals.map (substGVal θ)) (substGState tps θ Ω_n) :=
@@ -236,6 +245,7 @@ def symEvalStmtGen_valid_nc {tps : List TyParamDecl} {gprog : GProg} {gexterns :
       fd.retTy = substGTySym θ (mapRegionsGTy regMap (substGTyGen tyInst sig.retTy)) ∧
       fd.outlives = [] ∧
       fd.isPureShrCallee = (sig.pureShrOk && !sig.emitBack) ∧
+      (fd.nestedInnerRegions ≠ [] → fd.isPureShrCallee = false) ∧
       (∀ r ∈ sig.regions.map regMap, SubstInstSig.ExplicitRegScoped tps θ r) ∧
       (∀ v ∈ argVals, v.noRawPtrRegionsOf tps = true) ∧
       (∀ τ ∈ sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ)),
@@ -366,7 +376,7 @@ theorem symEvalStmtGen_erasedAbsEmptyVals_nc {tps : List TyParamDecl} {fnRegs : 
       · exact hvalid.2.1 tp htp hnb
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hnoB, _⟩ := hval tp htp
         simp [SubstInstSig.flatTvarShapeOk, hnoB hnb]
-    obtain ⟨_, _, _, _, _, _, _, hreg_disj, _, _, _, hp_exp, _, hr_sh, hr_exp, hr_regs, _, _, _, _⟩ :=
+    obtain ⟨_, _, _, _, _, _, _, _, hreg_disj, _, _, _, hp_exp, _, hr_sh, hr_exp, hr_regs, _, _, _, _⟩ :=
       hvalid.2.2.2
     have her_n := evalArgsGen_erasedAbsEmptyVals tps θ her hargs
     have her_abs := gInstSig_erasedAbsEmptyVals hval himp himp_none himp_uniq htp_uniq hft
@@ -521,7 +531,7 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
     exact symEvalStmtGen_cont_lower tps θ Ω i (ks.headD (fun _ => ITree.panic))
   | _, _, _, .callSymbolic _ _ _ _ _ _ _ hargs hinst hupd hfresh, ks, hlen, her, hvalid => by
     obtain ⟨hmt, hft', htvar_ns, fd, hfd, hfd_regs, hfd_params, hfd_retTy, hfd_outlives, hfd_pure,
-      hreg_disj, hp_nv, hp_nt, hp_sh, hp_exp, hp_regs, hr_sh, hr_exp, hr_regs, htvar_er,
+      hfd_nested_pure, hreg_disj, hp_nv, hp_nt, hp_sh, hp_exp, hp_regs, hr_sh, hr_exp, hr_regs, htvar_er,
       habs_sc, hfreshEdges, hnbd_fd, hchild_eq⟩ := hvalid
     have hft : ∀ tp ∈ tps, SubstInstSig.flatTvarShapeOk false (LLBCSharp.toSymbolicTy (θ tp.id)) = true := by
       intro tp htp
@@ -531,7 +541,7 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
         simp [SubstInstSig.flatTvarShapeOk, hnoB hnb]
     have htys_args := evalArgsGen_envTypesPreserved tps θ hargs her hmt
     have hcall := symEvalStmtGen_callSymbolic_lower_gen (fnEnv := fnEnv) hval himp himp_none himp_uniq htp_uniq
-      htp_nodup hft htvar_ns her hfd hfd_regs hfd_params hfd_retTy hfd_outlives hfd_pure
+      htp_nodup hft htvar_ns her hfd hfd_regs hfd_params hfd_retTy hfd_outlives hfd_pure hfd_nested_pure
       hargs htys_args hinst hupd hfresh hreg_disj hp_nv hp_nt hp_sh hp_exp hp_regs
       hr_sh hr_exp hr_regs htvar_er habs_sc hfreshEdges hnbd_fd hchild_eq (ks.headD (fun _ => ITree.panic))
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]

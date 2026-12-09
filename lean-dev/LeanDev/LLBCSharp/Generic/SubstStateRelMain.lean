@@ -2634,7 +2634,7 @@ theorem postSplitPendingAndClear_subst_itree {E : Effect} {R : Type}
       exact .splitPendingMutBorrowMulti (by simp [htargets_ne])
         (by simpa [List.map_map, Function.comp_def, substGSplitPendingTarget] using htargets_nd)
         hdisj_c hloan_c rfl hbor_c hnb_bor_c hna_bor_c hborTy_c hcanSplit_c
-        hupd₁_c hupd₂_c hpipes_c huniq_loan_c hsplitOK_c hnoOtherPend_c hnoShr_c hnoOverlap_c hnoPendNested_c
+        hupd₁_c hupd₂_c hpipes_c huniq_loan_c hsplitOK_c hnoOtherPend_c hnoOverlap_c hnoPendNested_c
     refine ⟨hreorg, ?_⟩
     let S_mid := updateGAbsListMulti tps Ω₂ targets v_gb τ_in
     have hA_mid : S_mid.lookupAbs? aid = some { A with vals := pre ++ [.ignored τ_in] ++ suf } := by

@@ -2777,7 +2777,7 @@ def nestedCallRegionsPred (γt : LLBC.ThreadId) (E : CoPset)
             outerParents
             (llbcNestedPendingBorrowsAt r fd.retTy v_ret_llbc)
             (fd.remSlotTysFor r).length
-            b_pipe (!fd.emitBack) ∗
+            b_pipe (!fd.emitBack && !fd.hasMutSignature) ∗
           ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r
             (llbcLoansAt r fd.retTy v_ret_llbc)
             (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++
@@ -2791,7 +2791,7 @@ def nestedCallRegionsPred (γt : LLBC.ThreadId) (E : CoPset)
             ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
               llbcNestedAdtShrSlotsAt r q.1.2 q.2)
             (shrTokAt r shrRets) (shrTokAt r allShrs)
-            b_main (!fd.emitBack))
+            b_main (!fd.emitBack && !fd.hasMutSignature))
       | _ => iprop(False)
     else
       match entry.2.2 with
@@ -2806,7 +2806,7 @@ def nestedCallRegionsPred (γt : LLBC.ThreadId) (E : CoPset)
             ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
             (shrTokAt r shrRets) (shrTokAt r allShrs)
             (fd.outerChildDataTysAt r).length
-            b_main (!fd.emitBack)
+            b_main (!fd.emitBack && !fd.hasMutSignature)
       | _ => iprop(False)
 
 private theorem mkNested_concPerm
@@ -2847,7 +2847,7 @@ private theorem mkNested_concPerm
                   outerParents
                   (llbcNestedPendingBorrowsAt r a.fd.retTy a.v_ret_llbc)
                   (a.fd.remSlotTysFor r).length
-                  b_pipe (!a.fd.emitBack))
+                  b_pipe (!a.fd.emitBack && !a.fd.hasMutSignature))
                 (ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r
                   (a.loansInOf r)
                   (a.projMutInDirOf r ++ a.projMutInNestOf r)
@@ -2857,7 +2857,7 @@ private theorem mkNested_concPerm
                   (a.projMutOutDirOf r ++ a.projMutOutNestOf r)
                   (a.projShrOutDirOf r ++ a.projShrOutNestOf r)
                   (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
-                  b_main (!a.fd.emitBack))
+                  b_main (!a.fd.emitBack && !a.fd.hasMutSignature))
           | _ => iprop(False)
         else
           match entry.2.2 with
@@ -2868,7 +2868,7 @@ private theorem mkNested_concPerm
                 (a.borrowsOutOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
                 (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
                 (a.fd.outerChildDataTysAt r).length
-                b_main (!a.fd.emitBack)
+                b_main (!a.fd.emitBack && !a.fd.hasMutSignature)
           | _ => iprop(False)) := by
   subst ha
   dsimp only [nestedCallRegionsPred, mkNested_rsArgs]
@@ -3005,7 +3005,7 @@ private theorem mkNested_mainNest_br_core
     {a : NestedCallRsArgs}
     (hr : r ∈ a.fd.regions)
     (hr_ni : r ∈ a.nestedInner)
-    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback_bm : ρ_abs.getBack aid_m = some
       (let tgtTys := (RegionAbs.mk aid_m [r] ((a.A_in r).1 ++ (a.A_out r).1)
         ((a.A_in r).2 ++ (a.A_out r).2) [aid_p] [] noPureShr).allOutSlotData.map Prod.snd
@@ -3089,7 +3089,7 @@ private theorem mkNested_mainNest_br_core
       (a.loansInOf r) (a.projMutInDirOf r ++ a.projMutInNestOf r) (a.projShrInDirOf r ++ a.projShrInNestOf r)
       (a.fd.remSlotTysFor r).length (a.borrowsOutOf r) (a.projMutOutDirOf r ++ a.projMutOutNestOf r)
       (a.projShrOutDirOf r ++ a.projShrOutNestOf r) (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
-      bm (!a.fd.emitBack) ⊢
+      bm (!a.fd.emitBack && !a.fd.hasMutSignature) ⊢
       OwnAbsEntryNested γt E a.L' a.S' a.S_sym' ρ_abs ctx' fracsReqM fracsOutM A_m
         extraOutM extraInM extraShrOutM extraShrInM := by
   have _ := hr; have _ := hr_ni
@@ -3152,7 +3152,7 @@ private theorem mkNested_mainOut_br_core
     {extraShrOutM extraShrInM : List (AbsId × IProp GF)}
     {a : NestedCallRsArgs}
     (hr : r ∈ a.fd.regions)
-    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback_bm : ρ_abs.getBack aid_m = some bm)
     (hA_in_vals_r : (a.A_in r).1 = a.A_in_dir r ++ a.A_in_nest r)
     (hno_pl_in_r : ∀ p ∈ (a.A_in r).2, p.isProjLoans = Bool.false ∧ p.isPending = Bool.false)
@@ -3232,7 +3232,7 @@ private theorem mkNested_mainOut_br_core
       (a.borrowsOutOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
       (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
       (a.fd.outerChildDataTysAt r).length
-      bm (!a.fd.emitBack) ⊢
+      bm (!a.fd.emitBack && !a.fd.hasMutSignature) ⊢
       OwnAbsEntryNested γt E a.L' a.S' a.S_sym' ρ_abs ctx' fracsReqM fracsOutM A_m
         extraOutM extraInM extraShrOutM extraShrInM := by
   have _ := hr
@@ -3278,7 +3278,7 @@ private def nestedPipeEntry
     outerParents
     (llbcNestedPendingBorrowsAt r a.fd.retTy a.v_ret_llbc)
     (a.fd.remSlotTysFor r).length
-    b_pipe (!a.fd.emitBack)
+    b_pipe (!a.fd.emitBack && !a.fd.hasMutSignature)
 
 private def nestedMainNestEntry
     (γt : LLBC.ThreadId) (E : CoPset)
@@ -3294,7 +3294,7 @@ private def nestedMainNestEntry
     (a.projMutOutDirOf r ++ a.projMutOutNestOf r)
     (a.projShrOutDirOf r ++ a.projShrOutNestOf r)
     (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
-    b_main (!a.fd.emitBack)
+    b_main (!a.fd.emitBack && !a.fd.hasMutSignature)
 
 private def nestedMainOutEntry
     (γt : LLBC.ThreadId) (E : CoPset)
@@ -3309,7 +3309,7 @@ private def nestedMainOutEntry
     (a.borrowsOutOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
     (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
     (a.fd.outerChildDataTysAt r).length
-    b_main (!a.fd.emitBack)
+    b_main (!a.fd.emitBack && !a.fd.hasMutSignature)
 
 private theorem mkNested_pipe_br_aux
     {γt : LLBC.ThreadId} {E : CoPset}
@@ -3347,7 +3347,7 @@ private theorem mkNested_pipe_br_aux
     (hmut_noself : ∀ m ∈ a.muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion m.ρ = Bool.false)
     (hmut_gb : ∀ r' ∈ a.nestedInner, ∀ m ∈ a.muts, isNestedMutSlot m.τ = Bool.true →
       m.τ.containsRegion r' = Bool.true → giveBackDataTy? [r'] m.τ = some (eraseTyData m.τ))
-    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback :
       ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
         let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
@@ -3477,7 +3477,7 @@ private theorem mkNested_mainNest_br_aux
     (hS_shrs : ∀ e ∈ a.shrs, a.S' e.ℓ_out = some (e.u_pl, e.hv))
     (hS_in : ∀ x ∈ a.inShrs, ∃ hv, a.S' x.2.1 = some (x.2.2.2, hv))
     (hS_sym_old : ∀ σ r_old, a.S_sym σ = some r_old → a.S_sym' σ = some r_old)
-    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback :
       ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
         let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
@@ -3633,7 +3633,7 @@ private theorem mkNested_mainOut_br_aux
     (hS_shrs : ∀ e ∈ a.shrs, a.S' e.ℓ_out = some (e.u_pl, e.hv))
     (hS_in : ∀ x ∈ a.inShrs, ∃ hv, a.S' x.2.1 = some (x.2.2.2, hv))
     (hS_sym_old : ∀ σ r_old, a.S_sym σ = some r_old → a.S_sym' σ = some r_old)
-    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback :
       ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
         let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
@@ -4155,7 +4155,7 @@ private theorem mkNested_rs_body_pipe_br
     (hb : RetOutBundleNested a.fd.retTy a.v_out a.A_out a.P_out a.v_ret_llbc a.hv_ret a.shrRets a.muts a.shrs a.syms a.symBs)
     (hmut_reg : ∀ m ∈ a.muts, m.ρ ∈ a.fd.retTy.allRegions)
     (hperm_all : a.allShrs.Perm (a.inShrs.map (fun x => (x.1, a.L x.2.1, x.2.2)) ++ a.symShrs))
-    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback :
       ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
         let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
@@ -4304,7 +4304,7 @@ private theorem mkNested_rs_body_mainNest_br
     (hS_in : ∀ x ∈ a.inShrs, ∃ hv, a.S' x.2.1 = some (x.2.2.2, hv))
     (hS_sym_old : ∀ σ r_old, a.S_sym σ = some r_old → a.S_sym' σ = some r_old)
     (hperm_all : a.allShrs.Perm (a.inShrs.map (fun x => (x.1, a.L x.2.1, x.2.2)) ++ a.symShrs))
-    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback :
       ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
         let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
@@ -4465,7 +4465,7 @@ private theorem mkNested_rs_body_mainOut_br
     (hS_in : ∀ x ∈ a.inShrs, ∃ hv, a.S' x.2.1 = some (x.2.2.2, hv))
     (hS_sym_old : ∀ σ r_old, a.S_sym σ = some r_old → a.S_sym' σ = some r_old)
     (hperm_all : a.allShrs.Perm (a.inShrs.map (fun x => (x.1, a.L x.2.1, x.2.2)) ++ a.symShrs))
-    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack) = Bool.true)
+    (hpure : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!a.fd.emitBack && !a.fd.hasMutSignature) = Bool.true)
     (hback :
       ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
         let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
@@ -6806,7 +6806,7 @@ theorem call_nested_post_assign_hook
       (L' := L') (inBorLoans := inBorLoans) (childSlotPairs := childSlotPairs) (muts := muts)
       rfl hndR hsub_ni hndNI hlenA hlenP hnd_ids hws2 hret_regs hAs_eq hchild_call
       (fun r hr ρ' hρ' => houter_ok r hr ρ' hρ') hc_cons_pipe hc_cons_main_in hc_cons_outer
-  have hpure_w1 : ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!fd.emitBack) = Bool.true := by
+  have hpure_w1 : ITree.Iris.pureShrM GF Eff = Bool.true → noPureShr = Bool.false → (!fd.emitBack && !fd.hasMutSignature) = Bool.true := by
     intro hm hnps
     obtain ⟨r₀, hr₀_ni⟩ := List.exists_mem_of_ne_nil _ hnested
     have hr₀_reg := hsub_ni r₀ hr₀_ni

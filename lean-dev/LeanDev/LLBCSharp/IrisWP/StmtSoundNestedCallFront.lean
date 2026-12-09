@@ -233,7 +233,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true →
     retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true →
     (∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
-      (!fd.emitBack) = Bool.true) →
+      (!fd.emitBack && !fd.hasMutSignature) = Bool.true) →
     EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
     InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTys →
@@ -362,7 +362,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 outerParents
                 (llbcNestedPendingBorrowsAt r fd.retTy v_ret_llbc)
                 (fd.remSlotTysFor r).length
-                b_pipe (!fd.emitBack) ∗
+                b_pipe (!fd.emitBack && !fd.hasMutSignature) ∗
               ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r
                 (llbcLoansAt r fd.retTy v_ret_llbc)
                 (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++
@@ -376,7 +376,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
                   llbcNestedAdtShrSlotsAt r q.1.2 q.2)
                 (shrTokAt r shrRets) (shrTokAt r allShrs)
-                b_main (!fd.emitBack))
+                b_main (!fd.emitBack && !fd.hasMutSignature))
           | _ => iprop(False)
         else
           match entry.2.2 with
@@ -391,7 +391,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
                 (shrTokAt r shrRets) (shrTokAt r allShrs)
                 (fd.outerChildDataTysAt r).length
-                b_main (!fd.emitBack)
+                b_main (!fd.emitBack && !fd.hasMutSignature)
           | _ => iprop(False)) -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
         (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
@@ -1092,13 +1092,6 @@ theorem stmt_callSymbolic_nested_of_postHooks
     dest fnName args fd argVals As v_out v_p h u k
     hsub _hregions henv hfn hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
     _htys hret_regs _hcompat_out _hcompat_in _hcompat_bor hchild_call hnoPureShr hout_fd
-  have hpure : ∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
-      !fd.emitBack = Bool.true := fun A hA _ hnp => by
-    have h1 := hnoPureShr A hA
-    rw [hnp] at h1
-    have h2 : fd.isPureShrCallee = Bool.true := by cases hpc : fd.isPureShrCallee <;> simp_all
-    rw [FunDecl.isPureShrCallee_eq, Bool.and_eq_true] at h2
-    exact h2.2
   dsimp only [StmtGoalNested]
   iintro #HfnSpecs %ρ₀ %ctx %Φ_panic %Ψ ⟨%hwf₀, %hctx₀⟩ Hst Hwp
   obtain ⟨hndR, hparam_regs, _hret_regs', hflat_wf, hnested_noRef⟩ := hprog_wf fnName fd hfn
@@ -1586,6 +1579,18 @@ theorem stmt_callSymbolic_nested_of_postHooks
             ⟨%hvs_len, %hvret_llbc, %hvret_nool, %hvret_sz, %htm_ret, %hback_len, %hshr_ret⟩,
             Hown_ret, Hshr_rets, HΨ, Hconc⟩
           imod HΨ
+          have hpure_flat : ∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
+              !fd.emitBack = Bool.true := fun A hA _ hnp => by
+            have hni_fd : fd.nestedInnerRegions = [] := (funDecl_nestedInnerRegions_eq fd).trans hne_ni
+            have h1 := hnoPureShr A hA
+            rw [hnp, List.isEmpty_iff.mpr hni_fd] at h1
+            simp only [↓reduceIte] at h1
+            have h2 : fd.isPureShrCallee = Bool.true := by
+              cases hpc : fd.isPureShrCallee
+              · simp only [hpc, Bool.not_false] at h1; exact Bool.noConfusion h1
+              · rfl
+            rw [FunDecl.isPureShrCallee_eq, Bool.and_eq_true] at h2
+            exact h2.2
           by_cases hms : fd.hasMutSignature = Bool.true
           · simp only [hms, ↓reduceIte] at hback_len ⊢
             obtain ⟨ρ_backs, hbind⟩ := bindCallBacks_exists_of_length_eq As backHVs ρ_anon (by
@@ -1617,7 +1622,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
               hCtx_flat hctx₀ henv hstep_n hL_ext_dom hpin₀ hwf₀.wf hwf₀.uniqueLoanShr hwf₀.loanShrClean
               hwf₀.envBorrowsHaveLoan hwf₀.sharedLoansBorrowsHaveLoan hwf₀.projWF hwf₀.waitsOnWF hwf₀.pendingProjWF
               hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef
-              habs_n hndR hret_regs hne_ni hws2_flat hnn_p hnn_ret hpure hargs hinst habs
+              habs_n hndR hret_regs hne_ni hws2_flat hnn_p hnn_ret hpure_flat hargs hinst habs
               hres hlook hoverwrite hupd hfresh hsize_p hsize_v
               ⟨hvret_llbc, hvret_nool, hvret_sz, hvs_len⟩ htm_ret hshr_ret (by simpa [hms] using hback_len)
               hρ_backs_prog hρ_backs_sym hρ_backs_anon hρ_backs_old (by simpa [hms] using hρ_backs_new)
@@ -1676,7 +1681,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
               hCtx_flat hctx₀ henv hstep_n hL_ext_dom hpin₀ hwf₀.wf hwf₀.uniqueLoanShr hwf₀.loanShrClean
               hwf₀.envBorrowsHaveLoan hwf₀.sharedLoansBorrowsHaveLoan hwf₀.projWF hwf₀.waitsOnWF hwf₀.pendingProjWF
               hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef
-              habs_n hndR hret_regs hne_ni hws2_flat hnn_p hnn_ret hpure hargs hinst habs
+              habs_n hndR hret_regs hne_ni hws2_flat hnn_p hnn_ret hpure_flat hargs hinst habs
               hres hlook hoverwrite hupd hfresh hsize_p hsize_v
               ⟨hvret_llbc, hvret_nool, hvret_sz, hvs_len⟩ htm_ret hshr_ret (by simpa [hms_f] using hback_len)
               hρ_backs_prog hρ_backs_sym hρ_backs_anon hρ_backs_old (by simpa [hms_f] using hρ_backs_new)
@@ -1764,6 +1769,13 @@ theorem stmt_callSymbolic_nested_of_postHooks
             rw [his_empty] at hws'
             simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws'
             exact hws'.2
+          have hpure_nested : ∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
+              (!fd.emitBack && !fd.hasMutSignature) = Bool.true := fun A hA _ hnp => by
+            have h1 := hnoPureShr A hA
+            rw [hnp, his_empty_fd] at h1
+            simp only [Bool.false_eq_true, ↓reduceIte, hmut, Bool.true_or] at h1
+          have hconc_eq : (!fd.emitBack && !true) = (!fd.emitBack && !fd.hasMutSignature) := by rw [hmut]
+          irevert Hconc; rw [hconc_eq]; iintro Hconc
           iapply (@Hnested_post γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
             fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool'' ls_pool (argVals.flatMap valAllSymBs)
             Ω₀ Ω_n Ω_abs Ω' ρ_anon ρ_backs dest h u fd args argVals As v_out v_p arg_llbcs
@@ -1773,7 +1785,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             hwf₀.envBorrowsHaveLoan hwf₀.sharedLoansBorrowsHaveLoan hwf₀.projWF hwf₀.waitsOnWF hwf₀.pendingProjWF
             hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef
             (fun τ hτ => List.all_eq_true.mp (hnested_noRef hne_ni') τ hτ)
-            habs_n hndR hret_regs hne_ni' hws2 hret_child hpure hargs hinst hchild_call habs hres hlook hoverwrite hupd hfresh
+            habs_n hndR hret_regs hne_ni' hws2 hret_child hpure_nested hargs hinst hchild_call habs hres hlook hoverwrite hupd hfresh
             hsize_p hsize_v ⟨hvret_llbc, hvret_nool, hvret_sz, hvs_len⟩ htm_ret hshr_ret hresLoan_indep hresBor_dup hresLoan_dup hback_len
             hρ_backs_prog hρ_backs_sym hρ_backs_anon hρ_backs_old hbind hρ_anon_peek
             (fun σ τ h_ex => by

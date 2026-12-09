@@ -1,5 +1,6 @@
 import LeanDev.Examples.GenericSafeCallers
 import LeanDev.Examples.Lib.Cell
+import LeanDev.Examples.NormITreeLhs
 import LeanDev.UnsafeAutomation
 import LeanDev.ITree.Iris.Tactics
 
@@ -26,330 +27,7 @@ open LeanDev.LLBC.GenericSafeExterns
 open LeanDev.LLBC.GenericSafeCallers
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
-/-! ## Section 1: Pure `fnEnv` / `Prog` Congruence & `ITree` Normalization Helpers -/
-
-private def isITreeStopConst (c : Lean.Name) : Bool :=
-  c == ``ITree.bind || c == ``ITree.ret || c == ``ITree.later ||
-  c == ``ITree.panic || c == ``ITree.ub || c == ``ITree.trigger
-
-private partial def normDataVal (e : Lean.Expr) : Lean.MetaM Lean.Expr := do
-  let e ← Lean.Meta.whnf e
-  let fn := e.getAppFn
-  let args := e.getAppArgs
-  if fn.isConstOf ``DataVal.lit && args.size == 1 then
-    let l ← Lean.Meta.whnf args[0]!
-    return Lean.mkAppN fn (args.set! 0 l)
-  if fn.isConstOf ``DataVal.pair && args.size == 2 then
-    let a ← normDataVal args[0]!
-    let b ← normDataVal args[1]!
-    return Lean.mkAppN fn ((args.set! 0 a).set! 1 b)
-  if fn.isConstOf ``DataVal.adt && args.size == 2 then
-    let nm ← Lean.Meta.whnf args[0]!
-    let av ← Lean.Meta.whnf args[1]!
-    let avFn := av.getAppFn
-    let avArgs := av.getAppArgs
-    let av' ←
-      if avFn.isConstOf ``LLBC.ModelVal.nat && avArgs.size == 1 then
-        let n ← Lean.Meta.whnf avArgs[0]!
-        pure (Lean.mkAppN avFn (avArgs.set! 0 n))
-      else pure av
-    return Lean.mkAppN fn ((args.set! 0 nm).set! 1 av')
-  return e
-
-private partial def normDataValList (e : Lean.Expr) : Lean.MetaM Lean.Expr := do
-  let e ← Lean.Meta.whnf e
-  let fn := e.getAppFn
-  let args := e.getAppArgs
-  if fn.isConstOf ``List.cons && args.size == 3 then
-    let hd ← normDataVal args[1]!
-    let tl ← normDataValList args[2]!
-    return Lean.mkAppN fn ((args.set! 1 hd).set! 2 tl)
-  return e
-
-private partial def isPureMetaTy (ty : Lean.Expr) : Bool :=
-  let fn := ty.getAppFn
-  let args := ty.getAppArgs
-  if fn.isConstOf ``Bool || fn.isConstOf ``Nat ||
-     fn.isConstOf ``LLBCSharp.RegionAbs || fn.isConstOf ``LLBCSharp.ProjReleaseLink ||
-     fn.isConstOf ``LLBCSharp.DataTy || fn.isConstOf ``LLBC.Ty ||
-     fn.isConstOf ``LLBCSharp.SlotKey || fn.isConstOf ``LLBC.RegionVar ||
-     fn.isConstOf ``LLBCSharp.AbsId || fn.isConstOf ``LLBCSharp.SymId then
-    true
-  else if (fn.isConstOf ``List || fn.isConstOf ``Option) && args.size == 1 then
-    isPureMetaTy args[0]!
-  else if fn.isConstOf ``Prod && args.size == 2 then
-    isPureMetaTy args[0]! && isPureMetaTy args[1]!
-  else if ty.isForall then
-    let body := ty.bindingBody!
-    if body.isForall then
-      isPureMetaTy body.bindingBody!
-    else false
-  else
-    false
-
-private partial def reducePureClosedMeta (e : Lean.Expr) : Lean.MetaM Lean.Expr :=
-  Lean.Meta.transform e fun sub => do
-    if sub.hasFVar || sub.hasLooseBVars then
-      return .continue
-    if sub.isLit || sub.isSort || sub.isForall then
-      return .done sub
-    let fn := sub.getAppFn
-    if fn.isConstOf ``Nat.zero || fn.isConstOf ``Nat.succ ||
-       fn.isConstOf ``Bool.true || fn.isConstOf ``Bool.false ||
-       fn.isConstOf ``List.nil || fn.isConstOf ``Option.none ||
-       fn.isConstOf ``OfNat.ofNat then
-      return .done sub
-    let ty ← Lean.Meta.inferType sub
-    if ty.isSort then
-      return .done sub
-    if (← Lean.Meta.isProof sub) then
-      return .done sub
-    if isPureMetaTy ty then
-      let sub' ← Lean.Meta.reduce (skipTypes := true) (skipProofs := true) sub
-      return .done sub'
-    return .continue
-
-mutual
-  private partial def normDataValFast (fuel : Nat) (e : Lean.Expr) : Lean.MetaM Lean.Expr := do
-    if fuel == 0 then return e
-    let r ← whnfNoITree fuel e
-    let e := r.expr
-    let fn := e.getAppFn
-    let args := e.getAppArgs
-    if fn.isConstOf ``LLBCSharp.DataVal.pair && args.size == 2 then
-      let a ← normDataValFast (fuel - 1) args[0]!
-      let b ← normDataValFast (fuel - 1) args[1]!
-      return Lean.mkAppN fn #[a, b]
-    if fn.isConstOf ``LLBCSharp.DataVal.adt && args.size == 2 then
-      let nm := (← whnfNoITree (fuel - 1) args[0]!).expr
-      let av := (← whnfNoITree (fuel - 1) args[1]!).expr
-      let avFn := av.getAppFn
-      let avArgs := av.getAppArgs
-      let av' ←
-        if avFn.isConstOf ``LLBC.ModelVal.nat && avArgs.size == 1 then
-          let n := (← whnfNoITree (fuel - 1) avArgs[0]!).expr
-          pure (Lean.mkAppN avFn (avArgs.set! 0 n))
-        else pure av
-      return Lean.mkAppN fn #[nm, av']
-    return e
-
-  private partial def normDataEnv (fuel : Nat) (e : Lean.Expr) : Lean.MetaM Lean.Expr := do
-    if fuel == 0 then return e
-    let e := (← whnfNoITree fuel e).expr
-    let fn := e.getAppFn
-    let args := e.getAppArgs
-    if fn.isConstOf ``List.cons && args.size == 3 then
-      let hd := (← whnfNoITree fuel args[1]!).expr
-      let hdFn := hd.getAppFn
-      let hdArgs := hd.getAppArgs
-      let hd' ←
-        if hdFn.isConstOf ``Prod.mk && hdArgs.size == 4 then
-          let k' := (← whnfNoITree fuel hdArgs[2]!).expr
-          let v' ← normDataValFast fuel hdArgs[3]!
-          pure (Lean.mkAppN hdFn ((hdArgs.set! 2 k').set! 3 v'))
-        else pure hd
-      let tl' ← normDataEnv (fuel - 1) args[2]!
-      return Lean.mkAppN fn ((args.set! 1 hd').set! 2 tl')
-    return e
-
-  private partial def normBackEnv (fuel : Nat) (e : Lean.Expr) : Lean.MetaM Lean.Expr := do
-    if fuel == 0 then return e
-    let e := (← whnfNoITree fuel e).expr
-    let fn := e.getAppFn
-    let args := e.getAppArgs
-    if fn.isConstOf ``List.cons && args.size == 3 then
-      let hd := (← whnfNoITree fuel args[1]!).expr
-      let hdFn := hd.getAppFn
-      let hdArgs := hd.getAppArgs
-      let hd' ←
-        if hdFn.isConstOf ``Prod.mk && hdArgs.size == 4 then
-          let k' := (← whnfNoITree fuel hdArgs[2]!).expr
-          pure (Lean.mkAppN hdFn (hdArgs.set! 2 k'))
-        else pure hd
-      let tl' ← normBackEnv (fuel - 1) args[2]!
-      return Lean.mkAppN fn ((args.set! 1 hd').set! 2 tl')
-    return e
-
-  private partial def normSemEnv (fuel : Nat) (ρ : Lean.Expr) : Lean.MetaM Lean.Expr := do
-    let varsExpr ← Lean.Meta.mkAppM ``LLBCSharp.SemEnv.vars #[ρ]
-    let backsExpr ← Lean.Meta.mkAppM ``LLBCSharp.SemEnv.backs #[ρ]
-    let vars' ← normDataEnv fuel varsExpr
-    let backs' ← normBackEnv fuel backsExpr
-    Lean.Meta.mkAppM ``LLBCSharp.SemEnv.mk #[vars', backs']
-
-  private partial def whnfNoITree (fuel : Nat) (e : Lean.Expr) : Lean.MetaM Lean.Meta.Simp.Result := do
-    match fuel with
-    | 0 => throwError "whnfNoITree fuel out at: {e.getAppFn}"
-    | fuel + 1 =>
-      let e ← Lean.Meta.whnfCore e
-      let fn := e.getAppFn
-      if let .const n _ := fn then
-        if isITreeStopConst n then
-          return { expr := e }
-      if let some m ← Lean.Meta.matchMatcherApp? e then
-        if m.discrs.size == 1 then
-          let d := m.discrs[0]!
-          if !(← Lean.Meta.inferType d).isAppOf ``ITree then
-            let rDisc ← whnfNoITree fuel d
-            let d' := rDisc.expr
-            if d' != d then
-              let mut pMatch? : Option Lean.Expr := none
-              if let some prf := rDisc.proof? then
-                let pfx := Lean.mkAppN (Lean.mkConst m.matcherName m.matcherLevels.toList)
-                  (m.params.push m.motive)
-                if let some pf0 ← (try some <$> Lean.Meta.mkCongrArg pfx prf catch _ => pure none) then
-                  let mut p := pf0
-                  let mut ok := true
-                  for arg in m.alts ++ m.remaining do
-                    if ok then
-                      match (← try some <$> Lean.Meta.mkCongrFun p arg catch _ => pure none) with
-                      | some p' => p := p'
-                      | none => ok := false
-                  if ok then pMatch? := some p
-              let m' := { m with discrs := #[d'] }.toExpr
-              if rDisc.proof?.isNone || pMatch?.isSome then
-                let rest ← whnfNoITree fuel m'
-                let pTot? ← match pMatch?, rest.proof? with
-                  | none, p => pure p
-                  | some p1, none => pure (some p1)
-                  | some p1, some p2 => some <$> Lean.Meta.mkEqTrans p1 p2
-                return { expr := rest.expr, proof? := pTot? }
-      -- Flatten SemEnv thunks and reduce closed metadata before unfolding ITree helpers.
-      if let .const n _ := fn then
-        if n == ``LLBCSharp.applyProjLinksITree || n == ``LLBCSharp.applyProjLinksNestedITree ||
-           n == ``LLBCSharp.applyPendingLoanWrapsITree || n == ``LLBCSharp.applyChildOutsITree ||
-           n == ``LLBCSharp.applyReorgEndAbsITree || n == ``LLBCSharp.applyReorgEndAbsNestedITree ||
-           n == ``LLBCSharp.applyReorgEndMutITree || n == ``LLBCSharp.applyAssignITree ||
-           n == ``LLBCSharp.applyCallSymbolicITree || n == ``LLBCSharp.evalHoleITree ||
-           n == ``LLBCSharp.holeUpdateITree || n == ``LLBCSharp.holeToITreeState ||
-           n == ``LLBCSharp.translatePlaceUpdateITree || n == ``LLBCSharp.SemEnv.getVar ||
-           n == ``LLBCSharp.SemEnv.getBack || n == ``LLBCSharp.bindEndAbsPairs ||
-           n == ``LLBCSharp.bindValSymsValITree || n == ``LLBCSharp.EvalArgsListITree then
-          let args := e.getAppArgs
-          for i in [:args.size] do
-            let a := args[i]!
-            let aTy ← Lean.Meta.whnf (← Lean.Meta.inferType a)
-            let afn := a.getAppFn
-            if aTy.isAppOf ``LLBCSharp.SemEnv && !a.isFVar &&
-               !afn.isConstOf ``LLBCSharp.SemEnv.mk then
-              let a' ← normSemEnv fuel a
-              if a' != a then
-                return ← whnfNoITree fuel (Lean.mkAppN fn (args.set! i a'))
-            if isPureMetaTy aTy && !a.hasFVar &&
-               !afn.isConstOf ``LLBCSharp.RegionAbs.mk && !afn.isConstOf ``List.nil &&
-               !afn.isConstOf ``List.cons then
-              let a' ← Lean.Meta.reduce (skipTypes := true) (skipProofs := true) a
-              if a' != a then
-                return ← whnfNoITree fuel (Lean.mkAppN fn (args.set! i a'))
-            if afn.isConstOf ``ite || afn.isConstOf ``dite ||
-               (← Lean.Meta.matchMatcherApp? a).isSome then
-              let ra ← whnfNoITree fuel a
-              if ra.expr != a && ra.proof?.isNone then
-                return ← whnfNoITree fuel (Lean.mkAppN fn (args.set! i ra.expr))
-      if let some e' ← Lean.Meta.unfoldDefinition? e then
-        return ← whnfNoITree fuel e'
-      return { expr := e }
-end
-
-private partial def normITreeProofFuel (fuel : Nat) (e : Lean.Expr) : Lean.MetaM Lean.Meta.Simp.Result := do
-  if fuel == 0 then
-    throwError "normITreeProof fuel out at: {e.getAppFn}"
-  let fuel' := fuel - 1
-  let r₁ ← whnfNoITree 500 e
-  let e₁ := r₁.expr
-  let p₁? := r₁.proof?
-  let fn := e₁.getAppFn
-  let args := e₁.getAppArgs
-  let wrap := fun (r : Lean.Meta.Simp.Result) => do
-    match p₁?, r.proof? with
-    | none, _ => return r
-    | some p1, none => return { expr := r.expr, proof? := some p1 }
-    | some p1, some p2 => return { expr := r.expr, proof? := some (← Lean.Meta.mkEqTrans p1 p2) }
-  if fn.isConstOf ``ITree.later && args.size == 3 then
-    let res ← normITreeProofFuel fuel' args[2]!
-    match res.proof? with
-    | none => return ← wrap { expr := Lean.mkAppN fn (args.set! 2 res.expr) }
-    | some p =>
-      let f := Lean.mkAppN fn (args.extract 0 2)
-      return ← wrap { expr := Lean.mkApp f res.expr, proof? := some (← Lean.Meta.mkCongrArg f p) }
-  if fn.isConstOf ``ITree.bind && args.size == 5 then
-    let t := args[3]!
-    let k := args[4]!
-    let rt ← normITreeProofFuel fuel' t
-    let t' := rt.expr
-    let p_step1? ← match rt.proof? with
-      | none => pure none
-      | some pt =>
-        let f := Lean.mkAppN fn (args.extract 0 3)
-        let pf ← Lean.Meta.mkCongrArg f pt
-        pure (some (← Lean.Meta.mkCongrFun pf k))
-    let tfn := t'.getAppFn
-    let targs := t'.getAppArgs
-    if tfn.isConstOf ``ITree.ret && targs.size == 3 then
-      let r := targs[2]!
-      let p_br ← Lean.Meta.mkAppM ``ITree.bind_ret #[r, k]
-      let k' ← Lean.Meta.whnfCore (k.beta #[r])
-      let rk ← normITreeProofFuel fuel' k'
-      let p1 ← match p_step1? with
-        | none => pure p_br
-        | some p1 => Lean.Meta.mkEqTrans p1 p_br
-      let p_tot ← match rk.proof? with
-        | none => pure p1
-        | some p2 => Lean.Meta.mkEqTrans p1 p2
-      return ← wrap { expr := rk.expr, proof? := some p_tot }
-    if tfn.isConstOf ``ITree.bind && targs.size == 5 then
-      let p_assoc ← Lean.Meta.mkAppM ``ITree.bind_assoc #[targs[3]!, targs[4]!, k]
-      let fnTy ← Lean.Meta.whnf (← Lean.Meta.inferType targs[4]!)
-      let rTy := fnTy.bindingDomain!
-      let next ← Lean.Meta.withLocalDeclD `r rTy fun x => do
-        let b ← Lean.Meta.mkAppM ``ITree.bind #[← Lean.Meta.whnfCore (targs[4]!.beta #[x]), k]
-        Lean.Meta.mkLambdaFVars #[x] b
-      let nextBind ← Lean.Meta.mkAppM ``ITree.bind #[targs[3]!, next]
-      let rn ← normITreeProofFuel fuel' nextBind
-      let p1 ← match p_step1? with
-        | none => pure p_assoc
-        | some p1 => Lean.Meta.mkEqTrans p1 p_assoc
-      let p_tot ← match rn.proof? with
-        | none => pure p1
-        | some p2 => Lean.Meta.mkEqTrans p1 p2
-      return ← wrap { expr := rn.expr, proof? := some p_tot }
-    if tfn.isConstOf ``ITree.later && targs.size == 3 then
-      let p_lat ← Lean.Meta.mkAppM ``ITree.bind_later #[targs[2]!, k]
-      let nextBind ← Lean.Meta.mkAppM ``ITree.bind #[targs[2]!, k]
-      let rn ← normITreeProofFuel fuel' nextBind
-      let inner := Lean.mkAppN tfn ((targs.extract 0 2).push rn.expr)
-      let p_lat' ← match rn.proof? with
-        | none => pure p_lat
-        | some pn =>
-          let lf := Lean.mkAppN tfn (targs.extract 0 2)
-          Lean.Meta.mkEqTrans p_lat (← Lean.Meta.mkCongrArg lf pn)
-      let p_tot ← match p_step1? with
-        | none => pure p_lat'
-        | some p1 => Lean.Meta.mkEqTrans p1 p_lat'
-      return ← wrap { expr := inner, proof? := some p_tot }
-    return ← wrap { expr := Lean.mkAppN fn ((args.set! 3 t').set! 4 k), proof? := p_step1? }
-  if fn.isFVar then
-    let mut changed := false
-    let mut newArgs := args
-    for i in [:args.size] do
-      let a := args[i]!
-      if (← Lean.Meta.inferType a).isAppOf ``List then
-        let a' ← normDataValList a
-        if a' != a then
-          newArgs := newArgs.set! i a'
-          changed := true
-    if changed then
-      let e' := Lean.mkAppN fn newArgs
-      return ← wrap { expr := e', proof? := some (← Lean.Meta.mkEqRefl e') }
-    return ← wrap { expr := e₁ }
-  return ← wrap { expr := e₁ }
-
-elab "norm_itree_lhs" : conv => do
-  let lhs ← Lean.Elab.Tactic.Conv.getLhs
-  let lhs0 ← reducePureClosedMeta lhs
-  let res ← normITreeProofFuel 150 lhs0
-  let expr' ← reducePureClosedMeta res.expr
-  Lean.Elab.Tactic.Conv.applySimpResult { expr := expr', proof? := res.proof? }
+/-! ## Section 1: Pure `fnEnv` / `Prog` Congruence & WP Continuation Helpers -/
 
 elab "gen_wp_cont" : tactic => Lean.Elab.Tactic.withMainContext do
   let mvarId ← Lean.Elab.Tactic.getMainGoal
@@ -1140,6 +818,99 @@ private theorem cellCaller_adequate_of_wp
   · ipureintro; exact ⟨hsafe, hext⟩
   · exact @hwp _ _ instPair.2 γt (MSpecs γt) (mgCellMagicSpecs_cellMagicSpecsIn γt)
 
+private theorem cellNew_int_fSem_eq (n : Int) (name : String) :
+    (cellNewExternOf .int name).toNested.fSem [.lit (.int n)] =
+      ITree.bind (SpecE.call "cell" "new" [.lit (.int n)]
+        (.data (.adt "Cell" .nat)) (some (1, .bot .int)))
+        (fun cid => ITree.ret (.adt "Cell" (.nat cid), [])) := rfl
+
+private theorem wp_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
+      ITree.Iris.wp MSpec M
+        ((cellNewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
+  iintro HQ
+  dsimp only [ITree.Iris.wp]
+  rw [cellNew_int_fSem_eq, wpWith_bind_eq]
+  have h1 := wp_cell_new_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := iprop(False)) .int n
+  dsimp only [toSymbolicTy, toDataVal] at h1
+  rw [SpecE.call]
+  ihave H1 := h1
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %cid Hmod
+  rw [wpWith_ret]; imodintro
+  iapply HQ $$ Hmod
+
+private theorem cellIntoInner_int_fSem_eq (cid : Nat) (name : String) :
+    (cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)] =
+      ITree.bind (ITree.bind (SpecE.call "cell" "into_inner" [.adt "Cell" (.nat cid)]
+        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
+        (fun res => ITree.ret (.lit (.int res), [])) := rfl
+
+private theorem wp_cellIntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (cid : Nat) (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid (.lit (.int n)) -∗
+      Q (.lit (.int n), []) -∗
+      ITree.Iris.wp MSpec M
+        ((cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
+  iintro Hmod HQ
+  dsimp only [ITree.Iris.wp]
+  rw [cellIntoInner_int_fSem_eq, wpWith_bind_eq, wpWith_bind_eq]
+  have h1 := wp_cell_into_inner_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := iprop(False))
+    .int .int cid n
+  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
+  rw [SpecE.call]
+  ihave H1 := h1 $$ Hmod
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %z %hz
+  rw [hz]
+  simp only [dataToEraseTy, ofDataValD, Option.getD]
+  rw [wpWith_ret]; imodintro
+  rw [wpWith_ret]; imodintro
+  iexact HQ
+
+private theorem cellSet_int_fSem_eq (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
+    (cid : Nat) (n : Int) (name : String) :
+    (cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)] =
+      ITree.bind (SpecE.call "cell" "set" [.adt "Cell" (.nat cid), .lit (.int n)]
+        (.data .unit) (some (1, .bot .int)))
+        (fun _ => ITree.ret (.lit .unit, [])) := rfl
+
+private theorem wp_cellSet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
+    (cid : Nat) {hv_old : LLBCSharp.DataVal} (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid hv_old -∗
+      (cellModel cid (.lit (.int n)) -∗ Q (.lit .unit, [])) -∗
+      ITree.Iris.wp MSpec M
+        ((cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)]) Q := by
+  iintro Hmod HQ
+  dsimp only [ITree.Iris.wp]
+  rw [cellSet_int_fSem_eq hnb, wpWith_bind_eq]
+  have h1 := wp_cell_set_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := iprop(False))
+    .int cid (hv_old := hv_old) n
+  dsimp only [toSymbolicTy, toDataVal] at h1
+  rw [SpecE.call]
+  ihave H1 := h1 $$ Hmod
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %_ Hmod'
+  rw [wpWith_ret]; imodintro
+  iapply HQ $$ Hmod'
+
 noncomputable def mainIdCellLinkedProg (f_sem_id : FnSem SpecE) : LinkedProgNested SpecE :=
   let baseEnv := cellBaseEnv "id" f_sem_id
   cellCallerLinkedProg idCellIntSafeDecl mainIdCellDecl f_sem_id (mainIdCellSem baseEnv)
@@ -1166,29 +937,23 @@ theorem mainIdCell_adequate (f_sem_id : FnSem SpecE)
   step_wp_itree
   wp_step_later
   wp_bind
+  iapply (wp_cellNew_int_fSem hin 42 "cell_new")
+  iintro %cid Hmod
+  step_wp_itree
+  wp_step_later
+  wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun cid => cellModel cid (toDataVal (toSymbolicTy .int) (42 : Int))))
-  · iintro %cid Hmod
+    (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid)⌝))) $$ [Hmod]
+  · iintro %res %hres
+    rcases res with ⟨rv, bs⟩
+    dsimp only at hres
+    subst hres
     step_wp_itree
     wp_step_later
     wp_bind
-    iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid)⌝))) $$ [Hmod]
-    · iintro %res %hres
-      rcases res with ⟨rv, bs⟩
-      dsimp only at hres
-      subst hres
-      step_wp_itree
-      wp_step_later
-      wp_bind
-      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-        (Φ₁ := fun z => iprop(⌜z = LLBCSharp.fromDataValD .int (toDataVal (toSymbolicTy .int) (42 : Int))⌝)))
-      · iintro %z %hz
-        subst hz
-        step_wp_itree
-      · iapply (wp_cell_into_inner_trigger hin .int .int cid (42 : Int)) $$ Hmod
-    · iapply (hwp_id MSpec cid)
-  · iapply (wp_cell_new_trigger hin .int (42 : Int))
+    iapply (wp_cellIntoInner_int_fSem hin cid 42 "cell_into_inner") $$ Hmod
+    step_wp_itree
+  · iapply (hwp_id MSpec cid)
 
 noncomputable def mainSwapCellLinkedProg (f_sem_swap : FnSem SpecE) : LinkedProgNested SpecE :=
   let baseEnv := cellBaseEnv "swap" f_sem_swap
@@ -1221,56 +986,46 @@ theorem mainSwapCell_adequate (f_sem_swap : FnSem SpecE)
   step_wp_itree
   wp_step_later
   wp_bind
+  iapply (wp_cellNew_int_fSem hin 10 "cell_new")
+  iintro %cid₁ Hmod₁
+  step_wp_itree
+  wp_step_later
+  wp_bind
+  iapply (wp_cellNew_int_fSem hin 20 "cell_new")
+  iintro %cid₂ Hmod₂
+  step_wp_itree
+  wp_step_later
+  wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun cid₁ => cellModel cid₁ (toDataVal (toSymbolicTy .int) (10 : Int))))
-  · iintro %cid₁ Hmod₁
+    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₂)) (.adt "Cell" (.nat cid₁))⌝ ∗
+      ∃ back, ⌜r.2 = [back]⌝ ∗
+        (∀ (w₁ : Nat) (w₂ : Nat), ITree.Iris.wp MSpec ⊤
+          (back [.adt "Cell" (.nat w₁), .adt "Cell" (.nat w₂)])
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂), .adt "Cell" (.nat w₁)]⌝))))))
+    $$ [Hmod₁ Hmod₂]
+  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
+    rcases res with ⟨rv, bs⟩
+    dsimp only at hres hbacks
+    subst hres; subst hbacks
     step_wp_itree
     wp_step_later
     wp_bind
+    iapply (wp_cellSet_int_fSem hin rfl cid₂ 99 "cell_set") $$ Hmod₂
+    iintro Hmod₂'
+    step_wp_itree
+    wp_bind
+    ispecialize Hback $$ %cid₂ %cid₁
     iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun cid₂ => cellModel cid₂ (toDataVal (toSymbolicTy .int) (20 : Int)))) $$ [Hmod₁]
-    · iintro %cid₂ Hmod₂
-      step_wp_itree
-      wp_step_later
-      wp_bind
-      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-        (Φ₁ := fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₂)) (.adt "Cell" (.nat cid₁))⌝ ∗
-          ∃ back, ⌜r.2 = [back]⌝ ∗
-            (∀ (w₁ : Nat) (w₂ : Nat), ITree.Iris.wp MSpec ⊤
-              (back [.adt "Cell" (.nat w₁), .adt "Cell" (.nat w₂)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂), .adt "Cell" (.nat w₁)]⌝))))))
-        $$ [Hmod₁ Hmod₂]
-      · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-        rcases res with ⟨rv, bs⟩
-        dsimp only at hres hbacks
-        subst hres; subst hbacks
-        step_wp_itree
-        wp_step_later
-        wp_bind
-        iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-          (Φ₁ := fun _ => cellModel cid₂ (toDataVal (toSymbolicTy .int) (99 : Int)))) $$ [Hmod₁ Hback]
-        · iintro %_ Hmod₂'
-          step_wp_itree
-          wp_bind
-          ispecialize Hback $$ %cid₂ %cid₁
-          iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-            (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
-            $$ [Hmod₁ Hmod₂'] Hback
-          iintro %outs %houts
-          subst houts
-          step_wp_itree
-          wp_step_later
-          wp_bind
-          iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-            (Φ₁ := fun z => iprop(⌜z = LLBCSharp.fromDataValD .int (toDataVal (toSymbolicTy .int) (99 : Int))⌝))) $$ [Hmod₁]
-          · iintro %z %hz
-            subst hz
-            step_wp_itree
-          · iapply (wp_cell_into_inner_trigger hin .int .int cid₂ (99 : Int)) $$ Hmod₂'
-        · iapply (wp_cell_set_trigger hin .int cid₂ (99 : Int)) $$ Hmod₂
-      · iapply (hwp_swap MSpec cid₁ cid₂)
-    · iapply (wp_cell_new_trigger hin .int (20 : Int))
-  · iapply (wp_cell_new_trigger hin .int (10 : Int))
+      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
+      $$ [Hmod₁ Hmod₂'] Hback
+    iintro %outs %houts
+    subst houts
+    step_wp_itree
+    wp_step_later
+    wp_bind
+    iapply (wp_cellIntoInner_int_fSem hin cid₂ 99 "cell_into_inner") $$ Hmod₂'
+    step_wp_itree
+  · iapply (hwp_swap MSpec cid₁ cid₂)
 
 noncomputable def mainChooseCellLinkedProg (f_sem_choose : FnSem SpecE) : LinkedProgNested SpecE :=
   let baseEnv := cellBaseEnv "choose" f_sem_choose
@@ -1303,56 +1058,46 @@ theorem mainChooseCell_adequate (f_sem_choose : FnSem SpecE)
   step_wp_itree
   wp_step_later
   wp_bind
+  iapply (wp_cellNew_int_fSem hin 10 "cell_new")
+  iintro %cid₁ Hmod₁
+  step_wp_itree
+  wp_step_later
+  wp_bind
+  iapply (wp_cellNew_int_fSem hin 20 "cell_new")
+  iintro %cid₂ Hmod₂
+  step_wp_itree
+  wp_step_later
+  wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun cid₁ => cellModel cid₁ (toDataVal (toSymbolicTy .int) (10 : Int))))
-  · iintro %cid₁ Hmod₁
+    (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid₁)⌝ ∗
+      ∃ back, ⌜r.2 = [back]⌝ ∗
+        (∀ w : Nat, ITree.Iris.wp MSpec ⊤
+          (back [.adt "Cell" (.nat w)])
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w), .adt "Cell" (.nat cid₂)]⌝))))))
+    $$ [Hmod₁ Hmod₂]
+  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
+    rcases res with ⟨rv, bs⟩
+    dsimp only at hres hbacks
+    subst hres; subst hbacks
     step_wp_itree
     wp_step_later
     wp_bind
+    iapply (wp_cellSet_int_fSem hin rfl cid₁ 77 "cell_set") $$ Hmod₁
+    iintro Hmod₁'
+    step_wp_itree
+    wp_bind
+    ispecialize Hback $$ %cid₁
     iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun cid₂ => cellModel cid₂ (toDataVal (toSymbolicTy .int) (20 : Int)))) $$ [Hmod₁]
-    · iintro %cid₂ Hmod₂
-      step_wp_itree
-      wp_step_later
-      wp_bind
-      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-        (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid₁)⌝ ∗
-          ∃ back, ⌜r.2 = [back]⌝ ∗
-            (∀ w : Nat, ITree.Iris.wp MSpec ⊤
-              (back [.adt "Cell" (.nat w)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w), .adt "Cell" (.nat cid₂)]⌝))))))
-        $$ [Hmod₁ Hmod₂]
-      · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-        rcases res with ⟨rv, bs⟩
-        dsimp only at hres hbacks
-        subst hres; subst hbacks
-        step_wp_itree
-        wp_step_later
-        wp_bind
-        iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-          (Φ₁ := fun _ => cellModel cid₁ (toDataVal (toSymbolicTy .int) (77 : Int)))) $$ [Hmod₂ Hback]
-        · iintro %_ Hmod₁'
-          step_wp_itree
-          wp_bind
-          ispecialize Hback $$ %cid₁
-          iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-            (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
-            $$ [Hmod₂ Hmod₁'] Hback
-          iintro %outs %houts
-          subst houts
-          step_wp_itree
-          wp_step_later
-          wp_bind
-          iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-            (Φ₁ := fun z => iprop(⌜z = LLBCSharp.fromDataValD .int (toDataVal (toSymbolicTy .int) (77 : Int))⌝))) $$ [Hmod₂]
-          · iintro %z %hz
-            subst hz
-            step_wp_itree
-          · iapply (wp_cell_into_inner_trigger hin .int .int cid₁ (77 : Int)) $$ Hmod₁'
-        · iapply (wp_cell_set_trigger hin .int cid₁ (77 : Int)) $$ Hmod₁
-      · iapply (hwp_choose MSpec cid₁ cid₂)
-    · iapply (wp_cell_new_trigger hin .int (20 : Int))
-  · iapply (wp_cell_new_trigger hin .int (10 : Int))
+      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
+      $$ [Hmod₂ Hmod₁'] Hback
+    iintro %outs %houts
+    subst houts
+    step_wp_itree
+    wp_step_later
+    wp_bind
+    iapply (wp_cellIntoInner_int_fSem hin cid₁ 77 "cell_into_inner") $$ Hmod₁'
+    step_wp_itree
+  · iapply (hwp_choose MSpec cid₁ cid₂)
 
 noncomputable def mainFMut2CellLinkedProg (f_sem_fmut2 : FnSem SpecE) : LinkedProgNested SpecE :=
   let baseEnv := cellBaseEnv "f_mut2" f_sem_fmut2
@@ -1388,67 +1133,56 @@ theorem mainFMut2Cell_adequate (f_sem_fmut2 : FnSem SpecE)
   step_wp_itree
   wp_step_later
   wp_bind
+  iapply (wp_cellNew_int_fSem hin 10 "cell_new")
+  iintro %cid₁ Hmod₁
+  step_wp_itree
+  wp_step_later
+  wp_bind
+  iapply (wp_cellNew_int_fSem hin 20 "cell_new")
+  iintro %cid₂ Hmod₂
+  step_wp_itree
+  wp_step_later
+  wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun cid₁ => cellModel cid₁ (toDataVal (toSymbolicTy .int) (10 : Int))))
-  · iintro %cid₁ Hmod₁
+    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₁)) (.adt "Cell" (.nat cid₂))⌝ ∗
+      ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
+        (∀ w₁ : Nat, ITree.Iris.wp MSpec ⊤
+          (b₀ [.adt "Cell" (.nat w₁)])
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₁)]⌝))) ∗
+        (∀ w₂ : Nat, ITree.Iris.wp MSpec ⊤
+          (b₁ [.adt "Cell" (.nat w₂)])
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂)]⌝))))))
+    $$ [Hmod₁ Hmod₂]
+  · iintro %res ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
+    rcases res with ⟨rv, bs⟩
+    dsimp only at hres hbacks
+    subst hres; subst hbacks
     step_wp_itree
     wp_step_later
     wp_bind
+    iapply (wp_cellSet_int_fSem hin rfl cid₁ 55 "cell_set") $$ Hmod₁
+    iintro Hmod₁'
+    step_wp_itree
+    wp_bind
+    ispecialize Hb₁ $$ %cid₂
     iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun cid₂ => cellModel cid₂ (toDataVal (toSymbolicTy .int) (20 : Int)))) $$ [Hmod₁]
-    · iintro %cid₂ Hmod₂
-      step_wp_itree
-      wp_step_later
-      wp_bind
-      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-        (Φ₁ := fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₁)) (.adt "Cell" (.nat cid₂))⌝ ∗
-          ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
-            (∀ w₁ : Nat, ITree.Iris.wp MSpec ⊤
-              (b₀ [.adt "Cell" (.nat w₁)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₁)]⌝))) ∗
-            (∀ w₂ : Nat, ITree.Iris.wp MSpec ⊤
-              (b₁ [.adt "Cell" (.nat w₂)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂)]⌝))))))
-        $$ [Hmod₁ Hmod₂]
-      · iintro %res ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
-        rcases res with ⟨rv, bs⟩
-        dsimp only at hres hbacks
-        subst hres; subst hbacks
-        step_wp_itree
-        wp_step_later
-        wp_bind
-        iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-          (Φ₁ := fun _ => cellModel cid₁ (toDataVal (toSymbolicTy .int) (55 : Int)))) $$ [Hmod₂ Hb₀ Hb₁]
-        · iintro %_ Hmod₁'
-          step_wp_itree
-          wp_bind
-          ispecialize Hb₁ $$ %cid₂
-          iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-            (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₂)]⌝)))
-            $$ [Hmod₁' Hmod₂ Hb₀] Hb₁
-          iintro %outs₁ %houts₁
-          subst houts₁
-          step_wp_itree
-          wp_step_later
-          wp_bind
-          iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-            (Φ₁ := fun z => iprop(⌜z = LLBCSharp.fromDataValD .int (toDataVal (toSymbolicTy .int) (20 : Int))⌝)))
-            $$ [Hmod₁' Hb₀]
-          · iintro %z %hz
-            subst hz
-            step_wp_itree
-            wp_bind
-            ispecialize Hb₀ $$ %cid₁
-            iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-              (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁)]⌝)))
-              $$ [Hmod₁'] Hb₀
-            iintro %outs₀ %houts₀
-            subst houts₀
-            step_wp_itree
-          · iapply (wp_cell_into_inner_trigger hin .int .int cid₂ (20 : Int)) $$ Hmod₂
-        · iapply (wp_cell_set_trigger hin .int cid₁ (55 : Int)) $$ Hmod₁
-      · iapply (hwp_fmut2 MSpec cid₁ cid₂)
-    · iapply (wp_cell_new_trigger hin .int (20 : Int))
-  · iapply (wp_cell_new_trigger hin .int (10 : Int))
+      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₂)]⌝)))
+      $$ [Hmod₁' Hmod₂ Hb₀] Hb₁
+    iintro %outs₁ %houts₁
+    subst houts₁
+    step_wp_itree
+    wp_step_later
+    wp_bind
+    iapply (wp_cellIntoInner_int_fSem hin cid₂ 20 "cell_into_inner") $$ Hmod₂
+    step_wp_itree
+    wp_bind
+    ispecialize Hb₀ $$ %cid₁
+    iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
+      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁)]⌝)))
+      $$ [Hmod₁'] Hb₀
+    iintro %outs₀ %houts₀
+    subst houts₀
+    step_wp_itree
+  · iapply (hwp_fmut2 MSpec cid₁ cid₂)
 
 end LeanDev.LLBC.GenericSafeAdequacyPure

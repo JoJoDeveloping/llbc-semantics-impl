@@ -2209,7 +2209,7 @@ theorem buildDagAbsList_edgeOutTys_eq_of_hedge_call
       (buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
         (outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy) fd.outlives
         pipeVals pipeProjs mainVals mainProjs
-        pipeChildTys outerEdgeTys outlEdgeTys (!fd.isPureShrCallee)).map
+        pipeChildTys outerEdgeTys outlEdgeTys (fd.hasMutSignature || !fd.isPureShrCallee)).map
         (fun A => A.edgeOutTys.map Prod.snd) =
       fd.callExpectedEdgeTysDag) :
     (∀ ρ ∈ fd.nestedInnerRegionsDag, pipeChildTys ρ = fd.remSlotTysFor ρ) ∧
@@ -2236,7 +2236,7 @@ theorem buildDagAbsList_edgeOutTys_eq_of_hedge_call
     have hmap :
         (buildDagAbsList fd.regions nestedInner absIds pipeIds outerOf fd.outlives
           pipeVals pipeProjs mainVals mainProjs
-          pipeChildTys outerEdgeTys outlEdgeTys (!fd.isPureShrCallee)).map
+          pipeChildTys outerEdgeTys outlEdgeTys (fd.hasMutSignature || !fd.isPureShrCallee)).map
           (fun A => A.edgeOutTys.map Prod.snd) = fd.regions.flatMap f := by
       simp only [buildDagAbsList, List.map_flatMap]
       congr 1; funext ρ

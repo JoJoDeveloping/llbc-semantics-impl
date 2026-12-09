@@ -458,7 +458,7 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
             (outerRegionsOfInnerTys paramTys fd.retTy)
             (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
             (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-            fd.remSlotTysFor fd.outerEdgeDataTysAt (!fd.isPureShrCallee)
+            fd.remSlotTysFor fd.outerEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
           let Ω_abs := Ω_n.pushAbsList As
           if !hasSelfNestedMutTys paramTys fd.retTy &&
              decide fd.regions.Nodup &&
@@ -503,7 +503,7 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
             (outerRegionsOfInnerDagTys paramTys fd.retTy) fd.outlives
             (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
             (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-            fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (!fd.isPureShrCallee)
+            fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
           let Ω_abs := Ω_n.pushAbsList As
           if !(nestedInnerDag.isEmpty && fd.outlives.isEmpty) &&
              !hasSelfNestedMutTys paramTys fd.retTy &&
@@ -610,7 +610,11 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
       (eqUpToRegions_of_checkAssignTyBor hty_bor)
       (flatCallExpectedChildTys_eq hEmpty.1.1 List.length_range' (fun _ => rfl))
-      (fun A hA => by rcases List.mem_map.mp hA with ⟨_, _, rfl⟩; rfl)
+      (fun A hA => by
+        rcases List.mem_map.mp hA with ⟨_, _, rfl⟩
+        have he : fd.nestedInnerRegions.isEmpty = Bool.true := by
+          rw [← nestedInnerRegionsOf_eq_nestedInnerRegions fd]; exact List.isEmpty_iff.mpr hEmpty.1.1
+        simp [he])
       hEmpty.2
     refine .mk List.length_range' List.nodup_range'
       (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
@@ -674,7 +678,12 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
         (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
         (eqUpToRegions_of_checkAssignTyBor hty_bor)
         (nestedCallExpectedChildTys_eq List.length_range' rfl)
-        (mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ (!fd.isPureShrCallee))
+        (fun A hA => by
+          have hne : fd.nestedInnerRegions.isEmpty = Bool.false := by
+            rw [← nestedInnerRegionsOf_eq_nestedInnerRegions fd]
+            exact Bool.eq_false_iff.mpr (mt List.isEmpty_iff.mp hnested)
+          rw [hne]
+          exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ (fd.hasMutSignature || !fd.isPureShrCallee) A hA)
         houtlives
       refine .mkNested
         (A_in_dir := projInputsNestedDir
@@ -701,7 +710,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
               (hdisj.elim Or.inl (fun h => Or.inr (Or.inl h)))).1
             exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
         hprojPart hopaqueRet hws2 hord
-        fd.remSlotTysFor fd.outerEdgeDataTysAt (!fd.isPureShrCallee)
+        fd.remSlotTysFor fd.outerEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
       obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
       have hvs_n : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
           some (dir', nest', projs', pipe') := by
@@ -751,7 +760,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
         (eqUpToRegions_of_checkAssignTyBor hty_bor)
         (dagCallExpectedChildTys_eq List.length_range' List.length_range' rfl)
         (dagCallExpectedEdgeTys_eq List.length_range' List.length_range' rfl)
-        (mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ (!fd.isPureShrCallee))
+        (mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ (fd.hasMutSignature || !fd.isPureShrCallee))
       refine .mk
         (A_in_dir := projInputsDagDir
           (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
@@ -776,7 +785,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
             have hge := ((projOutputDagVal?_spec hout).2.2 ℓ hdisj).1
             exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
         hprojPart hopaqueRet hwsDag hord
-        fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (!fd.isPureShrCallee)
+        fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
       obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
       have hvs_n : projInputsDag? Ω_n ρ argVals (fd.params.map Prod.snd) =
           some (dir', nest', projs', pipe') := by

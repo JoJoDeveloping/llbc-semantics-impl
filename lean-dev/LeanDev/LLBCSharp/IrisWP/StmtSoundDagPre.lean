@@ -1433,7 +1433,8 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (∀ τ ∈ paramTys, ∀ ρ ∈ τ.allRegions, ρ ∈ fd.regions) →
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
     (fd.nestedInnerRegionsDag ≠ [] → ∀ τ ∈ paramTys, τ.noRefInRef = Bool.true) →
-    (∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false → (!fd.emitBack) = Bool.true) →
+    (∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
+      (!fd.emitBack && !fd.hasMutSignature) = Bool.true) →
     EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
     InstSigDag Ω_n fd.regions paramTys argVals fd.retTy fd.outlives As v_out →
     Ω_abs = Ω_n.pushAbsList As →
@@ -1447,7 +1448,7 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
     As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
-    (∀ A ∈ As, A.noPureShr = !fd.isPureShrCallee) →
+    (∀ A ∈ As, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) →
     (v_p.isBot = Bool.false →
       ρ_anon.getVar (.anon u) = some dv_p ∧
       ∃ hv_r, ρ_anon.getVar (.prog dest.rootVar) = some hv_r ∧
@@ -1571,12 +1572,13 @@ theorem stmt_callSymbolicDag_of_postHook
     hsize_p hsize_v henvTys hret_regs heq_out heq_p heq_bor hchild_call hedge_call hnoPureShr
   have hndR : fd.regions.Nodup := hnd_prog fnName fd hfn
   have hpure : ∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
-      !fd.emitBack = Bool.true := fun A hA _ hnp => by
+      (!fd.emitBack && !fd.hasMutSignature) = Bool.true := fun A hA _ hnp => by
     have h1 := hnoPureShr A hA
     rw [hnp] at h1
-    have h2 : fd.isPureShrCallee = Bool.true := by cases hpc : fd.isPureShrCallee <;> simp_all
+    have ⟨hmut, h2⟩ := Bool.or_eq_false_iff.mp h1.symm
+    rw [Bool.not_eq_false'] at h2
     rw [FunDecl.isPureShrCallee_eq, Bool.and_eq_true] at h2
-    exact h2.2
+    simp [h2.2, hmut]
   dsimp only [StmtGoalNested]
   iintro #HfnSpecs %ρ₀ %ctx %Φ_panic %Ψ ⟨%hwf₀, %hctx₀⟩ Hst Hwp
   icases (OwnStateNestedBaseFrameAt.extract_semWF (GF := GF) (Eff := Eff) hwf₀) $$ Hst with

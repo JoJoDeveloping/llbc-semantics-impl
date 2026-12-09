@@ -2288,9 +2288,11 @@ theorem symEvalStmtGen_callSymbolic_lower {E : Effect} {R : Type} {prog : LLBCSh
     exact hchild_flat
   have hnoPureShr_call : ∀ A ∈ newAbs.filterMap (substGRegionAbs? tps θ
       ((newAbs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId)),
-      A.noPureShr = !fd.isPureShrCallee := by
+      A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+        else (fd.hasMutSignature || !fd.isPureShrCallee)) := by
     intro A hA
-    rw [hfd_pure]
+    have hni_fd : fd.nestedInnerRegions = [] := (funDecl_nestedInnerRegions_eq fd).trans hni
+    simp only [List.isEmpty_iff.mpr hni_fd, ↓reduceIte, hfd_pure]
     exact (hmeta A hA).1
   rw [← hfd_params, ← hfd_regs, ← hfd_retTy] at hinst_c
   have hargs_c' : LLBCSharp.EvalArgs .llbcSharp (substGState tps θ Ω₀)

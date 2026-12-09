@@ -35,9 +35,9 @@ theorem sortedMutThenSymProj_of_mutBeforeSymProj :
     · exact .inl ⟨ℓ, τ, rfl, h.1⟩
     · exact hmem l htl
   | .symProj σ τ :: rest, h => by
-    simp only [InternalLink.mutBeforeSymProj, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [InternalLink.mutBeforeSymProj, List.all_eq_true] at h
     have hrest : ∀ l ∈ rest, ∃ σ' τ', l = .symProj σ' τ' := fun l hl => by
-      have h' := h.2 l hl
+      have h' := h l hl
       cases l with
       | symProj σ' τ' => exact ⟨σ', τ', rfl⟩
       | mutLoan _ _ => simp at h'

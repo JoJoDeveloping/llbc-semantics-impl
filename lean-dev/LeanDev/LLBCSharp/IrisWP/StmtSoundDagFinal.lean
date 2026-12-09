@@ -3460,9 +3460,9 @@ private theorem dag_pipe_entry_entails
     (hb : RetOutBundleDag fd.retTy v_out A_out P_out v_ret_llbc hv_ret shrRets muts shrs syms symBs)
     (hL_pipe : ∀ r ∈ fd.regions, ∀ p ∈ P_in r, ∀ ℓ τ R, p = .pendingProjLoans ℓ τ R →
       L' ℓ = L ℓ ∧ ctx'.resBor ℓ = resBor (L' ℓ))
-    (hnoPure_eq : ∀ r ∈ fd.regions, noPureShr = !fd.isPureShrCallee)
+    (hnoPure_eq : ∀ r ∈ fd.regions, noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee))
     (hpure_call : ∀ r ∈ fd.regions, ITree.Iris.pureShrM GF Eff = Bool.true →
-      noPureShr = Bool.false → (!fd.emitBack) = Bool.true)
+      noPureShr = Bool.false → (!fd.emitBack && !fd.hasMutSignature) = Bool.true)
     (hpipe_child : ∀ ρ ∈ fd.nestedInnerRegionsDag, pipeChildTys ρ = fd.remSlotTysFor ρ)
     (hq_empty : ∀ r ∈ fd.nestedInnerRegionsDag,
       let A_p := dagPipeAbs fd absIds pipeIds P_in P_out pipeChildTys noPureShr r
@@ -3479,7 +3479,7 @@ private theorem dag_pipe_entry_entails
       outerParents
       (llbcDagPendingBorrowsAt r fd.retTy v_ret_llbc)
       (fd.remSlotTysFor r).length
-      bp (!fd.emitBack) ⊢
+      bp (!fd.emitBack && !fd.hasMutSignature) ⊢
       OwnAbsEntryNested γt E L' S' S_sym' ρ_abs ctx' (fracsReq' A_pipe.absId) (fracsOut' A_pipe.absId)
         A_pipe [] [] [] [] := by
   intro _ A_pipe outerParents
@@ -4046,7 +4046,7 @@ theorem dag_call_post_hook (prog : Prog) :
                 exact List.mem_append_left _ (hk2 ▸ List.getElem_mem (by omega))
         exact hfresh_ids A.absId hid_new ⟨A, hA, rfl⟩
     have hfinds := dag_mainPairs_find?_helpers hndR hsub_ni hndNI hlenA hlenP hnd_ids
-    have hnoPure_or_empty : noPureShr = !fd.isPureShrCallee ∨ fd.regions = [] := by
+    have hnoPure_or_empty : noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) ∨ fd.regions = [] := by
       cases hr0 : fd.regions with
       | nil => exact .inr rfl
       | cons r₀ _ =>
@@ -4058,7 +4058,7 @@ theorem dag_call_post_hook (prog : Prog) :
           (pipeChildTys := pipeChildTys) (outerEdgeTys := outerEdgeTys)
           (outlivesEdgeTys := outlEdgeTys) (noPureShr := noPureShr) (hr0 ▸ List.mem_cons_self)
         exact .inl (hnoPureShr _ hm)
-    have hnoPure_eq : ∀ r ∈ fd.regions, noPureShr = !fd.isPureShrCallee := fun r hr => by
+    have hnoPure_eq : ∀ r ∈ fd.regions, noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := fun r hr => by
       rcases hnoPure_or_empty with h | hnil
       · exact h
       · rw [hnil] at hr; cases hr
@@ -4121,7 +4121,7 @@ theorem dag_call_post_hook (prog : Prog) :
                       outerParents
                       (llbcDagPendingBorrowsAt r fd.retTy v_ret_llbc)
                       (fd.remSlotTysFor r).length
-                      b_pipe (!fd.emitBack) ∗
+                      b_pipe (!fd.emitBack && !fd.hasMutSignature) ∗
                     ConcreteAbsInterpDagMainG γt E resBor resLoan remAbs outerChildEdge outlEdge
                       remAbsShr outerChildEdgeShr outlEdgeShr r Bool.true
                       (llbcLoansAt r fd.retTy v_ret_llbc)
@@ -4139,7 +4139,7 @@ theorem dag_call_post_hook (prog : Prog) :
                         llbcDagAdtShrSlotsAt r q.1.2 q.2)
                       nestOutTargets outlOutTargets
                       (shrTokAt r shrRets) (shrTokAt r allShrs)
-                      b_main (!fd.emitBack))
+                      b_main (!fd.emitBack && !fd.hasMutSignature))
                 | _ => iprop(False)
               else
                 match entry.2.2 with
@@ -4156,7 +4156,7 @@ theorem dag_call_post_hook (prog : Prog) :
                       ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
                       nestOutTargets outlOutTargets
                       (shrTokAt r shrRets) (shrTokAt r allShrs)
-                      b_main (!fd.emitBack)
+                      b_main (!fd.emitBack && !fd.hasMutSignature)
                 | _ => iprop(False))) := by
       by_cases hns2 : fd.isStage1bNested2Sig = Bool.true
       · exact funSpecPostNested_to_dag_branch hns2 hret_regs hlen_llbcs.symm hlen_hvs htm_args
@@ -4428,7 +4428,7 @@ theorem dag_call_post_hook (prog : Prog) :
             (buildDagAbsList fd.regions nestedInner absIds pipeIds outerOf fd.outlives
               (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
               (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-              pipeChildTys outerEdgeTys outlEdgeTys !fd.isPureShrCallee) =
+              pipeChildTys outerEdgeTys outlEdgeTys (fd.hasMutSignature || !fd.isPureShrCallee)) =
           fd.callExpectedEdgeTysDag := by
       rcases hnoPure_or_empty with h | hnil
       · have hc := hedge_call
@@ -4638,7 +4638,7 @@ theorem dag_call_post_hook (prog : Prog) :
         outerParents
         (llbcDagPendingBorrowsAt r fd.retTy v_ret_llbc)
         (fd.remSlotTysFor r).length
-        bp (!fd.emitBack)
+        bp (!fd.emitBack && !fd.hasMutSignature)
     let mainPred : RegionVar → Bool → BackClosure Eff → IProp GF := fun r isInner bm =>
       let outlInEdges := (outlChildren r).map
         (fun rs => (rs, (fd.remEdgeSlotTysFor rs r).length))
@@ -4665,7 +4665,7 @@ theorem dag_call_post_hook (prog : Prog) :
          else (fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
         nestOutTargets outlOutTargets
         (shrTokAt r shrRets) (shrTokAt r allShrs)
-        bm (!fd.emitBack)
+        bm (!fd.emitBack && !fd.hasMutSignature)
     let pipeAbs := dagPipeAbs fd absIds pipeIds P_in P_out pipeChildTys noPureShr
     let mainAbs := dagMainAbs fd absIds pipeIds A_in A_out outerEdgeTys outlEdgeTys noPureShr
     have hpipe_ent : ∀ (ρ_abs : SemEnv Eff) (r : RegionVar), r ∈ fd.regions →
@@ -4774,7 +4774,7 @@ theorem dag_call_post_hook (prog : Prog) :
             · exact valShrTriples_false_of_no_findSharedLoan? (he_vin_props e he).1 ℓs p ℓ ht'
           · simp [valShrTriples]
       have hpure_m : ITree.Iris.pureShrM GF Eff = Bool.true →
-          (mainAbs r).noPureShr = Bool.false → !fd.emitBack = Bool.true := fun hp1 hp2 =>
+          (mainAbs r).noPureShr = Bool.false → (!fd.emitBack && !fd.hasMutSignature) = Bool.true := fun hp1 hp2 =>
         hpure (mainAbs r) (buildDagAbsList_mem_main (regions := fd.regions) (nestedInner := nestedInner)
           (absIds := absIds) (pipeIds := pipeIds) (outerOf := outerOf) (outlives := fd.outlives)
           (pipeVals := fun _ => []) (pipeProjs := fun ρ => P_in ρ ++ P_out ρ)
@@ -4897,7 +4897,7 @@ theorem dag_call_post_hook (prog : Prog) :
       · simp only [hms, ↓reduceIte]
         dsimp only [srcEntryPred, pipePred, mainPred, outerOf, outlChildren, nestedInner]
         simp only [Bool.false_eq_true, ↓reduceIte]
-        iexact Hbacks_list
+        irevert Hbacks_list; simp only [hms]; iintro H; iexact H
       ihave Hbacks_norm : ([∗list] entry ∈ pairRegionsWithDagBacks fd.regions nestedInner backHVs,
           let r := entry.1
           if entry.2.1 then
@@ -5115,7 +5115,7 @@ theorem dag_call_post_hook (prog : Prog) :
       · simp only [hmf, Bool.false_eq_true, ↓reduceIte]
         dsimp only [srcEntryPred, pipePred, mainPred, outerOf, outlChildren, nestedInner, backs_def]
         simp only [Bool.false_eq_true, ↓reduceIte]
-        iexact Hbacks_list
+        irevert Hbacks_list; simp only [hmf]; iintro H; iexact H
       ihave Hbacks_norm : ([∗list] entry ∈ pairRegionsWithDagBacks fd.regions nestedInner backs_def,
           let r := entry.1
           if entry.2.1 then

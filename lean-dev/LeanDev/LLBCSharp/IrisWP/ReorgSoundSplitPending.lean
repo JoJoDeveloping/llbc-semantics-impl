@@ -2394,14 +2394,14 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true)))
     (hsplitOK : SplitPendingArgOK R_reg v_gb τ_in = Bool.true)
-    (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true)
     (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
     (hnoDupPipeProj : ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 →
       (SlotKey.symProj σ R) ∉ A_pipe.projBorrowsData.map Prod.fst)
     {ρ_out : SemEnv Eff} (hvars : ∀ x, ρ_out.vars.lookup? x = ρ.vars.lookup? x) :
-    NestedReorgWF (Ω₂.updateAbs pipeId
+    NestedReorgWF ((Ω₂.updateAbs pipeId
       (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)) ρ_out := by
+      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+        pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) ρ_out := by
   have hdisj : h_loan.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
     · rw [Hole.insideAbs_append, hnotInAbs] at hia_loan; cases hia_loan
@@ -2423,14 +2423,16 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
     unfold State.AllUniqueAbs; rw [State.abs_map_absId_update hupd₂]; exact hall₁
   have hAp_mem : A_pipe ∈ Ω₂.abs := List.mem_of_find?_eq_some hpipe
   have hAp_id : A_pipe.absId = pipeId := by simpa [State.findAbs?] using List.find?_some hpipe
-  let Ω_out := Ω₂.updateAbs pipeId
+  let Ω_mid := Ω₂.updateAbs pipeId
     (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
     (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)
+  let Ω_out := Ω_mid.updateAbsNoPureShr pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)
   have hcounts := splitPendingByTy_counts hsplitOK
   have hpipeV := splitPendingByTy_pipeVals_props hsplitOK
   have hpipeP := splitPendingByTy_pipeProjs_props (R := R_reg) (v := v_gb) (τ := τ_in)
   have hall_out : (Ω_out.abs.map RegionAbs.absId).Nodup := by
-    dsimp only [Ω_out, State.updateAbs]; rw [List.map_map]
+    dsimp only [Ω_out]; rw [State.abs_map_absId_updateAbsNoPureShr]
+    dsimp only [Ω_mid, State.updateAbs]; rw [List.map_map]
     rw [show (Ω₂.abs.map (RegionAbs.absId ∘ fun B => if (B.absId == pipeId) = Bool.true then _ else B)) =
       Ω₂.abs.map RegionAbs.absId from List.map_congr_left fun B _ => by simp only [Function.comp_def]; split <;> rfl]
     exact hall₂
@@ -2438,6 +2440,12 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
     intro xs hxs; induction xs with
     | nil => rfl
     | cons x xs ih => simp [hxs x (.head _), ih fun y hy => hxs y (.tail _ hy)]
+  have hamo_nps : ∀ {cnt : Val → Nat}, AtMostOneOf cnt Ω_mid → AtMostOneOf cnt Ω_out := by
+    intro cnt ⟨h1, h2, h3, h4⟩
+    have hsum : absSumCnt cnt Ω_out.abs = absSumCnt cnt Ω_mid.abs := by
+      simp only [Ω_out, State.updateAbsNoPureShr, absSumCnt, List.map_map, Function.comp_def]
+      congr 1; refine List.map_congr_left fun B _ => by split <;> rfl
+    exact ⟨h1, h2, by simpa [hsum] using h3, fun ⟨a, b⟩ => h4 ⟨a, by simpa [hsum] using b⟩⟩
   have huniqSym' : ∀ σ, AtMostOneOf (nestedCountSym σ) Ω_out := fun σ => by
     have hle_s : nestedCountSym σ (splitPendingByTy R_reg v_gb τ_in).1 +
         ((splitPendingByTy R_reg v_gb τ_in).2.1.map (nestedCountSym σ)).sum ≤ nestedCountSym σ v_gb := by
@@ -2446,9 +2454,9 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
           obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hn
           obtain ⟨_, _, rfl, _⟩ := hpipeV w hw; rfl
       rw [h0, Nat.add_zero]; exact hcounts.1 σ
-    exact atMostOneOf_splitPending_gen (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+    exact hamo_nps (atMostOneOf_splitPending_gen (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
       (fun _ _ _ => Nat.add_comm _ _) (fun _ _ => rfl) (fun _ => rfl) (fun _ _ => (Nat.zero_add _).symm)
-      hwf.allUniqueAbs hnotInAbs hbor hupd₁ hia_loan hlook₁ hupd₂ hroot hfindO hpipe hle_s (hwf.uniqueSym σ)
+      hwf.allUniqueAbs hnotInAbs hbor hupd₁ hia_loan hlook₁ hupd₂ hroot hfindO hpipe hle_s (hwf.uniqueSym σ))
   have huniqLoan' : ∀ ℓ', AtMostOneOf (nestedCountLoanMut ℓ') Ω_out := fun ℓ' => by
     have hle_l : nestedCountLoanMut ℓ' (splitPendingByTy R_reg v_gb τ_in).1 +
         ((splitPendingByTy R_reg v_gb τ_in).2.1.map (nestedCountLoanMut ℓ')).sum ≤ nestedCountLoanMut ℓ' v_gb := by
@@ -2457,22 +2465,22 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
           obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hn
           obtain ⟨_, _, rfl, _⟩ := hpipeV w hw; rfl
       rw [h0, Nat.add_zero]; exact hcounts.2.1 ℓ'
-    exact atMostOneOf_splitPending_gen (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+    exact hamo_nps (atMostOneOf_splitPending_gen (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
       (fun _ _ _ => Nat.add_comm _ _) (fun _ _ => rfl) (fun _ => rfl) (fun _ _ => (Nat.zero_add _).symm)
-      hwf.allUniqueAbs hnotInAbs hbor hupd₁ hia_loan hlook₁ hupd₂ hroot hfindO hpipe hle_l (hwf.uniqueLoanMut ℓ')
+      hwf.allUniqueAbs hnotInAbs hbor hupd₁ hia_loan hlook₁ hupd₂ hroot hfindO hpipe hle_l (hwf.uniqueLoanMut ℓ'))
   have huniqBor' : ∀ ℓ', AtMostOneOf (Val.countBorrowMut ℓ') Ω_out := fun ℓ' => by
-    refine atMostOneOf_splitPending_gen (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+    exact hamo_nps (atMostOneOf_splitPending_gen (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
       (fun ℓ₀ a b => by simp only [Val.countBorrowMut]; split <;> omega)
       (fun _ _ => rfl) (fun _ => rfl)
       (fun ℓ₀ w => by simp only [Val.countBorrowMut]; split <;> omega)
       hwf.allUniqueAbs hnotInAbs hbor hupd₁ hia_loan hlook₁ hupd₂ hroot hfindO hpipe (hcounts.2.2.1 ℓ')
-      (hwf.uniqueBorrowMut ℓ')
+      (hwf.uniqueBorrowMut ℓ'))
   have hAp_pending_mem : AbsProj.pendingProjBorrows ℓ τ_in R_reg ∈ A_pipe.projs := by
     rw [hpending]; simp
   have hreorg_core : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω_out (fun _ => .panic)
       (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p (fun _ => .panic)) :=
     .splitPendingMutBorrow hloan hia_loan hbor hnotInBor hnotInAbs hborTy
-      hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe
+      hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe
   obtain ⟨_, hls_out, hclean_out⟩ := ReorgITreeM.preserves_loanShr hreorg_core hwf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   have hebl_out := hreorg_core.preserves_envBorrowsHaveLoan hwf.envBorrowsHaveLoan
   have hpp_out := ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF (E := Eff) (R := PUnit) (_k := fun _ => .panic)
@@ -2495,7 +2503,20 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
       (B'.projs = B₀.projs ∨
         (B₀ = A_pipe ∧ B'.projs = pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧ B'.absId = pipeId)) := by
     intro B' hB'
-    obtain ⟨B₂, hB₂, rfl⟩ := List.mem_map.mp hB'
+    obtain ⟨B_mid, hB_mid, rfl⟩ := List.mem_map.mp hB'
+    have hnps_id : ∀ C : RegionAbs,
+        (if (C.absId == pipeId) = Bool.true then
+          { C with noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb } else C).absId = C.absId :=
+      fun C => by split <;> rfl
+    have hnps_vals : ∀ C : RegionAbs,
+        (if (C.absId == pipeId) = Bool.true then
+          { C with noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb } else C).vals = C.vals :=
+      fun C => by split <;> rfl
+    have hnps_projs : ∀ C : RegionAbs,
+        (if (C.absId == pipeId) = Bool.true then
+          { C with noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb } else C).projs = C.projs :=
+      fun C => by split <;> rfl
+    obtain ⟨B₂, hB₂, rfl⟩ := List.mem_map.mp hB_mid
     have hB₂' := hB₂; rw [hΩ₂, hΩ₁] at hB₂'
     obtain ⟨B₀, hB₀, hB₂_eq⟩ := List.mem_map.mp hB₂'
     have hB₂_id : B₂.absId = B₀.absId := by rw [← hB₂_eq]; split <;> rfl
@@ -2503,6 +2524,7 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
         { B₂ with
           vals := A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1,
           projs := pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2 } else B₂).absId = B₂.absId := by split <;> rfl
+    rw [hnps_id, hnps_vals, hnps_projs]
     by_cases hp : (B₂.absId == pipeId) = Bool.true
     · have hB₂_Ap : B₂ = A_pipe := abs_eq_of_nodup hall₂ hB₂ hAp_mem ((beq_iff_eq.mp hp).trans hAp_id.symm)
       have hB₀_id : B₀.absId = pipeId := hB₂_id.symm.trans (beq_iff_eq.mp hp)
@@ -2522,7 +2544,7 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
   have hcontains_vals_sym : ∀ σ, Ω_out.containsValsSym σ → Ω.containsValsSym σ := by
     intro σ hc
     rcases hc with ⟨id', v', hg', hvc⟩ | ⟨B', hB', hBc⟩
-    · dsimp only [Ω_out] at hg'; rw [hΩ₂, hΩ₁] at hg'
+    · dsimp only [Ω_out, Ω_mid] at hg'; rw [hΩ₂, hΩ₁] at hg'
       change (Ω.set id_b v_rb₁) id' = some v' at hg'
       by_cases hid : id' = id_b
       · subst hid; rw [State.set_self] at hg'; cases hg'

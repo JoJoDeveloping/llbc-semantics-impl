@@ -96,6 +96,10 @@ theorem State.WaitsOnWF.updateAbs {Ω : State} (hwf : Ω.WaitsOnWF) (absId : Abs
     (Ω.updateAbs absId vals' projs').WaitsOnWF :=
   hwf.of_map_abs (fun A => by split <;> rfl) (fun A => by split <;> rfl)
 
+theorem State.WaitsOnWF.updateAbsNoPureShr {Ω : State} (hwf : Ω.WaitsOnWF) (absId : AbsId)
+    (b : Bool) : (Ω.updateAbsNoPureShr absId b).WaitsOnWF :=
+  hwf.of_map_abs (fun A => by split <;> rfl) (fun A => by split <;> rfl)
+
 theorem State.WaitsOnWF.of_update {Ω Ω' : State} {h : Hole} {w : Val}
     (hwf : Ω.WaitsOnWF) (hupd : Ω.update h w = some Ω') : Ω'.WaitsOnWF := by
   induction h generalizing Ω Ω' w with
@@ -391,9 +395,9 @@ theorem ReorgITreeM.preserves_waitsOnWF {E : LeanDev.ITree.Effect} {R : Type}
     exact ReorgITreeM.endAbstraction_preserves_waitsOnWF hnoWaiter hrel hrelProjs hshr hwf
   | endAbstractionNested _ _ _ _ hrel hrelProjs hshr _ =>
     exact ReorgITreeM.endAbstractionNested_preserves_waitsOnWF hrel hrelProjs hshr hwf
-  | splitPendingMutBorrow _ _ _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _ _ _ =>
-    exact ((hwf.of_update hupd₁).of_update hupd₂).updateAbs _ _ _
-  | splitPendingMutBorrowMulti _ _ _ _ _ _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _ _ =>
+  | splitPendingMutBorrow _ _ _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _ _ =>
+    exact (((hwf.of_update hupd₁).of_update hupd₂).updateAbs _ _ _).updateAbsNoPureShr _ _
+  | splitPendingMutBorrowMulti _ _ _ _ _ _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _ =>
     exact ((hwf.of_update hupd₁).of_update hupd₂).of_abs_waitsOn_preserved
       (fun C' hC' => by
         obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hC'
@@ -1692,7 +1696,7 @@ theorem InitSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
       fd.outerRegionsOfInner (fun _ => []) _ _ _
       hndReg hsub hnd_ni hlenAbs hlenPipe hnodupAll
       (fun ρ _ => outerRegionsOfInner_nodup fd.params fd.retTy ρ) hacycReg
-      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+      (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
 
 theorem InstSig.preserves_waitsOnWF {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
@@ -1750,7 +1754,7 @@ theorem FinalSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
       (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
       hndReg hsub hnd_ni hlenAbs hlenPipe hndAll
       (fun ρ _ => outerRegionsOfInner_nodup fd.params fd.retTy ρ) hacycReg
-      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+      (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     refine hwf_As.of_abs_waitsOn_preserved ?_ ?_
     · intro C hC
       simp only [FunDecl.finalSymState, State.pushAbsList, State.set, State.empty, State.abs_bindBotVars,
@@ -1790,6 +1794,29 @@ theorem State.PendingProjWF.of_no_pending {Ω : State}
   loan_borrow := fun A hA ℓ τ R hp => by have := hno A hA _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
   borrow_ty := fun A hA ℓ τ R hp => by have := hno A hA _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
   borrow_loan := fun A hA ℓ τ R hp => by have := hno A hA _ hp; simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
+
+theorem State.PendingProjWF.updateAbsNoPureShr {Ω : State} (hwf : Ω.PendingProjWF)
+    (absId : AbsId) (b : Bool) : (Ω.updateAbsNoPureShr absId b).PendingProjWF where
+  loan_ty := fun C hC ℓ' τ' R' hp => by
+    obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+    split at hEq <;> subst hEq <;> exact hwf.loan_ty C₀ hC₀ ℓ' τ' R' hp
+  loan_borrow := fun C hC ℓ' τ' R' hp => by
+    obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+    have hres : ∃ B ∈ Ω.abs, Val.borrowMut ℓ' (.ignored τ') ∈ B.vals ∧ B.absId ∈ C.waitsOn := by
+      split at hEq <;> subst hEq <;> exact hwf.loan_borrow C₀ hC₀ ℓ' τ' R' hp
+    obtain ⟨B, hB, hbm, hBw⟩ := hres
+    exact ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hbm, by split <;> exact hBw⟩
+  borrow_ty := fun C hC ℓ' τ' R' hp => by
+    obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+    split at hEq <;> subst hEq <;> exact hwf.borrow_ty C₀ hC₀ ℓ' τ' R' hp
+  borrow_loan := fun C hC ℓ' τ' R' hp => by
+    obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
+    have hres : (∃ id v, Ω id = some v ∧ v.containsLoanMut ℓ' = Bool.true) ∨
+        (∃ B ∈ Ω.abs, B.containsLoanMut ℓ' = Bool.true) := by
+      split at hEq <;> subst hEq <;> exact hwf.borrow_loan C₀ hC₀ ℓ' τ' R' hp
+    rcases hres with ⟨id, v, hid, hv⟩ | ⟨B, hB, hb⟩
+    · exact .inl ⟨id, v, hid, hv⟩
+    · exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hb⟩
 
 private theorem InitExtern.no_pending {Ω : State} {τ : Ty}
     {A : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A) (ρ : RegionVar) :
@@ -2047,7 +2074,7 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
       fd.outerRegionsOfInner
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hndReg : fd.regions.Nodup)
     (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
     (fd.initSymState paramVals A_in).PendingProjWF := by
@@ -2081,7 +2108,7 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
                 projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
                 waitsOn := [(lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ').getD 0],
                 edgeOutTys := [],
-                noPureShr := !fd.isPureShrCallee },
+                noPureShr := fd.hasMutSignature || !fd.isPureShrCallee },
               ?_, ?_, ?_⟩
             · rw [hA_in]
               exact List.mem_flatMap.mpr ⟨ρ', hρ'_reg, by simp [List.contains_iff_mem.mp hni']⟩
@@ -2095,7 +2122,7 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
                 projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
                 edgeOutTys := (fd.nestedInnerRegions.filter (fun r_in => (fd.outerRegionsOfInner r_in).contains ρ')).filterMap
                   (fun r_in => (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, [])),
-                noPureShr := !fd.isPureShrCallee },
+                noPureShr := fd.hasMutSignature || !fd.isPureShrCallee },
               ?_, ?_, ?_⟩
             · rw [hA_in]
               exact List.mem_flatMap.mpr ⟨ρ', hρ'_reg, by
@@ -2141,7 +2168,7 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
                 projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
                 waitsOn := [(lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ').getD 0],
                 edgeOutTys := [],
-                noPureShr := !fd.isPureShrCallee },
+                noPureShr := fd.hasMutSignature || !fd.isPureShrCallee },
               ?_, ?_⟩
             · rw [hA_in]
               exact List.mem_flatMap.mpr ⟨ρ', hρ'_reg, by simp [List.contains_iff_mem.mp hni']⟩
@@ -2154,7 +2181,7 @@ private theorem InitSym.mkNested_pendingProjWF {fd : FunDecl} {absIds pipeIds : 
                 projs := (A_ext ρ').snd ++ (A_out_params ρ').snd,
                 edgeOutTys := (fd.nestedInnerRegions.filter (fun r_in => (fd.outerRegionsOfInner r_in).contains ρ')).filterMap
                   (fun r_in => (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r_in).map fun id_pipe => (id_pipe, [])),
-                noPureShr := !fd.isPureShrCallee },
+                noPureShr := fd.hasMutSignature || !fd.isPureShrCallee },
               ?_, ?_⟩
             · rw [hA_in]
               have hnot' : ρ' ∉ fd.nestedInnerRegions := fun h => hni' (List.contains_iff_mem.mpr h)
@@ -3187,8 +3214,9 @@ theorem ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF {E : LeanDev.I
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true)))
     (hwf : Ω.PendingProjWF) :
-    (Ω₂.updateAbs pipeId (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
-      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).PendingProjWF := by
+    ((Ω₂.updateAbs pipeId (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
+      pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)).PendingProjWF := by
   have hdisj : h_loan.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
     · rw [Hole.insideAbs_append, hnotInAbs] at hloanAbs; cases hloanAbs
@@ -3241,7 +3269,8 @@ theorem ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF {E : LeanDev.I
         obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc
         exact List.any_eq_true.mpr ⟨z, List.mem_append_left _ hz, hzc⟩
       · simp [Bool.eq_false_iff.mpr he, hc]
-  exact {
+  have hbase : (Ω₂.updateAbs pipeId (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
+      (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).PendingProjWF := {
     loan_ty := fun C' hC' ℓ' τ' R' hp => by
       obtain ⟨C₂, hC₂, _, _, hp₂⟩ := hmem_loan hC' hp rfl
       obtain ⟨C₀, hC₀, _, _, hp₀⟩ := hprojs₁₂ C₂ hC₂
@@ -3308,6 +3337,7 @@ theorem ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF {E : LeanDev.I
               ⟨z, hz, (Val.containsLoanMut_iff_treeSum_nestedFLoanMut_pos z ℓ').mpr hzc⟩⟩
         exact hlm_res hlm₂
   }
+  exact hbase.updateAbsNoPureShr _ _
 
 theorem ReorgITreeM.endMutBorrow_preserves_pendingProjWF {Ω Ω₁ Ω' : State} {h_loan h_borrow : Hole}
     {ℓ : Loan} {τ : Ty} {v : Val}
@@ -3336,7 +3366,7 @@ theorem ReorgITreeM.endMutBorrow_preserves_pendingProjWF {Ω Ω₁ Ω' : State} 
   have huniq₁ : h_loan.UniqueAbsIn Ω₁ := huniq.of_update hupd₁
   have habs₁ : Ω₁.abs = Ω.abs := State.update_abs_eq_of_not_insideAbs hnotInAbs hupd₁
   have hprojs₁₂ := State.update_preserves_abs_projs hupd₂
-  exact {
+  refine {
     loan_ty := fun C' hC' ℓ' τ' R' hp => by
       obtain ⟨C₀, hC₀, _, _, hp₀⟩ := hprojs₁₂ C' hC'
       exact hwf.loan_ty C₀ (habs₁ ▸ hC₀) ℓ' τ' R' (hp₀ ▸ hp)
@@ -4357,6 +4387,17 @@ private theorem State.PendingProjSlotWF.of_map_projs {Ω : State} (hwf : Ω.Pend
     have heq := hkeepL A hA p hp₀ (by simp [hpe, AbsProj.isPendingProjLoans])
     rw [heq] at hpe; subst hpe
     exact hwf.loanNoRefInRef A hA ℓ τ R hp₀
+
+theorem State.PendingProjSlotWF.updateAbsNoPureShr {Ω : State} (hwf : Ω.PendingProjSlotWF)
+    (absId : AbsId) (b : Bool) : (Ω.updateAbsNoPureShr absId b).PendingProjSlotWF := by
+  refine hwf.of_abs_projs_eq ?_
+  simp only [State.updateAbsNoPureShr]
+  generalize Ω.abs = As
+  induction As with
+  | nil => rfl
+  | cons B Bs ih =>
+    cases hB : B.absId == absId <;>
+      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
 
 private theorem State.PendingProjSlotWF.of_flatMap_projs {Ω : State} (hwf : Ω.PendingProjSlotWF)
     (g : RegionAbs → AbsProj → List AbsProj)
@@ -5889,6 +5930,21 @@ private theorem splitPendingByTyDag_vals_countLoanMut_zero (R : List RegionVar)
       · exact ih₁ τ₁ z h₁
     | _ => simp [splitPendingByTyDag] at hz
 
+private theorem absSumCnt_updateAbsNoPureShr (cnt : Val → Nat) (Ω : State) (absId : AbsId) (b : Bool) :
+    absSumCnt cnt (Ω.updateAbsNoPureShr absId b).abs = absSumCnt cnt Ω.abs := by
+  simp only [State.updateAbsNoPureShr, absSumCnt]
+  congr 1
+  rw [List.map_map]
+  refine List.map_congr_left fun A _ => ?_
+  dsimp only [Function.comp_def]
+  split <;> rfl
+
+private theorem atMostOneOf_updateAbsNoPureShr {cnt : Val → Nat} {Ω : State}
+    (hamo : AtMostOneOf cnt Ω) (absId : AbsId) (b : Bool) :
+    AtMostOneOf cnt (Ω.updateAbsNoPureShr absId b) :=
+  ⟨hamo.1, hamo.2.1, by simpa [absSumCnt_updateAbsNoPureShr] using hamo.2.2.1,
+    fun h => hamo.2.2.2 ⟨h.1, by simpa [absSumCnt_updateAbsNoPureShr] using h.2⟩⟩
+
 theorem ReorgITreeM.preserves_uniqueLoanMut {E : LeanDev.ITree.Effect} {R : Type}
     {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
     (hreorg : ReorgITreeM m Ω Ω' k e) (hulm : Ω.UniqueLoanMut) :
@@ -6035,7 +6091,7 @@ theorem ReorgITreeM.preserves_uniqueLoanMut {E : LeanDev.ITree.Effect} {R : Type
     intro ℓ'
     exact atMostOneLoanMut_iff.mpr ((atMostOneLoanMut_iff.mp (h₂ ℓ')).of_removeWaitsOnAll A.absId)
   | @splitPendingMutBorrow _ Ω₁ Ω₂ h_loan h_borrow pipeId A_pipe ℓ τ_in v_gb R_reg _ _ _
-      hloan hloanAbs hbor _ hnotInAbs _ _ hupd₁ hupd₂ hpipe _ huniqLoan huniqPipe _ _ _ _ =>
+      hloan hloanAbs hbor _ hnotInAbs _ _ hupd₁ hupd₂ hpipe _ huniqLoan huniqPipe _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, heq⟩ | hd
       · exfalso
@@ -6069,8 +6125,8 @@ theorem ReorgITreeM.preserves_uniqueLoanMut {E : LeanDev.ITree.Effect} {R : Type
         exact AtMostOneOf.of_zero_update (valStepAdditive_countLoanMut ℓ') hz₁ hlook₁ hupd₂
           (huniqLoan.of_update hupd₁) (by omega)
     rw [← hAid]
-    exact h₂.of_updateAbs_le hpipe' huniqPipe'
-      (by rw [listSumCnt_append, splitPendingByTy_vals_countLoanMut_zero]; omega)
+    exact atMostOneOf_updateAbsNoPureShr (h₂.of_updateAbs_le hpipe' huniqPipe'
+      (by rw [listSumCnt_append, splitPendingByTy_vals_countLoanMut_zero]; omega)) _ _
   | @expandSymRefMutNested _ Ω₁ _ ownerId A_owner ℓ σ σ₀ r τ₀ _ _ _ _ _ hlook _ _ _ _ _ hfreshLoan _ hupd _
       howner huniqOwner _ _ _ _ hnotAbs =>
     have hAid : A_owner.absId = ownerId := by
@@ -6125,7 +6181,7 @@ theorem ReorgITreeM.preserves_uniqueLoanMut {E : LeanDev.ITree.Effect} {R : Type
           (by rw [listSumCnt_append]; simp [listSumCnt, Val.countLoanMut, hℓ])
     exact ⟨hres_upd.1, hres_upd.2.1, hsum_eq_upd ▸ hres_upd.2.2.1, hsum_eq_upd ▸ hres_upd.2.2.2⟩
   | @splitPendingMutBorrowMulti _ Ω₁ Ω₂ h_loan h_borrow ℓ τ_in v_gb targets _ _ _ _
-      hloan hloanAbs hbor _ hnotInAbs _ _ hupd₁ hupd₂ _ huniqLoan _ _ _ _ _ =>
+      hloan hloanAbs hbor _ hnotInAbs _ _ hupd₁ hupd₂ _ huniqLoan _ _ _ _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, heq⟩ | hd
       · exfalso
@@ -6207,11 +6263,11 @@ theorem ReorgITreeM.preserves_pendingProjSlotWF {E : LeanDev.ITree.Effect} {R : 
   | @endAbstractionNested _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrel hrelProjs _ _ =>
     exact ReorgITreeM.endAbstractionNested_preserves_pendingProjSlotWF hrel hrelProjs hwf
   | @splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbor _ hnotInAbs _ _ hupd₁ hupd₂
-      hpipe hpending _ huniqPipe _ hnoOtherPend _ _ =>
-    exact ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjSlotWF hbor hnotInAbs hupd₁ hupd₂
-      hpipe hpending huniqPipe hnoOtherPend hulm hwf
+      hpipe hpending _ huniqPipe _ hnoOtherPend _ =>
+    exact (ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjSlotWF hbor hnotInAbs hupd₁ hupd₂
+      hpipe hpending huniqPipe hnoOtherPend hulm hwf).updateAbsNoPureShr _ _
   | @splitPendingMutBorrowMulti _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbor _ hnotInAbs _ _ hupd₁ hupd₂
-      hpipes _ _ hnoOtherPend _ _ _ =>
+      hpipes _ _ hnoOtherPend _ _ =>
     exact ReorgITreeM.splitPendingMutBorrowMulti_preserves_pendingProjSlotWF hbor hnotInAbs hupd₁ hupd₂
       hpipes hnoOtherPend hulm hwf
 
@@ -6664,28 +6720,7 @@ theorem StateRelITree.preserves_pendingProjWF {E : LeanDev.ITree.Effect} {R : Ty
     exact StateRelITree.mergeParentChildWaits_preserves_pendingProjWF hA₀ hA₁ hnoPending₀ hnoPending₁
       hmerge huniq₀ huniq₁ hnoOtherWaiter₁ hnoCancelBorrow hnoCancelLoan hwf
   | @absTaintNoPureShr Ω_l A _ _ _ _ _ =>
-    refine {
-      loan_ty := fun C hC ℓ' τ' R' hp => by
-        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
-        split at hEq <;> subst hEq <;> exact hwf.loan_ty C₀ hC₀ ℓ' τ' R' hp
-      loan_borrow := fun C hC ℓ' τ' R' hp => by
-        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
-        have hres : ∃ B ∈ Ω_l.abs, Val.borrowMut ℓ' (.ignored τ') ∈ B.vals ∧ B.absId ∈ C.waitsOn := by
-          split at hEq <;> subst hEq <;> exact hwf.loan_borrow C₀ hC₀ ℓ' τ' R' hp
-        obtain ⟨B, hB, hbm, hBw⟩ := hres
-        exact ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hbm, by split <;> exact hBw⟩
-      borrow_ty := fun C hC ℓ' τ' R' hp => by
-        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
-        split at hEq <;> subst hEq <;> exact hwf.borrow_ty C₀ hC₀ ℓ' τ' R' hp
-      borrow_loan := fun C hC ℓ' τ' R' hp => by
-        obtain ⟨C₀, hC₀, hEq⟩ := List.mem_map.mp hC
-        have hres : (∃ id v, Ω_l id = some v ∧ v.containsLoanMut ℓ' = Bool.true) ∨
-            (∃ B ∈ Ω_l.abs, B.containsLoanMut ℓ' = Bool.true) := by
-          split at hEq <;> subst hEq <;> exact hwf.borrow_loan C₀ hC₀ ℓ' τ' R' hp
-        rcases hres with ⟨id, v, hid, hv⟩ | ⟨B, hB, hb⟩
-        · exact .inl ⟨id, v, hid, hv⟩
-        · exact .inr ⟨_, List.mem_map.mpr ⟨B, hB, rfl⟩, by split <;> exact hb⟩
-    }
+    exact hwf.updateAbsNoPureShr _ _
   | clearAbs hA hempty _ hnoWaiter huniq =>
     exact StateRelITree.clearAbs_preserves_pendingProjWF hA hempty hnoWaiter huniq hwf
   | @freshMutLoan Ω_l Ω₁ h v ℓ τ u _ _ hlook _ hupd hfreshAnon _ _ _ hnotInAbs _ _ =>
@@ -7092,14 +7127,7 @@ theorem StateRelITree.preserves_pendingProjSlotWF {E : LeanDev.ITree.Effect} {R 
     exact StateRelITree.mergeParentChildWaits_preserves_pendingProjSlotWF
       hnoPending₀ hnoPending₁ hmerge hwf
   | @absTaintNoPureShr Ω₀ A _ _ _ _ _ =>
-    refine hwf.of_abs_projs_eq ?_
-    simp only [State.updateAbsNoPureShr]
-    generalize Ω₀.abs = As
-    induction As with
-    | nil => rfl
-    | cons B Bs ih =>
-      cases hB : B.absId == A.absId <;>
-        simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
+    exact hwf.updateAbsNoPureShr _ _
   | clearAbs => exact hwf.removeAbs _
   | freshMutLoan _ _ hupd => exact (hwf.of_update hupd).set _ _
   | freshSharedLoan _ _ hupd => exact hwf.of_update hupd
@@ -7561,13 +7589,13 @@ private theorem InitSym.mkNested_pendingProjSlotWF {fd : FunDecl} {absIds pipeId
       fd.outerRegionsOfInner
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
     (hndReg : fd.regions.Nodup) :
     (fd.initSymState paramVals A_in).PendingProjSlotWF := by
   have hprops := buildNestedAbsList_pendingProjSlot_props fd.regions fd.nestedInnerRegions
     absIds pipeIds fd.outerRegionsOfInner (fun _ => []) P_ext P_out_params
     (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (!fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
     (fun ρ _ p hp => by
       rcases List.mem_append.mp hp with h₁ | h₂
       · exact hext.main_no_pending ρ p h₁

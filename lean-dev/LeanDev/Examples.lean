@@ -54,6 +54,7 @@ import LeanDev.Examples.MutexIncr
 import LeanDev.Examples.DagBorrows
 import LeanDev.Examples.SplitProj
 import LeanDev.Examples.GenericSafe
+import LeanDev.Examples.MutexBorrowAdequacy
 
 namespace LeanDev.LLBC
 
@@ -154,7 +155,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 102 active example entry points (57 Stage 1a + 25 unconditional Stage 1b/2a/2b + 20 Stage 3 generic adequacy). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 109 active example entry points (57 Stage 1a + 25 unconditional Stage 1b/2a/2b + 26 Stage 3/4 generic adequacy + 1 Stage 4 mutex-of-borrow adequacy). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -451,7 +452,35 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_via_guards_mutex" [])
       (initPLProgRtState (GenericSafeAdequacyMutex.mainSwapViaGuardsMutexLP GenericSafe.f_sem_svg_mutex).toPLProg)
-      (fun v _ => v = .val [.lit (.int 10)]) :=
+      (fun v _ => v = .val [.lit (.int 10)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_mut_pair" [])
+      (initPLProgRtState (GenericSafeMultiInst.mainIdMutPairLinkedProg GenericSafeMultiInst.f_sem_id_mut_pair).toPLProg)
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_mut_pair" [])
+      (initPLProgRtState (GenericSafeAdequacyMulti.mainSwapMutPairLinkedProg GenericSafeMultiInst.f_sem_swap_mut_pair).toPLProg)
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_mut_pair" [])
+      (initPLProgRtState (GenericSafeAdequacyMulti2.mainChooseMutPairLinkedProg GenericSafeMultiInst.f_sem_choose_mut_pair).toPLProg)
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2_mut_pair" [])
+      (initPLProgRtState (GenericSafeAdequacyMulti3.mainFMut2MutPairLinkedProg GenericSafeMultiInst.f_sem_fmut2_mut_pair).toPLProg)
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_leak_and_swap_int" [])
+      (initPLProgRtState (GenericSafeAdequacyBoxLeak.mainLeakAndSwapIntLinkedProg GenericSafe.f_sem_las_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_leak_and_swap_cell" [])
+      (initPLProgRtState (GenericSafeAdequacyBoxLeak.mainLeakAndSwapCellLinkedProg GenericSafe.f_sem_las_cell).toPLProg)
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_mutex_borrow_swap" [])
+      (initPLProgRtState MutexBorrowAdequacy.mutexBorrowSwapPLProg)
+      (fun v _ => v = .val [.lit (.int 57)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -553,7 +582,14 @@ theorem all_examples_main_adequate :
    GenericSafe.choose_mutex_adequate,
    GenericSafe.swap_via_guards_int_adequate,
    GenericSafe.swap_via_guards_cell_adequate,
-   GenericSafe.swap_via_guards_mutex_adequate⟩
+   GenericSafe.swap_via_guards_mutex_adequate,
+   GenericSafeMultiInst.id_mut_pair_adequate,
+   GenericSafeAdequacyMulti.swap_mut_pair_adequate,
+   GenericSafeAdequacyMulti2.choose_mut_pair_adequate,
+   GenericSafeAdequacyMulti3.f_mut2_mut_pair_adequate,
+   GenericSafe.leak_and_swap_int_adequate,
+   GenericSafe.leak_and_swap_cell_adequate,
+   MutexBorrowAdequacy.mutex_borrow_swap_adequate⟩
 
 #print axioms all_examples_main_adequate
 
