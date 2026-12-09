@@ -15,6 +15,8 @@ fn main() {
     let px = &two_phase x;
     let y = x;
     *px = y + 5;
+    assert!(y == 10);
+    assert!(x == 15);
     print(x);
 }
 ```
@@ -23,13 +25,14 @@ fn main() {
 def X : TypedVar := Var.of "x" .int
 def Y : TypedVar := Var.of "y" .int
 def PX : TypedVar := Var.of "px" (.refMut 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
-  locals := [X.decl, Y.decl, PX.decl]
+  locals := [X.decl, Y.decl, PX.decl, COND.decl]
   retVar := RET_V
   retTy := .unit
   body := seq [
@@ -37,6 +40,10 @@ def mainDecl : FunDecl := {
     PX.assign_to (X.borrowed TwoPhase),
     Y.assign_to X.copied,
     PX.deref.assign_to (Y.copied.add (i 5)),
+    COND.assign_to (Y.copied.eq (i 10)),
+    assert_ COND.copied,
+    COND.assign_to (X.copied.eq (i 15)),
+    assert_ COND.copied,
     print X,
     RET_V.assign_to u,
     ret

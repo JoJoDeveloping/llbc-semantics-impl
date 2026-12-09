@@ -22,6 +22,13 @@ fn post_reorg_branch(b: bool) {
         *r = *r + 2;
     }
     *r = *r + 10;
+    if b {
+        assert!(x == 21);
+        assert!(y == 20);
+    } else {
+        assert!(x == 10);
+        assert!(y == 32);
+    }
 }
 
 fn main() {
@@ -36,13 +43,14 @@ def X : TypedVar := Var.of "x" .int
 def Y : TypedVar := Var.of "y" .int
 def R : TypedVar := Var.of "r" (.refMut 0 .int)
 def TMP : TypedVar := Var.of "tmp" (.refMut 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_V : TypedVar := Var.of "ret" .unit
 
 def postReorgBranchDecl : FunDecl := {
   name := "post_reorg_branch"
   regions := []
   params := [B.decl]
-  locals := [X.decl, Y.decl, R.decl, TMP.decl]
+  locals := [X.decl, Y.decl, R.decl, TMP.decl, COND.decl]
   retVar := RET_V
   retTy := .unit
   body := seq [
@@ -59,6 +67,19 @@ def postReorgBranchDecl : FunDecl := {
         R.deref.assign_to (R.deref.copied.add (i 2))
       ]),
     R.deref.assign_to (R.deref.copied.add (i 10)),
+    ifthen B.copied
+      (seq [
+        COND.assign_to (X.copied.eq (i 21)),
+        assert_ COND.copied,
+        COND.assign_to (Y.copied.eq (i 20)),
+        assert_ COND.copied
+      ])
+      (seq [
+        COND.assign_to (X.copied.eq (i 10)),
+        assert_ COND.copied,
+        COND.assign_to (Y.copied.eq (i 32)),
+        assert_ COND.copied
+      ]),
     RET_V.assign_to u,
     ret
   ]
@@ -94,7 +115,9 @@ open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 theorem wp_post_reorg_branch {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (flag : Bool) :
     ⊢@{IProp GF} wpPure ⊤ (post_reorg_branch flag) (fun r => iprop(⌜r = ()⌝)) := by
   dsimp only [post_reorg_branch]
-  cases flag <;> simp only [↓reduceIte, Bool.false_eq_true] <;> wp_pures
+  have h1 : ((10 : Int) + 1 + 10) = 21 := rfl
+  have h2 : ((20 : Int) + 2 + 10) = 32 := rfl
+  cases flag <;> simp only [h1, h2, ↓reduceIte, Bool.false_eq_true] <;> wp_pures
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by

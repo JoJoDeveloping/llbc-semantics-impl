@@ -14,6 +14,9 @@ fn main() {
     let px2 = &x;
     let y = x.0;
     let z = &((*px1).0);
+    assert!(y == 0);
+    assert!(*z == 0);
+    assert!((*px2).1 == 1);
     print(y);
     print(*z);
 }
@@ -25,13 +28,14 @@ def PX1 : TypedVar := Var.of "px1" (.ref 0 (.pair .int .int))
 def PX2 : TypedVar := Var.of "px2" (.ref 0 (.pair .int .int))
 def Y : TypedVar := Var.of "y" .int
 def Z : TypedVar := Var.of "z" (.ref 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
-  locals := [X.decl, PX1.decl, PX2.decl, Y.decl, Z.decl]
+  locals := [X.decl, PX1.decl, PX2.decl, Y.decl, Z.decl, COND.decl]
   retVar := RET_V
   retTy := .unit
   body := seq [
@@ -40,6 +44,12 @@ def mainDecl : FunDecl := {
     PX2.assign_to (X.borrowed Shr),
     Y.assign_to (X.field Fst).copied,
     Z.assign_to ((PX1.deref.field Fst).borrowed Shr),
+    COND.assign_to (Y.copied.eq (i 0)),
+    assert_ COND.copied,
+    COND.assign_to (Z.deref.copied.eq (i 0)),
+    assert_ COND.copied,
+    COND.assign_to ((PX2.deref.field Snd).copied.eq (i 1)),
+    assert_ COND.copied,
     print Y,
     print Z.deref,
     RET_V.assign_to u,

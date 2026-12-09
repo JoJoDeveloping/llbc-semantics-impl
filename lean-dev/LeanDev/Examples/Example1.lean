@@ -13,6 +13,7 @@ fn main() {
     let mut px = &mut x;
     px = &mut (*px);
     *px = 42;
+    assert!(x == 42);
     print(x);
 }
 ```
@@ -20,13 +21,14 @@ fn main() {
 
 def X : TypedVar := Var.of "x" .int
 def PX : TypedVar := Var.of "px" (.refMut 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
-  locals := [X.decl, PX.decl]
+  locals := [X.decl, PX.decl, COND.decl]
   retVar := RET_V
   retTy := .unit
   body := seq [
@@ -34,6 +36,8 @@ def mainDecl : FunDecl := {
     PX.assign_to (X.borrowed Mut),
     PX.assign_to (PX.deref.borrowed Mut),
     PX.deref.assign_to (i 42),
+    COND.assign_to (X.copied.eq (i 42)),
+    assert_ COND.copied,
     print X,
     RET_V.assign_to u,
     ret

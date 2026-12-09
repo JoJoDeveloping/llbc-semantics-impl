@@ -15,6 +15,7 @@ fn main() {
     x.1 = &x.0;
     let xr = &x;
     let x11r = &(*(*xr).1).0;
+    assert!(*x11r == 1);
     print(*x11r);
 }
 ```
@@ -25,13 +26,14 @@ def YR : TypedVar := Var.of "yr" (.ref 0 (.pair .int .int))
 def X : TypedVar := Var.of "x" (.pair (.pair .int .int) (.ref 0 (.pair .int .int)))
 def XR : TypedVar := Var.of "xr" (.ref 0 (.pair (.pair .int .int) (.ref 0 (.pair .int .int))))
 def X11R : TypedVar := Var.of "x11r" (.ref 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
-  locals := [Y.decl, YR.decl, X.decl, XR.decl, X11R.decl]
+  locals := [Y.decl, YR.decl, X.decl, XR.decl, X11R.decl, COND.decl]
   retVar := RET_V
   retTy := .unit
   body := seq [
@@ -41,6 +43,8 @@ def mainDecl : FunDecl := {
     (X.field Snd).assign_to ((X.field Fst).borrowed Shr),
     XR.assign_to (X.borrowed Shr),
     X11R.assign_to ((((XR.deref.field Snd).deref).field Fst).borrowed Shr),
+    COND.assign_to (X11R.deref.copied.eq (i 1)),
+    assert_ COND.copied,
     print X11R.deref,
     RET_V.assign_to u,
     ret

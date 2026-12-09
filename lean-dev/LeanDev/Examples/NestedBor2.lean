@@ -12,6 +12,8 @@ fn main() {
     let x = (0, 1);
     let px = &x;
     let py = &((*px).0);
+    assert!(*py == 0);
+    assert!(x.1 == 1);
     print(x);
 }
 ```
@@ -20,19 +22,24 @@ fn main() {
 def X : TypedVar := Var.of "x" (.pair .int .int)
 def PX : TypedVar := Var.of "px" (.ref 0 (.pair .int .int))
 def PY : TypedVar := Var.of "py" (.ref 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
-  locals := [X.decl, PX.decl, PY.decl]
+  locals := [X.decl, PX.decl, PY.decl, COND.decl]
   retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (p (i 0) (i 1)),
     PX.assign_to (X.borrowed Shr),
     PY.assign_to ((PX.deref.field Fst).borrowed Shr),
+    COND.assign_to (PY.deref.copied.eq (i 0)),
+    assert_ COND.copied,
+    COND.assign_to ((X.field Snd).copied.eq (i 1)),
+    assert_ COND.copied,
     print X,
     RET_V.assign_to u,
     ret

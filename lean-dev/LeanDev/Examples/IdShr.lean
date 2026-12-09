@@ -16,6 +16,8 @@ fn main() {
     let py = &y;
     let x = id_shr(move py);
     let z = &((*x).0);
+    assert!(*z == 1);
+    assert!((*x).1 == 2);
 }
 ```
 -/
@@ -40,13 +42,14 @@ def Y : TypedVar := Var.of "y" (.pair .int .int)
 def PY : TypedVar := Var.of "py" (.ref 0 (.pair .int .int))
 def X : TypedVar := Var.of "x" (.ref 0 (.pair .int .int))
 def Z : TypedVar := Var.of "z" (.ref 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
 def RET_MAIN : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
-  locals := [Y.decl, PY.decl, X.decl, Z.decl]
+  locals := [Y.decl, PY.decl, X.decl, Z.decl, COND.decl]
   retVar := RET_MAIN
   retTy := .unit
   body := seq [
@@ -54,6 +57,10 @@ def mainDecl : FunDecl := {
     PY.assign_to (Y.borrowed Shr),
     call X "id_shr" [PY.moved],
     Z.assign_to ((X.deref.field Fst).borrowed Shr),
+    COND.assign_to (Z.deref.copied.eq (i 1)),
+    assert_ COND.copied,
+    COND.assign_to ((X.deref.field Snd).copied.eq (i 2)),
+    assert_ COND.copied,
     RET_MAIN.assign_to u,
     ret
   ]
