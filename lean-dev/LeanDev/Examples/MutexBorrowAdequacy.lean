@@ -1,11 +1,11 @@
 import LeanDev.Examples.Lib.MutexGuardBorrow
 import LeanDev.Examples.Lib.MemSwap
-import LeanDev.LinkedProgNestedAdequacy
 
 /-!
-# End-to-End Unconditional Iris `.NotStuck` Adequacy for `Mutex<&'2 mut Int>` (`MutexBorrowAdequacy`)
+# Direct `PL`-Level Iris `.NotStuck` Adequacy for `Mutex<&'2 mut Int>` (`MutexBorrowAdequacy`)
 
-Defines a closed `PL.Prog` (`mutexBorrowSwapPLProg`) containing the real `PL` implementations:
+Defines a closed hand-written `PL.Prog` (`mutexBorrowSwapPLProg`) containing the real `PL`
+implementations:
 - `mutexNewPLDeclOf (.refMut 2 .int) "mutex_new"`
 - `mutexLockPLDeclOf "mutex_lock"`
 - `guardDerefMutPLDeclOf "guard_deref_mut"`
@@ -18,9 +18,15 @@ Defines a closed `PL.Prog` (`mutexBorrowSwapPLProg`) containing the real `PL` im
   dereferences both mutexes a second time, reads `v1 = 99` and `v2 = 42`, drops both guards,
   and returns `v1 - v2 = 57`.
 
-Proves the closed, unconditional Iris `.NotStuck` adequacy theorem `mutex_borrow_swap_adequate`
-using `MutexGuardBorrow.lean`'s `mutexBorrowAdtEnv`, `mutexBorrowAdtEnv_wf`, and Section 2
-`LWP` specs with only standard axioms `[propext, Classical.choice, Quot.sound]`.
+Proves the closed, unconditional **direct `PL`-level** Iris `.NotStuck` adequacy theorem
+`mutex_borrow_swap_adequate` by composing `MutexGuardBorrow.lean`'s `mutexBorrowAdtEnv`,
+`mutexBorrowAdtEnv_wf`, and Section 2 `LWP` specs (`mutex_new_borrow_wp`,
+`mutex_lock_borrow_wp`, `guard_deref_mut_borrow_wp`, `guard_drop_borrow_wp`) with
+`memSwapPLDeclOf` (only standard axioms `[propext, Classical.choice, Quot.sound]`).
+Note: `mainMutexBorrowSwapPLDecl` is a hand-written `PL` client rather than an
+`LLBC`-compiled / `BorrowChecksSafeNested`-checked program, since safe `LinkedProgNested`
+linking of `guard_deref_mut` on `MutexGuard<'0, &'2 mut Int>` remains open behind `.adt`
+`flatMut`.
 -/
 
 namespace LeanDev.LLBC.MutexBorrowAdequacy

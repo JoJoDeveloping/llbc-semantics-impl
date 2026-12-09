@@ -5,8 +5,10 @@ import LeanDev.LinkedProgNested
 # Borrow-Generalizing `core::mem::swap<T>` (`LeanDev/Examples/Lib/MemSwapBorrow.lean`)
 
 Stage 3b-2 companion to `LeanDev/Examples/Lib/MemSwap.lean` lifting `τ.hasBorrows = false`
-to arbitrary `τ` satisfying `τ.flatMut = true` (including `τ = &'b mut Int` for
-`swap_via_guards<'0, &'b mut Int>`), keeping all of `LLBC/*` and `MemSwap.lean` untouched:
+to borrow-bearing mutable-reference payloads `τ = &'b mut τ_in` (`τ_in` borrow-free,
+specialized to `τ = &'b mut Int`), while `Examples/Lib/MemSwapShrBorrow.lean` covers
+shared-reference payloads `τ = &'b τ_in` (`τ_in` borrow-free, specialized to `τ = &'b Int`),
+keeping all of `LLBC/*` and `MemSwap.lean` untouched:
 1. `memSwapBorrowSigOf τ name`: `fn name<'0, '1, ...>(a : &'0 mut τ, b : &'1 mut τ) -> ()`
    with `regions := [0, 1] ++ memSwapBorrowInnerRegs τ` and `outlives := []`
    (matching `substGFunSig (fun _ => τ) gMemSwapSig` in `Generic/Decls.lean`).
@@ -15,8 +17,10 @@ to arbitrary `τ` satisfying `τ.flatMut = true` (including `τ = &'b mut Int` f
 3. `memSwapBorrowSem τ`: Stage 1a/2b DAG `FnSem` returning `[b_main0, b_main1]` plus
    `[b_pipe_c, b_main_c]` per `c ∈ memSwapBorrowInnerRegs τ` (`ins.reverse` in `pipe_c`,
    `ins` in `main_c`).
-4. `memSwapBorrowExternOf`, `memSwapBorrowExternOf_wellFormed`, and
-   `memSwapBorrowExternOf_externFnBodySound` against `ExternFnBodySoundNested`.
+4. `memSwapBorrowExternOf`, `memSwapBorrowExternOf_wellFormed` /
+   `memSwapBorrowExternOf_wellFormedDag`, and `memSwapBorrowExternOf_externFnBodySound` /
+   `memSwapBorrowExternOf_externFnBodySound_refMutInt` against `ExternFnBodySoundNested`
+   for borrow-free `τ` and mutable-reference payloads `τ = &'b mut τ_in` (`τ = &'b mut Int`).
 -/
 
 namespace LeanDev.LLBC.MemSwapLib

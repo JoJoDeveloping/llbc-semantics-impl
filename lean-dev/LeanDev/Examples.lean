@@ -157,7 +157,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 114 active example entry points (57 Stage 1a + 25 unconditional Stage 1b/2a/2b + 29 Stage 3/3b/4 generic adequacy + 3 Stage 3b-2 borrow-generalized `MutexGuard`/`mem::swap` adequacy). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 114 closed `PL` entry points (113 borrow-checked compiled `LLBC` programs: 57 Stage 1a + 25 unconditional Stage 1b/2a/2b + 29 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
