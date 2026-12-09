@@ -281,7 +281,7 @@ private theorem nodup_flatMap_regions {gfd : GFunDecl} {θ : TySubst}
     refine ⟨?_, ih (fun q hq => hps q (List.mem_cons_of_mem _ hq)) hnd_ps.2, ?_⟩
     · rcases hf p with h0 | h1
       · rw [h0]; simp
-      · rw [h1]; exact (hval p.1 (hps p List.mem_cons_self)).2.2.2.2.2.2.1
+      · rw [h1]; exact (hval p.1 (hps p List.mem_cons_self)).2.2.2.2.1
     · intro c hc1 d hc2 heq
       subst heq
       rw [List.mem_flatMap] at hc2
@@ -296,7 +296,7 @@ private theorem nodup_flatMap_regions {gfd : GFunDecl} {θ : TySubst}
         · exact h1 ▸ hq_c
       have hne : p.1.id ≠ q.1.id := fun he =>
         hnd_ps.1 (he ▸ List.mem_map_of_mem (f := fun x : TyParamDecl × LLBC.RegionVar => x.1.id) hq_mem)
-      exact (hval p.1 (hps p List.mem_cons_self)).2.2.2.2.2.2.2.2.2.2.2.2.2
+      exact (hval p.1 (hps p List.mem_cons_self)).2.2.2.2.2.2.2.2.2.2.2
         q.1 (hps q (List.mem_cons_of_mem _ hq_mem)) hne.symm c hc1' hq_c'
 
 private theorem nodup_implicitRegions_tyParam_ids {gfd : GFunDecl}
@@ -345,7 +345,7 @@ theorem fd_regions_nodup {gfd : GFunDecl} {θ : TySubst}
     subst heq
     rw [List.mem_flatMap] at hr2
     rcases hr2 with ⟨⟨tp, r_tp⟩, hp, hrc⟩
-    exact (hval tp (mem_implicitRegions_iff.mp hp).1).2.2.2.2.2.2.2.2.2.2.2.2.1 r hrc hr1
+    exact (hval tp (mem_implicitRegions_iff.mp hp).1).2.2.2.2.2.2.2.2.2.2.1 r hrc hr1
 
 theorem fanoutDagAbsIds_length (gfd : GFunDecl) (θ : TySubst)
     (rem : List (LLBC.RegionVar × List LLBC.Ty))
@@ -1095,7 +1095,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
     intro r hr hm
     rw [List.mem_flatMap] at hm
     rcases hm with ⟨⟨tp, r_tp⟩, hp, hrc⟩
-    exact (hval tp (mem_implicitRegions_iff.mp hp).1).2.2.2.2.2.2.2.2.2.2.2.2.1 r hrc hr
+    exact (hval tp (mem_implicitRegions_iff.mp hp).1).2.2.2.2.2.2.2.2.2.2.1 r hrc hr
   have hfind_exp_dag : ∀ (aid : LLBCSharp.AbsId) (ρ : LLBC.RegionVar),
       (aid, ρ) ∈ absIds.zip gfd.regions →
       LLBCSharp.lookupDagAbsId? mainPairsDag ρ = some (fanoutAbsId aid 0) := by
@@ -1167,7 +1167,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
           rcases hm with ⟨rfl, _⟩ | hm'
           · exact List.mem_cons_self
           · exact List.mem_cons_of_mem _ (ihz hm')
-      exact (hval tp (mem_implicitRegions_iff.mp (List.of_mem_zip hmem).2).1).2.2.2.2.2.2.2.2.2.2.2.2.1
+      exact (hval tp (mem_implicitRegions_iff.mp (List.of_mem_zip hmem).2).1).2.2.2.2.2.2.2.2.2.2.1
         c (hm_fst hzip)
     simp only [hc_not, ↓reduceIte]
     exact lookupDagAbsId?_flatMap_fanout mainImpIds gfd.implicitRegions hlenImp
@@ -1299,7 +1299,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
     | true => simp [hne] at hrc
     | false =>
       simp [hne] at hrc
-      exact (hval tp (mem_implicitRegions_iff.mp hp).1).2.2.2.2.2.2.2.2.2.2.2.2.1 ρ hrc hρ
+      exact (hval tp (mem_implicitRegions_iff.mp hp).1).2.2.2.2.2.2.2.2.2.2.1 ρ hrc hρ
   -- Now prove explicit equality and implicit equality!
   have htaint_map : (taintAllNoPureShr b { LLBCSharp.State.empty with
       abs := substGAbsListFanout false (fun _ => 0) gfd.tyParams θ A_in }).abs =
@@ -1920,7 +1920,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
               have hun := unmapRegion_implicit_eq hval hnd_id hp_reg.1 hp_reg.2.1 hp_reg.2.2 hc_mem
               refine ⟨hun, by rw [hfind_imp_main_dag mid tp r_tp hmem_m hzip]; rfl, ?_, ?_, ?_, ?_, ?_⟩
               · have hc_not_fn : c ∉ gfd.regions :=
-                  (hval tp hp_reg.1).2.2.2.2.2.2.2.2.2.2.2.2.1 c hc_mem
+                  (hval tp hp_reg.1).2.2.2.2.2.2.2.2.2.2.1 c hc_mem
                 have hflt_nil : fd.nestedInnerRegionsDag.filter (fun r_in =>
                     (fd.outerRegionsOfInnerDag r_in).contains c) = [] := by
                   rw [List.filter_eq_nil_iff]
@@ -2520,7 +2520,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
                             exact Option.some.inj hp'_reg.2.2.symm
                           subst hr_eq
                           rw [hou_empty] at hne'; cases hne'
-                        exact (hval tp hp_reg.1).2.2.2.2.2.2.2.2.2.2.2.2.2 tp'
+                        exact (hval tp hp_reg.1).2.2.2.2.2.2.2.2.2.2.2 tp'
                           (mem_implicitRegions_iff.mp hp').1 hnot_eq c hc_mem hrc'
                     have hA1_nil : (lowerFanoutAbsMap gfd.tyParams θ A_main M_imp c).1 = [] := by
                       have hnot : r_tp ∉ gfd.regions :=

@@ -9,17 +9,18 @@ import LeanDev.Examples.GenericSafeAdequacyMulti
 import LeanDev.Examples.GenericSafeAdequacyMulti2
 import LeanDev.Examples.GenericSafeAdequacyMulti3
 import LeanDev.Examples.GenericSafeInstBoxLeak
+import LeanDev.Examples.GenericSafeInstShr
 
 /-!
 # Stage 3 & Stage 4 Generic Safe Adequacy Aggregator (`Examples/GenericSafe.lean`)
 
-Combines all **26** closed, unconditional `_root_.Iris.ProgramLogic.adequate .NotStuck`
+Combines all **29** closed, unconditional `_root_.Iris.ProgramLogic.adequate .NotStuck`
 theorems instantiated directly from single-pass generic `GenDeriv` derivations (`id`,
 `swap`, `f_mut2`, `choose`, `swap_via_guards`, `leak_and_swap`) across Pure (`Int`,
-`&'2 mut Int`), `Cell<Int>`, `Mutex<Int>`, `MutexGuard<'2, Int>`, Stage 3b-3
-multi-lifetime `(&'2 mut Int, &'3 mut Int)` callers, and Stage 4 polymorphic
-`box_leak_val` / `leak_and_swap` callers (`Int`, `Cell<Int>`) without monomorphic
-re-borrow-checking.
+`&'2 mut Int`), Stage 3b-1 shared-borrow-in-type-parameter (`&'2 Int`), `Cell<Int>`,
+`Mutex<Int>`, `MutexGuard<'2, Int>`, Stage 3b-3 multi-lifetime
+`(&'2 mut Int, &'3 mut Int)` callers, and Stage 4 polymorphic `box_leak_val` /
+`leak_and_swap` callers (`Int`, `Cell<Int>`) without monomorphic re-borrow-checking.
 -/
 
 namespace LeanDev.LLBC.GenericSafe
@@ -29,7 +30,7 @@ open LeanDev.LLBC.GenericSafeAdequacyPure
 open LeanDev.LLBC.GenericSafeAdequacyMutex
 open LeanDev.LLBC.GenericSafeAdequacyBoxLeak
 
-/-- Combined closed unconditional end-to-end Iris `.NotStuck` adequacy theorem across all 26 Stage 3 & Stage 4 generic-safe callers. -/
+/-- Combined closed unconditional end-to-end Iris `.NotStuck` adequacy theorem across all 29 Stage 3 & Stage 4 generic-safe callers. -/
 theorem generic_safe_all_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_int" [])
@@ -134,7 +135,19 @@ theorem generic_safe_all_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_leak_and_swap_cell" [])
       (initPLProgRtState (mainLeakAndSwapCellLinkedProg f_sem_las_cell).toPLProg)
-      (fun v _ => v = .val [.lit (.int 0)]) :=
+      (fun v _ => v = .val [.lit (.int 0)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_shr_int" [])
+      (initPLProgRtState (mainSwapShrIntLinkedProg f_sem_swap_shr_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 300)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_shr_int" [])
+      (initPLProgRtState (mainChooseShrIntLinkedProg f_sem_choose_shr_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_f_mut2_shr_int" [])
+      (initPLProgRtState (mainFMut2ShrIntLinkedProg f_sem_fmut2_shr_int).toPLProg)
+      (fun v _ => v = .val [.lit (.int 200)]) :=
   ⟨id_int_adequate,
    swap_int_adequate,
    swap_mut_int_adequate,
@@ -160,7 +173,10 @@ theorem generic_safe_all_adequate :
    GenericSafeAdequacyMulti2.choose_mut_pair_adequate,
    GenericSafeAdequacyMulti3.f_mut2_mut_pair_adequate,
    leak_and_swap_int_adequate,
-   leak_and_swap_cell_adequate⟩
+   leak_and_swap_cell_adequate,
+   swap_shr_int_adequate,
+   choose_shr_int_adequate,
+   f_mut2_shr_int_adequate⟩
 
 #print axioms generic_safe_all_adequate
 

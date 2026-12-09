@@ -1825,16 +1825,25 @@ private theorem splitPendingByTy_counts_le (R : List RegionVar) (v : Val) (τ : 
       ∀ w ∈ (splitPendingByTy R v τ).2.1, w.countLoanMut ℓ' = 0) ∧
     (∀ ℓ', (splitPendingByTy R v τ).1.countBorrowMut ℓ' +
       listSumCnt (Val.countBorrowMut ℓ') (splitPendingByTy R v τ).2.1 ≤ v.countBorrowMut ℓ') ∧
-    (∀ ℓ' τ_ref, (splitPendingByTy R v τ).1.badBorrowShrResTy ℓ' τ_ref ≤ v.badBorrowShrResTy ℓ' τ_ref ∧
-      ∀ w ∈ (splitPendingByTy R v τ).2.1, w.badBorrowShrResTy ℓ' τ_ref = 0) ∧
+    (∀ ℓ' τ_ref, (splitPendingByTy R v τ).1.badBorrowShrResTy ℓ' τ_ref +
+      listSumCnt (Val.badBorrowShrResTy ℓ' τ_ref) (splitPendingByTy R v τ).2.1 ≤
+      v.badBorrowShrResTy ℓ' τ_ref) ∧
     (∀ w ∈ (splitPendingByTy R v τ).2.1,
       w.noStackedLoanShr = Bool.true ∧ w.outerLoanShr?.isNone = Bool.true ∧
       (∀ ℓ', w.treeSum (fLoanShr ℓ') = 0) ∧ (∀ ℓ' τ_ref, w.badLoanShrTy ℓ' τ_ref = 0)) := by
   induction v generalizing τ with
   | loanShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.canSplitPendingMut] at hvalid
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ =>
     cases τ <;> simp [splitPendingByTy, listSumCnt]
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ =>
+      dsimp only [splitPendingByTy]; split <;>
+        simp [Val.treeSum, fLoanMut, fBorMut, Val.countSym, Val.countLoanMut,
+          Val.countBorrowMut, Val.badBorrowShrResTy, listSumCnt,
+          Val.noStackedLoanShr, Val.outerLoanShr?, Val.badLoanShrTy, fLoanShr]
+    | _ => simp [splitPendingByTy, listSumCnt]
   | loanMut _ _ =>
     cases τ with
     | refMut _ _ =>
@@ -1889,8 +1898,10 @@ private theorem splitPendingByTy_counts_le (R : List RegionVar) (v : Val) (τ : 
             simp only [listSumCnt, List.map_cons, List.map_nil, List.sum_cons,
               List.sum_nil, Nat.add_zero, Val.countBorrowMut]
             have := hcbm ℓ'; omega,
-          fun ℓ' τ_ref => ⟨Nat.le_trans (hbs ℓ' τ_ref).1 (by simp [Val.badBorrowShrResTy]),
-            fun u hu => by simp at hu; subst hu; simp [Val.badBorrowShrResTy]⟩,
+          fun ℓ' τ_ref => by
+            simp only [listSumCnt, List.map_cons, List.map_nil, List.sum_cons,
+              List.sum_nil, Nat.add_zero, Val.badBorrowShrResTy]
+            have := hbs ℓ' τ_ref; omega,
           fun u hu => by
             simp at hu; subst hu
             exact ⟨rfl, rfl, fun _ => rfl, fun _ _ => rfl⟩⟩
@@ -1903,7 +1914,9 @@ private theorem splitPendingByTy_counts_le (R : List RegionVar) (v : Val) (τ : 
           fun ℓ' => by
             simp only [Val.countBorrowMut]
             have := hcbm ℓ'; omega,
-          fun ℓ' τ_ref => ⟨by simpa [Val.badBorrowShrResTy] using (hbs ℓ' τ_ref).1, (hbs ℓ' τ_ref).2⟩,
+          fun ℓ' τ_ref => by
+            simp only [Val.badBorrowShrResTy]
+            have := hbs ℓ' τ_ref; omega,
           hws⟩
     | _ => simp [splitPendingByTy, listSumCnt]
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -1931,8 +1944,10 @@ private theorem splitPendingByTy_counts_le (R : List RegionVar) (v : Val) (τ : 
           simp only [listSumCnt, List.map_append, List.sum_append, Val.countBorrowMut]
           have h0 := hcbm0 ℓ'; have h1 := hcbm1 ℓ'
           simp only [listSumCnt] at h0 h1; omega,
-        fun ℓ' τ_ref => ⟨by simp only [Val.badBorrowShrResTy]; exact Nat.add_le_add (hbs0 ℓ' τ_ref).1 (hbs1 ℓ' τ_ref).1,
-          fun w hw => by rcases List.mem_append.mp hw with h | h; exact (hbs0 ℓ' τ_ref).2 w h; exact (hbs1 ℓ' τ_ref).2 w h⟩,
+        fun ℓ' τ_ref => by
+          simp only [listSumCnt, List.map_append, List.sum_append, Val.badBorrowShrResTy]
+          have h0 := hbs0 ℓ' τ_ref; have h1 := hbs1 ℓ' τ_ref
+          simp only [listSumCnt] at h0 h1; omega,
         fun w hw => by rcases List.mem_append.mp hw with h | h; exact hws0 w h; exact hws1 w h⟩
     | _ => simp [splitPendingByTy, listSumCnt]
 
@@ -1945,8 +1960,12 @@ private theorem splitPendingByTy_fst_no_loanShr_treeSum {R : List RegionVar} {v 
   induction v generalizing τ with
   | loanShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.canSplitPendingMut] at hvalid
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ =>
     cases τ <;> exact ⟨fun _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ => dsimp only [splitPendingByTy]; split <;> exact ⟨fun _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+    | _ => exact ⟨fun _ => rfl, fun _ _ => rfl, rfl, rfl⟩
   | loanMut _ _ =>
     cases τ with
     | refMut _ _ => dsimp only [splitPendingByTy]; split <;> exact ⟨fun _ => rfl, fun _ _ => rfl, rfl, rfl⟩
@@ -2019,9 +2038,13 @@ private theorem splitPendingByTy_pipeProjs_props (R : List RegionVar) (v : Val) 
     ((∀ σ, v.countSym σ ≤ 1) →
       (((splitPendingByTy R v τ).2.2.filter AbsProj.isProjBorrows).map AbsProj.symId).Nodup) := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _
+  | lit _ | rawPtr _ _ _ | bot _ | borrowRes _ _
   | loanShr _ _ | sym _ _ | ignored _ =>
     cases τ <;> simp [splitPendingByTy]
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ => dsimp only [splitPendingByTy]; split <;> simp
+    | _ => simp [splitPendingByTy]
   | loanMut ℓ_m τ_m =>
     cases τ with
     | refMut ρ' _ =>
@@ -2130,6 +2153,10 @@ where
       cases τu with
       | refMut _ _ => dsimp [splitPendingByTy]; split <;> simp [Val.countSym]
       | _ => simp [splitPendingByTy]
+    | borrowShr _ _ =>
+      cases τu with
+      | ref _ _ => dsimp only [splitPendingByTy]; split <;> simp [Val.countSym]
+      | _ => simp [splitPendingByTy]
     | _ => cases τu <;> simp [splitPendingByTy]
 
 private theorem splitPendingByTy_symWithTy_of_matches {R : List RegionVar} {v : Val} {τ : Ty}
@@ -2143,9 +2170,15 @@ private theorem splitPendingByTy_symWithTy_of_matches {R : List RegionVar} {v : 
     (∀ σ, valContainsSymB σ (splitPendingByTy R v τ).1 = Bool.true →
       valContainsSymB σ v = Bool.true) := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _
+  | lit _ | rawPtr _ _ _ | bot _ | borrowRes _ _
   | loanShr _ _ | sym _ _ | ignored _ =>
     cases τ <;> simp [splitPendingByTy]
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ =>
+      dsimp only [splitPendingByTy]; split <;>
+        simp [valContainsAnySymWithTy, valContainsSymBWithTy, valContainsSymWithTy, valContainsSymB]
+    | _ => simp [splitPendingByTy]
   | loanMut _ _ =>
     cases τ with
     | refMut _ _ =>
@@ -2474,12 +2507,9 @@ private theorem isZeroOf_badBorrowShrResTy_splitPending {ℓ_ref : Loan} {τ_ref
     have : (Val.borrowMut ℓ v_gb).badBorrowShrResTy ℓ_ref τ_ref = v_gb.badBorrowShrResTy ℓ_ref τ_ref := rfl
     omega
   have hcnt := splitPendingByTy_counts_le R_reg v_gb τ_in hvalid
-  have hw_z : (splitPendingByTy R_reg v_gb τ_in).1.badBorrowShrResTy ℓ_ref τ_ref = 0 := by
-    have := (hcnt.2.2.2.2.2.1 ℓ_ref τ_ref).1; omega
-  have hls_z : listSumCnt (Val.badBorrowShrResTy ℓ_ref τ_ref) (splitPendingByTy R_reg v_gb τ_in).2.1 = 0 := by
-    simp only [listSumCnt]; rw [list_sum_eq_zero_iff]; intro n hn
-    obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hn
-    exact (hcnt.2.2.2.2.2.1 ℓ_ref τ_ref).2 w hw
+  have hsum_z := hcnt.2.2.2.2.2.1 ℓ_ref τ_ref
+  have hw_z : (splitPendingByTy R_reg v_gb τ_in).1.badBorrowShrResTy ℓ_ref τ_ref = 0 := by omega
+  have hls_z : listSumCnt (Val.badBorrowShrResTy ℓ_ref τ_ref) (splitPendingByTy R_reg v_gb τ_in).2.1 = 0 := by omega
   have hz₁ := hz.of_hole_update_le hadd hbor hupd₁ huniq_bor (by simp [Val.badBorrowShrResTy])
   have hz₂ := hz₁.of_hole_update_le hadd hlook₁ hupd₂ huniq₁ (by rw [hw_z]; exact Nat.zero_le _)
   have hb_out := absSumCnt_updateAbs (cnt := Val.badBorrowShrResTy ℓ_ref τ_ref)
@@ -3363,8 +3393,13 @@ private theorem splitPendingByTy_absValNoNestedRef (R : List RegionVar) {v : Val
     absValNoNestedRef (splitPendingByTy R v τ).1 = Bool.true ∧
     ∀ w ∈ (splitPendingByTy R v τ).2.1, absValNoNestedRef w = Bool.true := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | ignored _ =>
     cases τ <;> simp_all [SplitPendingArgOK, splitPendingByTy, absValNoNestedRef]
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ =>
+      dsimp only [splitPendingByTy]; split <;> simp [absValNoNestedRef]
+    | _ => simp_all [SplitPendingArgOK]
   | loanMut _ _ =>
     cases τ with
     | refMut _ _ => dsimp only [splitPendingByTy]; split <;> simp [absValNoNestedRef]

@@ -32,8 +32,6 @@ def ValidTySubstMulti (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
   ∀ tp ∈ tps,
     let τ := θ tp.id
     let τs := LLBCSharp.toSymbolicTy τ
-    (tp.noShrBorrows = true → τs.hasShrBorrows = false) ∧
-    τs.hasTopRef = false ∧
     τs.noRefInRef = true ∧
     τs.flatMut = true ∧
     τs.isFlatSymForget = true ∧
@@ -59,8 +57,8 @@ theorem ValidTySubstMulti.of_validTySubst {tps : List TyParamDecl}
     (h : ValidTySubst tps fnRegions θ) :
     ValidTySubstMulti tps fnRegions θ := by
   intro tp htp
-  rcases h tp htp with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
-  exact ⟨h1, h2, h3, h4, h5, h6, nodup_of_length_le_one h7, h8, h9, h10, h11, h12, h13, h14⟩
+  rcases h tp htp with ⟨h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
+  exact ⟨h3, h4, h5, h6, nodup_of_length_le_one h7, h8, h9, h10, h11, h12, h13, h14⟩
 
 /-- Decidable checker for `ValidTySubstMulti` (for 1-line `by decide` instantiation proofs). -/
 def validTySubstMultiBool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
@@ -68,8 +66,6 @@ def validTySubstMultiBool (tps : List TyParamDecl) (fnRegions : List LLBC.Region
   tps.all fun tp =>
     let τ := θ tp.id
     let τs := LLBCSharp.toSymbolicTy τ
-    (!tp.noShrBorrows || !τs.hasShrBorrows) &&
-    !τs.hasTopRef &&
     τs.noRefInRef &&
     τs.flatMut &&
     τs.isFlatSymForget &&
@@ -92,9 +88,8 @@ theorem validTySubstMultiBool_sound {tps : List TyParamDecl} {fnRegions : List L
   simp only [validTySubstMultiBool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
     decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
   have htp_ok := h tp htp
-  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
-  refine ⟨?_, h2, h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro hns; simp [hns] at h1; exact h1
+  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
+  refine ⟨h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro hc; simp [hc] at h8; exact h8
   · intro hf; simp [hf] at h9; exact h9
   · intro hs; simp [hs] at h10; exact h10
@@ -183,7 +178,7 @@ theorem substGTySym_isCopy_of_isCopyOf_multi {tps : List TyParamDecl} {fnRegs : 
     | some tp =>
       rw [hfind] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
-      have hcopy := (hval tp hmem).2.2.2.2.2.2.2.1 h
+      have hcopy := (hval tp hmem).2.2.2.2.2.1 h
       rw [← heq]
       simpa [substGTySym, substGTy, toSymbolicTy_isCopy_eq_fanout] using hcopy
 
@@ -242,8 +237,17 @@ theorem substGTySym_hasBorrows_false_multi {tps : List TyParamDecl}
       simp only [Bool.not_eq_false'] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
       rw [← heq]
-      exact (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 h
+      exact (hval tp hmem).2.2.2.2.2.2.2.2.2.1 h
 end
+
+private theorem hasTopRef_false_of_hasBorrows_false_multi :
+    ∀ {τ : LLBCSharp.Ty}, τ.hasBorrows = false → τ.hasTopRef = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .refMut _ _, _ | .unsafeCell _, _ | .adt _, _ => rfl
+  | .ref _ _, h => by simp [LLBCSharp.Ty.hasBorrows] at h
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.hasTopRef, hasTopRef_false_of_hasBorrows_false_multi h.1,
+      hasTopRef_false_of_hasBorrows_false_multi h.2]
 
 theorem substGTySym_hasTopRef_false_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ) :
@@ -263,9 +267,11 @@ theorem substGTySym_hasTopRef_false_multi {tps : List TyParamDecl} {fnRegs : Lis
     cases hfind : tps.find? (·.id == α) with
     | none => rw [hfind] at h; cases h
     | some tp =>
+      rw [hfind] at h
+      simp only [Bool.not_eq_false'] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
       rw [← heq]
-      exact (hval tp hmem).2.1
+      exact hasTopRef_false_of_hasBorrows_false_multi ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 h)
 
 theorem substGTySym_noRefInRef_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ) :
@@ -293,7 +299,7 @@ theorem substGTySym_noRefInRef_multi {tps : List TyParamDecl} {fnRegs : List LLB
     | none => rw [hfind] at h; cases h
     | some tp =>
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
-      rw [← heq]; exact (hval tp hmem).2.2.1
+      rw [← heq]; exact (hval tp hmem).1
 
 theorem substGTySym_flatMut_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ) :
@@ -330,7 +336,7 @@ theorem substGTySym_flatMut_multi {tps : List TyParamDecl} {fnRegs : List LLBC.R
     | none => rw [hfind] at h; cases h
     | some tp =>
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
-      rw [← heq]; exact (hval tp hmem).2.2.2.1
+      rw [← heq]; exact (hval tp hmem).2.1
 
 mutual
 private theorem substGTyList_noRawPtrRegions_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -385,7 +391,7 @@ theorem substGTySym_noRawPtrRegions_multi {tps : List TyParamDecl} {fnRegs : Lis
     | none => rw [hfind] at h; cases h
     | some tp =>
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
-      rw [← heq]; exact (hval tp hmem).2.2.2.2.2.1
+      rw [← heq]; exact (hval tp hmem).2.2.2.1
 end
 
 theorem substGValWith_hasPlainTy_multi (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)

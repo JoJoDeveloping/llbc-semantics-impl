@@ -380,7 +380,7 @@ private theorem allRegionsGen_mapRegion_empty {tps : List TyParamDecl}
           simp only [hnb, Bool.false_eq_true, ↓reduceIte, him, List.mem_singleton] at hr
           subst hr
           rw [mapRegion_of_tp himp_uniq htp him]
-          have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.2.2.1
+          have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.1
           have hb' : (substGTySym θ (.tvar tp.id)).hasBorrows = false := by simpa [hid] using hb
           have hnoreg := hasNoRegions_of_hasBorrows_false_of_noRawPtrRegions _ hb' hnr_c
           exact llbcSharp_hasNoRegions_eq_allRegions_nil (θ tp.id) hnoreg
@@ -1633,7 +1633,7 @@ private theorem allRegions_tvar_eq_of_validTySubst {tps : List TyParamDecl}
     (substGTySym θ (.tvar tp.id)).allRegions = [] ∨
       ∃ c, (substGTySym θ (.tvar tp.id)).allRegions = [c] := by
   have h := hval tp htp
-  have hlen := h.2.2.2.2.2.2.1
+  have hlen := h.2.2.2.2.1
   rcases he : (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions with _ | ⟨c, tl⟩
   · exact Or.inl (by dsimp only [substGTySym, substGTy]; rw [he])
   · cases tl with
@@ -2633,7 +2633,7 @@ private theorem mapRegion_length_le_one {tps : List TyParamDecl} {fnRegs : List 
   unfold mapRegion
   cases hfind : tps.find? (fun tp => tp.implicitRegion == some r) with
   | none => simp
-  | some tp => exact (hval tp (List.mem_of_find?_eq_some hfind)).2.2.2.2.2.2.1
+  | some tp => exact (hval tp (List.mem_of_find?_eq_some hfind)).2.2.2.2.1
 
 private theorem filterMap_projBorrows_of_regions (tps : List TyParamDecl)
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
@@ -2845,7 +2845,7 @@ private theorem gTy_isFlatSymForget_subst {tps : List TyParamDecl} {fnRegs : Lis
       have hmem := List.mem_of_find?_eq_some hfind
       have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
       rw [← heq]
-      exact (hval tp hmem).2.2.2.2.1
+      exact (hval tp hmem).2.2.1
 
 /-- Computably synthesize the `SemEnv E` continuation transformation for a `ToAbsGen` derivation
     lowered under `(expandRefMut, loanOf, tps, θ, keptIds)`. -/

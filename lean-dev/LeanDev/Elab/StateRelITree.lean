@@ -3435,8 +3435,7 @@ theorem reorgITree_of_reorgSplitPendingMutMultiITree? {E : Effect} {R : Type}
   rename_i Ω₁ hupd₁
   split at hinfo <;> try contradiction
   rename_i hsplitCond
-  rcases (Bool.and_eq_true _ _).mp hsplitCond with ⟨hsplit3, hnoShrPipe⟩
-  rcases (Bool.and_eq_true _ _).mp hsplit3 with ⟨hsplit2, hsplitOK⟩
+  rcases (Bool.and_eq_true _ _).mp hsplitCond with ⟨hsplit2, hsplitOK⟩
   rcases (Bool.and_eq_true _ _).mp hsplit2 with ⟨hsplit1, hdisj⟩
   rcases (Bool.and_eq_true _ _).mp hsplit1 with ⟨hne, hnd⟩
   split at hinfo <;> try contradiction

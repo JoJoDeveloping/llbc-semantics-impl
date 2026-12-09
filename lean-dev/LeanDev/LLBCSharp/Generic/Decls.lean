@@ -154,7 +154,7 @@ theorem substGFunSig_gGuardDropSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = fals
 /-- `fn id<T>(x : T) -> T { ret := move x; return }` -/
 def idGenDecl : GFunDecl :=
   { name := "id"
-    tyParams := [{ id := 0, implicitRegion := some 10, noShrBorrows := false }]
+    tyParams := [{ id := 0, implicitRegion := some 10 }]
     regions := []
     params := [("x", .tvar 0)]
     locals := []
@@ -256,6 +256,8 @@ def θ_int : TySubst := fun _ => .int
 
 def θ_mutInt (c : LLBC.RegionVar) : TySubst := fun _ => .refMut c .int
 
+def θ_shrInt (c : LLBC.RegionVar) : TySubst := fun _ => .ref c .int
+
 def θ_cellInt : TySubst := fun _ => .adt (LLBC.CellLib.cellSpec .int)
 
 def θ_mutexInt : TySubst := fun _ => .adt (LLBC.MutexGuardLib.mutexSpec .int)
@@ -271,6 +273,10 @@ theorem validTySubst_id_int :
 
 theorem validTySubst_id_mutInt :
     ValidTySubst idGenDecl.tyParams idGenDecl.regions (θ_mutInt 2) :=
+  validTySubstBool_sound (by decide)
+
+theorem validTySubst_id_shrInt :
+    ValidTySubst idGenDecl.tyParams idGenDecl.regions (θ_shrInt 2) :=
   validTySubstBool_sound (by decide)
 
 theorem validTySubst_id_cellInt :
@@ -339,41 +345,36 @@ theorem validTySubst_fMut2_mutexInt :
     ValidTySubst fMut2GenDecl.tyParams fMut2GenDecl.regions θ_mutexInt :=
   validTySubstBool_sound (by decide)
 
-/-! ### `MutexGuard<'2, Int>`: Non-`hasShrBorrows` Validity & `mutBeforeSymProj` Rejection -/
+/-! ### Shared-Borrow & `MutexGuard<'2, Int>` `ValidTySubst` Witnesses (`&'2 Int`, `MutexGuard<'2, Int>`) -/
 
 /-- `MutexGuard<'2, Int>` has `regionBackModels := [none]`, so `hasShrBorrows = true`. -/
 theorem mutexGuardInt_hasShrBorrows :
     (LLBCSharp.toSymbolicTy (θ_mutexGuardInt 2 0)).hasShrBorrows = true := by
   decide
 
-/-- Every other `ValidTySubst` conjunct holds for `θ_mutexGuardInt 2 0`
-    (ready for `id<T>` once `TyParamDecl` gains a `noShrBorrows` flag). -/
-theorem mutexGuardInt_nonShrValid :
-    let τs := LLBCSharp.toSymbolicTy (θ_mutexGuardInt 2 0)
-    τs.hasTopRef = false ∧
-    τs.noRefInRef = true ∧
-    τs.flatMut = true ∧
-    τs.isFlatSymForget = true ∧
-    τs.noRawPtrRegions = true ∧
-    τs.allRegions.length ≤ 1 ∧
-    (∀ ρ ∈ τs.allRegions, ρ ∉ ([0, 1] : List LLBC.RegionVar)) := by
-  dsimp
-  refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, ?_⟩
-  decide
+theorem validTySubst_swap_shrInt :
+    ValidTySubst swapGenDecl.tyParams swapGenDecl.regions (θ_shrInt 2) :=
+  validTySubstBool_sound (by decide)
 
-/-- `swap`, `choose`, and `f_mut2` place `T` inside `&'0 mut T`, where `mutBeforeSymProj`
-    requires `!τ.hasShrBorrows`; hence `validTySubstBool` rejects `θ_mutexGuardInt 2`. -/
-theorem validTySubstBool_swap_mutexGuardInt_false :
-    validTySubstBool swapGenDecl.tyParams swapGenDecl.regions (θ_mutexGuardInt 2) = false := by
-  decide
+theorem validTySubst_choose_shrInt :
+    ValidTySubst chooseGenDecl.tyParams chooseGenDecl.regions (θ_shrInt 2) :=
+  validTySubstBool_sound (by decide)
 
-theorem validTySubstBool_choose_mutexGuardInt_false :
-    validTySubstBool chooseGenDecl.tyParams chooseGenDecl.regions (θ_mutexGuardInt 2) = false := by
-  decide
+theorem validTySubst_fMut2_shrInt :
+    ValidTySubst fMut2GenDecl.tyParams fMut2GenDecl.regions (θ_shrInt 2) :=
+  validTySubstBool_sound (by decide)
 
-theorem validTySubstBool_fMut2_mutexGuardInt_false :
-    validTySubstBool fMut2GenDecl.tyParams fMut2GenDecl.regions (θ_mutexGuardInt 2) = false := by
-  decide
+theorem validTySubst_swap_mutexGuardInt :
+    ValidTySubst swapGenDecl.tyParams swapGenDecl.regions (θ_mutexGuardInt 2) :=
+  validTySubstBool_sound (by decide)
+
+theorem validTySubst_choose_mutexGuardInt :
+    ValidTySubst chooseGenDecl.tyParams chooseGenDecl.regions (θ_mutexGuardInt 2) :=
+  validTySubstBool_sound (by decide)
+
+theorem validTySubst_fMut2_mutexGuardInt :
+    ValidTySubst fMut2GenDecl.tyParams fMut2GenDecl.regions (θ_mutexGuardInt 2) :=
+  validTySubstBool_sound (by decide)
 
 /-! ### `swap_via_guards<'0, T: Send + NoBorrows>` (`swapViaGuardsGenDecl`) -/
 

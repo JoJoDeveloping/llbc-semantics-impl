@@ -803,7 +803,7 @@ theorem instRegions_eq_append_flat_ef {gfd : GFunDecl} {θ : TySubst}
         | some r_tp =>
           simp [hnb, hreg, ih']
       · have hno : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false :=
-          (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+          (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
         have hnil := hasBorrows_false_imp_allRegions_nil_top _ hno
         simp [hnb, hnil, ih']
   have hdisj : ∀ r ∈ gfd.tyParams.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions),
@@ -811,7 +811,7 @@ theorem instRegions_eq_append_flat_ef {gfd : GFunDecl} {θ : TySubst}
     intro r hr
     rw [List.mem_flatMap] at hr
     obtain ⟨tp, htp, hrm⟩ := hr
-    exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.1 r hrm
+    exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 r hrm
   have hnd : (gfd.tyParams.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)).Nodup := by
     let rec hloop : ∀ (tps : List TyParamDecl),
         (tps.map TyParamDecl.id).Nodup →
@@ -822,7 +822,7 @@ theorem instRegions_eq_append_flat_ef {gfd : GFunDecl} {θ : TySubst}
         simp only [List.map_cons, List.nodup_cons, List.mem_map] at hndr
         have htp := htps tp List.mem_cons_self
         have hr1 : (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.Nodup :=
-          (hval tp htp).2.2.2.2.2.2.1
+          (hval tp htp).2.2.2.2.1
         have hr2 := hloop rest hndr.2 (fun q hq => htps q (List.mem_cons_of_mem _ hq))
         rw [List.flatMap_cons, List.nodup_append]
         refine ⟨hr1, hr2, fun r hr r' hrest heq => ?_⟩
@@ -830,7 +830,7 @@ theorem instRegions_eq_append_flat_ef {gfd : GFunDecl} {θ : TySubst}
         rw [List.mem_flatMap] at hrest
         obtain ⟨tp', htp', hrm'⟩ := hrest
         have hne : tp'.id ≠ tp.id := fun h => hndr.1 ⟨tp', htp', h⟩
-        exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.2 tp' (htps tp' (List.mem_cons_of_mem _ htp')) hne r hr hrm'
+        exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.2 tp' (htps tp' (List.mem_cons_of_mem _ htp')) hne r hr hrm'
     exact hloop gfd.tyParams hnd_id (fun _ h => h)
   dsimp only [instRegions, GFunDecl.implicitRegions]
   rw [dedupRegionsAux_cons_id_ef hdisj hnd, hflat_eq gfd.tyParams (fun _ h => h)]
@@ -1070,7 +1070,7 @@ private theorem mem_allRegions_substGTySym_of_ef {tps : List TyParamDecl}
         refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨(tp, r_tp), ?_, hr⟩)
         exact List.mem_filterMap.mpr ⟨tp, htp, by simp [hnb, hreg]⟩
     · have hno : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false :=
-        (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+        (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
       rw [hasBorrows_false_imp_allRegions_nil_top _ hno] at hr; cases hr
 termination_by τ => sizeOf τ
 decreasing_by all_goals (simp_wf; try omega)
@@ -1177,7 +1177,7 @@ theorem outlives_substGFunDecl_eq_nil_ef (gfd : GFunDecl) (θ : TySubst)
   · cases hb : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows
     · rw [hasBorrows_false_imp_allRegions_nil_top _ hb]; rfl
     · simp [htpOut tp htp hnb hb]
-  · have hno := (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+  · have hno := (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
     rw [hasBorrows_false_imp_allRegions_nil_top _ hno]; rfl
 
 mutual
@@ -2015,7 +2015,7 @@ theorem buildGenAbsList_subst_flat_expand_fanout
               intro ⟨r_c, idx⟩ hr_c
               have hr_mem : r_c ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions := by
                 rw [hall]; exact mem_fst_of_mem_zipIdx_ef hr_c
-              have hr_not_fn : r_c ∉ gfd.regions := (hval p.1 htp).2.2.2.2.2.2.2.2.2.2.2.2.1 r_c hr_mem
+              have hr_not_fn : r_c ∉ gfd.regions := (hval p.1 htp).2.2.2.2.2.2.2.2.2.2.1 r_c hr_mem
               have hcon_fn : gfd.regions.contains r_c = false :=
                 Bool.eq_false_iff.mpr (fun h => hr_not_fn (List.contains_iff_mem.mp h))
               have hfind_c : gfd.tyParams.find? (fun tp' => !tp'.noBorrows && (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains r_c) =
@@ -2030,7 +2030,7 @@ theorem buildGenAbsList_subst_flat_expand_fanout
                   simp only [Bool.and_eq_true, List.contains_iff_mem] at hsat'
                   by_cases hid' : tp'.id = p.1.id
                   · rw [nodup_find_eq_of_id_top hnd_id (List.mem_of_find?_eq_some hf') htp hid']
-                  · exfalso; exact (hval p.1 htp).2.2.2.2.2.2.2.2.2.2.2.2.2 tp'
+                  · exfalso; exact (hval p.1 htp).2.2.2.2.2.2.2.2.2.2.2 tp'
                       (List.mem_of_find?_eq_some hf') hid' r_c hr_mem hsat'.2
               simp only [substGRegionAbsOneExpandPath, lowerFlatAbsMapExpandFanout,
                 hcon_fn, Bool.false_eq_true, ↓reduceIte, hfind_c, hreg, List.flatMap_nil,
@@ -2884,7 +2884,7 @@ private theorem flatRegions_nodup_ef {gfd : GFunDecl} {θ : TySubst}
       have hp := himp_mem p (hsub p List.mem_cons_self)
       have ih' := ih (fun q hq => hsub q (List.mem_cons_of_mem _ hq)) hnd_s.2
       rw [List.flatMap_cons, List.nodup_append]
-      refine ⟨(hval p.1 hp.1).2.2.2.2.2.2.1, ih', ?_⟩
+      refine ⟨(hval p.1 hp.1).2.2.2.2.1, ih', ?_⟩
       intro r hr r' hmem_tl heq; subst heq
       rw [List.mem_flatMap] at hmem_tl
       obtain ⟨q, hq, hr_q⟩ := hmem_tl
@@ -2892,14 +2892,14 @@ private theorem flatRegions_nodup_ef {gfd : GFunDecl} {θ : TySubst}
       have hne_reg : q.2 ≠ p.2 := fun he => hnd_s.1 (he ▸ List.mem_map.mpr ⟨q, hq, rfl⟩)
       have hne_id : q.1.id ≠ p.1.id := fun he =>
         hne_reg (Option.some.inj (by rw [← hq_imp.2.2, ← hp.2.2, nodup_find_eq_of_id_top hnd_id hq_imp.1 hp.1 he]))
-      exact (hval p.1 hp.1).2.2.2.2.2.2.2.2.2.2.2.2.2 q.1 hq_imp.1 hne_id r hr hr_q
+      exact (hval p.1 hp.1).2.2.2.2.2.2.2.2.2.2.2 q.1 hq_imp.1 hne_id r hr hr_q
   rw [List.nodup_append]
   refine ⟨hnd_all.1, hloop gfd.implicitRegions (fun _ h => h) hnd_all.2.1, ?_⟩
   intro r hr r' hmem heq; subst heq
   rw [List.mem_flatMap] at hmem
   obtain ⟨p, hp, hr_p⟩ := hmem
   have hp_m := himp_mem p hp
-  exact (hval p.1 hp_m.1).2.2.2.2.2.2.2.2.2.2.2.2.1 r hr_p hr
+  exact (hval p.1 hp_m.1).2.2.2.2.2.2.2.2.2.2.1 r hr_p hr
 
 theorem initSymGen_subst_flat_expand_fanout (loanOf : PathLoanFn) (symOf : PathSymFn)
     (gfd : GFunDecl) (θ : TySubst)

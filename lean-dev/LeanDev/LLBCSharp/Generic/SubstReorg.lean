@@ -379,7 +379,7 @@ theorem substGTySym_nestedMutShapeOk_of_gen {tps : List TyParamDecl} {fnRegs : L
       have hmem := mem_of_find?_eq_some hfind
       have hid : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
       rw [← hid]
-      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.2.2.1
+      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.1
 
 mutual
 theorem noRawPtrRegionsStrictGen_list_eq_of (tps : List TyParamDecl) :
@@ -2325,9 +2325,50 @@ theorem reorgGen_endAbstractionNested_subst_core {tps : List TyParamDecl}
       exact LLBCSharp.ReorgCoreI.endAbstractionNested (Or.inr rfl) hfind hAc_noLoans hAc_waits
         hrel_c' hrelProjs_c' huniq_c
 
+/-- Concrete `updateAbsListMulti` preserving each abstraction's `noPureShr` flag
+    (before `noShrPipeSymB` tainting). -/
+def updateAbsListMultiKeepNoPureShr (Ω : LLBCSharp.State)
+    (targets : List LLBCSharp.SplitPendingTarget) (v_gb : LLBCSharp.Val) (τ_in : LLBCSharp.Ty) :
+    LLBCSharp.State :=
+  { Ω with
+    abs := Ω.abs.map fun A =>
+      match targets.find? (fun t => t.pipeId == A.absId) with
+      | some t =>
+        let (_, pipeVals, pipeProjs) := LLBCSharp.splitPendingByTyDag t.R_reg v_gb τ_in
+        { A with vals := A.vals ++ pipeVals, projs := t.pre_p ++ t.suf_p ++ pipeProjs }
+      | none => A }
+
+/-- `noPureShr`-compatibility guard allowing `updateAbsListMultiKeepNoPureShr` to coincide with
+    `LLBCSharp.updateAbsListMulti` (each target pipe is either already tainted or receives no
+    shared-borrow projection). -/
+def ReorgGen.splitPendingTaintOk (tps : List TyParamDecl) (θ : TySubst)
+    (Ω₂ : GState) (v_gb : GVal) (targets : List GSplitPendingTarget) : Prop :=
+  let targets_c := targets.map (substGSplitPendingTarget tps θ)
+  let Ω₂_c := substGState tps θ Ω₂
+  let v_gb_c := substGVal θ v_gb
+  ∀ A ∈ Ω₂_c.abs, ∀ t, targets_c.find? (fun t => t.pipeId == A.absId) = some t →
+    A.noPureShr = true ∨ LLBCSharp.noShrPipeSymB t.R_reg v_gb_c = true
+
+theorem updateAbsListMultiKeepNoPureShr_eq_updateAbsListMulti
+    (Ω : LLBCSharp.State) (targets : List LLBCSharp.SplitPendingTarget)
+    (v_gb : LLBCSharp.Val) (τ_in : LLBCSharp.Ty)
+    (htaint : ∀ A ∈ Ω.abs, ∀ t, targets.find? (fun t => t.pipeId == A.absId) = some t →
+      A.noPureShr = true ∨ LLBCSharp.noShrPipeSymB t.R_reg v_gb = true) :
+    updateAbsListMultiKeepNoPureShr Ω targets v_gb τ_in =
+      LLBCSharp.updateAbsListMulti Ω targets v_gb τ_in := by
+  dsimp only [updateAbsListMultiKeepNoPureShr, LLBCSharp.updateAbsListMulti]
+  congr 1
+  refine List.map_congr_left fun A hA => ?_
+  cases hf : targets.find? (fun t => t.pipeId == A.absId) with
+  | none => rfl
+  | some t =>
+    rcases htaint A hA t hf with hnp | hns
+    · simp [hnp]
+    · simp [hns]
+
 /-- Side-conditions needed for `ReorgGen.splitPendingMutBorrow` (`expandRefMut = false`) to lower
-    to `ReorgCoreI.splitPendingMutBorrowMulti` (until `BorrowCheck.lean` aligns `splitPendingByTyGen`
-    and adds the multi-target guards). -/
+    to `ReorgCoreI.splitPendingMutBorrowMulti` (modulo `noPureShr` tainting, which is guarded by
+    `ReorgGen.splitPendingTaintOk`). -/
 def ReorgGen.splitPendingValid (tps : List TyParamDecl) (θ : TySubst)
     (Ω₂ : GState) (h_loan : GHole) (ℓ : LLBC.Loan) (τ_in : GTy) (v_gb : GVal)
     (targets : List GSplitPendingTarget) : Prop :=
@@ -2343,7 +2384,7 @@ def ReorgGen.splitPendingValid (tps : List TyParamDecl) (θ : TySubst)
   substGVal θ (splitPendingByTyGen tps R_all_g v_gb τ_in).1 =
     (splitPendingByTyDag R_all_c v_gb_c τ_in_c).1 ∧
   substGState tps θ (updateGAbsListMulti tps Ω₂ targets v_gb τ_in) =
-    LLBCSharp.updateAbsListMulti Ω₂_c targets_c v_gb_c τ_in_c ∧
+    updateAbsListMultiKeepNoPureShr Ω₂_c targets_c v_gb_c τ_in_c ∧
   (∀ t ∈ targets, ∃ A_pipe,
     Ω₂.lookupAbs? t.pipeId = some A_pipe ∧
     A_pipe.isErased tps θ = false ∧
@@ -2362,7 +2403,6 @@ def ReorgGen.splitPendingValid (tps : List TyParamDecl) (θ : TySubst)
           ∃ t ∈ targets_c, ∃ ℓ' τ' R',
             LLBCSharp.AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTyDag t.R_reg v_gb_c τ_in_c).2.2 ∧
             p.containsLoan ℓ' = true))) ∧
-  LLBCSharp.noShrPipeSymB R_all_c v_gb_c = true ∧
   (∀ t ∈ targets_c, LLBCSharp.SplitPendingTargetNoOverlap t.R_reg v_gb_c τ_in_c = true) ∧
   (∀ ℓ_m ∈ LLBCSharp.nestedBorrowMutIds v_gb_c τ_in_c, ∀ B ∈ Ω₂_c.abs, ∀ p ∈ B.projs,
     ¬ (p.isPendingProjLoans = true ∧ p.containsLoan ℓ_m = true))
@@ -2385,12 +2425,13 @@ theorem reorgGen_splitPendingMutBorrow_subst_core (tps : List TyParamDecl) (θ :
     (hpipes : ∀ t ∈ targets, ∃ A_pipe, Ω₂.lookupAbs? t.pipeId = some A_pipe ∧ Ω₂.UniqueAbsAt t.pipeId ∧
       A_pipe.projs = t.pre_p ++ [.pendingProjBorrows ℓ τ_in t.R_reg] ++ t.suf_p)
     (huniqLoan : h_loan.UniqueAbsIn Ω)
-    (hvalid : ReorgGen.splitPendingValid tps θ Ω₂ h_loan ℓ τ_in v_gb targets) :
+    (hvalid : ReorgGen.splitPendingValid tps θ Ω₂ h_loan ℓ τ_in v_gb targets)
+    (htaint : ReorgGen.splitPendingTaintOk tps θ Ω₂ v_gb targets) :
     LLBCSharp.ReorgCoreI .llbcSharp (substGState tps θ Ω)
       (substGState tps θ (updateGAbsListMulti tps Ω₂ targets v_gb τ_in)) := by
   rcases hvalid with
     ⟨hdisj_c, hborTy_c, hcanSplit_c, hsp_outer, hup_eq, hpipes_ex,
-      hsplitOK_c, hnoOtherPend_c, hnoShr_c, hnoOverlap_c, hnoPendNested_c⟩
+      hsplitOK_c, hnoOtherPend_c, hnoOverlap_c, hnoPendNested_c⟩
   have hclean_loan := lookupHole?_some_isRootedClean hloan
   have hclean_bor := lookupHole?_some_isRootedClean hbor
   have huniq_bor : h_borrow.UniqueAbsIn Ω :=
@@ -2406,7 +2447,7 @@ theorem reorgGen_splitPendingMutBorrow_subst_core (tps : List TyParamDecl) (θ :
   have hupd₂_c := substGStateWith_updateHole? false (fun _ => 0) tps θ her₁ huniq_loan₁ hupd₂
   change _ = some (substGState tps θ Ω₂) at hupd₂_c
   rw [show substGValWith false (fun _ => 0) θ _ = substGVal θ _ from rfl, hsp_outer] at hupd₂_c
-  rw [hup_eq]
+  rw [hup_eq, updateAbsListMultiKeepNoPureShr_eq_updateAbsListMulti _ _ _ _ htaint]
   have hloan_c := substGStateWith_lookupHole? false (fun _ => 0) tps θ her hloan
   have hbor_c := substGStateWith_lookupHole? false (fun _ => 0) tps θ her hbor
   dsimp only [substGValWith] at hloan_c hbor_c
@@ -2476,7 +2517,8 @@ def ReorgGen.validForConcrete (expandRefMut : Bool) (loanOf : LLBCSharp.SymId �
       (ℓ := ℓ) (τ_in := τ_in) (v_gb := v_gb) (targets := targets)
       _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     expandRefMut = false ∧
-    ReorgGen.splitPendingValid tps θ Ω₂ h_loan ℓ τ_in v_gb targets
+    ReorgGen.splitPendingValid tps θ Ω₂ h_loan ℓ τ_in v_gb targets ∧
+    ReorgGen.splitPendingTaintOk tps θ Ω₂ v_gb targets
 
 /-- Pure generic predicate stating that a `ReorgGen` derivation does not use `.splitPendingMutBorrow`. -/
 def ReorgGen.noSplitPending {tps : List TyParamDecl} :
@@ -2543,7 +2585,7 @@ theorem reorgGen_erasedAbsEmptyVals (expandRefMut : Bool) (loanOf : LLBCSharp.Sy
     have huniq_b := GHole.uniqueAbsIn_of_insideAbs_false Ω hnotInAbs
     have her₁ := erasedAbsEmptyVals_updateHole? tps θ her huniq_b hupd₁
     have her₂ := erasedAbsEmptyVals_updateHole? tps θ her₁ (updateHole?_preserves_uniqueAbsIn hupd₁ huniqLoan) hupd₂
-    have hpipes_ner := hvc.2.2.2.2.2.2.1
+    have hpipes_ner := hvc.2.1.2.2.2.2.2.1
     refine updateGAbsListMulti_preserves_erasedAbsEmptyVals tps θ her₂ (fun t ht => ?_)
     obtain ⟨A_pipe, hlook, huniqPipe, _⟩ := hpipes t ht
     obtain ⟨A_pipe', hlook', hner, _, _⟩ := hpipes_ner t ht
@@ -2675,12 +2717,12 @@ theorem reorgGen_substWith_core (expandRefMut : Bool) (loanOf : LLBCSharp.SymId 
       hrel hfreshProjs hrelProjs huniq
   | _, _, .splitPendingMutBorrow htne hnd _ hloan hloanAbs hbor hnotInBor hnotInAbs _ _ _ hupd₁ hupd₂ hpipes huniqLoan,
       her, hvc => by
-    rcases hvc with ⟨heFalse, hspValid⟩
+    rcases hvc with ⟨heFalse, hspValid, htaint⟩
     subst heFalse
     rw [substGState_eq_substGStateWith_false loanOf tps θ,
         substGState_eq_substGStateWith_false loanOf tps θ]
     exact reorgGen_splitPendingMutBorrow_subst_core tps θ her htne hnd hloan hloanAbs hbor
-      hnotInBor hnotInAbs hupd₁ hupd₂ hpipes huniqLoan hspValid
+      hnotInBor hnotInAbs hupd₁ hupd₂ hpipes huniqLoan hspValid htaint
 
 /-- Nested/DAG specialization (`expandRefMut = false`) of `reorgGen_substWith_core`. -/
 theorem reorgGen_subst_core {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}

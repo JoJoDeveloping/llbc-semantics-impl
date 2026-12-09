@@ -351,7 +351,7 @@ theorem splitPendingMutBorrow_nested_sound {R : Type} {γt : LLBC.ThreadId} {E :
     (fun _ hwf' => { hbase_fin with symWT := nestedReorgWF_to_stateSymWT hwf' })
     (reorg_splitPendingMutBorrow_sound (R := R) (k := k) hwf_n hloan hloanAbs hroot hbor hnotInBor
       hnotInAbs hborTy hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hnoOtherPend hsplitOK
-      hwaitsPipe' hnoDupPipeProj hctx)
+      hwaitsPipe' hnoDupPipeProj hctx hwf.wf.sharedLoansTyped)
 
 /-- Unconditional Stage 1b & Stage 2b `ReorgITreeM` soundness theorem covering all 13 constructors
     plus `seq`/`none`/`congr`. -/

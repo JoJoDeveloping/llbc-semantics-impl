@@ -192,9 +192,13 @@ private theorem splitPendingByTy_mem_projBorrows_containsSymB (R_reg : List Regi
     (hm : AbsProj.projBorrows σ τ_s R ∈ (splitPendingByTy R_reg v τ).2.2) :
     valContainsSymB σ v = Bool.true := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | ignored _
   | loanShr _ _ =>
     cases τ <;> simp [splitPendingByTy] at hm
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ => dsimp only [splitPendingByTy] at hm; split at hm <;> simp at hm
+    | _ => simp [splitPendingByTy] at hm
   | loanMut _ _ =>
     cases τ with
     | refMut _ _ => dsimp only [splitPendingByTy] at hm; split at hm <;> simp at hm

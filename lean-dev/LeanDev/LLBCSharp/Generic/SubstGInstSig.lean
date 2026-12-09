@@ -62,7 +62,7 @@ theorem mapRegion_inj_of_scoped {tps : List TyParamDecl} {fnRegs : List LLBC.Reg
         have hne_id : tp₂.id ≠ tp₁.id := fun heq => hne (by
           have h := htp_uniq tp₂ htp₂ tp₁ htp₁ heq
           rw [himp₁, himp₂] at h; exact (Option.some.inj h).symm)
-        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
+        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
 
 theorem flatMap_mapRegion_contains_iff {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
@@ -1500,7 +1500,7 @@ theorem collectNestedOuterRegions_subset_collectOuterOf {tps : List TyParamDecl}
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hc_nil := llbcFlatMut_imp_collectNestedOuterRegions_nil c (substGTySym θ (.tvar tp.id)) (hval tp htp).2.2.2.1
+    have hc_nil := llbcFlatMut_imp_collectNestedOuterRegions_nil c (substGTySym θ (.tvar tp.id)) (hval tp htp).2.1
     rw [hc_nil] at h; cases h
   | .pair a b, hsh, hexp, hregs, ρ', h => by
     simp only [GTy.nestedMutShapeOkGen, Bool.and_eq_true] at hsh
@@ -1589,7 +1589,7 @@ theorem collectNestedOuterRegions_eq_collectOuterOf {tps : List TyParamDecl}
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    exact llbcFlatMut_imp_collectNestedOuterRegions_nil c (substGTySym θ (.tvar tp.id)) (hval tp htp).2.2.2.1
+    exact llbcFlatMut_imp_collectNestedOuterRegions_nil c (substGTySym θ (.tvar tp.id)) (hval tp htp).2.1
   | .pair a b, hsh, hfl, hexp, hregs => by
     simp only [GTy.nestedMutShapeOkGen, Bool.and_eq_true] at hsh
     simp only [flatInnerMutGen, Bool.and_eq_true] at hfl
@@ -1774,7 +1774,7 @@ private theorem hasNestedMutGen_false_imp_hasNestedMut_false {tps : List TyParam
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.2.2.1
+    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.1
     generalize substGTySym θ (.tvar tp.id) = τ_c at hf ⊢
     clear hfind htp
     induction τ_c with
@@ -2018,7 +2018,7 @@ private theorem hasMutBorrowsInGen_allRegions_false_imp_llbc_false {tps : List T
     subst heq
     cases hnb : tp.noBorrows with
     | true =>
-      have hnb' := (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      have hnb' := (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
       exact llbcHasBorrows_false_imp_hasMutBorrows_false hnb'
     | false =>
       obtain ⟨r_tp, himp_r⟩ := himp tp htp hnb
@@ -2250,7 +2250,7 @@ private theorem nestedParamInnerCleanGen_subst {tps : List TyParamDecl} {fnRegs 
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.2.2.1
+    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.1
     generalize substGTySym θ (.tvar tp.id) = τ_c at hf ⊢
     induction τ_c with
     | bool | int | unit | rawPtr _ | sum _ _ | ref _ _ | unsafeCell _ | adt _ => rfl
@@ -2394,7 +2394,7 @@ private theorem noNestedMutUnderRegionGen_subst {tps : List TyParamDecl} {fnRegs
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.2.2.1
+    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.1
     generalize substGTySym θ (.tvar tp.id) = τ_c at hf ⊢
     induction τ_c with
     | bool | int | unit | rawPtr _ | sum _ _ | ref _ _ | unsafeCell _ | adt _ => rfl
@@ -2494,7 +2494,7 @@ private theorem nestedChildEraseOkGen_subst {tps : List TyParamDecl} {fnRegs : L
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.2.2.1
+    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.1
     generalize substGTySym θ (.tvar tp.id) = τ_c at hf ⊢
     induction τ_c with
     | bool | int | unit | rawPtr _ | sum _ _ | ref _ _ | unsafeCell _ | adt _ => rfl
@@ -2651,7 +2651,7 @@ private theorem nestedMutInnerDataTys_imp_gen {tps : List TyParamDecl} {fnRegs :
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.2.2.1
+    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.1
     exfalso
     clear hfind htp
     generalize substGTySym θ (.tvar tp.id) = τ_c at hf h
@@ -2753,7 +2753,7 @@ private theorem nestedMutInnerDataTysForOuter_imp_gen {tps : List TyParamDecl}
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.2.2.1
+    have hf : (substGTySym θ (.tvar tp.id)).flatMut = true := (hval tp htp).2.1
     generalize substGTySym θ (.tvar tp.id) = τ_c at hf ⊢
     induction τ_c with
     | bool | int | unit | rawPtr _ | sum _ _ | ref _ _ | unsafeCell _ | adt _ => rfl
@@ -3226,7 +3226,7 @@ theorem wellShapedNested2SigGen_subst {tps : List TyParamDecl} {fnRegs : List LL
               · rw [(hreg_disj r_in hex).mapRegion_eq, List.mem_singleton] at hc1 hc2; exact hc1.trans hc2.symm
               · obtain ⟨tp, htp, _, himp_r⟩ := mem_implicitRegsGen_iff.mp him
                 rw [mapRegion_of_tvar himp_uniq htp himp_r] at hc1 hc2
-                have hlen_le := (hval tp htp).2.2.2.2.2.2.1
+                have hlen_le := (hval tp htp).2.2.2.2.1
                 have hlen_eq : (substGTySym θ (.tvar tp.id)).allRegions.length ≤ 1 := by
                   simpa [substGTySym, substGTy, toSymbolicTy_allRegions_eq_llbc] using hlen_le
                 cases hregs_l : (substGTySym θ (.tvar tp.id)).allRegions with

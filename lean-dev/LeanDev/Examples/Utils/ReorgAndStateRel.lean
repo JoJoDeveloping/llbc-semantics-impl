@@ -1029,7 +1029,7 @@ def reorgSplitPendingMutHole? (Ω : State) (h_loan h_bor : Hole) (pipeId : AbsId
               | .pendingProjBorrows ℓp τp R_reg => if ℓp == ℓ && τp == τ_in then some R_reg else none
               | _ => none) with
           | some R_reg =>
-            if SplitPendingArgOK R_reg v_gb τ_in && noShrPipeSymB R_reg v_gb then
+            if SplitPendingArgOK R_reg v_gb τ_in then
               let split := splitPendingByTy R_reg v_gb τ_in
               let (pre_p, suf_p) := splitAtAbsProj (.pendingProjBorrows ℓ τ_in R_reg) A_pipe.projs
               match Ω₁.update h_loan split.1 with
@@ -1042,7 +1042,8 @@ def reorgSplitPendingMutHole? (Ω : State) (h_loan h_bor : Hole) (pipeId : AbsId
                      (match h_loan.root with
                        | .abs absId _ => A_pipe₂.waitsOn.contains absId
                        | _ => Bool.true) then
-                    some (Ω₂.updateAbs pipeId (A_pipe₂.vals ++ split.2.1) (pre_p ++ suf_p ++ split.2.2))
+                    some ((Ω₂.updateAbs pipeId (A_pipe₂.vals ++ split.2.1) (pre_p ++ suf_p ++ split.2.2)).updateAbsNoPureShr
+                      pipeId (A_pipe₂.noPureShr || !noShrPipeSymB R_reg v_gb))
                   else none
                 | none => none
               | none => none
@@ -1174,8 +1175,7 @@ def reorgSplitPendingMutMultiInfo? (Ω : State) (ℓ : Loan) :
               | none => none
           let R_all := targets.flatMap SplitPendingTarget.R_reg
           if !targets.isEmpty && decide ((targets.map SplitPendingTarget.pipeId).Nodup) &&
-             targetsDisjointBool targets && SplitPendingArgOKDag R_all v_gb τ_in &&
-             noShrPipeSymB R_all v_gb then
+             targetsDisjointBool targets && SplitPendingArgOKDag R_all v_gb τ_in then
             match Ω₁.update h_loan (splitPendingByTyDag R_all v_gb τ_in).1 with
             | some Ω₂ =>
               if splitPendingPipesBool Ω₂ h_loan ℓ τ_in targets &&

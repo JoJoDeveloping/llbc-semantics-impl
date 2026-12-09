@@ -4691,9 +4691,12 @@ private theorem splitPendingByTy_projs_pendingBorrowsData_nodup (R : List Region
         v.containsLoanMut ℓ' = Bool.true := by
   intro v
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ =>
     intro τ _
     cases τ <;> simp [splitPendingByTy]
+  | borrowShr _ _ =>
+    intro τ _
+    cases τ <;> dsimp only [splitPendingByTy] <;> (try split) <;> simp
   | symB _ _ =>
     intro τ _
     cases τ <;> dsimp only [splitPendingByTy] <;>
@@ -4878,8 +4881,11 @@ theorem ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjSlotWF
 private theorem splitPendingByTyDag_projs_no_pendingLoans (R : List RegionVar) (v : Val) (τ : Ty) :
     ∀ p ∈ (splitPendingByTyDag R v τ).2.2, p.isPendingProjLoans = Bool.false := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
     intro p hp; cases τ <;> simp [splitPendingByTyDag] at hp
+  | borrowShr _ _ =>
+    intro p hp; cases τ <;> dsimp only [splitPendingByTyDag] at hp <;>
+      first | cases hp | (split at hp <;> cases hp)
   | symB _ _ =>
     intro p hp; cases τ <;> dsimp only [splitPendingByTyDag] at hp <;>
       split at hp <;> simp at hp <;> subst hp <;> rfl
@@ -4924,9 +4930,12 @@ private theorem splitPendingByTyDag_projs_pendingBorrowsData_nodup (R : List Reg
           v.containsLoanMut ℓ' = Bool.true ∧ ¬ R'.Disjoint R' := by
   intro v
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ =>
     intro τ _
     cases τ <;> simp [splitPendingByTyDag]
+  | borrowShr _ _ =>
+    intro τ _
+    cases τ <;> dsimp only [splitPendingByTyDag] <;> (try split) <;> simp
   | symB _ _ =>
     intro τ _
     cases τ <;> dsimp only [splitPendingByTyDag] <;>
@@ -5778,9 +5787,12 @@ private theorem splitPendingByTy_vals_countLoanMut_zero (R : List RegionVar) :
     listSumCnt (Val.countLoanMut ℓ') (splitPendingByTy R v τ).2.1 = 0 := by
   intro v
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ | symB _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
     intro τ ℓ'
     cases τ <;> simp only [splitPendingByTy] <;> (try split) <;> simp [listSumCnt]
+  | borrowShr _ _ =>
+    intro τ ℓ'
+    cases τ <;> simp only [splitPendingByTy] <;> (try split) <;> simp [listSumCnt, Val.countLoanMut]
   | loanMut _ _ =>
     intro τ ℓ'
     cases τ <;> simp only [splitPendingByTy] <;> (try split) <;> simp [listSumCnt]
@@ -5858,8 +5870,11 @@ private theorem splitPendingByTyDag_fst_countLoanMut_le (R : List RegionVar)
     (v : Val) (τ : Ty) (ℓ' : Loan) :
     (splitPendingByTyDag R v τ).1.countLoanMut ℓ' ≤ v.countLoanMut ℓ' := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ =>
     cases τ <;> simp [splitPendingByTyDag, Val.countLoanMut]
+  | borrowShr _ _ =>
+    cases τ <;> simp only [splitPendingByTyDag, Val.countLoanMut] <;>
+      first | exact Nat.le_refl _ | (split <;> simp [Val.countLoanMut])
   | symB _ _ =>
     cases τ <;> simp only [splitPendingByTyDag, Val.countLoanMut] <;>
       first | exact Nat.le_refl _ | (split <;> simp [Val.countLoanMut])
@@ -5895,9 +5910,12 @@ private theorem splitPendingByTyDag_vals_countLoanMut_zero (R : List RegionVar)
     (v : Val) (τ : Ty) (ℓ' : Loan) :
     ∀ z ∈ (splitPendingByTyDag R v τ).2.1, z.countLoanMut ℓ' = 0 := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ | symB _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ =>
     intro z hz; cases τ <;> simp only [splitPendingByTyDag] at hz <;>
       first | cases hz | (split at hz <;> simp at hz)
+  | borrowShr _ _ =>
+    intro z hz; cases τ <;> simp only [splitPendingByTyDag] at hz <;>
+      first | cases hz | (split at hz <;> simp at hz; subst hz; rfl)
   | loanShr _ _ | borrowRes _ _ | ignored _ =>
     intro z hz; cases τ <;> simp [splitPendingByTyDag] at hz
   | loanMut _ _ =>

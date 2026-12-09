@@ -253,7 +253,7 @@ theorem substGTySym_allRegions_eq_nil_multi {tps : List TyParamDecl}
       simp only [Bool.not_eq_false'] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hf
       subst heq
-      have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 h
+      have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 h
       have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ hb
       simp [substGTySym, substGTy, GTy.allRegionsGen, hf, h, hnil]
 end
@@ -313,7 +313,7 @@ theorem flatMutGen_allRegions_subst_multi {tps : List TyParamDecl} {fnRegs : Lis
       · obtain ⟨r_tp, hr_tp⟩ := himp tp hmem hnb
         simp [GTy.allRegionsGen, hf, hnb, hr_tp, mapRegion_of_tvar himp_uniq hmem hr_tp]
       · simp [GTy.allRegionsGen, hf, hnb]
-        exact symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb)
+        exact symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb)
 
 theorem flatMutGen_imp_flatMutOf {tps : List TyParamDecl} :
     ∀ (τ : GTy), τ.flatMutGen tps = true → τ.flatMutOf tps = true := by
@@ -404,7 +404,7 @@ theorem substGTySym_nestedMutShapeOk_multi {tps : List TyParamDecl}
     | some tp =>
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hf
       subst heq
-      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.2.2.1
+      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.1
 
 theorem substGTySym_allRegions_eq_flatMap_multi {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -458,7 +458,7 @@ theorem substGTySym_allRegions_eq_flatMap_multi {tps : List TyParamDecl}
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hf
       subst heq
       by_cases hnb : tp.noBorrows = true
-      · have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      · have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
         have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ hb
         simp [substGTySym, substGTy, GTy.allRegionsGen, hf, hnb, hnil]
       · have hnb_f : tp.noBorrows = false := Bool.eq_false_iff.mpr hnb
@@ -623,7 +623,7 @@ theorem mapRegion_nodup_multi {tps : List TyParamDecl} {fnRegs : List LLBC.Regio
   dsimp only [mapRegion]
   cases hf : tps.find? (fun tp => tp.implicitRegion == some r) with
   | none => simp
-  | some tp => exact (hval tp (List.mem_of_find?_eq_some hf)).2.2.2.2.2.2.1
+  | some tp => exact (hval tp (List.mem_of_find?_eq_some hf)).2.2.2.2.1
 
 theorem mapRegion_inj_of_scoped_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -650,7 +650,7 @@ theorem mapRegion_inj_of_scoped_multi {tps : List TyParamDecl} {fnRegs : List LL
         have hne_id : tp₂.id ≠ tp₁.id := fun heq => hne (by
           have h := htp_uniq tp₂ htp₂ tp₁ htp₁ heq
           rw [himp₁, himp₂] at h; exact (Option.some.inj h).symm)
-        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
+        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
 
 theorem flatMap_mapRegion_contains_iff_multi {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)

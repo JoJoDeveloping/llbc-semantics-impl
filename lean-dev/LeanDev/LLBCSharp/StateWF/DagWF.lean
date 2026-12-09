@@ -1172,8 +1172,11 @@ private theorem splitPendingByTyDag_fst_treeSum_fLoanMut_ge (R : List RegionVar)
 private theorem splitPendingByTyDag_projs_no_pendingLoans_dag (R : List RegionVar) (v : Val) (τ : Ty) :
     ∀ p ∈ (splitPendingByTyDag R v τ).2.2, p.isPendingProjLoans = Bool.false := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
     intro p hp; cases τ <;> simp [splitPendingByTyDag] at hp
+  | borrowShr _ _ =>
+    intro p hp; cases τ <;> dsimp only [splitPendingByTyDag] at hp <;>
+      first | cases hp | (split at hp <;> cases hp)
   | symB _ _ =>
     intro p hp; cases τ <;> dsimp only [splitPendingByTyDag] at hp <;>
       split at hp <;> simp at hp <;> subst hp <;> rfl

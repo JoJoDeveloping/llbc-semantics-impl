@@ -255,7 +255,7 @@ theorem substGTySym_isFlatSymForget {tps : List TyParamDecl} {fnRegs : List LLBC
     | some tp =>
       have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
       rw [← heq]
-      exact (hval tp (List.mem_of_find?_eq_some hf)).2.2.2.2.1
+      exact (hval tp (List.mem_of_find?_eq_some hf)).2.2.1
 
 theorem mapRegion_of_tvar {tps : List TyParamDecl} {θ : TySubst}
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
@@ -403,7 +403,7 @@ theorem mapRegion_length_le_one {tps : List TyParamDecl} {fnRegs : List LLBC.Reg
   unfold mapRegion
   cases hfind : tps.find? (fun tp => tp.implicitRegion == some r) with
   | none => simp
-  | some tp => exact (hval tp (List.mem_of_find?_eq_some hfind)).2.2.2.2.2.2.1
+  | some tp => exact (hval tp (List.mem_of_find?_eq_some hfind)).2.2.2.2.1
 
 mutual
 theorem substGTyList_allRegions_eq_nil_of_hasBorrowsOf_false {tps : List TyParamDecl}
@@ -458,7 +458,7 @@ theorem substGTySym_allRegions_eq_nil_of_hasBorrowsOf_false {tps : List TyParamD
       have hmem := List.mem_of_find?_eq_some hf
       have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
       subst heq
-      have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 h
+      have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 h
       have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ hb
       simp [substGTySym, substGTy, GTy.allRegionsGen, hf, h, hnil]
 end
@@ -600,7 +600,7 @@ theorem flatMutGen_allRegions_subst {tps : List TyParamDecl} {fnRegs : List LLBC
       · obtain ⟨r_tp, hr_tp⟩ := himp tp hmem hnb
         simp [GTy.allRegionsGen, hf, hnb, hr_tp, mapRegion_of_tvar himp_uniq hmem hr_tp]
       · simp [GTy.allRegionsGen, hf, hnb]
-        exact symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb)
+        exact symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb)
 
 theorem filter_filter_comm {α : Type _} (p q : α → Bool) :
     ∀ xs : List α, (xs.filter p).filter q = (xs.filter q).filter p
@@ -705,18 +705,18 @@ theorem mapRegion_disjoint_of_scoped {tps : List TyParamDecl} {fnRegs : List LLB
     · have hm₂ : mapRegion tps θ r₂ = [r₂] := mapRegion_of_not_imp (fun tp htp h => himp_fn tp htp r₂ h hfn₂)
       rw [hm₂, List.mem_singleton] at hc₂; exact hne hc₂
     · rw [mapRegion_of_tvar himp_uniq htp₂ himp₂] at hc₂
-      exact (hval tp₂ htp₂).2.2.2.2.2.2.2.2.2.2.2.2.1 c hc₂ hfn₁
+      exact (hval tp₂ htp₂).2.2.2.2.2.2.2.2.2.2.1 c hc₂ hfn₁
   · rw [mapRegion_of_tvar himp_uniq htp₁ himp₁] at hc₁
     rcases hscoped r₂ hr₂ with hfn₂ | ⟨tp₂, htp₂, himp₂⟩
     · have hm₂ : mapRegion tps θ r₂ = [r₂] := mapRegion_of_not_imp (fun tp htp h => himp_fn tp htp r₂ h hfn₂)
       rw [hm₂, List.mem_singleton] at hc₂; subst hc₂
-      exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2.2.1 c hc₁ hfn₂
+      exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.1 c hc₁ hfn₂
     · rw [mapRegion_of_tvar himp_uniq htp₂ himp₂] at hc₂
       have hne_id : tp₂.id ≠ tp₁.id := fun heq => hne (by
         have heq_imp := htp_uniq tp₂ htp₂ tp₁ htp₁ heq
         rw [himp₁, himp₂] at heq_imp
         exact (Option.some.inj heq_imp).symm)
-      exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
+      exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
 
 
 theorem filterMap_nonEmpty_of_flatMap_singleton {tps : List TyParamDecl}
@@ -1361,7 +1361,7 @@ theorem substGTySym_nestedMutShapeOk_of_gen {tps : List TyParamDecl}
       have hmem := List.mem_of_find?_eq_some hf
       have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
       subst heq
-      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.2.2.1
+      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.1
 
 theorem allRegions_substGTyList_of_not_imp {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ) :
@@ -1422,7 +1422,7 @@ theorem substGTySym_allRegions_eq_flatMap {tps : List TyParamDecl}
       have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
       subst heq
       by_cases hnb : tp.noBorrows = true
-      · have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      · have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
         have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ hb
         simp [substGTySym, substGTy, GTy.allRegionsGen, hf, hnb, hnil]
       · have hnb_f : tp.noBorrows = false := Bool.eq_false_iff.mpr hnb
@@ -1838,7 +1838,7 @@ theorem mapRegion_inj_of_allRegs {tps : List TyParamDecl} {fnRegs : List LLBC.Re
         have hne_id : tp₂.id ≠ tp₁.id := fun heq => hne (by
           have h := htp_uniq tp₂ htp₂ tp₁ htp₁ heq
           rw [himp₁, himp₂] at h; exact (Option.some.inj h).symm)
-        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
+        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
 
 theorem mapRegion_explicit_eq_of_mem {tps : List TyParamDecl}
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
@@ -2134,7 +2134,7 @@ theorem hasMutBorrowsInGen_false_imp_giveBack_none {tps : List TyParamDecl}
             List.mem_append.mpr (Or.inr (mem_implicitRegsGen_iff.mpr ⟨tp, hmem, hnb, himp_r⟩))
           have heq_r := mapRegion_inj_of_allRegs hval himp_uniq htp_uniq hreg_disj r hr r_tp hrt_mem c hc hc_tp
           exact hmut heq_r.symm
-      · have hnb' : (substGTySym θ (.tvar tp.id)).hasBorrows = false := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      · have hnb' : (substGTySym θ (.tvar tp.id)).hasBorrows = false := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
         rw [symTy_allRegions_eq_nil_of_hasBorrows_false _ hnb']
         exact List.not_mem_nil
 end
@@ -2400,7 +2400,7 @@ theorem giveBackDataTy_isSome_imp_gen {tps : List TyParamDecl}
           List.mem_append.mpr (Or.inr (mem_implicitRegsGen_iff.mpr ⟨tp, hmem, hnb, himp_r⟩))
         have heq_r := mapRegion_inj_of_allRegs hval himp_uniq htp_uniq hreg_disj r hr r_tp hrt_mem c hc hc_tp
         simp [hf, hnb, himp_r, heq_r]
-      · have hnb' : (substGTySym θ (.tvar tp.id)).hasBorrows = false := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      · have hnb' : (substGTySym θ (.tvar tp.id)).hasBorrows = false := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
         rw [symTy_allRegions_eq_nil_of_hasBorrows_false _ hnb'] at hc_reg
         cases hc_reg
 end
@@ -3553,7 +3553,7 @@ theorem projInputGen_subst {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVa
           have htp := List.mem_of_find?_eq_some hfind
           have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
           subst heq
-          exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp htp).2.2.2.1
+          exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp htp).2.1
       exact this τ hsh
     exact (ha (substGTySym θ τ) hcnil hregs_c hsh_c).2
   have hdv := hbn hnb
@@ -3912,8 +3912,8 @@ theorem projOutputGen_substNested {tps : List TyParamDecl} {fnRegs : List LLBC.R
     have hfs' := substGStateWith_freshSym false (fun _ => 0) tps θ hfs
     have hfl' := substGState_freshLoan tps θ hfl
     have hρ := hexp ρ (List.mem_cons_self)
-    have hflat' := (hval tp htp).2.2.2.1
-    have hnoRef' := (hval tp htp).2.2.1
+    have hflat' := (hval tp htp).2.1
+    have hnoRef' := (hval tp htp).1
     have hnoSelf' : (substGTySym θ (.tvar tp.id)).containsRegion ρ = false := by
       by_cases hcr : (substGTySym θ (.tvar tp.id)).containsRegion ρ = true
       · rw [containsRegion_llbc_iff_mem_allRegions] at hcr
@@ -3967,7 +3967,7 @@ theorem projOutputGen_substNested {tps : List TyParamDecl} {fnRegs : List LLBC.R
     | true =>
       dsimp only [substGVal, substGValWith]; rw [hb]
       have hne_nil := symTy_allRegions_ne_nil_of_hasBorrows_true _ hb
-      have hlen_le := (hval tp htp).2.2.2.2.2.2.1
+      have hlen_le := (hval tp htp).2.2.2.2.1
       obtain ⟨c_tp, hc_tp_eq⟩ : ∃ c_tp, mapRegion tps θ r_tp = [c_tp] := by
         rw [mapRegion_of_tvar himp_uniq htp himp_r]
         cases hregs_eq : (substGTySym θ (.tvar tp.id)).allRegions with
@@ -4082,8 +4082,8 @@ theorem projOutputGen_substNested {tps : List TyParamDecl} {fnRegs : List LLBC.R
       · intro _ _ h; cases h
     | true =>
       dsimp only [substGVal, substGValWith]; rw [hb]
-      have hflat' := (hval tp htp).2.2.2.1
-      have hnoRef' := (hval tp htp).2.2.1
+      have hflat' := (hval tp htp).2.1
+      have hnoRef' := (hval tp htp).1
       have htp_find : (tps.find? (·.id == tp.id)).isSome = true := by
         cases hf : tps.find? (·.id == tp.id) with
         | some _ => rfl
@@ -4091,7 +4091,7 @@ theorem projOutputGen_substNested {tps : List TyParamDecl} {fnRegs : List LLBC.R
       have hhead' : (substGTySym θ (.tvar tp.id)).isSymProjHead = true :=
         flatTvarShapeOk_isSymProjHead hflat_tvar tp.id hb htp_find
       have hne_nil := symTy_allRegions_ne_nil_of_hasBorrows_true _ hb
-      have hlen_le := (hval tp htp).2.2.2.2.2.2.1
+      have hlen_le := (hval tp htp).2.2.2.2.1
       obtain ⟨c_tp, hc_tp_eq⟩ : ∃ c_tp, mapRegion tps θ r_tp = [c_tp] := by
         rw [mapRegion_of_tvar himp_uniq htp himp_r]
         cases hregs_eq : (substGTySym θ (.tvar tp.id)).allRegions with
@@ -4406,7 +4406,7 @@ theorem hasSelfNestedMutGen_subst {tps : List TyParamDecl} {fnRegs : List LLBC.R
     have htp := List.mem_of_find?_eq_some hfind
     have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
     subst heq
-    exact llbcFlatMut_imp_hasSelfNestedMut_false (hval tp htp).2.2.2.1
+    exact llbcFlatMut_imp_hasSelfNestedMut_false (hval tp htp).2.1
 
 end SubstInstSig
 open SubstInstSig

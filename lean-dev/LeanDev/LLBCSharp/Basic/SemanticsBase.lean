@@ -2277,7 +2277,8 @@ inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
           A.projs.filter AbsProj.isPendingProjLoans = A_ext_pipe p.2)
       (hret₀ : ProjOutputDag Ω₀ fd.retTy v_out A_out_ret_main A_out_ret_pipe)
       (hret' : ProjOutputDag Ω' fd.retTy v_out A_out_ret_main A_out_ret_pipe)
-      (hlinksValid : ∀ ρ ∈ fd.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ, (l.dataTy ρ).isSome = Bool.true)
+      (hlinksValid : ∀ ρ ∈ fd.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ,
+        fd.hasMutSignature = Bool.true ∨ (l.dataTy ρ).isSome = Bool.true)
       (hlinkTys : ∀ ρ ∈ fd.nestedInnerRegionsDag,
         (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd.remSlotTysFor ρ)
       (houter_links : ∀ ρ, ρ ∉ fd.nestedInnerRegionsDag → pipeLinks ρ = [])

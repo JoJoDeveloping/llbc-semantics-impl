@@ -462,13 +462,13 @@ private theorem splitPendingByTy_fst_no_loanShr_of_canSplitPendingMut (R : List 
   have h1 : ∀ ℓ, (splitPendingByTy R v τ).1.containsLoanShr ℓ = Bool.false := by
     intro ℓ
     induction v generalizing τ with
-    | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ =>
+    | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ | symB _ _ =>
       cases τ <;> simp [splitPendingByTy, Val.containsLoanShr] <;>
         first | rfl | (split <;> rfl)
     | loanMut _ _ =>
       cases τ <;> simp [splitPendingByTy, Val.containsLoanShr] <;>
         first | rfl | (split <;> rfl)
-    | bot _ | borrowShr _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
+    | bot _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
       simp [Val.canSplitPendingMut] at hv
     | left w _ ih =>
       cases τ with
@@ -549,9 +549,12 @@ private theorem splitPendingByTy_pipeVals_no_loanShr (R : List RegionVar) (v : V
     ∀ z ∈ (splitPendingByTy R v τ).2.1,
       (∀ ℓ, z.countLoanShr ℓ = 0) ∧ z.badLoanShrClean = 0 := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | bot _ | borrowRes _ _ | sym _ _ | ignored _
   | loanShr _ _ =>
     cases τ <;> simp [splitPendingByTy]
+  | borrowShr _ _ =>
+    cases τ <;> simp [splitPendingByTy] <;>
+      first | exact False.elim ‹_› | (split <;> simp [Val.countLoanShr, Val.badLoanShrClean])
   | loanMut _ _ =>
     cases τ <;> simp [splitPendingByTy] <;>
       first | exact False.elim ‹_› | (split <;> simp)
@@ -594,13 +597,13 @@ private theorem splitPendingByTyDag_fst_no_loanShr_of_canSplitPendingMut (R : Li
   have h1 : ∀ ℓ, (splitPendingByTyDag R v τ).1.containsLoanShr ℓ = Bool.false := by
     intro ℓ
     induction v generalizing τ with
-    | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ =>
+    | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ | symB _ _ =>
       cases τ <;> simp [splitPendingByTyDag, Val.containsLoanShr] <;>
         first | rfl | (split <;> rfl)
     | loanMut _ _ =>
       cases τ <;> simp [splitPendingByTyDag, Val.containsLoanShr] <;>
         first | rfl | (split <;> rfl)
-    | bot _ | borrowShr _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
+    | bot _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
       simp [Val.canSplitPendingMut] at hv
     | left w _ ih =>
       cases τ with
@@ -637,9 +640,12 @@ private theorem splitPendingByTyDag_pipeVals_no_loanShr (R : List RegionVar) (v 
     ∀ z ∈ (splitPendingByTyDag R v τ).2.1,
       (∀ ℓ, z.countLoanShr ℓ = 0) ∧ z.badLoanShrClean = 0 := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | bot _ | borrowRes _ _ | sym _ _ | ignored _
   | loanShr _ _ =>
     cases τ <;> simp [splitPendingByTyDag]
+  | borrowShr _ _ =>
+    cases τ <;> simp [splitPendingByTyDag] <;>
+      first | exact False.elim ‹_› | (split <;> simp [Val.countLoanShr, Val.badLoanShrClean])
   | loanMut _ _ =>
     cases τ <;> simp [splitPendingByTyDag] <;>
       first | exact False.elim ‹_› | (split <;> simp)

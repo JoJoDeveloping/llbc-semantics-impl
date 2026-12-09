@@ -37,7 +37,7 @@ def GAdtSpec.hasShrBorrowsOf (tps : List TyParamDecl) : GAdtSpec → Bool
   | .mk _ args _ _ _ _ _ _ _ bms => bms.any Option.isNone || args.hasShrBorrowsOf tps
 
 /-- Conservative `hasShrBorrows` check under `tps`: `.tvar α` is shared-borrow-free only when
-    the corresponding `TyParamDecl` has `noBorrows = true` or `noShrBorrows = true`. -/
+    the corresponding `TyParamDecl` has `noBorrows = true`. -/
 def GTy.hasShrBorrowsOf (tps : List TyParamDecl) : GTy → Bool
   | .bool | .int | .unit | .rawPtr _ => false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasShrBorrowsOf tps || τ₁.hasShrBorrowsOf tps
@@ -46,7 +46,7 @@ def GTy.hasShrBorrowsOf (tps : List TyParamDecl) : GTy → Bool
   | .adt s => s.hasShrBorrowsOf tps
   | .tvar α =>
     match tps.find? (·.id == α) with
-    | some tp => !(tp.noBorrows || tp.noShrBorrows)
+    | some tp => !tp.noBorrows
     | none => true
 end
 
@@ -148,7 +148,9 @@ def GTy.flatMutGen (tps : List TyParamDecl) : GTy → Bool
 def GTy.hasTopRefGen (tps : List TyParamDecl) : GTy → Bool
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasTopRefGen tps || τ₁.hasTopRefGen tps
   | .ref _ _ => true
-  | .tvar α => (tps.find? (·.id == α)).isNone
+  | .tvar α => match tps.find? (·.id == α) with
+    | some tp => !tp.noBorrows
+    | none => true
   | _ => false
 
 /-- Conservative `noRefInRef` check on `GTy` under `tps`. -/
@@ -1745,9 +1747,8 @@ def mainProjs (ρ : LLBC.RegionVar) : GInternalLink → List GAbsProj
 def mutBeforeSymProjGen (tps : List TyParamDecl) : List GInternalLink → Bool
   | [] => true
   | .mutLoan _ τ :: rest => !τ.hasBorrowsOf tps && mutBeforeSymProjGen tps rest
-  | .symProj _ τ :: rest =>
-    !τ.hasShrBorrowsOf tps &&
-    rest.all (fun | .symProj _ τ' => !τ'.hasShrBorrowsOf tps | _ => false)
+  | .symProj _ _ :: rest =>
+    rest.all (fun | .symProj _ _ => true | _ => false)
 
 end GInternalLink
 
@@ -2491,7 +2492,6 @@ def GTy.isSyncGen (tps : List TyParamDecl) (τ : GTy) : Bool := (τ.flagsMinMaxG
 def ValidTyInstGen (tps : List TyParamDecl) (sigRegs : List LLBC.RegionVar)
     (sigTps : List TyParamDecl) (tyInst : TyVar → GTy) (regMap : LLBC.RegionVar → LLBC.RegionVar) : Prop :=
   ∀ tp ∈ sigTps, let τ := mapRegionsGTy regMap (tyInst tp.id)
-    (tp.noShrBorrows = true → τ.hasShrBorrowsOf tps = false) ∧ τ.hasTopRefGen tps = false ∧
     τ.noRefInRefGen tps = true ∧ τ.flatMutGen tps = true ∧ τ.isFlatSymForgetGen tps = true ∧
     τ.noRawPtrRegionsGen tps = true ∧ (τ.allRegionsGen tps).length ≤ 1 ∧
     (tp.isCopy = true → τ.isCopyOf tps = true) ∧ (tp.isFreeze = true → τ.isFreezeGen tps = true) ∧
@@ -2600,7 +2600,6 @@ inductive SymEvalStmtGen (tps : List TyParamDecl) (gprog : GProg) (gexterns : Li
             (p.containsLoan ℓ = true ∨
               ∃ t ∈ targets, ∃ p' ∈ (splitPendingByTyGen tps t.R_reg v_gb τ_in).2.2,
                 ∃ ℓ', p'.containsLoan ℓ' = true ∧ p.containsLoan ℓ' = true)))
-      (hnoShr : v_gb.isSymBGen = false ∨ τ_in.hasShrBorrowsOf tps = false)
       (hfree_end : τ_in.hasExplicitBorrowsGen = true ∨
         (v_gb.isSymBGen = true ∧
          ∀ t ∈ targets, ∃ A_pipe, Ω₂.lookupAbs? t.pipeId = some A_pipe ∧

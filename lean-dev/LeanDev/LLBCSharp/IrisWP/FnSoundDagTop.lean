@@ -2217,7 +2217,6 @@ theorem dag_pipe_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (hnd_pl : (muts.map InitMutLeaf.ℓ_pl).Nodup)
     (hnd_ret_pl : (muts_ret.map fun m => L m.ℓ_ret).Nodup)
     (hlinksOrder : InternalLink.mutBeforeSymProjDag (pipeLinks r) = Bool.true)
-    (hlinksValid : ∀ l ∈ pipeLinks r, (InternalLink.dataTy r l).isSome = Bool.true)
     (hpipe_ret : A_out_ret_pipe r =
       (muts_ret.filter fun m => isNestedMutSlot m.τ && m.τ.containsRegion r).map
         fun m => AbsProj.pendingProjBorrows m.ℓ_ret m.τ [r])
@@ -2336,7 +2335,7 @@ theorem dag_pipe_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (pipeInTys := (fd_sym.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag r))
     (remTysLen := (fd_sym.remSlotTysFor r).length)
     (nPendIn := fd_sym.pipeInPendLenDagAt r) (nRem := (fd_sym.remSlotTysFor r).length)
-    hlinks_eq hmut_l hsym_l hlinksValid hnRem.symm hpipe_ret hpend_out hpipe_ext hpending_eq
+    hlinks_eq hmut_l hsym_l hnRem.symm hpipe_ret hpend_out hpipe_ext hpending_eq
     hpending_tys (congrArg List.length hpending_tys.symm) rfl hnChild_eq hL_eq hresBor_eq hresLoan_in
     (fun _ => rfl) rfl hchild_nil hpipe_child_nil hchild_ex hchild_shr_ex (noPureShr := noPureShr)
   dsimp only [pipe_r, pipeRegAbsDag]
@@ -2625,7 +2624,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
             (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
         (fun _ => []) (fun _ _ => []) (fun _ _ => []) noPureShr)
     (habs_nd : (A_sig.map RegionAbs.absId).Nodup)
-    (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ, (InternalLink.dataTy ρ l).isSome = Bool.true)
+    (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ,
+      fd_sym.hasMutSignature = Bool.true ∨ (InternalLink.dataTy ρ l).isSome = Bool.true)
     (hlinkTys : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag,
       (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd_sym.remSlotTysFor ρ)
     (houter_links : ∀ ρ, ρ ∉ fd_sym.nestedInnerRegionsDag → pipeLinks ρ = [])
@@ -2960,11 +2960,6 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (shrSymOut := shrTokAt r (symBs.flatMap InitSymBLeafDag.shrArgs))
     (hmain_r := hmain_r_eq)
     (hpipe := ⟨hpipe_eq, hpipe_mut_l, hpipe_sym_l,
-      (fun l hl => by
-        by_cases h : fd_sym.nestedInnerRegionsDag.contains r = Bool.true
-        · exact hlinksValid r (List.contains_iff_mem.mp h) l hl
-        · have hni : r ∉ fd_sym.nestedInnerRegionsDag := fun hm => h (List.contains_iff_mem.mpr hm)
-          rw [houter_links r hni] at hl; cases hl),
       (by
         by_cases h : isInner = Bool.true
         · simp only [h, ↓reduceIte]
@@ -3413,7 +3408,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
             by_cases h : fd_sym.nestedInnerRegionsDag.contains r = Bool.true
             · have hr_in : r ∈ fd_sym.nestedInnerRegionsDag := List.contains_iff_mem.mp h
               have hmem : l ∈ pipeLinks r := by rw [hpipe_eq, hls]; exact List.mem_append_right _ (.head _)
-              have hsome := hlinksValid r hr_in l hmem
+              have hsome := (hlinksValid r hr_in l hmem).resolve_left (by simp [hmf])
               obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hsome
               have hfm : d ∈ (pipeLinks r).filterMap (InternalLink.dataTy r) :=
                 List.mem_filterMap.mpr ⟨l, hmem, hd⟩

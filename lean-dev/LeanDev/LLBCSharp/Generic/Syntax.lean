@@ -41,7 +41,6 @@ structure TyParamDecl where
   isSend : Bool := false
   isSync : Bool := false
   noBorrows : Bool := false
-  noShrBorrows : Bool := true
   outlivesRegions : List LLBC.RegionVar := []
   deriving DecidableEq, Repr, Inhabited
 
@@ -1115,16 +1114,14 @@ def substGProg (θ : TySubst) (gprog : GProg) : LLBCSharp.SafeProg :=
 
 /-- Plain-`Prop` admissibility condition on a ground type instantiation `θ : TySubst`
     for type parameters `tps` and base function regions `fnRegions`:
-    every instantiated type satisfies Stage 1a/2b borrow-shape invariants (`!hasShrBorrows` when
-    `tp.noShrBorrows`, `!hasTopRef`, `noRefInRef`, `flatMut`, `isFlatSymForget`, `noRawPtrRegions`,
-    `allRegions.length ≤ 1`), respects declared trait/noBorrows bounds, keeps its
-    inner regions fresh wrt `fnRegions`, and keeps distinct type parameters' inner regions disjoint. -/
+    every instantiated type satisfies Stage 1a/2b borrow-shape invariants (`noRefInRef`, `flatMut`,
+    `isFlatSymForget`, `noRawPtrRegions`, `allRegions.length ≤ 1`), respects declared
+    trait/`noBorrows` bounds, keeps its inner regions fresh wrt `fnRegions`, and keeps distinct
+    type parameters' inner regions disjoint. -/
 def ValidTySubst (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar) (θ : TySubst) : Prop :=
   ∀ tp ∈ tps,
     let τ := θ tp.id
     let τs := LLBCSharp.toSymbolicTy τ
-    (tp.noShrBorrows = true → τs.hasShrBorrows = false) ∧
-    τs.hasTopRef = false ∧
     τs.noRefInRef = true ∧
     τs.flatMut = true ∧
     τs.isFlatSymForget = true ∧
@@ -1144,8 +1141,6 @@ def validTySubstBool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar) 
   tps.all fun tp =>
     let τ := θ tp.id
     let τs := LLBCSharp.toSymbolicTy τ
-    (!tp.noShrBorrows || !τs.hasShrBorrows) &&
-    !τs.hasTopRef &&
     τs.noRefInRef &&
     τs.flatMut &&
     τs.isFlatSymForget &&
@@ -1168,9 +1163,8 @@ theorem validTySubstBool_sound {tps : List TyParamDecl} {fnRegions : List LLBC.R
   simp only [validTySubstBool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
     decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
   have htp_ok := h tp htp
-  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
-  refine ⟨?_, h2, h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro hns; simp [hns] at h1; exact h1
+  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
+  refine ⟨h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro hc; simp [hc] at h8; exact h8
   · intro hf; simp [hf] at h9; exact h9
   · intro hs; simp [hs] at h10; exact h10

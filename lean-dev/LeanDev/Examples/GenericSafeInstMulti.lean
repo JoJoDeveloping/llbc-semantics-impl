@@ -100,10 +100,10 @@ private theorem mem_of_list_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : �
     · exact List.mem_cons_of_mem _ (ih h)
 
 private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
-    (noShr : Bool) (outs : List LLBC.RegionVar)
+    (outs : List LLBC.RegionVar)
     {rem : List (LLBC.RegionVar × List LLBC.Ty)}
     {remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty)}
-    (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10, outlivesRegions := outs, noShrBorrows := noShr }])
+    (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10, outlivesRegions := outs }])
     (hval : validTySubstMultiBool gfd.tyParams gfd.regions θ = true)
     (h1 : (∀ p ∈ gfd.params, SubstInitFinalDagFanout.tvarIn gfd.tyParams p.2 = true) ∧
       SubstInitFinalDagFanout.tvarIn gfd.tyParams gfd.retTy = true ∧
@@ -201,7 +201,7 @@ theorem swapMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEn
     BorrowChecksSafeNested prog fnEnv swapMutPairSafeDecl.toSymbolicFunDecl
       (swapSemDagFanout (θ_mutPair 2 3) prog fnEnv) := by
   have hwf : FunDeclDagSubstWFFanout swapGenDecl (θ_mutPair 2 3) [] [] :=
-    dagSubstWF_fanout_single_tp0 (gfd := swapGenDecl) true [0] (by decide) (by decide)
+    dagSubstWF_fanout_single_tp0 (gfd := swapGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
@@ -319,7 +319,7 @@ theorem fMut2MutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnE
     BorrowChecksSafeNested prog fnEnv fMut2MutPairSafeDecl.toSymbolicFunDecl
       (fMut2SemDagFanout (θ_mutPair 2 3) prog fnEnv) := by
   have hwf : FunDeclDagSubstWFFanout fMut2GenDecl (θ_mutPair 2 3) [] [] :=
-    dagSubstWF_fanout_single_tp0 (gfd := fMut2GenDecl) true [0, 1] (by decide) (by decide)
+    dagSubstWF_fanout_single_tp0 (gfd := fMut2GenDecl) [0, 1] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
@@ -589,7 +589,7 @@ theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
     BorrowChecksSafeNested prog fnEnv chooseMutPairSafeDecl.toSymbolicFunDecl
       (chooseSemDagFanout (θ_mutPair 2 3) [(2, [.int]), (3, [.int])] prog fnEnv) := by
   have hwf : FunDeclDagSubstWFFanout chooseGenDecl (θ_mutPair 2 3) [(2, [.int]), (3, [.int])] [] :=
-    dagSubstWF_fanout_single_tp0 (gfd := chooseGenDecl) true [0] (by decide) (by decide)
+    dagSubstWF_fanout_single_tp0 (gfd := chooseGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩

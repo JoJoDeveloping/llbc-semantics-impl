@@ -238,11 +238,11 @@ def id_Ω₀ : GState :=
 private def id_init : InitSymGen idGenDecl [] id_A_ext id_P_ext id_M_ext [.symB 0 (.tvar 0)] id_Ω₀ := by
   have hext0 : InitExternGen idGenDecl.tyParams (GState.mk [] [] 0 0 0) (.tvar 0)
       id_A_ext id_P_ext id_M_ext :=
-    InitExternGen.symProjTvar (tp := { id := 0, implicitRegion := some 10, noShrBorrows := false })
+    InitExternGen.symProjTvar (tp := { id := 0, implicitRegion := some 10 })
       (by decide) rfl rfl rfl
   have hout0 : ProjOutputGen idGenDecl.tyParams (GState.mk [] [] 0 0 0) (.tvar 0) (.symB 0 (.tvar 0))
       id_A_out0 id_P_out0 id_M_out0 :=
-    ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10, noShrBorrows := false })
+    ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10 })
       (by decide) rfl rfl rfl
   refine InitSymGen.mk (pipeIds := [0]) (mainImpIds := [1])
     (A_out := id_A_out0) (P_out := id_P_out0) (M_out := id_M_out0) (A_in := id_abs_in)
@@ -315,9 +315,9 @@ def idFinal : FinalSymGen idGenDecl [] id_A_ext id_P_ext id_M_ext id_Ω₀ id_Ω
     (impLinks := fun _ => []) (v_out := .symB 2 (.tvar 0)) (A_sig := id_A_sig)
     rfl rfl (by decide) ?_ ?_ ?_ ?_ ?_ rfl rfl ?_
   · intro p hp hne; simp [idGenDecl, GFunDecl.outerRegionsOfImplicit, GTy.collectOuterOfImplicit] at hne
-  · exact ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10, noShrBorrows := false })
+  · exact ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10 })
       (by decide) rfl rfl rfl
-  · exact ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10, noShrBorrows := false })
+  · exact ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10 })
       (by decide) rfl rfl rfl
   · intro p hp; simp [GInternalLink.mutBeforeSymProjGen]
   · intro r _; rfl
@@ -1561,7 +1561,7 @@ private def choose_eval : SymEvalStmtGen chooseGenDecl.tyParams flagshipGProg gM
       (ℓ := 3) (τ_in := .tvar 0) (v_gb := .symB 7 (.tvar 0)) (targets := [choose_t_tgt])
       (by simp) (by simp) (by simp) (by decide) rfl rfl (by unfold GState.UniqueAbsAt; decide)
       rfl rfl rfl rfl rfl rfl (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) rfl rfl rfl ?_
-      (otherPend_of_bool (by decide) (by decide)) (Or.inr (by decide)) ?_
+      (otherPend_of_bool (by decide) (by decide)) ?_
     · intro t ht; simp only [List.mem_singleton] at ht; subst ht
       exact ⟨A_tp1, rfl, by unfold GState.UniqueAbsAt; decide, rfl, rfl⟩
     · refine Or.inr ⟨rfl, fun t ht => ?_⟩
@@ -1606,7 +1606,7 @@ private def choose_eval : SymEvalStmtGen chooseGenDecl.tyParams flagshipGProg gM
       (ℓ := 1) (τ_in := .tvar 0) (v_gb := .symB 7 (.tvar 0)) (targets := [choose_f_tgt])
       (by simp) (by simp) (by simp) (by decide) rfl rfl (by unfold GState.UniqueAbsAt; decide)
       rfl rfl rfl rfl rfl rfl (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) rfl rfl rfl ?_
-      (otherPend_of_bool (by decide) (by decide)) (Or.inr (by decide)) ?_
+      (otherPend_of_bool (by decide) (by decide)) ?_
     · intro t ht; simp only [List.mem_singleton] at ht; subst ht
       exact ⟨A_fp1, rfl, by unfold GState.UniqueAbsAt; decide, rfl, rfl⟩
     · refine Or.inr ⟨rfl, fun t ht => ?_⟩
@@ -1856,8 +1856,7 @@ private theorem svg_validTyInst_guard (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gMutexLockSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨?_, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro _; rfl
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy]
   · intro h; cases h
   · intro h; cases h
@@ -1873,8 +1872,7 @@ private theorem svg_validTyInst_memSwap (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gMemSwapSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨?_, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro _; rfl
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy]
   · intro h; cases h
   · intro h; cases h

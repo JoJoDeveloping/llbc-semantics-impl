@@ -374,7 +374,7 @@ theorem symEvalStmtGen_erasedAbsEmptyVals_nc {tps : List TyParamDecl} {fnRegs : 
       intro tp htp
       cases hnb : tp.noBorrows
       · exact hvalid.2.1 tp htp hnb
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hnoB, _⟩ := hval tp htp
+      · obtain ⟨_, _, _, _, _, _, _, _, _, hnoB, _⟩ := hval tp htp
         simp [SubstInstSig.flatTvarShapeOk, hnoB hnb]
     obtain ⟨_, _, _, _, _, _, _, _, hreg_disj, _, _, _, hp_exp, _, hr_sh, hr_exp, hr_regs, _, _, _, _⟩ :=
       hvalid.2.2.2
@@ -453,40 +453,41 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
       ks.length = S.length →
       ErasedAbsEmptyVals tps θ Ω →
       symEvalStmtGen_valid_nc reorgHint relHint prog fnRegs θ d →
+      SymEvalStmtGenSplitTaintOk θ [] false d →
       LLBCSharp.SymEvalStmtITree prog fnEnv (substGState tps θ Ω) (substGStmtSym θ s)
         (S.map fun p => (p.1, substGState tps θ p.2)) ks
         (synthSymEvalStmtGenITree reorgHint relHint prog fnEnv θ d ks)
-  | _, _, _, .reorg hreorg heval, ks, hlen, her, hvalid => by
+  | _, _, _, .reorg hreorg heval, ks, hlen, her, hvalid, hst => by
     have her₁ := reorgGen_erasedAbsEmptyVals_of_noSplit tps θ hreorg her hvalid.1
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq htp_nodup heval ks hlen her₁ hvalid.2.2
+      himp_uniq htp_uniq htp_nodup heval ks hlen her₁ hvalid.2.2 hst
     exact symEvalStmtGen_reorg_lower hval hreorg her hvalid.1 hvalid.2.1 heval_c
-  | Ω, _, _, .skip _, ks, hlen, _, _ => by
+  | Ω, _, _, .skip _, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_skip_lower tps θ Ω (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .seq heval₀ hcont, ks, hlen, her, hvalid => by
+  | _, _, _, .seq heval₀ hcont, ks, hlen, her, hvalid, hst => by
     have hcont_c := symEvalContGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
       himp_uniq htp_uniq htp_nodup hcont ks hlen
       (symEvalStmtGen_erasedAbsEmptyVals_nc reorgHint relHint prog θ hval himp himp_none himp_uniq
         htp_uniq heval₀ her hvalid.1)
-      hvalid.2
+      hvalid.2 hst.2
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
       himp_uniq htp_uniq htp_nodup heval₀
-      (synthSymEvalContGenITree reorgHint relHint prog fnEnv θ hcont ks) hcont_c.1 her hvalid.1
+      (synthSymEvalContGenITree reorgHint relHint prog fnEnv θ hcont ks) hcont_c.1 her hvalid.1 hst.1
     exact LLBCSharp.SymEvalStmtITree.seq heval_c hcont_c.2
-  | Ω, _, _, .ifTrue hcond heval, ks, hlen, her, hvalid => by
+  | Ω, _, _, .ifTrue hcond heval, ks, hlen, her, hvalid, hst => by
     have htys := evalOpGen_envTypesPreserved tps θ hcond her hvalid.1
     have her' := evalOpGen_erasedAbsEmptyVals tps θ her hcond
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq htp_nodup heval ks hlen her' hvalid.2
+      himp_uniq htp_uniq htp_nodup heval ks hlen her' hvalid.2 hst
     exact symEvalStmtGen_ifTrue_lower hval her hcond htys heval_c
-  | Ω, _, _, .ifFalse hcond heval, ks, hlen, her, hvalid => by
+  | Ω, _, _, .ifFalse hcond heval, ks, hlen, her, hvalid, hst => by
     have htys := evalOpGen_envTypesPreserved tps θ hcond her hvalid.1
     have her' := evalOpGen_erasedAbsEmptyVals tps θ her hcond
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq htp_nodup heval ks hlen her' hvalid.2
+      himp_uniq htp_uniq htp_nodup heval ks hlen her' hvalid.2 hst
     exact symEvalStmtGen_ifFalse_lower hval her hcond htys heval_c
-  | Ω, _, _, .ifSymbolic (S₀ := S₀) (S₁ := S₁) hcond hsym heval₀ heval₁, ks, hlen, her, hvalid => by
+  | Ω, _, _, .ifSymbolic (S₀ := S₀) (S₁ := S₁) hcond hsym heval₀ heval₁, ks, hlen, her, hvalid, hst => by
     simp only [List.length_append] at hlen
     have hlen₀ : (ks.take S₀.length).length = S₀.length := List.length_take_of_le (by omega)
     have hlen₁ : (ks.drop S₀.length).length = S₁.length := by rw [List.length_drop]; omega
@@ -494,42 +495,42 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
     have her' := evalOpGen_erasedAbsEmptyVals tps θ her hcond
     have heval₀_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
       himp_uniq htp_uniq htp_nodup heval₀ (ks.take S₀.length) hlen₀
-      (erasedAbsEmptyVals_substSym tps θ _ _ _ her') hvalid.2.2.2.2.1
+      (erasedAbsEmptyVals_substSym tps θ _ _ _ her') hvalid.2.2.2.2.1 hst.1
     have heval₁_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
       himp_uniq htp_uniq htp_nodup heval₁ (ks.drop S₀.length) hlen₁
-      (erasedAbsEmptyVals_substSym tps θ _ _ _ her') hvalid.2.2.2.2.2
+      (erasedAbsEmptyVals_substSym tps θ _ _ _ her') hvalid.2.2.2.2.2 hst.2
     have hif := symEvalStmtGen_ifSymbolic_lower hval her hcond hsym
       hvalid.2.1 hvalid.2.2.1 hvalid.2.2.2.1 htys heval₀_c heval₁_c
     rw [List.take_append_drop, ← List.map_append] at hif
     exact hif
-  | Ω, _, _, .matchSumLeft hread hleft heval, ks, hlen, her, hvalid =>
+  | Ω, _, _, .matchSumLeft hread hleft heval, ks, hlen, her, hvalid, hst =>
     symEvalStmtGen_matchSumLeft_lower tps θ her hread hleft
       (symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-        himp_uniq htp_uniq htp_nodup heval ks hlen her hvalid)
-  | Ω, _, _, .matchSumRight hread hright heval, ks, hlen, her, hvalid =>
+        himp_uniq htp_uniq htp_nodup heval ks hlen her hvalid hst)
+  | Ω, _, _, .matchSumRight hread hright heval, ks, hlen, her, hvalid, hst =>
     symEvalStmtGen_matchSumRight_lower tps θ her hread hright
       (symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-        himp_uniq htp_uniq htp_nodup heval ks hlen her hvalid)
-  | Ω, _, _, .output hread hcopy, ks, hlen, her, _ => by
+        himp_uniq htp_uniq htp_nodup heval ks hlen her hvalid hst)
+  | Ω, _, _, .output hread hcopy, ks, hlen, her, _, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_output_lower hval her hread hcopy (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .assign hrv hupd hfresh, ks, hlen, her, hvalid => by
+  | Ω, _, _, .assign hrv hupd hfresh, ks, hlen, her, hvalid, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     have htys := evalRvalGen_envTypesPreserved tps θ hrv her hvalid
     exact symEvalStmtGen_assign_lower hval her hrv hupd hfresh htys (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .ret _, ks, hlen, _, _ => by
+  | Ω, _, _, .ret _, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_ret_lower tps θ Ω (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .panic _, ks, hlen, _, _ => by
+  | Ω, _, _, .panic _, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_panic_lower tps θ Ω (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .brk Ω i, ks, hlen, _, _ => by
+  | _, _, _, .brk Ω i, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_brk_lower tps θ Ω i (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .cont Ω i, ks, hlen, _, _ => by
+  | _, _, _, .cont Ω i, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_nc ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_cont_lower tps θ Ω i (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .callSymbolic _ _ _ _ _ _ _ hargs hinst hupd hfresh, ks, hlen, her, hvalid => by
+  | _, _, _, .callSymbolic _ _ _ _ _ _ _ hargs hinst hupd hfresh, ks, hlen, her, hvalid, _ => by
     obtain ⟨hmt, hft', htvar_ns, fd, hfd, hfd_regs, hfd_params, hfd_retTy, hfd_outlives, hfd_pure,
       hfd_nested_pure, hreg_disj, hp_nv, hp_nt, hp_sh, hp_exp, hp_regs, hr_sh, hr_exp, hr_regs, htvar_er,
       habs_sc, hfreshEdges, hnbd_fd, hchild_eq⟩ := hvalid
@@ -537,7 +538,7 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
       intro tp htp
       cases hnb : tp.noBorrows
       · exact hft' tp htp hnb
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hnoB, _⟩ := hval tp htp
+      · obtain ⟨_, _, _, _, _, _, _, _, _, hnoB, _⟩ := hval tp htp
         simp [SubstInstSig.flatTvarShapeOk, hnoB hnb]
     have htys_args := evalArgsGen_envTypesPreserved tps θ hargs her hmt
     have hcall := symEvalStmtGen_callSymbolic_lower_gen (fnEnv := fnEnv) hval himp himp_none himp_uniq htp_uniq
@@ -548,13 +549,13 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
     dsimp only [synthSymEvalStmtGenITree]
     rw [hfd]
     exact hcall.1
-  | _, _, _, .postReorg (S₀ := S₀) (S := S) heval hreorg hback, ks, hlen, her, hvalid => by
+  | _, _, _, .postReorg (S₀ := S₀) (S := S) heval hreorg hback, ks, hlen, her, hvalid, hst => by
     let K₀ : List (LLBCSharp.ContITree E R) := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
       lowerReorgGenCont tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
     have hlen₀ : S₀.length = K₀.length := by simp [K₀]
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq htp_nodup heval K₀ hlen₀.symm her hvalid.1
+      himp_uniq htp_uniq htp_nodup heval K₀ hlen₀.symm her hvalid.1 hst
     refine symEvalStmtGen_postReorg_lower hval heval_c hlen₀ hlen.symm ?_ ?_
     · intro i hi
       let w := pickReorgBranch reorgHint (hreorg (S₀[i]'hi) (List.getElem_mem hi))
@@ -577,13 +578,13 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
       have her_p := symEvalStmtGen_erasedAbsEmptyVals_nc reorgHint relHint prog θ hval himp himp_none
         himp_uniq htp_uniq heval her hvalid.1 w.1 w.2.1.down
       exact ⟨w.1.2, w.2.2.2, hp_mem, her_p, hw_v.1, hw_v.2⟩
-  | _, _, _, .join (S₀ := S₀) (S := S) heval hjoin hback, ks, hlen, her, hvalid => by
+  | _, _, _, .join (S₀ := S₀) (S := S) heval hjoin hback, ks, hlen, her, hvalid, hst => by
     let K₀ : List (LLBCSharp.ContITree E R) := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
       synthStateRelGenITree false (fun _ => 0) tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
     have hlen₀ : S₀.length = K₀.length := by simp [K₀]
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq htp_nodup heval K₀ hlen₀.symm her hvalid.1
+      himp_uniq htp_uniq htp_nodup heval K₀ hlen₀.symm her hvalid.1 hst
     refine LLBCSharp.SymEvalStmtITree.join heval_c (by simp [hlen₀]) (by simp [hlen]) ?_ ?_
     · intro i hi
       have hi₀ : i < S₀.length := by simpa using hi
@@ -625,16 +626,16 @@ theorem symEvalStmtGen_subst_nc {E : Effect} {R : Type}
   | _, s, _, .postSplitPendingAndClear (Ω₀ := Ω₀) (Ω := Ω) (Ω₂ := Ω₂) (r := r) (aid := aid) (pre := pre) (suf := suf)
       (h_borrow := h_borrow) (ℓ := ℓ) (τ_in := τ_in) (v_gb := v_gb) (targets := targets)
       heval hne hnd _ hpipe_ne hA hA_vals huniqA hbor hnotInBor hnotInAbs _ _ _
-      hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend _ hfree_end, ks, hlen, her, hvalid => by
+      hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend hfree_end, ks, hlen, her, hvalid, hst => by
     let k_r := ks.headD (fun _ => ITree.panic)
     let k_mid := synthPostSplitPendingClearITree tps θ Ω aid pre.length h_borrow ℓ τ_in targets k_r
     have heval_c := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq htp_nodup heval [k_mid] rfl her hvalid.1
+      himp_uniq htp_uniq htp_nodup heval [k_mid] rfl her hvalid.1 hst.1
     have her_mid := symEvalStmtGen_erasedAbsEmptyVals_nc reorgHint relHint prog θ hval himp himp_none
       himp_uniq htp_uniq heval her hvalid.1 _ List.mem_cons_self
     have hpsp := postSplitPendingAndClear_subst_itree himp_uniq her_mid hne hnd hpipe_ne hA hA_vals
       huniqA hbor hnotInBor hnotInAbs hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend hfree_end
-      hvalid.2 k_r
+      hvalid.2 (fun hb => (hst.2 hb).2 rfl) k_r
     have heval_mid : LLBCSharp.SymEvalStmtITree prog fnEnv (substGState tps θ Ω₀) (substGStmtSym θ s)
         [(r, postSplitPendingClearMidState tps θ Ω₂ aid pre suf τ_in v_gb targets)] [k_r]
         (synthSymEvalStmtGenITree reorgHint relHint prog fnEnv θ heval [k_mid]) := by
@@ -683,6 +684,7 @@ theorem symEvalContGen_subst_nc {E : Effect} {R : Type}
       ks.length = S.length →
       (∀ p ∈ S₀, ErasedAbsEmptyVals tps θ p.2) →
       symEvalContGen_valid_nc reorgHint relHint prog fnRegs θ c →
+      SymEvalContGenSplitTaintOk θ [] false c →
       (synthSymEvalContGenITree reorgHint relHint prog fnEnv θ c ks).length = S₀.length ∧
       LLBCSharp.SymEvalContITree prog fnEnv
         (S₀.map fun p => (p.1, substGState tps θ p.2))
@@ -690,32 +692,32 @@ theorem symEvalContGen_subst_nc {E : Effect} {R : Type}
         (S.map fun p => (p.1, substGState tps θ p.2))
         ks
         (synthSymEvalContGenITree reorgHint relHint prog fnEnv θ c ks)
-  | _, _, _, .nil s₁, ks, hlen, _, _ => by
+  | _, _, _, .nil s₁, ks, hlen, _, _, _ => by
     cases ks with
     | nil => exact ⟨rfl, .nil (substGStmtSym θ s₁)⟩
     | cons _ _ => simp at hlen
-  | _, _, _, .consUnit (S₁ := S₁) (S := S_rest) heval₁ hrest, ks, hlen, her₀, hvalid => by
+  | _, _, _, .consUnit (S₁ := S₁) (S := S_rest) heval₁ hrest, ks, hlen, her₀, hvalid, hst => by
     simp only [List.length_append] at hlen
     have hlen₁ : (ks.take S₁.length).length = S₁.length := List.length_take_of_le (by omega)
     have hlen_rest : (ks.drop S₁.length).length = S_rest.length := by rw [List.length_drop]; omega
     have he₁ := symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
       himp_uniq htp_uniq htp_nodup heval₁ (ks.take S₁.length) hlen₁
-      (her₀ _ List.mem_cons_self) hvalid.1
+      (her₀ _ List.mem_cons_self) hvalid.1 hst.1
     have hcr := symEvalContGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
       himp_uniq htp_uniq htp_nodup hrest (ks.drop S₁.length) hlen_rest
-      (fun q hq => her₀ q (List.mem_cons_of_mem _ hq)) hvalid.2
+      (fun q hq => her₀ q (List.mem_cons_of_mem _ hq)) hvalid.2 hst.2
     refine ⟨by simp [synthSymEvalContGenITree, hcr.1], ?_⟩
     have hc := LLBCSharp.SymEvalContITree.consUnit he₁ hcr.2
     rw [List.take_append_drop, ← List.map_append] at hc
     exact hc
-  | _, _, _, .consOther (S := S_rest) hne hrest, ks, hlen, her₀, hvalid => by
+  | _, _, _, .consOther (S := S_rest) hne hrest, ks, hlen, her₀, hvalid, hst => by
     cases ks with
     | nil => simp at hlen
     | cons k k_rest =>
       simp only [List.length_cons, Nat.succ.injEq] at hlen
       have hcr := symEvalContGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
         himp_uniq htp_uniq htp_nodup hrest k_rest hlen
-        (fun q hq => her₀ q (List.mem_cons_of_mem _ hq)) hvalid
+        (fun q hq => her₀ q (List.mem_cons_of_mem _ hq)) hvalid hst
       refine ⟨by simp [synthSymEvalContGenITree, hcr.1], ?_⟩
       exact LLBCSharp.SymEvalContITree.consNonUnit hne hcr.2
 
@@ -733,7 +735,16 @@ theorem borrowChecksSem_of_genDeriv_flat_nc_with {E : Effect}
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hvalid : symEvalStmtGen_valid_nc reorgHint relHint prog gfd.regions θ d.hevalOf)
-    (hexit_v : GenDerivFlatExitValid finalHint θ d.hinitOf d.hexitOf) :
+    (hexit_v : GenDerivFlatExitValid finalHint θ d.hinitOf d.hexitOf)
+    (hsplit_taint : SymEvalStmtGenSplitTaintOk θ [] false d.hevalOf := by
+      dsimp only [GenDeriv.hevalOf, SymEvalStmtGenSplitTaintOk, SymEvalContGenSplitTaintOk]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro h; (conv at h => lhs; whnf); cases h)
+        | (intro _; constructor
+           · intro hf; cases hf
+           · intro _ A hA t hfind; decide)) :
     LLBCSharp.BorrowChecksSem prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
       (synthGenFnSemFlat reorgHint relHint prog fnEnv θ rem remE d finalHint) := by
   obtain ⟨hval, hnd_id, himp, himp_none, himp_fn, himp_uniq, hflatTvar,
@@ -748,7 +759,7 @@ theorem borrowChecksSem_of_genDeriv_flat_nc_with {E : Effect}
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   dsimp only [GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf, GenDeriv.M_extOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf, GenDeriv.hinitOf,
-    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hvalid hexit_v ⊢
+    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hvalid hexit_v hsplit_taint ⊢
   have hinit_extract := hinit
   rcases hinit_extract with ⟨hlenAbs, _, _, _, _, hnodupRegs, hext, _, _, _, _, _⟩
   let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
@@ -769,7 +780,7 @@ theorem borrowChecksSem_of_genDeriv_flat_nc_with {E : Effect}
   have her₀ := initSymGen_erasedAbsEmptyVals (θ := θ) hinit
   have heval_c : LLBCSharp.SymEvalStmtITree prog fnEnv Ω₀_c fd.body S_c K_c e_body :=
     symEvalStmtGen_subst_nc reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn
-      himp_uniq htp_uniq hnd_id heval K_c hlenK her₀ hvalid
+      himp_uniq htp_uniq hnd_id heval K_c hlenK her₀ hvalid hsplit_taint
   have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
     SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ rem remE
       (fun p hp ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp (hparamExp p hp)) ρ hρ) hparamTvars
@@ -843,11 +854,20 @@ theorem borrowChecksSafeNested_of_genDeriv_flat_nc_with {E : Effect}
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hvalid : symEvalStmtGen_valid_nc reorgHint relHint prog gfd.regions θ d.hevalOf)
-    (hexit_v : GenDerivFlatExitValid finalHint θ d.hinitOf d.hexitOf) :
+    (hexit_v : GenDerivFlatExitValid finalHint θ d.hinitOf d.hexitOf)
+    (hsplit_taint : SymEvalStmtGenSplitTaintOk θ [] false d.hevalOf := by
+      dsimp only [GenDeriv.hevalOf, SymEvalStmtGenSplitTaintOk, SymEvalContGenSplitTaintOk]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro h; (conv at h => lhs; whnf); cases h)
+        | (intro _; constructor
+           · intro hf; cases hf
+           · intro _ A hA t hfind; decide)) :
     LeanDev.BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
       (synthGenFnSemFlat reorgHint relHint prog fnEnv θ rem remE d finalHint) :=
   LeanDev.borrowChecksSafeNested_of_flat_compiled
     (borrowChecksSem_of_genDeriv_flat_nc_with reorgHint relHint prog fnEnv θ rem remE
-      hwf d finalHint hvalid hexit_v)
+      hwf d finalHint hvalid hexit_v hsplit_taint)
 
 end LeanDev.LLBCSharp.Generic

@@ -87,10 +87,10 @@ def canEndMutBor : Val → Bool
   | .left v _ | .right v _ | .borrowMut _ v => v.canEndMutBor
   | .pair v₀ v₁ => v₀.canEndMutBor && v₁.canEndMutBor
 
-/-- `⊥, loan^s, borrow^{s,r} ∉ v`: condition for `Reorg-Split-Pending-MutBorrow` (permits `loan^m`). -/
+/-- `⊥, loan^s, borrow^r ∉ v`: condition for `Reorg-Split-Pending-MutBorrow` (permits `loan^m`, `borrow^s`). -/
 def canSplitPendingMut : Val → Bool
-  | .bot _ | .borrowShr _ _ | .loanShr _ _ | .borrowRes _ _ | .ignored _ => Bool.false
-  | .lit _ | .rawPtr _ _ _ | .loanMut _ _ | .sym _ _ | .symB _ _ => Bool.true
+  | .bot _ | .loanShr _ _ | .borrowRes _ _ | .ignored _ => Bool.false
+  | .lit _ | .rawPtr _ _ _ | .loanMut _ _ | .borrowShr _ _ | .sym _ _ | .symB _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v => v.canSplitPendingMut
   | .pair v₀ v₁ => v₀.canSplitPendingMut && v₁.canSplitPendingMut
 

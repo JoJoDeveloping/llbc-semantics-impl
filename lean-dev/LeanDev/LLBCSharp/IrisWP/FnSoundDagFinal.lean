@@ -1407,7 +1407,8 @@ private theorem mkDag_regions_extract {hlc : HasLC} {GF : BundledGFunctors}
             (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
         (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd_sym.hasMutSignature || !fd_sym.isPureShrCallee))
     (habs_nd : (A_sig.map RegionAbs.absId).Nodup)
-    (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ, (InternalLink.dataTy ρ l).isSome = Bool.true)
+    (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ,
+      fd_sym.hasMutSignature = Bool.true ∨ (InternalLink.dataTy ρ l).isSome = Bool.true)
     (hlinkTys : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag,
       (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd_sym.remSlotTysFor ρ)
     (houter_links : ∀ ρ, ρ ∉ fd_sym.nestedInnerRegionsDag → pipeLinks ρ = [])
@@ -2032,7 +2033,7 @@ private theorem mkDag_regions_extract {hlc : HasLC} {GF : BundledGFunctors}
         rw [he]
         exact edgeOutTysFor_eq_nil_of_all_empty_final (fun p hp => (Prod.mk.inj (List.mem_singleton.mp hp)).2) cid
       exact dag_pipe_extract_one hctx rfl rfl hcons_p hnd_pl hnd_ret_pl (hlinksOrder r hr_ni)
-        (hlinksValid r hr_ni) (hb_ret.pipe_projs_eq r) (hb_ret.pipe_llbc_eq r) (hb_p.pipe_ext_eq r)
+        (hb_ret.pipe_projs_eq r) (hb_ret.pipe_llbc_eq r) (hb_p.pipe_ext_eq r)
         (llbcDagPendingLoansListAt_eq_of_initParamsBundleDag hext hlen_arg.symm htm_args hb_p r)
         (llbcDagPendingLoansListAt_filterMap_giveBackDataTyDag hlen_arg hlen_hvs htm_args)
         (by rw [hlinkTys r hr_ni])
@@ -2189,7 +2190,8 @@ private theorem mkDag_regions_extract_noMut {hlc : HasLC} {GF : BundledGFunctors
             (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
         (fun _ => []) (fun _ _ => []) (fun _ _ => []) Bool.false)
     (habs_nd : (A_sig.map RegionAbs.absId).Nodup)
-    (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ, (InternalLink.dataTy ρ l).isSome = Bool.true)
+    (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ,
+      fd_sym.hasMutSignature = Bool.true ∨ (InternalLink.dataTy ρ l).isSome = Bool.true)
     (hlinkTys : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag,
       (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd_sym.remSlotTysFor ρ)
     (houter_links : ∀ ρ, ρ ∉ fd_sym.nestedInnerRegionsDag → pipeLinks ρ = [])

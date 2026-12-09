@@ -364,12 +364,11 @@ private theorem mutBeforeSymProjDag_substGInternalLink_multi {tps : List TyParam
       Bool.true_and]
     exact ih
   | .symProj σ τ :: rest, hord => by
-    simp only [GInternalLink.mutBeforeSymProjGen, Bool.and_eq_true, Bool.not_eq_true',
-      List.all_eq_true] at hord
+    simp only [GInternalLink.mutBeforeSymProjGen, List.all_eq_true] at hord
     simp only [List.map_cons, substGInternalLink,
       LLBCSharp.InternalLink.mutBeforeSymProjDag, List.all_eq_true, List.mem_map]
     rintro l' ⟨l, hl, rfl⟩
-    have hlo := hord.2 l hl
+    have hlo := hord l hl
     cases l with
     | mutLoan _ _ => cases hlo
     | symProj _ _ => rfl
@@ -1462,7 +1461,8 @@ theorem finalSymGen_subst_dag_fanout
       exact ⟨tp, r_tp, hm, htp.1, htp.2.1, htp.2.2, fun h0 => by simp [h0] at he, hsub⟩
     · simp [he] at hsub
   have hlinksValid : ∀ ρ ∈ fd.nestedInnerRegionsDag,
-      ∀ l ∈ lowerPipeLinks gfd.tyParams θ impLinks ρ, (l.dataTy ρ).isSome = true := by
+      ∀ l ∈ lowerPipeLinks gfd.tyParams θ impLinks ρ,
+        fd.hasMutSignature = true ∨ (l.dataTy ρ).isSome = true := by
     intro ρ hρ l hl
     obtain ⟨tp, r_tp, hm, htp, hnb, hreg, hne, hmem_ρ⟩ := hnested_unfold ρ hρ
     have hun := unmapRegion_implicit_eq hval hnd_id htp hnb hreg hmem_ρ
@@ -1470,7 +1470,7 @@ theorem finalSymGen_subst_dag_fanout
     rcases hl with ⟨gl, hgl, rfl⟩
     have hopt := himpLinksValid (tp, r_tp) hm ρ hmem_ρ hne gl hgl
     obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hopt
-    rw [dataTy_substGInternalLink_of_gLinkLLBCTy? ht]; rfl
+    rw [dataTy_substGInternalLink_of_gLinkLLBCTy? ht]; exact Or.inr rfl
   have hlinkTys : ∀ ρ ∈ fd.nestedInnerRegionsDag,
       ((lowerPipeLinks gfd.tyParams θ impLinks ρ).filterMap (LLBCSharp.InternalLink.dataTy ρ)) =
         fd.remSlotTysFor ρ :=
@@ -1964,7 +1964,7 @@ theorem remSlotTysFor_substGFunDecl_of_remSlotTysForSubst_fanout
       have hq_tp := mem_implicitRegions_iff.mp hq_mem
       have hih := ih hnd_ids.2 (fun z hz => himps z (List.mem_cons_of_mem _ hz))
       simp only [List.flatMap_cons, List.find?_append]
-      rw [hfind_regs (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions r_tp' (hval tp' hq_tp.1).2.2.2.2.2.2.1]
+      rw [hfind_regs (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions r_tp' (hval tp' hq_tp.1).2.2.2.2.1]
       by_cases heq : (tp', r_tp') = (tp, r_tp)
       · cases heq
         simp only [hmem_c, ↓reduceIte, List.mem_cons, true_or]
@@ -1983,7 +1983,7 @@ theorem remSlotTysFor_substGFunDecl_of_remSlotTysForSubst_fanout
           rw [htp.2.2] at hq_tp
           exact heq (by rw [Option.some.inj hq_tp.2.2.symm])
         have hc_not : c ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions := fun hc' =>
-          (hval tp htp.1).2.2.2.2.2.2.2.2.2.2.2.2.2 tp' hq_tp.1 hne_id c hmem_c hc'
+          (hval tp htp.1).2.2.2.2.2.2.2.2.2.2.2 tp' hq_tp.1 hne_id c hmem_c hc'
         have hfalse : (if c ∈ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions then
             let tys := (gLinks r_tp').filterMap (gLinkLLBCTy? θ c)
             if tys.isEmpty then none else some (c, tys)

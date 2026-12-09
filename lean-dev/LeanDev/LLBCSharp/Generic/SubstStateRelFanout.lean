@@ -1460,7 +1460,7 @@ private theorem allRegionsGen_mapRegion_empty_fan {tps : List TyParamDecl}
           simp only [hnb, Bool.false_eq_true, ↓reduceIte, him, List.mem_singleton] at hr
           subst hr
           rw [mapRegion_of_tp_fan himp_uniq htp him]
-          have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.2.2.1
+          have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.1
           have hb' : (substGTySym θ (.tvar tp.id)).hasBorrows = false := by simpa [hid] using hb
           have hnoreg := hasNoRegions_of_hasBorrows_false_of_noRawPtrRegions _ hb' hnr_c
           dsimp only [substGTySym, substGTy] at hnoreg ⊢
@@ -2224,7 +2224,7 @@ private theorem gTy_flatMut_subst_fan {tps : List TyParamDecl} {fnRegs : List LL
       rw [hf] at hflat
       have hid := beq_iff_eq.mp (List.find?_some (p := fun x : TyParamDecl => x.id == α) hf)
       have htp := List.mem_of_find?_eq_some hf
-      have hc := (hval tp htp).2.2.2.1
+      have hc := (hval tp htp).2.1
       rw [← hid]; exact hc
   | adt s =>
     cases s with
@@ -2254,7 +2254,7 @@ private theorem gTy_isFlatSymForget_subst_fan {tps : List TyParamDecl} {fnRegs :
       rw [hfind] at hf
       have hid := beq_iff_eq.mp (List.find?_some (p := fun x : TyParamDecl => x.id == α) hfind)
       have htp := List.mem_of_find?_eq_some hfind
-      have hc := (hval tp htp).2.2.2.2.1
+      have hc := (hval tp htp).2.2.1
       rw [← hid]; exact hc
   | adt s =>
     cases s with
@@ -2818,7 +2818,7 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
         rcases hregs with ⟨tp, htp, r_tp, _, hreg, rfl, rfl⟩ | ⟨_, hreg_eq⟩
         · simp only [List.mem_singleton] at hr; subst hr
           rw [mapRegion_of_tp_fan himp_uniq htp hreg]
-          have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.2.2.1
+          have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.1
           have hnoreg := hasNoRegions_of_hasBorrows_false_of_noRawPtrRegions _ hbor hnr_c
           dsimp only [substGTySym, substGTy] at hnoreg ⊢
           rw [toSymbolicTy_allRegions_eq_fan]
@@ -3505,7 +3505,7 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
       rcases hregs with ⟨tp, htp, r_tp, _, hreg', rfl, rfl⟩ | ⟨_, hreg_eq⟩
       · simp only [List.mem_singleton] at hr; subst hr
         rw [mapRegion_of_tp_fan himp_uniq htp hreg']
-        have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.2.2.1
+        have hnr_c : (substGTySym θ (.tvar tp.id)).noRawPtrRegions = true := (hval tp htp).2.2.2.1
         have hnoreg := hasNoRegions_of_hasBorrows_false_of_noRawPtrRegions _ hbor hnr_c
         dsimp only [substGTySym, substGTy] at hnoreg ⊢
         rw [toSymbolicTy_allRegions_eq_fan]

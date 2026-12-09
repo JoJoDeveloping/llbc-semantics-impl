@@ -1325,7 +1325,7 @@ theorem symEvalStmtGen_invPreserved_fanoutCall {tps : List TyParamDecl} {gprog :
          stateRelGen_uniqueAbsAt_fan w.2.2.2 huniq⟩⟩⟩
   | _, _, _, .postSplitPendingAndClear heval htargets_ne htargets_nd htargets_disj _
       hA hA_vals huniqA hbor hnotInBor hnotInAbs hborTy _ _ hsize hty_gb hsplit_ign
-      hupd₁ hupd₂ hpipes _ _ hfree_end, hv =>
+      hupd₁ hupd₂ hpipes _ hfree_end, hv =>
     ⟨symEvalStmtGen_invPreserved_fanoutCall reorgHint relHint prog θ himp_uniq htp_nodup heval hv.1,
      fun hinv =>
       postSplitPendingAndClear_fanoutInv htargets_ne htargets_nd htargets_disj hA hA_vals huniqA
@@ -2984,7 +2984,7 @@ theorem symEvalStmtGen_substFanoutCall_tainted {E : Effect} {R : Type}
       htp_nodup heval hjoin hback ks hlen hinv hv.1 hv.2.1 hv.2.2 hok.2.1 hok.2.2 K₀ rfl he_c
   | _, _, _, .postSplitPendingAndClear (Ω := Ω) (Ω₂ := Ω₂) (aid := aid) (pre := pre) (h_borrow := h_borrow)
       (ℓ := ℓ) (τ_in := τ_in) (v_gb := v_gb) (targets := targets) heval hne hnd hdisj hpipe_ne hA hA_vals huniqA
-      hbor hnotInBor hnotInAbs hborTy _ _ hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend _
+      hbor hnotInBor hnotInAbs hborTy _ _ hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend
       hfree_end, ks, hlen, hinv, hv, hok => by
     let k_r := ks.headD (fun _ => ITree.panic)
     let k_mid := synthPostSplitPendingClearITreeFanout tps θ Ω Ω₂ aid pre.length h_borrow ℓ τ_in targets k_r

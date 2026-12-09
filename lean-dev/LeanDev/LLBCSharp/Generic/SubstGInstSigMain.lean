@@ -73,7 +73,7 @@ theorem mapRegion_length_le_one {tps : List TyParamDecl} {fnRegs : List LLBC.Reg
   rcases hr with hex | ⟨tp, htp, _, himp_r⟩
   · rw [hex.mapRegion_eq]; simp
   · rw [mapRegion_of_tvar himp_uniq htp himp_r]
-    have hlen := (hval tp htp).2.2.2.2.2.2.1
+    have hlen := (hval tp htp).2.2.2.2.1
     simpa [substGTySym, substGTy, toSymbolicTy_allRegions_eq_llbc] using hlen
 
 theorem mapRegion_eq_nil_or_singleton {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}

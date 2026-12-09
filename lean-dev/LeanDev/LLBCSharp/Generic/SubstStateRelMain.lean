@@ -2342,6 +2342,8 @@ theorem postSplitPendingAndClear_subst_itree {E : Effect} {R : Type}
            ∃ tp ∈ tps, tp.noBorrows = false ∧ tp.implicitRegion = some r ∧ τ_in = .tvar tp.id))
     (hsplit_valid : (substGTySym θ τ_in).hasBorrows = true →
       ReorgGen.splitPendingValid tps θ Ω₂ (.inAbs aid pre.length .hole) ℓ τ_in v_gb targets)
+    (htaint : (substGTySym θ τ_in).hasBorrows = true →
+      ReorgGen.splitPendingTaintOk tps θ Ω₂ v_gb targets)
     (k_r : ContITree E R) :
     let Ω_c := substGState tps θ Ω
     let Ω_mid_c := postSplitPendingClearMidState tps θ Ω₂ aid pre suf τ_in v_gb targets
@@ -2582,7 +2584,7 @@ theorem postSplitPendingAndClear_subst_itree {E : Effect} {R : Type}
     rw [hmid_eq, hk_eq]
     rcases hsplit_valid hb with
       ⟨hdisj_c, hborTy_c, hcanSplit_c, hsp_outer, hup_eq, hpipes_ex,
-        hsplitOK_c, hnoOtherPend_c, hnoShr_c, hnoOverlap_c, hnoPendNested_c⟩
+        hsplitOK_c, hnoOtherPend_c, hnoOverlap_c, hnoPendNested_c⟩
     have hu₂_raw := substGStateWith_updateHole? false (fun _ => 0) tps θ her₁ huniq_loan₁ hupd₂
     change _ = some (substGState tps θ Ω₂) at hu₂_raw
     rw [show substGValWith false (fun _ => 0) θ _ = substGVal θ _ from rfl] at hu₂_raw
@@ -2630,7 +2632,7 @@ theorem postSplitPendingAndClear_subst_itree {E : Effect} {R : Type}
     have hreorg : LLBCSharp.ReorgITree Ω_c (substGState tps θ (updateGAbsListMulti tps Ω₂ targets v_gb τ_in)) k_r
         (LLBCSharp.applyReorgSplitPendingMultiITree Ω_c (.abs aid pre.length) (substGHole h_borrow) ℓ
           (substGTySym θ τ_in) (targets.map (substGSplitPendingTarget tps θ)) k_r) := by
-      rw [hup_eq]
+      rw [hup_eq, updateAbsListMultiKeepNoPureShr_eq_updateAbsListMulti _ _ _ _ (htaint hb)]
       exact .splitPendingMutBorrowMulti (by simp [htargets_ne])
         (by simpa [List.map_map, Function.comp_def, substGSplitPendingTarget] using htargets_nd)
         hdisj_c hloan_c rfl hbor_c hnb_bor_c hna_bor_c hborTy_c hcanSplit_c

@@ -3483,7 +3483,7 @@ theorem substGTySym_flatMut_of_noMutAroundBorrowsEF {tps : List TyParamDecl}
     obtain ⟨tp, htp, hEq⟩ := ht
     have hα : tp.id = α := beq_iff_eq.mp hEq
     subst hα
-    exact (hval tp htp).2.2.2.1
+    exact (hval tp htp).2.1
 
 theorem hasBorrows_false_imp_hasTopRef_false_top :
     ∀ (τ : LLBCSharp.Ty), τ.hasBorrows = false → τ.hasTopRef = false
@@ -4282,7 +4282,7 @@ theorem tps_find_allRegions_unique_top {tps : List TyParamDecl} {fnRegs : List L
     simp only [Bool.and_eq_true, List.contains_iff_mem] at hsat
     have hid : tp'.id = tp.id :=
       Classical.byContradiction fun hne =>
-        (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.2 tp' hmem' hne r hr hsat.2
+        (hval tp htp).2.2.2.2.2.2.2.2.2.2.2 tp' hmem' hne r hr hsat.2
     rw [nodup_find_eq_of_id_top hnd_id hmem' htp hid]
 
 private theorem expandSymProjBorrowsVals_eq_nil_of_not_mem (loanOf : PathLoanFn)
@@ -4341,7 +4341,7 @@ private theorem lowerFlatAbsMapExpandFanout_symProjTvar_borrows (loanOf : PathLo
       List.flatMap_nil, List.filterMap_nil, List.append_nil]
     have hnot : r ∉ (substGTySym θ (.tvar tp.id)).allRegions := by
       intro hm
-      exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.1 r hm (List.contains_iff_mem.mp hfn)
+      exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 r hm (List.contains_iff_mem.mp hfn)
     rw [expandSymProjBorrowsVals_eq_nil_of_not_mem loanOf σ_ext r [] _ hnot]
   · cases hf : tps.find? (fun tp' => !tp'.noBorrows && (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains r) with
     | none =>
@@ -4384,7 +4384,7 @@ private theorem lowerFlatAbsMapExpandFanout_symProjTvar_borrows (loanOf : PathLo
             himp_uniq tp htp tp' hmem' hid (by simp [hreg]) (by simp [hreg', heq, hreg])
           have hbf : (r_tp' == r_tp) = false := beq_false_of_ne hne_imp
           have hnot : r ∉ (substGTySym θ (.tvar tp.id)).allRegions := fun hm =>
-            (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.2 tp' hmem' hid r hm hsat.2
+            (hval tp htp).2.2.2.2.2.2.2.2.2.2.2 tp' hmem' hid r hm hsat.2
           simp only [hbf, Bool.false_eq_true, ↓reduceIte, fanoutExtraValsExpandPath,
             fanoutMappedProjsExpandPath, List.flatMap_nil, List.filterMap_nil]
           rw [expandSymProjBorrowsVals_eq_nil_of_not_mem loanOf σ_ext r [] _ hnot]
@@ -4409,7 +4409,7 @@ theorem lowerFlatAbsMapExpandFanout_symProjTvar_loans (loanOf : PathLoanFn) (sym
       List.flatMap_nil, List.filterMap_nil, List.append_nil]
     have hnot : r ∉ (substGTySym θ (.tvar tp.id)).allRegions := by
       intro hm
-      exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.1 r hm (List.contains_iff_mem.mp hfn)
+      exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 r hm (List.contains_iff_mem.mp hfn)
     rw [expandSymProjLoansVals_eq_nil_of_not_mem loanOf σ r [] _ hnot]
   · cases hf : tps.find? (fun tp' => !tp'.noBorrows && (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains r) with
     | none =>
@@ -4452,7 +4452,7 @@ theorem lowerFlatAbsMapExpandFanout_symProjTvar_loans (loanOf : PathLoanFn) (sym
             himp_uniq tp htp tp' hmem' hid (by simp [hreg]) (by simp [hreg', heq, hreg])
           have hbf : (r_tp' == r_tp) = false := beq_false_of_ne hne_imp
           have hnot : r ∉ (substGTySym θ (.tvar tp.id)).allRegions := fun hm =>
-            (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.2 tp' hmem' hid r hm hsat.2
+            (hval tp htp).2.2.2.2.2.2.2.2.2.2.2 tp' hmem' hid r hm hsat.2
           simp only [hbf, Bool.false_eq_true, ↓reduceIte, fanoutExtraValsExpandPath,
             fanoutMappedProjsExpandPath, List.flatMap_nil, List.filterMap_nil]
           rw [expandSymProjLoansVals_eq_nil_of_not_mem loanOf σ r [] _ hnot]

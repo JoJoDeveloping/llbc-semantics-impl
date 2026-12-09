@@ -260,43 +260,51 @@ private theorem pipeVals_borrows_count_pos' {R : List RegionVar} :
       w ∈ (splitPendingByTy R v τ).2.1 →
       ∀ ℓ_b dty, (ℓ_b, dty) ∈ w.activeBorrowsMutData → 1 ≤ v.countBorrowMut ℓ_b := by
   intro v τ w hsplit hw ℓ_b dty hm
-  obtain ⟨ℓ₀, τ₀, rfl, _⟩ := splitPendingByTy_pipeVals_props hsplit w hw
-  simp only [Val.activeBorrowsMutData, List.mem_singleton, Prod.mk.injEq] at hm
-  obtain ⟨rfl, _⟩ := hm
-  induction v generalizing τ with
-  | lit l => cases l <;> cases τ <;> simp [SplitPendingArgOK] at hsplit <;> simp [splitPendingByTy] at hw
-  | rawPtr _ _ _ => cases τ <;> simp [SplitPendingArgOK] at hsplit; simp [splitPendingByTy] at hw
-  | symB _ _ => dsimp only [splitPendingByTy] at hw; split at hw <;> simp at hw
-  | bot _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
-    cases τ <;> simp [SplitPendingArgOK] at hsplit
-  | sym _ _ => simp [splitPendingByTy] at hw
-  | loanMut _ τ_r =>
-    simp only [SplitPendingArgOK, Bool.and_eq_true, beq_iff_eq] at hsplit
-    rcases hsplit with ⟨rfl, _⟩
-    rw [splitPendingByTy_loanMut_fst.2] at hw; cases hw
-  | borrowMut ℓ_m u _ =>
-    cases τ with
-    | refMut ρ' τ' =>
-      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
-      simp only [splitPendingByTy, hsplit.1.1, ↓reduceIte, List.mem_singleton] at hw
-      cases hw; simp [Val.countBorrowMut]
-    | _ => simp [SplitPendingArgOK] at hsplit
-  | left u _ ih | right u _ ih =>
-    cases τ with
-    | sum _ _ =>
-      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
-      have := ih hsplit.2 (by simpa [splitPendingByTy] using hw); simp [Val.countBorrowMut]; exact this
-    | _ => simp [SplitPendingArgOK] at hsplit
-  | pair v₀ v₁ ih₀ ih₁ =>
-    cases τ with
-    | pair _ _ =>
-      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
-      simp only [splitPendingByTy, List.mem_append] at hw
-      simp only [Val.countBorrowMut]
-      rcases hw with hw | hw
-      · have := ih₀ hsplit.1 hw; omega
-      · have := ih₁ hsplit.2 hw; omega
-    | _ => simp [SplitPendingArgOK] at hsplit
+  rcases (splitPendingByTy_pipeVals_props hsplit w hw).1 with ⟨ℓ₀, τ₀, rfl, _⟩ | ⟨ℓ₀, τ₀, rfl⟩
+  · simp only [Val.activeBorrowsMutData, List.mem_singleton, Prod.mk.injEq] at hm
+    obtain ⟨rfl, _⟩ := hm
+    induction v generalizing τ with
+    | lit l => cases l <;> cases τ <;> simp [SplitPendingArgOK] at hsplit <;> simp [splitPendingByTy] at hw
+    | rawPtr _ _ _ => cases τ <;> simp [SplitPendingArgOK] at hsplit; simp [splitPendingByTy] at hw
+    | symB _ _ => dsimp only [splitPendingByTy] at hw; split at hw <;> simp at hw
+    | borrowShr _ _ =>
+      cases τ with
+      | ref ρ' τ' =>
+        simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+        simp only [splitPendingByTy, hsplit.1.1.1.1, ↓reduceIte, List.mem_singleton] at hw
+        cases hw
+      | _ => simp [SplitPendingArgOK] at hsplit
+    | bot _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+      cases τ <;> simp [SplitPendingArgOK] at hsplit
+    | sym _ _ => simp [splitPendingByTy] at hw
+    | loanMut _ τ_r =>
+      simp only [SplitPendingArgOK, Bool.and_eq_true, beq_iff_eq] at hsplit
+      rcases hsplit with ⟨rfl, _⟩
+      rw [splitPendingByTy_loanMut_fst.2] at hw; cases hw
+    | borrowMut ℓ_m u _ =>
+      cases τ with
+      | refMut ρ' τ' =>
+        simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+        simp only [splitPendingByTy, hsplit.1.1, ↓reduceIte, List.mem_singleton] at hw
+        cases hw; simp [Val.countBorrowMut]
+      | _ => simp [SplitPendingArgOK] at hsplit
+    | left u _ ih | right u _ ih =>
+      cases τ with
+      | sum _ _ =>
+        simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+        have := ih hsplit.2 (by simpa [splitPendingByTy] using hw); simp [Val.countBorrowMut]; exact this
+      | _ => simp [SplitPendingArgOK] at hsplit
+    | pair v₀ v₁ ih₀ ih₁ =>
+      cases τ with
+      | pair _ _ =>
+        simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+        simp only [splitPendingByTy, List.mem_append] at hw
+        simp only [Val.countBorrowMut]
+        rcases hw with hw | hw
+        · have := ih₀ hsplit.1 hw; omega
+        · have := ih₁ hsplit.2 hw; omega
+      | _ => simp [SplitPendingArgOK] at hsplit
+  · simp [Val.activeBorrowsMutData] at hm
 
 private theorem containsLoan_splitPendingByTy {R : List RegionVar} :
     ∀ {v : Val} {τ : Ty} {ℓ' : Loan},
@@ -308,7 +316,15 @@ private theorem containsLoan_splitPendingByTy {R : List RegionVar} :
   induction v generalizing τ with
   | lit l => cases l <;> cases τ <;> simp [SplitPendingArgOK] at hsplit <;> simp [Val.containsLoan] at hcl
   | rawPtr _ _ _ | sym _ _ | symB _ _ => simp [Val.containsLoan] at hcl
-  | bot _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+  | borrowShr ℓ_s τ_v =>
+    cases τ with
+    | ref ρ' τ' =>
+      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+      refine .inr ⟨.borrowShr ℓ_s τ_v, ?_, hcl⟩
+      simp only [splitPendingByTy, hsplit.1.1.1.1, ↓reduceIte]
+      exact .head _
+    | _ => simp [SplitPendingArgOK] at hsplit
+  | bot _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
     cases τ <;> simp [SplitPendingArgOK] at hsplit
   | loanMut _ _ =>
     rw [splitPendingByTy_loanMut_fst.1]; exact .inl hcl
@@ -468,9 +484,13 @@ private theorem containsLoanMut_splitPendingByTy_fst {R : List RegionVar} {v : V
     (hc : (splitPendingByTy R v τ).1.containsLoanMut ℓ' = Bool.true) :
     v.containsLoanMut ℓ' = Bool.true := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | ignored _
   | loanShr _ _ =>
     cases τ <;> simp_all [splitPendingByTy, Val.containsLoanMut]
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ => dsimp only [splitPendingByTy] at hc; split at hc <;> simp [Val.containsLoanMut] at hc
+    | _ => simp [splitPendingByTy, Val.containsLoanMut] at hc
   | loanMut _ _ =>
     rw [splitPendingByTy_loanMut_fst.1] at hc; exact hc
   | symB _ _ => dsimp only [splitPendingByTy] at hc; split at hc <;> simp [Val.containsLoanMut] at hc
@@ -545,9 +565,13 @@ private theorem valContainsSym_splitPending_fst {R : List RegionVar} {v : Val} {
     (hc : (splitPendingByTy R v τ).1.containsSym σ = Bool.true) :
     v.containsSym σ = Bool.true := by
   induction v generalizing τ with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | ignored _
   | loanShr _ _ =>
     cases τ <;> simp_all [splitPendingByTy, Val.containsSym]
+  | borrowShr _ _ =>
+    cases τ with
+    | ref _ _ => dsimp only [splitPendingByTy] at hc; split at hc <;> simp [Val.containsSym] at hc
+    | _ => simp [splitPendingByTy, Val.containsSym] at hc
   | loanMut _ _ =>
     rw [splitPendingByTy_loanMut_fst.1] at hc; exact hc
   | symB _ _ => dsimp only [splitPendingByTy] at hc; split at hc <;> simp_all [Val.containsSym]
@@ -572,8 +596,10 @@ private theorem mem_valAllSymBs_of_mem_pipeProjs {R : List RegionVar} :
       AbsProj.projBorrows σ τ_s R ∈ (splitPendingByTy R v τ).2.2 →
       σ ∈ valAllSymBs v := by
   intro v; induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
     intro τ σ τ_s hp; cases τ <;> simp [splitPendingByTy] at hp
+  | borrowShr _ _ =>
+    intro τ σ τ_s hp; cases τ <;> simp [splitPendingByTy] at hp; split at hp <;> simp at hp
   | loanMut _ _ =>
     intro τ σ τ_s hp; cases τ with
     | refMut _ _ => dsimp only [splitPendingByTy] at hp; split at hp <;> simp at hp
@@ -605,8 +631,10 @@ private theorem valHasSymBTy_of_mem_pipeProjs {R : List RegionVar} :
       AbsProj.projBorrows σ τ_s R ∈ (splitPendingByTy R v τ).2.2 →
       valHasSymBTy σ τ_s v := by
   intro v; induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
     intro τ σ τ_s _ hp; cases τ <;> simp [splitPendingByTy] at hp
+  | borrowShr _ _ =>
+    intro τ σ τ_s _ hp; cases τ <;> simp [splitPendingByTy] at hp; split at hp <;> simp at hp
   | loanMut _ _ =>
     intro τ σ τ_s _ hp; cases τ with
     | refMut _ _ => dsimp only [splitPendingByTy] at hp; split at hp <;> simp at hp
@@ -665,44 +693,63 @@ private theorem stateValSymBs_of_env_mem {Ω : State} {id : Ident} {v : Val} {σ
     σ ∈ stateValSymBs Ω :=
   List.mem_append_left _ (mem_stateEnvSymBs_iff.mpr ⟨id, v, hg, mem_valAllSymBs_iff.mp hm⟩)
 
-private theorem splitPendingArgOK_no_shr {R : List RegionVar} {v : Val} {τ : Ty}
-    (h : SplitPendingArgOK R v τ = Bool.true) :
-    (∀ ℓ, v.containsLoanShr ℓ = Bool.false) ∧ (∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false) := by
-  induction v generalizing τ with
-  | lit l => cases l <;> cases τ <;> simp [SplitPendingArgOK] at h <;> simp [Val.containsLoanShr, Val.containsBorrowShrRes]
-  | rawPtr _ _ _ => cases τ <;> simp [SplitPendingArgOK] at h; simp [Val.containsLoanShr, Val.containsBorrowShrRes]
-  | sym _ _ | symB _ _ | loanMut _ _ => simp [Val.containsLoanShr, Val.containsBorrowShrRes]
-  | borrowMut _ w ih =>
-    cases τ with
-    | refMut _ _ =>
-      simp only [SplitPendingArgOK, Bool.and_eq_true] at h
-      obtain ⟨h1, h2⟩ := ih h.2
-      exact ⟨fun ℓ => by simp [Val.containsLoanShr, h1 ℓ], fun ℓ => by simp [Val.containsBorrowShrRes, h2 ℓ]⟩
-    | _ => simp [SplitPendingArgOK] at h
-  | left w _ ih | right w _ ih =>
-    cases τ with
-    | sum _ _ =>
-      simp only [SplitPendingArgOK, Bool.and_eq_true] at h
-      obtain ⟨h1, h2⟩ := ih h.2
-      exact ⟨fun ℓ => by simp [Val.containsLoanShr, h1 ℓ], fun ℓ => by simp [Val.containsBorrowShrRes, h2 ℓ]⟩
-    | _ => simp [SplitPendingArgOK] at h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    cases τ with
-    | pair _ _ =>
-      simp only [SplitPendingArgOK, Bool.and_eq_true] at h
-      obtain ⟨h10, h20⟩ := ih₀ h.1; obtain ⟨h11, h21⟩ := ih₁ h.2
-      exact ⟨fun ℓ => by simp [Val.containsLoanShr, h10 ℓ, h11 ℓ],
-        fun ℓ => by simp [Val.containsBorrowShrRes, h20 ℓ, h21 ℓ]⟩
-    | _ => simp [SplitPendingArgOK] at h
-  | bot _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
-    cases τ <;> simp [SplitPendingArgOK] at h
+private theorem val_containsBorrowShrRes_of_lookup_sp {v u : Val} {vh : ValHole} {ℓ' : Loan}
+    (hvl : v.lookup vh = some u) (hc : u.containsBorrowShrRes ℓ' = Bool.true) :
+    v.containsBorrowShrRes ℓ' = Bool.true := by
+  induction v generalizing vh with
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, _, rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl; exact hc
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none] at hvl <;> cases hvl
+  | left a _ ih | right a _ ih | borrowMut _ a ih | loanShr _ a ih =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl; exact hc
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      simpa [Val.containsBorrowShrRes] using ih hvl
+  | pair a b iha ihb =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl; exact hc
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      · simp [Val.containsBorrowShrRes, iha hvl]
+      · simp [Val.containsBorrowShrRes, ihb hvl]
+
+private theorem containsBorrowShrRes_of_val_lookup_update_false_sp {v u w v' : Val} {vh : ValHole} {ℓ' : Loan}
+    (hvl : v.lookup vh = some u) (hvu : v.update vh w = some v')
+    (hu : u.containsBorrowShrRes ℓ' = Bool.false)
+    (hv : v.containsBorrowShrRes ℓ' = Bool.true) :
+    v'.containsBorrowShrRes ℓ' = Bool.true := by
+  induction v generalizing vh v' with
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+  | sym _ _ | symB _ _ | ignored _ =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, _, rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl; rw [hu] at hv; cases hv
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none] at hvl <;> cases hvl
+  | left a _ ih | right a _ ih | borrowMut _ a ih | loanShr _ a ih =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl; rw [hu] at hv; cases hv
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      cases ha : a.update vh' w <;> simp [Val.update_prepend, ha] at hvu
+      subst hvu; simpa [Val.containsBorrowShrRes] using ih hvl ha hv
+  | pair a b iha ihb =>
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Val.lookup, Option.some.injEq] at hvl; subst hvl; rw [hu] at hv; cases hv
+    · cases δ <;> simp only [Val.lookup_prepend, Val.lookup, Option.bind_none, Option.bind_some] at hvl <;> try contradiction
+      · cases ha : a.update vh' w <;> simp [Val.update_prepend, ha] at hvu; subst hvu
+        simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hv ⊢
+        rcases hv with h | h; exact .inl (iha hvl ha h); exact .inr h
+      · cases hb : b.update vh' w <;> simp [Val.update_prepend, hb] at hvu; subst hvu
+        simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hv ⊢
+        rcases hv with h | h; exact .inl h; exact .inr (ihb hvl hb h)
 
 private theorem valAllSymBs_splitPending_sublist {R : List RegionVar} {v : Val} {τ : Ty} :
     (valAllSymBs (splitPendingByTy R v τ).1).Sublist (valAllSymBs v) := by
   induction v generalizing τ with
   | lit _ | rawPtr _ _ _ | bot _ | sym _ _
-  | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+  | borrowRes _ _ | loanShr _ _ | ignored _ =>
     cases τ <;> simp [splitPendingByTy, valAllSymBs]
+  | borrowShr _ _ =>
+    cases τ <;> simp [splitPendingByTy, valAllSymBs]; split <;> simp [valAllSymBs]
   | loanMut _ _ =>
     rw [splitPendingByTy_loanMut_fst.1]; exact .refl _
   | symB _ _ => dsimp only [splitPendingByTy]; split <;> simp [valAllSymBs]
@@ -1125,12 +1172,13 @@ private theorem outerNestedLoanIds_eq_nil_of_hasBorrows_false {R : List RegionVa
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem outerNestedLoanVals_map_fst {L : Loan → LLBC.Loan} {S_sym : SymCtx} {R : List RegionVar} :
-    ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val},
-      OuterLoansMatch R L S_sym v τ v_tpl v_full →
+    ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val} {shr_full : ShrList},
+      OuterLoansMatch R L S_sym v τ v_tpl v_full shr_full →
       (outerNestedLoanVals R v τ v_full).map Prod.fst = outerNestedLoanIds R v τ := by
-  intro v τ v_tpl v_full ho
+  intro v τ v_tpl v_full shr_full ho
   induction ho with
-  | bool _ | int _ | unit | rawPtr _ _ _ _ | sym _ _ _ _ _ _ | symB _ _ _ _ _ =>
+  | bool _ | int _ | unit | rawPtr _ _ _ _ | sym _ _ _ _ _ _ | symB _ _ _ _ _
+  | borrowShr _ _ _ _ _ _ _ _ _ _ _ =>
     simp [outerNestedLoanVals, outerNestedLoanIds]
   | loanMut ℓ_r τ_r _ v_f _ hok _ _ =>
     rcases hok with hb0 | ⟨ρ', τ', rfl, hmem, _, _, _⟩
@@ -1138,9 +1186,9 @@ private theorem outerNestedLoanVals_map_fst {L : Loan → LLBC.Loan} {S_sym : Sy
     · simp only [outerNestedLoanVals, outerNestedLoanIds]
       split <;> simp
   | borrowMut _ _ _ _ _ _ _ _ _ _ => simp [outerNestedLoanVals, outerNestedLoanIds]
-  | left _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ ih =>
+  | left _ _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ _ ih =>
     simpa [outerNestedLoanVals, outerNestedLoanIds] using ih
-  | pair _ _ _ _ _ _ _ _ _ _ ih0 ih1 =>
+  | pair _ _ _ _ _ _ _ _ _ _ _ _ ih0 ih1 =>
     simp [outerNestedLoanVals, outerNestedLoanIds, List.map_append, ih0, ih1]
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -1650,7 +1698,14 @@ private theorem outerNestedLoanIds_length_eq_filter_nested {R : List RegionVar} 
   | rawPtr _ _ _ => intro τ h; cases τ <;> simp [SplitPendingArgOK] at h; simp [outerNestedLoanIds, splitPendingByTy, activeLoanMutTys]
   | sym _ _ => intro τ _; simp [outerNestedLoanIds, splitPendingByTy, activeLoanMutTys]
   | symB _ _ => intro τ _; dsimp only [splitPendingByTy, outerNestedLoanIds]; split <;> simp [activeLoanMutTys]
-  | bot _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+  | borrowShr _ _ =>
+    intro τ h; cases τ with
+    | ref ρ' τ' =>
+      simp only [SplitPendingArgOK, Bool.and_eq_true] at h
+      simp only [outerNestedLoanIds, splitPendingByTy, h.1.1.1.1, ↓reduceIte, activeLoanMutTys, List.filter_nil]
+      rfl
+    | _ => simp [SplitPendingArgOK] at h
+  | bot _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
     intro τ h; cases τ <;> simp [SplitPendingArgOK] at h
   | loanMut ℓ_r τ_r =>
     intro τ hsplit
@@ -1736,9 +1791,9 @@ private theorem splitPendingOuter_alloc_pair_combine
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem splitPendingOuter_alloc_residuals {L : Loan → LLBC.Loan} {S_sym : SymCtx}
     {R : List RegionVar} {ctx : NestedResCtx GF} {keys : List Loan} {γOf : Loan → GName} :
-    ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val} {hvs : List DataVal},
+    ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val} {shr_full : ShrList} {hvs : List DataVal},
       SplitPendingArgOK R v τ = Bool.true →
-      OuterLoansMatch R L S_sym v τ v_tpl v_full →
+      OuterLoansMatch R L S_sym v τ v_tpl v_full shr_full →
       hvs.length = (activeLoanMutTys (splitPendingByTy R v τ).1).length →
       (∀ ℓ₁ ∈ outerNestedLoanIds R v τ, ℓ₁ ∈ keys) →
       ([∗list] ℓ₁ ∈ outerNestedLoanIds R v τ,
@@ -1749,7 +1804,7 @@ private theorem splitPendingOuter_alloc_residuals {L : Loan → LLBC.Loan} {S_sy
           ((outerNestedLoanVals R v τ v_full).map (fun q => (q.2.2, []))) ∗
         [∗list] q ∈ outerNestedLoanVals R v τ v_full,
           splitLoanGhostElem (γOf q.1) q.2.2 := by
-  intro v τ v_tpl v_full hvs hsplit ho hlen hsub
+  intro v τ v_tpl v_full shr_full hvs hsplit ho hlen hsub
   induction ho generalizing hvs with
   | bool _ | int _ | unit | rawPtr _ _ _ _ | sym _ _ _ _ _ _ =>
     cases hvs with
@@ -1760,6 +1815,15 @@ private theorem splitPendingOuter_alloc_residuals {L : Loan → LLBC.Loan} {S_sy
       · ipureintro; trivial
       · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
     | cons _ _ => simp [splitPendingByTy, activeLoanMutTys] at hlen
+  | borrowShr _ _ _ _ _ _ _ hmem _ _ _ =>
+    simp only [splitPendingByTy, hmem, ↓reduceIte, activeLoanMutTys] at hlen ⊢
+    cases hvs with
+    | nil =>
+      simp only [outerNestedLoanIds, outerNestedLoanVals, List.map_nil, absNestedLoanResiduals]
+      iintro _; imodintro; isplitl []
+      · ipureintro; trivial
+      · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
+    | cons _ _ => cases hlen
   | symB σ τ_s _ _ _ =>
     dsimp only [splitPendingByTy] at hlen
     have hmt : activeLoanMutTys
@@ -1827,10 +1891,10 @@ private theorem splitPendingOuter_alloc_residuals {L : Loan → LLBC.Loan} {S_sy
       · iapply BI.BigSepL.bigSepL_cons.mpr
         isplitl []; · dsimp only [splitLoanGhostElem]; iexact Hfrag
         · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-  | left _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ ih =>
+  | left _ _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ _ ih =>
     simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
     exact ih hsplit.2 hlen hsub
-  | pair v₀ v₁ τ₀ τ₁ _ _ v₀_f v₁_f ho0 ho1 ih0 ih1 =>
+  | pair v₀ v₁ τ₀ τ₁ _ _ v₀_f v₁_f _ _ ho0 ho1 ih0 ih1 =>
     simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
     simp only [splitPendingByTy, activeLoanMutTys] at hlen
     let L₀ := activeLoanMutTys (splitPendingByTy R v₀ τ₀).1
@@ -1855,12 +1919,12 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     {keys : List Loan} {γOf : Loan → GName}
     {q_req f_out : FracMap} {A_outer : RegionAbs} {idx : Nat} {vh : ValHole}
     {v_rl v_rl' : Val} {ℓ : Loan} {τ_in : Ty} {v_gb : Val} {R_reg : List RegionVar}
-    {v_tpl : LLBC.Val} {dv_v : DataVal} {pipeId : AbsId}
+    {v_tpl : LLBC.Val} {dv_v : DataVal} {shr_full : ShrList} {f_bor : FracMap} {pipeId : AbsId}
     {extraOuts_outer extraIn_outer : List (AbsId × (List DataVal → IProp GF))}
     {extraShrOuts_outer extraShrIn_outer : List (AbsId × IProp GF)}
     (hsplit : SplitPendingArgOK R_reg v_gb τ_in = Bool.true)
     (hborTy : τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true)
-    (hm : SplitPendingValMatch R_reg L S_sym v_gb τ_in v_tpl dv_v)
+    (hm : SplitPendingValMatch R_reg L S S_sym v_gb τ_in v_tpl dv_v shr_full f_bor)
     (hidx : A_outer.vals[idx]? = some v_rl)
     (hvl : v_rl.lookup vh = some (.loanMut ℓ τ_in))
     (hvu : v_rl.update vh (splitPendingByTy R_reg v_gb τ_in).1 = some v_rl')
@@ -1881,16 +1945,15 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     let ctx := splitLoanCtx ctx₀ keys γOf
     let A_outer' : RegionAbs := { A_outer with vals := A_outer.vals.set idx v_rl' }
     let P : List DataVal → IProp GF := fun _ =>
-      iprop(∃ v_full shr_full,
-        ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full ∧
-         shr_full = valSymShrLeaves R_reg S_sym v_gb τ_in⌝ ∗
+      iprop(∃ v_full,
+        ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full shr_full⌝ ∗
         ([∗list] q ∈ outerNestedLoanVals R_reg v_gb τ_in v_full,
           splitLoanGhostElem (γOf q.1) q.2.2) ∗
         ∃ dv_loan, ctx.resLoan ℓ v_full shr_full dv_loan)
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A_outer
         extraOuts_outer extraIn_outer extraShrOuts_outer extraShrIn_outer -∗
     (L ℓ ↦mut[γt] v_tpl) -∗
-    symRawShrTokBag γt (valSymShrLeaves R_reg S_sym v_gb τ_in) -∗
+    symRawShrTokBag γt shr_full -∗
     ([∗list] ℓ₁ ∈ outerNestedLoanIds R_reg v_gb τ_in,
       Iris.ghost_map_auth (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
         (γOf ℓ₁) (DFrac.own 1) (∅ : LLBC.Iris.RtStateF LLBC.Val)) -∗
@@ -1967,7 +2030,7 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
       · exact ⟨z, hsplit_vals ▸ by simp [hz], hzt⟩
     iapply (TriplesAddrAgree.mono hmono) $$ Hag
   iexists _, rawHeld, appliedTable, projShrHeld, projMutHeld,
-    iprop(resHeld ∗ (L ℓ ↦mut[γt] v_tpl) ∗ symRawShrTokBag γt (valSymShrLeaves R_reg S_sym v_gb τ_in) ∗
+    iprop(resHeld ∗ (L ℓ ↦mut[γt] v_tpl) ∗ symRawShrTokBag γt shr_full ∗
       ([∗list] ℓ₁ ∈ outerNestedLoanIds R_reg v_gb τ_in,
         Iris.ghost_map_auth (K := LLBC.Iris.RtLoc) (V := LLBC.Val) (H := LLBC.Iris.RtStateF)
           (γOf ℓ₁) (DFrac.own 1) (∅ : LLBC.Iris.RtStateF LLBC.Val)))
@@ -2096,7 +2159,7 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
       (hvs₁ := hvs_out) (hvs₂ := hvs₂) hlen_out.symm) $$ Hinp_rest with
     ⟨%n_out, %n₂, ⟨%hn_rest_eq, %hn_out_len⟩, Hinp_out, Hinp2⟩
   icases (mutLoanTok_plug_outerLoans hsplit hm hlook_match) $$ Hpt_ℓ Hshr_ℓ Hinp_out with
-    ⟨%v_full, %shr_full, ⟨_, %houter_m, %hm_own, %htok_own, %hshr_eq, %hn_out_eq⟩, Hpt_full, Hshr_full⟩
+    ⟨%v_full, ⟨_, %houter_m, %hm_own, %htok_own, %hn_out_eq⟩, Hpt_full, Hshr_full⟩
   subst hn_out_eq
   have hfullArgs_len : fullArgs.length = (A_outer.allInSlotData ctx.edgeChildTys).length := by simp [fullArgs]
   have hfull_drops :
@@ -2185,8 +2248,8 @@ private theorem splitPendingOuter {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     isplitl [HexOut_eval]; · iexact HexOut_eval
     · dsimp only [extraOutsEval, List.foldr_cons, List.foldr_nil, P]
       isplitr []
-      · iexists v_full, shr_full
-        isplitl []; · ipureintro; exact ⟨houter_m, hshr_eq⟩
+      · iexists v_full
+        isplitl []; · ipureintro; exact houter_m
         isplitl []; · iexact Hfrags
         · iexists dv_loan; iexact Hres_mid
       · ipureintro; trivial
@@ -2414,20 +2477,24 @@ private theorem outerNestedLoanPipeOutputs_to_absPendingProjOutputs
     {γt : LLBC.ThreadId} {M : CoPset} {L : Loan → LLBC.Loan} {S_sym : SymCtx}
     {R : List RegionVar} {ctx₀ : NestedResCtx GF} {keys : List Loan} {γOf : Loan → GName}
     {inTable extraOut : List ((SlotKey × DataTy) × DataVal)} :
-    ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val},
+    ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val} {shr_full : ShrList},
       SplitPendingArgOK R v τ = Bool.true →
-      OuterLoansMatch R L S_sym v τ v_tpl v_full →
+      OuterLoansMatch R L S_sym v τ v_tpl v_full shr_full →
       (∀ ℓ₁ ∈ outerNestedLoanIds R v τ, ℓ₁ ∈ keys) →
       ([∗list] q ∈ outerNestedLoanVals R v τ v_full, splitLoanGhostElem (γOf q.1) q.2.2) -∗
       outerNestedLoanPipeOutputs (GF := GF) γt R extraOut (outerNestedLoanVals R v τ v_full) -∗
         absPendingProjOutputs γt M (splitLoanCtx ctx₀ keys γOf) inTable (splitPendingByTy R v τ).2.2
           (((splitPendingByTy R v τ).2.2.filterMap AbsProj.pendingProjBorrowsSlotData?).map
             (lookupSlotDataVal extraOut)) := by
-  intro v τ v_tpl v_full hsplit ho hsub
+  intro v τ v_tpl v_full shr_full hsplit ho hsub
   induction ho with
   | bool _ | int _ | unit | rawPtr _ _ _ _ | sym _ _ _ _ _ _ =>
     simp only [splitPendingByTy, outerNestedLoanVals, outerNestedLoanPipeOutputs, List.filterMap_nil,
       List.map_nil, absPendingProjOutputs]
+    iintro _ _; ipureintro; trivial
+  | borrowShr _ _ _ _ _ _ _ hmem _ _ _ =>
+    simp only [splitPendingByTy, hmem, ↓reduceIte, outerNestedLoanVals, outerNestedLoanPipeOutputs,
+      List.filterMap_nil, List.map_nil, absPendingProjOutputs]
     iintro _ _; ipureintro; trivial
   | symB σ τ_s _ _ _ =>
     dsimp only [splitPendingByTy, outerNestedLoanVals, outerNestedLoanPipeOutputs]
@@ -2488,10 +2555,10 @@ private theorem outerNestedLoanPipeOutputs_to_absPendingProjOutputs
           simp only [Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
         · iexact Hmut
       · ipureintro; trivial
-  | left _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ ih =>
+  | left _ _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ _ ih =>
     simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
     exact ih hsplit.2 hsub
-  | pair v₀ v₁ τ₀ τ₁ _ _ v₀_f v₁_f ho0 ho1 ih0 ih1 =>
+  | pair v₀ v₁ τ₀ τ₁ _ _ v₀_f v₁_f _ _ ho0 ho1 ih0 ih1 =>
     simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
     simp only [outerNestedLoanVals, splitPendingByTy, List.filterMap_append, List.map_append]
     let p₀ := (splitPendingByTy R v₀ τ₀).2.2
@@ -2512,14 +2579,14 @@ private theorem outerNestedLoanPipeOutputs_to_absPendingProjOutputs
 private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
     {S : ShrCtx} {S_sym : SymCtx} {ρ ρ' : SemEnv Eff} {ctx₀ : NestedResCtx GF}
     {keys : List Loan} {γOf : Loan → GName}
-    {q_req f_out : FracMap} {A_pipe : RegionAbs} {pre_p suf_p : List AbsProj}
+    {q_req f_out f_bor : FracMap} {A_pipe : RegionAbs} {pre_p suf_p : List AbsProj}
     {ℓ : Loan} {τ_in : Ty} {v_gb : Val} {R_reg : List RegionVar}
-    {v_tpl : LLBC.Val} {dv_v : DataVal} {absId : AbsId}
+    {v_tpl : LLBC.Val} {dv_v : DataVal} {shr_full : ShrList} {absId : AbsId}
     {extraOuts_pipe extraIn_pipe : List (AbsId × (List DataVal → IProp GF))}
     {extraShrOuts_pipe extraShrIn_pipe : List (AbsId × IProp GF)}
     (hpending : A_pipe.projs = pre_p ++ [.pendingProjBorrows ℓ τ_in R_reg] ++ suf_p)
     (hsplit : SplitPendingArgOK R_reg v_gb τ_in = Bool.true)
-    (hm : SplitPendingValMatch R_reg L S_sym v_gb τ_in v_tpl dv_v)
+    (hm : SplitPendingValMatch R_reg L S S_sym v_gb τ_in v_tpl dv_v shr_full f_bor)
     (hctxWF : UniversalNestedCtxWF ctx₀)
     (hsub_keys : ∀ ℓ₁ ∈ outerNestedLoanIds R_reg v_gb τ_in, ℓ₁ ∈ keys)
     (hnoDupPipeProj : ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 →
@@ -2564,15 +2631,14 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
       projs := pre_p ++ suf_p ++ pipe_projs,
       noPureShr := A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb }
     let P : List DataVal → IProp GF := fun _ =>
-      iprop(∃ v_full shr_full,
-        ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full ∧
-         shr_full = valSymShrLeaves R_reg S_sym v_gb τ_in⌝ ∗
+      iprop(∃ v_full,
+        ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full shr_full⌝ ∗
         ([∗list] q ∈ outerNestedLoanVals R_reg v_gb τ_in v_full,
           splitLoanGhostElem (γOf q.1) q.2.2) ∗
         ∃ dv_loan, ctx.resLoan ℓ v_full shr_full dv_loan)
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A_pipe
         extraOuts_pipe extraIn_pipe extraShrOuts_pipe extraShrIn_pipe -∗
-    OwnAbsEntryNested γt M L S S_sym ρ' ctx q_req f_out A_pipe'
+    OwnAbsEntryNested γt M L S S_sym ρ' ctx q_req (FracMap.add f_out f_bor) A_pipe'
       extraOuts_pipe (extraIn_pipe ++ [(absId, P)])
       extraShrOuts_pipe (extraShrIn_pipe ++ [(absId, iprop(emp))]) := by
   intro ctx pipe_vals pipe_projs A_pipe' P
@@ -2598,20 +2664,12 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     have hnone : (pipe_vals.any (Val.containsLoanShr ℓ')) = Bool.false :=
       Bool.eq_false_iff.mpr fun h => by
         obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h
-        obtain ⟨_, _, _, _, _, _, _, _, hls, _⟩ := hpipeV w hw
-        rw [hls ℓ'] at hc; cases hc
+        have hls := (hpipeV w hw).2.2.2.2.2.1 ℓ'
+        rw [hls] at hc; cases hc
     simp [RegionAbs.containsLoanShr, A_pipe', List.any_append, hnone]
-  have hbr_A : ∀ ℓ', A_pipe'.containsTopBorrowShrRes ℓ' = A_pipe.containsTopBorrowShrRes ℓ' := fun ℓ' => by
-    have hnone : (pipe_vals.any (Val.containsTopBorrowShrRes ℓ')) = Bool.false :=
-      Bool.eq_false_iff.mpr fun h => by
-        obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h
-        obtain ⟨_, _, _, _, _, _, _, _, _, hbr⟩ := hpipeV w hw
-        have hct := Val.containsBorrowShrRes_of_containsTopBorrowShrRes hc
-        rw [hbr ℓ'] at hct; cases hct
-    simp [RegionAbs.containsTopBorrowShrRes, A_pipe', List.any_append, hnone]
   have hlm_nil_pipe : pipe_vals.flatMap activeLoanMutTys = [] := by
     rw [List.flatMap_eq_nil_iff]; intro w hw
-    obtain ⟨_, _, _, _, _, hlm, _, _, _, _⟩ := hpipeV w hw; exact hlm
+    exact (hpipeV w hw).2.2.1
   have hlm_A : regionAbsLoanMutTys A_pipe' = regionAbsLoanMutTys A_pipe := by
     simp [regionAbsLoanMutTys, A_pipe', List.flatMap_append, hlm_nil_pipe]
   have hnl_A : A_pipe'.numLoansMut = A_pipe.numLoansMut := by
@@ -2722,7 +2780,7 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
       simp only [A_pipe', List.mem_append] at hz
       rcases hz with hz | hz
       · exact ⟨z, hz, hzt⟩
-      · obtain ⟨_, _, rfl, _⟩ := hpipeV z hz; cases hzt
+      · rcases (hpipeV z hz).1 with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> cases hzt
     iapply (TriplesAddrAgree.mono hmono) $$ Hag
   iexists _, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
   isplitl []
@@ -2735,12 +2793,21 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
   iframe Hraw Hpsh_own Hpmh_own Hres_own
   dsimp only [InterpAbsNested]
   isplitl []
-  · ipureintro; intro ℓ'; rw [hbr_A]; exact hbr_old ℓ'
+  · ipureintro; intro ℓ'
+    have h1 := hbr_old ℓ'
+    have h2 := splitPendingValMatch_fb_isSome hm ℓ'
+    dsimp only [RegionAbs.containsTopBorrowShrRes, A_pipe']
+    rw [List.any_append]
+    change (FracMap.add f_out f_bor ℓ').isSome =
+      (A_pipe.containsTopBorrowShrRes ℓ' || (splitPendingByTy R_reg v_gb τ_in).2.1.any (Val.containsTopBorrowShrRes ℓ'))
+    rw [← h1, ← h2, FracMap.add_apply]
+    cases f_out ℓ' <;> cases f_bor ℓ' <;> simp [optQpAdd]
   isplit
   · iintro %hpure %ls_in %hls_in Hbag Hraw_in Hpsh_in Hpsi Hpp_sh Hch_sh HexShr_in
     have hnp_split := Bool.or_eq_false_iff.mp hpure.2
     have hA_np : A_pipe.noPureShr = Bool.false := hnp_split.1
     have hno_shr : noShrPipeSymB R_reg v_gb = Bool.true := by simpa using hnp_split.2
+    have hf_bor_emp : f_bor = FracMap.empty := splitPendingValMatch_fb_eq_empty_of_noShrPipeSymB hm hno_shr
     have hpure_old : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true ∧ A_pipe.noPureShr = Bool.false :=
       ⟨hpure.1, hA_np⟩
     icases (extraShrEval_append extraShrIn_pipe [(absId, iprop(emp))]).mp $$ HexShr_in with ⟨HexShr_old, _⟩
@@ -2750,7 +2817,9 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     · iapply hppshIn_eq.1; iexact Hpp_sh
     · iexact Hch_sh
     imod Hsh_res with ⟨%ls_out, %hls_out, Hbag_out, Hps_out, Hpp_out, Hch_so, HexShr_out⟩
-    imodintro; iexists ls_out; isplitl []; · ipureintro; exact hls_out
+    imodintro; iexists ls_out
+    rw [hf_bor_emp, FracMap.add_empty]
+    isplitl []; · ipureintro; exact hls_out
     iframe Hbag_out Hch_so HexShr_out
     isplitl [Hps_out]
     · iapply hpshOut_split
@@ -2763,7 +2832,7 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     icases (extraInsEval_append ctx A_pipe.absId extraIn_pipe [(absId, P)] _).mp $$ HexIn_eval with ⟨HexIn_old, HP⟩
     icases (extraShrEval_append extraShrIn_pipe [(absId, iprop(emp))]).mp $$ HexShr_in with ⟨HexShr_old, _⟩
     irevert HP; dsimp only [extraInsEval, List.foldr_cons, List.foldr_nil, P]
-    iintro ⟨⟨%v_full, %shr_full, ⟨%houter_m, %hshr_eq⟩, #Hfrags, %dv_loan, HresLoan⟩, _⟩
+    iintro ⟨⟨%v_full, %houter_m, #Hfrags, %dv_loan, HresLoan⟩, _⟩
     irevert Hwp_new
     dsimp only [LeanDev.ITree.Iris.wpMWith]
     rw [LeanDev.ITree.Iris.wpWith_bind_eq]
@@ -2977,11 +3046,11 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
         · dsimp only [projResOpt]; rw [hg, hdv_eq]; iexact Hmut_full
     imod Hpp_proj_upd with ⟨Hpp_suf, Hproj_res⟩
     icases Hproj_res with ⟨Hsh_full, Hopt_full⟩
-    ihave Hpipe_out := wand2_to_sep (projRes_to_pipeOutputs (ctx := ctx) hsplit hm houter_m hshr_eq
+    ihave Hpipe_out := wand2_to_sep (projRes_to_pipeOutputs (ctx := ctx) hsplit hm houter_m
       huniq_b_gb huniq_s_gb huniq_l_gb)
     ihave Hpipe_sep : (ProjResShr γt R_reg shr_full τ_in v_full ∗ projResOpt γt R_reg v_full τ_in dv_pending) $$ [Hsh_full Hopt_full]
     · iframe Hsh_full Hopt_full
-    icases Hpipe_out $$ Hpipe_sep with ⟨Hbm_pipe, Hpm_pipe, Hps_pipe, Hnl_pipe⟩
+    icases Hpipe_out $$ Hpipe_sep with ⟨Hbm_pipe, Hpm_pipe, Hps_pipe, Hnl_pipe, ⟨%ls_bor, ⟨%hnd_bor, %hcov_bor⟩, Hbag_bor⟩⟩
     ihave Hpp_pipe : absPendingProjOutputs (GF := GF) γt M ctx
         (appliedTable ++ (A_pipe.allInSlotData ctx.edgeChildTys).zip allIns) pipe_projs
         ((pipe_projs.filterMap AbsProj.pendingProjBorrowsSlotData?).map (lookupSlotDataVal extraOut)) $$ [Hnl_pipe]
@@ -3222,7 +3291,7 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
         List.take_left' (by simp)
       have hbm_new_len : (pipe_vals.flatMap Val.activeBorrowsMutData).length = (pipe_vals.flatMap activeBorrowMutTys).length := by
         simp only [List.length_flatMap]; congr 1; apply List.map_congr_left; intro w hw
-        obtain ⟨_, _, rfl, _⟩ := hpipeV w hw; rfl
+        exact ((hpipeV w hw).2.2.2.2.2.2.2.2).symm
       have hnew_expand : A_pipe'.allOutSlotData.map (lookupSlotDataVal (extraOut ++ oldOutTable)) =
           (((A_pipe.borrowsMutData.map (fun (p : Loan × DataTy) => (SlotKey.loan p.1, p.2))).map (lookupSlotDataVal oldOutTable)) ++
             ((pipe_vals.flatMap Val.activeBorrowsMutData).map (fun (p : Loan × DataTy) => (SlotKey.loan p.1, p.2))).map (lookupSlotDataVal extraOut)) ++
@@ -3265,10 +3334,12 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
         absPendingProjOutputs (GF := GF) γt M ctx (appliedTable ++ (A_pipe'.allInSlotData ctx.edgeChildTys).zip allIns) ps hvs =
         absPendingProjOutputs γt M ctx (appliedTable ++ (A_pipe.allInSlotData ctx.edgeChildTys).zip allIns) ps hvs := by
       intro ps hvs; rw [hallIn_A]
+    icases (shrTokBag_merge_splitPending hls_out.1 hnd_bor hls_out.2 hcov_bor) $$ Hbag_out Hbag_bor with
+      ⟨%ls_out', %hls_out', Hbag_out'⟩
     imod HΨ_pipe
-    imodintro; iexists newOutVals, ls_out
-    isplitl []; · ipureintro; exact ⟨hnewOut_len, hls_out⟩
-    iframe HΨ_pipe Hch_so Hbag_out HexShr_out
+    imodintro; iexists newOutVals, ls_out'
+    isplitl []; · ipureintro; exact ⟨hnewOut_len, hls_out'⟩
+    iframe HΨ_pipe Hch_so Hbag_out' HexShr_out
     isplitl [Hkp_old Hbm_pipe]
     · rw [hbm_A, hnewOut_split.1, ← hbm_pipe_take]
       have hnb_le : A_pipe.numBorrowsMut ≤ pipeOutVals.length := by
@@ -3347,12 +3418,14 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
 
 private theorem OwnAbsListNested.replace_two_abs {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
-    {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap}
+    {ctx : NestedResCtx GF} {fracsReq fracsOut fracsOut' : AbsId → FracMap}
     {extraOutsOf extraInOf extraOutsOf' extraInOf' : AbsId → List (AbsId × (List DataVal → IProp GF))}
     {extraShrOutsOf extraShrInOf extraShrOutsOf' extraShrInOf' : AbsId → List (AbsId × IProp GF)}
     {abs : List RegionAbs} {A₁ A₂ A₁' A₂' : RegionAbs}
     (hnd : (abs.map RegionAbs.absId).Nodup) (h₁ : A₁ ∈ abs) (h₂ : A₂ ∈ abs)
     (hne : A₁.absId ≠ A₂.absId) (hid₁ : A₁'.absId = A₁.absId) (hid₂ : A₂'.absId = A₂.absId)
+    (hrest_fo : ∀ B ∈ abs, B.absId ≠ A₁.absId → B.absId ≠ A₂.absId →
+      fracsOut' B.absId = fracsOut B.absId)
     (hrest_eo : ∀ B ∈ abs, B.absId ≠ A₁.absId → B.absId ≠ A₂.absId →
       extraOutsOf' B.absId = extraOutsOf B.absId)
     (hrest_ei : ∀ B ∈ abs, B.absId ≠ A₁.absId → B.absId ≠ A₂.absId →
@@ -3363,16 +3436,16 @@ private theorem OwnAbsListNested.replace_two_abs {γt : LLBC.ThreadId} {M : CoPs
       extraShrInOf' B.absId = extraShrInOf B.absId) :
     let abs₁ := abs.map (fun B => if B.absId == A₁.absId then A₁' else B)
     let abs₂ := abs₁.map (fun B => if B.absId == A₂.absId then A₂' else B)
-    OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A₁.absId) (fracsOut A₁.absId) A₁'
+    OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A₁.absId) (fracsOut' A₁.absId) A₁'
         (extraOutsOf' A₁.absId) (extraInOf' A₁.absId)
         (extraShrOutsOf' A₁.absId) (extraShrInOf' A₁.absId) -∗
-      OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A₂.absId) (fracsOut A₂.absId) A₂'
+      OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A₂.absId) (fracsOut' A₂.absId) A₂'
         (extraOutsOf' A₂.absId) (extraInOf' A₂.absId)
         (extraShrOutsOf' A₂.absId) (extraShrInOf' A₂.absId) -∗
       OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut
         ((abs.filter fun B => B.absId != A₁.absId).filter fun B => B.absId != A₂.absId)
         extraOutsOf extraInOf extraShrOutsOf extraShrInOf -∗
-      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut abs₂
+      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut' abs₂
         extraOutsOf' extraInOf' extraShrOutsOf' extraShrInOf' := by
   intro abs₁ abs₂
   have hnd₁ : (abs₁.map RegionAbs.absId).Nodup := by
@@ -3457,7 +3530,7 @@ private theorem OwnAbsListNested.replace_two_abs {γt : LLBC.ThreadId} {M : CoPs
   have hrest_congr : OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut
       ((abs.filter fun B => B.absId != A₁.absId).filter fun B => B.absId != A₂.absId)
       extraOutsOf extraInOf extraShrOutsOf extraShrInOf ⊢
-      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut
+      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut'
         ((abs₂.filter fun B => B.absId != A₂'.absId).filter fun B => B.absId != A₁.absId)
         extraOutsOf' extraInOf' extraShrOutsOf' extraShrInOf' := by
     rw [hfilt₂]
@@ -3467,15 +3540,16 @@ private theorem OwnAbsListNested.replace_two_abs {γt : LLBC.ThreadId} {M : CoPs
     have hBm : B ∈ (abs.filter fun B => B.absId != A₁.absId).filter fun B => B.absId != A₂.absId :=
       List.mem_of_getElem? hB
     simp only [List.mem_filter, bne_iff_ne, ne_eq] at hBm
-    rw [hrest_eo B hBm.1.1 hBm.1.2 hBm.2, hrest_ei B hBm.1.1 hBm.1.2 hBm.2,
-      hrest_eso B hBm.1.1 hBm.1.2 hBm.2, hrest_esi B hBm.1.1 hBm.1.2 hBm.2]
+    rw [hrest_fo B hBm.1.1 hBm.1.2 hBm.2, hrest_eo B hBm.1.1 hBm.1.2 hBm.2,
+      hrest_ei B hBm.1.1 hBm.1.2 hBm.2, hrest_eso B hBm.1.1 hBm.1.2 hBm.2,
+      hrest_esi B hBm.1.1 hBm.1.2 hBm.2]
   iintro HA₁ HA₂ Hrest
   have hrest₁ : (abs₂.filter fun B => B.absId != A₂'.absId).map RegionAbs.absId |>.Nodup := by
     have : (abs₂.filter fun B => B.absId != A₂'.absId).Sublist abs₂ := List.filter_sublist
     exact (this.map RegionAbs.absId).nodup hnd₂
   have hA₁'_in_filt : A₁' ∈ abs₂.filter fun B => B.absId != A₂'.absId :=
     List.mem_filter.mpr ⟨hA₁'_mem₂, bne_iff_ne.mpr (by rw [hid₁, hid₂]; exact hne)⟩
-  ihave Hrest_mid : OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut
+  ihave Hrest_mid : OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut'
       (abs₂.filter fun B => B.absId != A₂'.absId)
       extraOutsOf' extraInOf' extraShrOutsOf' extraShrInOf' $$ [HA₁ Hrest]
   · iapply (OwnAbsListNested.focus_abs_n hrest₁ hA₁'_in_filt).2
@@ -3665,7 +3739,8 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hwaitsPipe : absId ∈ A_pipe.waitsOn)
     (hnoDupPipeProj : ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 →
       (SlotKey.symProj σ R) ∉ A_pipe.projBorrowsData.map Prod.fst)
-    (hctxWF : UniversalNestedCtxWF ctx) :
+    (hctxWF : UniversalNestedCtxWF ctx)
+    (hshrTy : Ω.SharedLoansTyped) :
     let Ω_fin := ((Ω₂.updateAbs pipeId
       (A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1)
       (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
@@ -3794,30 +3869,13 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     · dsimp only [OwnValLoanFrac]; iexact Hvf_bor
     icases Hvf_bor_u with ⟨%v_tpl, %hu_b_eq, Hvf_v⟩; subst hu_b_eq
     icases holeToITreeState_borrowMut_keep hr_b hbor hf_v hρ_rb hhv_b $$ Hvf_v with ⟨%hfv_ret, Hvf_v⟩
-    icases (ownValLoanFrac_splitPending_match hsplitOK) $$ Hvf_v with ⟨%hf_bor_emp, %hfl_bor_emp, %hm_gb⟩
-    have hf_b_ctx : fracsEnv id_b = FracMap.empty.add f_ctx_b := by rw [hf_b, hf_bor_emp]
-    have hfl_b_ctx : loanFracsEnv id_b = FracMap.empty.add fl_ctx_b := by rw [hfl_b, hfl_bor_emp]
-    ihave Hbot := OwnValLoanFrac.of_bot (GF := GF) (γt := γt) (L := L) (S := S) (S_sym := S_sym) (ρ := ρ.vars)
-      (.refMut 0 v_gb.ty) dv_v
-    icases Hclose_vf_b $$ %(.bot (.refMut 0 v_gb.ty)) %(.bot (toLLBCTy (.refMut 0 v_gb.ty))) %dv_v
-        %FracMap.empty %FracMap.empty %v_rb₁ %hvu_b Hbot with
-      ⟨%v_b_llbc', %hv_rb', ⟨%hvu_b_llbc, %hvu_b_hv⟩, Hvf_b'⟩
-    have hhv_rb'_eq : hv_rb' = hv_rb := by
-      rw [dataValUpdate?_self hv_rb (holeToValHole h_borrow) hhv_b] at hvu_b_hv; cases hvu_b_hv; rfl
-    subst hv_rb'
-    have hns_b : (toLLBCValHole (holeToValHole h_borrow)).insideSharedValue = Bool.false := by
-      rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hns_bor
-    have hsz_bot : (toLLBCTy (.refMut 0 v_gb.ty)).sizeof = 1 := by rw [sizeof_toLLBCTy]; rfl
-    ihave Hmove : LLBC.Iris.LUpd γt M iprop((loc_b ↦llbc[γt] v_b_llbc') ∗ ((L ℓ) ↦mut[γt] v_tpl)) $$ [Hpt_b₀]
-    · iapply (LLBC.Iris.reorg_detachMutBorrow hll_b hvu_b_llbc hsz_bot hns_b) $$ Hpt_b₀
-    imod Hmove with ⟨Hpt_b', Hmut_ℓ⟩
     have hsb_perm₁ : (stateValSymBs (Ω.set id_b v_rb₁) ++ valAllSymBs v_gb).Perm (stateValSymBs Ω) := by
       have h1 := stateValSymBs_update_env_diff' hnotInAbs hbor hupd₁
       simpa [valAllSymBs] using h1
     have hsb_perm_fin : (stateValSymBs Ω_fin).Perm (stateValSymBs (Ω.set id_b v_rb₁) ++ valAllSymBs v_outer) := by
       have hpipeV_sb : (pipe_vals.flatMap valAllSymBs) = [] := by
         rw [List.flatMap_eq_nil_iff]; intro w hw
-        rcases splitPendingByTy_pipeVals_props hsplitOK w hw with ⟨_, _, _, _, _, _, hsb_nil, _⟩
+        rcases splitPendingByTy_pipeVals_props hsplitOK w hw with ⟨_, _, _, hsb_nil, _⟩
         exact hsb_nil
       have hvals_perm : (A_outer'.vals.flatMap valAllSymBs).Perm (valAllSymBs v_outer ++ A_outer.vals.flatMap valAllSymBs) := by
         have h1 := list_split_getElem hidx
@@ -3890,15 +3948,106 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
       exact hsb_perm_fin.nodup_iff.mpr (hsub.nodup hnd_split)
     have hsb_dom_fin : ∀ σ ∈ stateValSymBs Ω_fin, (S_sym σ).isSome = Bool.true := fun σ hm =>
       hsb_dom σ (hsb_perm₁.subset ((List.Sublist.refl _ |>.append valAllSymBs_splitPending_sublist).subset (hsb_perm_fin.subset hm)))
-    ihave ⟨Hsb', Hshr_ℓ⟩ : (symRawShrBagOf γt S_sym (stateValSymBs Ω_fin) ∗
-        symRawShrTokBag γt (valSymShrLeaves R_reg S_sym v_gb τ_in)) $$ [Hsb]
-    · icases (symRawShrBagOf_perm hsb_perm₁.symm).mp $$ Hsb with Hsb_mid
-      icases (symRawShrBagOf_append (stateValSymBs (Ω.set id_b v_rb₁)) (valAllSymBs v_gb)).mp $$ Hsb_mid with ⟨Hsb1, Hsb_gb⟩
-      icases (symRawShrBagOf_split_pending hsplitOK) $$ Hsb_gb with ⟨Hsb_out, Hshr_l⟩
-      isplitl [Hsb1 Hsb_out]
-      · iapply (symRawShrBagOf_perm hsb_perm_fin).mpr
-        iapply (symRawShrBagOf_append _ _).mpr; iframe Hsb1 Hsb_out
-      · iexact Hshr_l
+    have hshr_prem : ∀ ℓ_s, v_gb.containsBorrowShrRes ℓ_s = Bool.true →
+        ∃ w_shr τ_ref u_pl hv_s, w_shr.canTakeImmBor = Bool.true ∧
+          EqUpToRegions w_shr.ty τ_ref ∧
+          v_gb.badBorrowShrResTy ℓ_s τ_ref = 0 ∧
+          S ℓ_s = some (u_pl, hv_s) ∧ u_pl.hasNoLoanShr = Bool.true ∧
+          ValMatchesLLBCShr L S ρ.vars w_shr u_pl hv_s S_sym := by
+      intro ℓ_s hc
+      have hc_rb : v_rb.containsBorrowShrRes ℓ_s = Bool.true :=
+        val_containsBorrowShrRes_of_lookup_sp hvl_b (by simpa [Val.containsBorrowShrRes] using hc)
+      have hcl_shr : Ω.containsLoanShr ℓ_s := hwf.envBorrowsHaveLoan id_b v_rb ℓ_s hget_b hc_rb
+      obtain ⟨w_shr, hfind_w⟩ := State.exists_findSharedLoanVal?_of_containsLoanShr (hwf.uniqueLoanShr ℓ_s) hcl_shr
+      obtain ⟨u_pl, hv_s, hS_l, hno_pl, hmatch_w⟩ := hval ℓ_s w_shr hfind_w
+      obtain ⟨τ_ref, hz_loan, hz_bor⟩ := hshrTy ℓ_s
+      have hfind_spec := (State.findSharedLoanVal?_eq_some_iff (hwf.uniqueLoanShr ℓ_s)).mp hfind_w
+      have hfs_lookup : ∀ {z w : Val}, z.findSharedLoan? ℓ_s = some w →
+          ∃ vh, z.lookup vh = some (.loanShr ℓ_s w) := by
+        intro z; induction z with
+        | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
+        | sym _ _ | symB _ _ | ignored _ => intro w h; cases h
+        | left a _ ih =>
+          intro w h; obtain ⟨vh, hlk⟩ := ih h
+          exact ⟨Hole.ValHole.prepend .left vh, by rw [Val.lookup_prepend]; exact hlk⟩
+        | right a _ ih =>
+          intro w h; obtain ⟨vh, hlk⟩ := ih h
+          exact ⟨Hole.ValHole.prepend .right vh, by rw [Val.lookup_prepend]; exact hlk⟩
+        | borrowMut _ a ih =>
+          intro w h; obtain ⟨vh, hlk⟩ := ih h
+          exact ⟨Hole.ValHole.prepend .borrowMut vh, by rw [Val.lookup_prepend]; exact hlk⟩
+        | pair a b iha ihb =>
+          intro w h; simp only [Val.findSharedLoan?] at h
+          cases ha : a.findSharedLoan? ℓ_s with
+          | some wa =>
+            rw [ha] at h; cases h
+            obtain ⟨vh, hlk⟩ := iha ha
+            exact ⟨Hole.ValHole.prepend .fst vh, by rw [Val.lookup_prepend]; exact hlk⟩
+          | none =>
+            rw [ha] at h
+            obtain ⟨vh, hlk⟩ := ihb h
+            exact ⟨Hole.ValHole.prepend .snd vh, by rw [Val.lookup_prepend]; exact hlk⟩
+        | loanShr ℓ' a ih =>
+          intro w h; dsimp only [Val.findSharedLoan?] at h
+          by_cases he : ℓ' = ℓ_s
+          · subst he; simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at h; subst h
+            exact ⟨.here, rfl⟩
+          · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨vh, hlk⟩ := ih h
+            exact ⟨Hole.ValHole.prepend .loanShr vh, by rw [Val.lookup_prepend]; exact hlk⟩
+      have habs_append : ∀ (h : Hole) (vh : ValHole), (h.append vh).absId? = h.absId? := by
+        intro h vh; induction vh with
+        | here => rfl
+        | step vh' _ ih => exact ih
+      have hloan_hole : ∃ h_s, h_s.UniqueAbsIn Ω ∧ Ω.lookup h_s = some (.loanShr ℓ_s w_shr) := by
+        rcases hfind_spec with ⟨id_s, z_s, hid_s, hz_s⟩ | ⟨B, hB, z_s, hz_mem, hz_s⟩
+        · obtain ⟨vh_s, hlk_s⟩ := hfs_lookup hz_s
+          refine ⟨(Hole.ofRoot (.id id_s)).append vh_s, ?_, ?_⟩
+          · simp [Hole.UniqueAbsIn, habs_append, Hole.ofRoot, Hole.absId?]
+          · rw [State.lookup_append (by simpa [Hole.ofRoot, State.lookup] using hid_s)]; exact hlk_s
+        · obtain ⟨idx_B, hidx_lt, rfl⟩ := List.mem_iff_getElem.mp hz_mem
+          obtain ⟨vh_s, hlk_s⟩ := hfs_lookup hz_s
+          have hfindB : Ω.findAbs? B.absId = some B := findAbs?_eq_some_of_mem_nodup habs_nodup hB
+          refine ⟨(Hole.abs B.absId idx_B).append vh_s, ?_, ?_⟩
+          · have huniq_B := (by simpa [State.AllUniqueAbs] using hwf.allUniqueAbs : Ω.AllUniqueAbs).uniqueAbsAt B.absId
+            simpa [Hole.UniqueAbsIn, habs_append, Hole.absId?] using huniq_B
+          · rw [State.lookup_append]; · exact hlk_s
+            · simp [State.lookup, hfindB, hidx_lt]
+      obtain ⟨h_s, huniq_s, hlk_s⟩ := hloan_hole
+      have heq_w : EqUpToRegions w_shr.ty τ_ref :=
+        eqUpToRegions_of_isZeroOf_badLoanShrTy hz_loan huniq_s hlk_s
+      have hclean := lookup_badLoanShrClean_zero hwf.loanShrClean hlk_s huniq_s
+      simp only [Val.badLoanShrClean] at hclean
+      have hcan_w : w_shr.canTakeImmBor = Bool.true :=
+        Val.badInShared_eq_zero_iff_canTakeImmBor.mp (Nat.eq_zero_of_add_eq_zero_right hclean)
+      have hbad_zero : v_gb.badBorrowShrResTy ℓ_s τ_ref = 0 :=
+        Classical.byContradiction fun hnz =>
+          IsZeroOf.not_of_lookup_pos (valHoleAdditive_badBorrowShrResTy ℓ_s τ_ref)
+            hbor (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+            (by simpa [Val.badBorrowShrResTy] using Nat.one_le_iff_ne_zero.mpr hnz) hz_bor
+      exact ⟨w_shr, τ_ref, u_pl, hv_s, hcan_w, heq_w, hbad_zero, hS_l, hno_pl, hmatch_w⟩
+    icases (symRawShrBagOf_perm hsb_perm₁.symm).mp $$ Hsb with Hsb_mid
+    icases (symRawShrBagOf_append (stateValSymBs (Ω.set id_b v_rb₁)) (valAllSymBs v_gb)).mp $$ Hsb_mid with ⟨Hsb1, Hsb_gb⟩
+    icases (ownValLoanFrac_splitPending_match hsplitOK hshr_prem) $$ Hvf_v Hsb_gb with
+      ⟨%shr_full, ⟨%hfl_bor_emp, %hm_gb⟩, Hsb_out, Hshr_ℓ⟩
+    ihave Hsb' : symRawShrBagOf γt S_sym (stateValSymBs Ω_fin) $$ [Hsb1 Hsb_out]
+    · iapply (symRawShrBagOf_perm hsb_perm_fin).mpr
+      iapply (symRawShrBagOf_append _ _).mpr; iframe Hsb1 Hsb_out
+    have hfl_b_ctx : loanFracsEnv id_b = FracMap.empty.add fl_ctx_b := by rw [hfl_b, hfl_bor_emp]
+    ihave Hbot := OwnValLoanFrac.of_bot (GF := GF) (γt := γt) (L := L) (S := S) (S_sym := S_sym) (ρ := ρ.vars)
+      (.refMut 0 v_gb.ty) dv_v
+    icases Hclose_vf_b $$ %(.bot (.refMut 0 v_gb.ty)) %(.bot (toLLBCTy (.refMut 0 v_gb.ty))) %dv_v
+        %FracMap.empty %FracMap.empty %v_rb₁ %hvu_b Hbot with
+      ⟨%v_b_llbc', %hv_rb', ⟨%hvu_b_llbc, %hvu_b_hv⟩, Hvf_b'⟩
+    have hhv_rb'_eq : hv_rb' = hv_rb := by
+      rw [dataValUpdate?_self hv_rb (holeToValHole h_borrow) hhv_b] at hvu_b_hv; cases hvu_b_hv; rfl
+    subst hv_rb'
+    have hns_b : (toLLBCValHole (holeToValHole h_borrow)).insideSharedValue = Bool.false := by
+      rw [insideSharedValue_toLLBCValHole, holeToValHole_insideSharedValue]; exact hns_bor
+    have hsz_bot : (toLLBCTy (.refMut 0 v_gb.ty)).sizeof = 1 := by rw [sizeof_toLLBCTy]; rfl
+    ihave Hmove : LLBC.Iris.LUpd γt M iprop((loc_b ↦llbc[γt] v_b_llbc') ∗ ((L ℓ) ↦mut[γt] v_tpl)) $$ [Hpt_b₀]
+    · iapply (LLBC.Iris.reorg_detachMutBorrow hll_b hvu_b_llbc hsz_bot hns_b) $$ Hpt_b₀
+    imod Hmove with ⟨Hpt_b', Hmut_ℓ⟩
     icases OwnAbsListNested.focus_abs_n habs_nodup hA_outer_mem $$ Habs with ⟨HA_outer, Habs_rest₁⟩
     have hnd_rest₁ : ((Ω.abs.filter fun B => B.absId != A_outer.absId).map RegionAbs.absId).Nodup :=
       ((List.filter_sublist).map RegionAbs.absId).nodup habs_nodup
@@ -4007,8 +4156,12 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
             have hle_outer_gb : ∀ {v : Val} {τ : Ty},
                 nestedCountLoanMut ℓ (splitPendingByTy R_reg v τ).1 ≤ nestedCountLoanMut ℓ v := by
               intro v τ; induction v generalizing τ with
-              | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+              | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowRes _ _ | ignored _ =>
                 cases τ <;> simp [splitPendingByTy, nestedCountLoanMut]
+              | borrowShr _ _ =>
+                cases τ with
+                | ref _ _ => dsimp only [splitPendingByTy]; split <;> simp [nestedCountLoanMut]
+                | _ => simp [splitPendingByTy, nestedCountLoanMut]
               | loanMut _ _ =>
                 cases τ with
                 | refMut _ _ =>
@@ -4243,9 +4396,8 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           have hne : B.absId ≠ pipeId := hAp_id ▸ bne_iff_ne.mp hBf.2
           exact hno_p_outer B hBm hne)) $$ Habs_rest₂
     let P : List DataVal → IProp GF := fun _ =>
-      iprop(∃ v_full shr_full,
-        ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full ∧
-         shr_full = valSymShrLeaves R_reg S_sym v_gb τ_in⌝ ∗
+      iprop(∃ v_full,
+        ⌜OuterLoansMatch R_reg L S_sym v_gb τ_in v_tpl v_full shr_full⌝ ∗
         ([∗list] q ∈ outerNestedLoanVals R_reg v_gb τ_in v_full,
           splitLoanGhostElem (γOf q.1) q.2.2) ∗
         ∃ dv_loan, ctx'.resLoan ℓ v_full shr_full dv_loan)
@@ -4364,47 +4516,73 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           rw [hBP]; dsimp only [A_pipe', pipe_vals, pipe_projs]
           simp [hAp_id, beq_false_of_ne habs_ne_pipe.symm]
         · simp [hb1, hb2]
-    ihave HA_outer'' : OwnAbsEntryNested γt M L S S_sym ρ' ctx' (fracsReq A_outer.absId) (fracsOut A_outer.absId)
+    let fracsEnv' : Ident → FracMap := fun id' => if id' == id_b then f_ctx_b else fracsEnv id'
+    let fracsOut' : AbsId → FracMap := fun aid => if aid == pipeId then FracMap.add (fracsOut pipeId) f_bor else fracsOut aid
+    have hrest_fo : ∀ B ∈ Ω.abs, B.absId ≠ A_outer.absId → B.absId ≠ A_pipe.absId →
+        fracsOut' B.absId = fracsOut B.absId := fun B _ _ hnp => by
+      dsimp only [fracsOut']; rw [beq_false_of_ne (hAp_id ▸ hnp)]; rfl
+    ihave HA_outer'' : OwnAbsEntryNested γt M L S S_sym ρ' ctx' (fracsReq A_outer.absId) (fracsOut' A_outer.absId)
         A_outer' (edgesExtraOuts edges' A_outer.absId) (edgesExtraIns edges' A_outer.absId)
         (edgesExtraShrOuts edges' A_outer.absId) (edgesExtraShrIns edges' A_outer.absId) $$ [HA_outer']
-    · rw [houter_eo, houter_ei, houter_eso, houter_esi]; iexact HA_outer'
-    ihave HA_pipe'' : OwnAbsEntryNested γt M L S S_sym ρ' ctx' (fracsReq A_pipe.absId) (fracsOut A_pipe.absId)
+    · have hfo_outer : fracsOut' A_outer.absId = fracsOut A_outer.absId := by
+        dsimp only [fracsOut']; simp [hA_outer_id, beq_false_of_ne habs_ne_pipe]
+      rw [hfo_outer, houter_eo, houter_ei, houter_eso, houter_esi]
+      iexact HA_outer'
+    ihave HA_pipe'' : OwnAbsEntryNested γt M L S S_sym ρ' ctx' (fracsReq A_pipe.absId) (fracsOut' A_pipe.absId)
         A_pipe' (edgesExtraOuts edges' A_pipe.absId) (edgesExtraIns edges' A_pipe.absId)
         (edgesExtraShrOuts edges' A_pipe.absId) (edgesExtraShrIns edges' A_pipe.absId) $$ [HA_pipe']
-    · rw [hpipe_eo, hpipe_ei, hpipe_eso, hpipe_esi]; iexact HA_pipe'
-    ihave Habs' : OwnAbsListNested γt M L S S_sym ρ' ctx' fracsReq fracsOut Ω_fin.abs
+    · have hfo_pipe : fracsOut' A_pipe.absId = FracMap.add (fracsOut A_pipe.absId) f_bor := by
+        dsimp only [fracsOut']; simp [hAp_id]
+      rw [hfo_pipe, hpipe_eo, hpipe_ei, hpipe_eso, hpipe_esi]
+      iexact HA_pipe'
+    ihave Habs' : OwnAbsListNested γt M L S S_sym ρ' ctx' fracsReq fracsOut' Ω_fin.abs
         (edgesExtraOuts edges') (edgesExtraIns edges')
         (edgesExtraShrOuts edges') (edgesExtraShrIns edges') $$ [HA_outer'' HA_pipe'' Habs_rest₂']
     · rw [hΩ_fin_abs_eq]
       iapply (OwnAbsListNested.replace_two_abs (A₁' := A_outer') (A₂' := A_pipe') habs_nodup hA_outer_mem hAp_mem
-        (by rw [hA_outer_id, hAp_id]; exact habs_ne_pipe) rfl rfl hrest_eo hrest_ei hrest_eso hrest_esi) $$
+        (by rw [hA_outer_id, hAp_id]; exact habs_ne_pipe) rfl rfl hrest_fo hrest_eo hrest_ei hrest_eso hrest_esi) $$
         HA_outer'' HA_pipe'' Habs_rest₂'
-    ihave Hvf_b'' : OwnValLoanFrac γt L S ρ'.vars (fracsEnv id_b) (loanFracsEnv id_b)
+    ihave Hvf_b'' : OwnValLoanFrac γt L S ρ'.vars (fracsEnv' id_b) (loanFracsEnv id_b)
         v_rb₁ v_b_llbc' hv_rb S_sym $$ [Hvf_b']
-    · dsimp only [ρ', SemEnv.setBack]; rw [hf_b_ctx, hfl_b_ctx]; iexact Hvf_b'
+    · have hfe_b : fracsEnv' id_b = FracMap.empty.add f_ctx_b := by
+        dsimp only [fracsEnv']; simp [FracMap.empty_add]
+      dsimp only [ρ', SemEnv.setBack]
+      rw [hfe_b, hfl_b_ctx]; iexact Hvf_b'
     have hρ_rb' : ρ'.vars.lookup? (identKey id_b) = some hv_rb := hρ_rb
-    ihave Hid_b' : OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv loanFracsEnv id_b v_rb₁ $$ [Hpt_b' Hvf_b'']
+    ihave Hid_b' : OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv' loanFracsEnv id_b v_rb₁ $$ [Hpt_b' Hvf_b'']
     · iapply (ownIdEntry_mk_some_loc' hloc_b (fun _ => hρ_rb')) $$ Hpt_b' Hvf_b''
+    have hrest_mono : ([∗map] k ↦ w ∈ Iris.Std.delete Ω.env id_b,
+        OwnIdEntry (GF := GF) γt L S S_sym ρ.vars uMap bMap fracsEnv loanFracsEnv k w) ⊢
+        ([∗map] k ↦ w ∈ Iris.Std.delete Ω.env id_b,
+        OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv' loanFracsEnv k w) := by
+      refine BI.BigSepM.bigSepM_mono (M := StateF) fun {k w} hget => ?_
+      have hne_k : k ≠ id_b := fun he => by
+        subst he
+        rw [Iris.Std.LawfulPartialMap.get?_delete_eq (M := StateF) (m := Ω.env) rfl] at hget
+        cases hget
+      have hfk : fracsEnv' k = fracsEnv k := by dsimp only [fracsEnv']; simp [beq_false_of_ne hne_k]
+      dsimp only [ρ', SemEnv.setBack]
+      cases k with
+      | var x => dsimp only [OwnIdEntry, OwnVarEntry]; rw [hfk]
+      | unnamed u => dsimp only [OwnIdEntry, OwnAnonEntry]; rw [hfk]
     ihave Hrest' : ([∗map] k ↦ w ∈ Iris.Std.delete Ω.env id_b,
-        OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv loanFracsEnv k w) $$ [Hrest]
-    · dsimp only [ρ', SemEnv.setBack]; iexact Hrest
+        OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv' loanFracsEnv k w) $$ [Hrest]
+    · iapply hrest_mono; iexact Hrest
     have hΩ_fin_env_eq : Ω_fin.env = (Ω.set id_b v_rb₁).env := rfl
     ihave Henv' : ([∗map] k ↦ w ∈ Ω_fin.env,
-        OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv loanFracsEnv k w) $$ [Hid_b' Hrest']
+        OwnIdEntry γt L S S_sym ρ'.vars uMap bMap fracsEnv' loanFracsEnv k w) $$ [Hid_b' Hrest']
     · rw [hΩ_fin_env_eq]; dsimp only [State.set]
       iapply (BI.BigSepM.bigSepM_insert_delete (M := StateF)).2; iframe Hid_b' Hrest'
     -- Pure invariants for `OwnStateNestedFrameAt`:
     have habs_nodup' : (Ω_fin.abs.map RegionAbs.absId).Nodup := hwf'.allUniqueAbs
-    have ⟨hno_ls_gb, hno_br_gb⟩ := splitPendingArgOK_no_shr hsplitOK
+    have hno_ls_gb : ∀ ℓ', v_gb.containsLoanShr ℓ' = Bool.false :=
+      fun ℓ' => congrFun (SplitPendingArgOK.of_hasNoLoansOrBorrows hsplitOK) ℓ'
     have ⟨_, hno_ls_outer, hno_br_outer⟩ := splitPendingByTy_outer_props hsplitOK
     have hpipeV_props := splitPendingByTy_pipeVals_props hsplitOK
     have hpipeP_props := splitPendingByTy_pipeProjs_props (R := R_reg) (v := v_gb) (τ := τ_in)
     have hls_b_eq : ∀ ℓ', v_rb₁.containsLoanShr ℓ' = v_rb.containsLoanShr ℓ' :=
       val_containsLoanShr_update_self_eq' hvl_b hvu_b (fun ℓ' => by simp [Val.containsLoanShr, hno_ls_gb ℓ'])
         (fun _ => by simp [Val.containsLoanShr])
-    have hbr_b_eq : ∀ ℓ', v_rb₁.containsBorrowShrRes ℓ' = v_rb.containsBorrowShrRes ℓ' :=
-      val_containsBorrowShrRes_update_self_eq hvl_b hvu_b (fun ℓ' => by simp [Val.containsBorrowShrRes, hno_br_gb ℓ'])
-        (fun _ => by simp [Val.containsBorrowShrRes])
     have hls_rl_eq : ∀ ℓ', v_rl'.containsLoanShr ℓ' = v_rl.containsLoanShr ℓ' :=
       val_containsLoanShr_update_self_eq' hvl_l hvu_l (fun _ => by simp [Val.containsLoanShr]) hno_ls_outer
     have hbr_rl_eq : ∀ ℓ', v_rl'.containsBorrowShrRes ℓ' = v_rl.containsBorrowShrRes ℓ' :=
@@ -4441,15 +4619,13 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     have hls_A_pipe' : ∀ ℓ', A_pipe'.containsLoanShr ℓ' = A_pipe.containsLoanShr ℓ' := fun ℓ' => by
       have hpa : pipe_vals.any (fun v => v.containsLoanShr ℓ') = Bool.false := by
         rw [Bool.eq_false_iff]; intro h; rw [List.any_eq_true] at h; obtain ⟨w, hw, hc⟩ := h
-        rcases hpipeV_props w hw with ⟨_, _, _, _, _, _, _, _, hls, _⟩
+        rcases hpipeV_props w hw with ⟨_, _, _, _, _, hls, _⟩
         rw [hls ℓ'] at hc; cases hc
       simp [RegionAbs.containsLoanShr, A_pipe', List.any_append, hpa]
-    have hbr_A_pipe' : ∀ ℓ', A_pipe'.containsBorrowShrRes ℓ' = A_pipe.containsBorrowShrRes ℓ' := fun ℓ' => by
-      have hpa : pipe_vals.any (fun v => v.containsBorrowShrRes ℓ') = Bool.false := by
-        rw [Bool.eq_false_iff]; intro h; rw [List.any_eq_true] at h; obtain ⟨w, hw, hc⟩ := h
-        rcases hpipeV_props w hw with ⟨_, _, _, _, _, _, _, _, _, hbr⟩
-        rw [hbr ℓ'] at hc; cases hc
-      simp [RegionAbs.containsBorrowShrRes, A_pipe', List.any_append, hpa]
+    have hbr_A_pipe'_fwd : ∀ ℓ', A_pipe.containsBorrowShrRes ℓ' = Bool.true → A_pipe'.containsBorrowShrRes ℓ' = Bool.true :=
+      fun ℓ' h => by
+        dsimp only [RegionAbs.containsBorrowShrRes, A_pipe'] at h ⊢
+        rw [List.any_append, h, Bool.true_or]
     have hcls_iff : ∀ ℓ', Ω_fin.containsLoanShr ℓ' ↔ Ω.containsLoanShr ℓ' := fun ℓ' => by
       constructor
       · rintro (⟨id', u', hg', hcs⟩ | ⟨B', hB', hcs⟩)
@@ -4482,35 +4658,65 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
       rintro ℓ' (⟨id', u', hg, hcb⟩ | ⟨B, hB, hcb⟩)
       · by_cases hid : id' = id_b
         · subst hid; rw [hget_b] at hg; cases hg
-          exact .inl ⟨id', v_rb₁, by dsimp only [State.get?]; rw [hΩ_fin_env_eq]; exact State.set_self ..,
-            (hbr_b_eq ℓ').symm ▸ hcb⟩
+          by_cases hgb : v_gb.containsBorrowShrRes ℓ' = Bool.true
+          · rw [splitPendingByTy_containsBorrowShrRes_iff hsplitOK ℓ', List.any_eq_true] at hgb
+            obtain ⟨w, hw, htop⟩ := hgb
+            have hcw : w.containsBorrowShrRes ℓ' = Bool.true := by
+              rcases (hpipeV_props w hw).1 with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩
+              · simp [Val.containsTopBorrowShrRes] at htop
+              · simp only [Val.containsTopBorrowShrRes, Val.containsBorrowShrRes, beq_iff_eq] at htop ⊢
+                exact htop.symm
+            exact .inr ⟨A_pipe', hA_pipe'_mem, by
+              dsimp only [RegionAbs.containsBorrowShrRes, A_pipe']
+              exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hw, hcw⟩⟩
+          · exact .inl ⟨id', v_rb₁, by dsimp only [State.get?]; rw [hΩ_fin_env_eq]; exact State.set_self ..,
+              containsBorrowShrRes_of_val_lookup_update_false_sp hvl_b hvu_b
+                (by simp [Val.containsBorrowShrRes, Bool.eq_false_iff.mpr hgb]) hcb⟩
         · exact .inl ⟨id', u', by rw [show Ω_fin.get? id' = (Ω.set id_b v_rb₁).get? id' from rfl, State.set_ne _ _ hid]; exact hg, hcb⟩
       · by_cases h1 : B.absId = absId
         · have hBA := abs_eq_of_nodup habs_nodup hB hA_outer_mem (h1.trans hA_outer_id.symm)
           rw [hBA] at hcb; exact .inr ⟨A_outer', hA_outer'_mem, (hbr_A_outer' ℓ').symm ▸ hcb⟩
         · by_cases h2 : B.absId = pipeId
           · have hBP := abs_eq_of_nodup habs_nodup hB hAp_mem (h2.trans hAp_id.symm)
-            rw [hBP] at hcb; exact .inr ⟨A_pipe', hA_pipe'_mem, (hbr_A_pipe' ℓ').symm ▸ hcb⟩
+            rw [hBP] at hcb; exact .inr ⟨A_pipe', hA_pipe'_mem, hbr_A_pipe'_fwd ℓ' hcb⟩
           · have hBm : B ∈ Ω_fin.abs := by
               rw [hΩ_fin_abs_eq]; refine List.mem_map.mpr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [hA_outer_id, beq_false_of_ne h1]⟩,
                 by simp [hAp_id, beq_false_of_ne h2]⟩
             exact .inr ⟨B, hBm, hcb⟩
-    have hfold_env : foldEnvFrac Ω_fin.env fracsEnv = foldEnvFrac Ω.env fracsEnv := by
-      have hfeq : (fun id' => if (id' == id_b) = Bool.true then fracsEnv id_b else fracsEnv id') = fracsEnv :=
-        funext fun id' => by by_cases h : id' = id_b <;> simp [h]
-      have hstep := foldEnvFrac_set_of_some (w := v_rb₁) fracsEnv (fracsEnv id_b) hget_b
-      rw [hfeq] at hstep; rw [hΩ_fin_env_eq]; dsimp only [State.set]; rw [hstep, ← foldEnvFrac_delete fracsEnv hget_b]
+    have hfold_env' : foldEnvFrac Ω_fin.env fracsEnv' =
+        FracMap.add f_ctx_b (foldEnvFrac (Iris.Std.delete Ω.env id_b) fracsEnv) := by
+      rw [hΩ_fin_env_eq]; dsimp only [State.set]
+      exact foldEnvFrac_set_of_some (w := v_rb₁) fracsEnv f_ctx_b hget_b
     have hfold_l_env : foldEnvFrac Ω_fin.env loanFracsEnv = foldEnvFrac Ω.env loanFracsEnv := by
       have hfeq : (fun id' => if (id' == id_b) = Bool.true then loanFracsEnv id_b else loanFracsEnv id') = loanFracsEnv :=
         funext fun id' => by by_cases h : id' = id_b <;> simp [h]
       have hstep := foldEnvFrac_set_of_some (w := v_rb₁) loanFracsEnv (loanFracsEnv id_b) hget_b
       rw [hfeq] at hstep; rw [hΩ_fin_env_eq]; dsimp only [State.set]; rw [hstep, ← foldEnvFrac_delete loanFracsEnv hget_b]
-    have hfold_abs : foldAbsFrac Ω_fin.abs fracsOut = foldAbsFrac Ω.abs fracsOut := by
-      refine foldAbsFrac_congr_absId ?_ fun _ _ => rfl
+    have hfold_abs_id : Ω_fin.abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
       rw [hΩ_fin_abs_eq, List.map_map, List.map_map]; apply List.map_congr_left; intro B _
       dsimp only [Function.comp_def]
       by_cases h1 : B.absId = absId <;> by_cases h2 : B.absId = pipeId <;>
         simp [h1, h2, hA_outer_id, hAp_id, beq_false_of_ne habs_ne_pipe, beq_false_of_ne habs_ne_pipe.symm, A_outer', A_pipe']
+    have hfold_abs' : foldAbsFrac Ω_fin.abs fracsOut' =
+        FracMap.add (foldAbsFrac Ω.abs fracsOut) f_bor := by
+      rw [foldAbsFrac_congr_absId hfold_abs_id (fun _ _ => rfl)]
+      rw [foldAbsFrac_removeAbs fracsOut' hAp_mem habs_nodup,
+          foldAbsFrac_removeAbs fracsOut hAp_mem habs_nodup]
+      have hfilt_eq : foldAbsFrac (Ω.abs.filter fun B => B.absId != A_pipe.absId) fracsOut' =
+          foldAbsFrac (Ω.abs.filter fun B => B.absId != A_pipe.absId) fracsOut := by
+        refine foldAbsFrac_congr fun B hB => ?_
+        have hne : B.absId ≠ pipeId := hAp_id ▸ bne_iff_ne.mp (List.mem_filter.mp hB).2
+        dsimp only [fracsOut']; simp [beq_false_of_ne hne]
+      have hfp : fracsOut' A_pipe.absId = FracMap.add (fracsOut A_pipe.absId) f_bor := by
+        dsimp only [fracsOut']; simp [hAp_id]
+      rw [hfilt_eq, hfp, FracMap.add_assoc, FracMap.add_comm f_bor, ← FracMap.add_assoc]
+    have hfold_total : FracMap.add (foldEnvFrac Ω_fin.env fracsEnv') (foldAbsFrac Ω_fin.abs fracsOut') =
+        FracMap.add (foldEnvFrac Ω.env fracsEnv) (foldAbsFrac Ω.abs fracsOut) := by
+      rw [hfold_env', hfold_abs', foldEnvFrac_delete fracsEnv hget_b, hf_b]
+      rw [FracMap.add_comm (foldAbsFrac Ω.abs fracsOut) f_bor,
+          ← FracMap.add_assoc (FracMap.add f_ctx_b _) f_bor _,
+          FracMap.add_comm (FracMap.add f_ctx_b _) f_bor,
+          ← FracMap.add_assoc f_bor f_ctx_b _]
     have hfind_shr : ∀ ℓ', Ω_fin.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ' := fun ℓ' => by
       have hall₁ : ((Ω.set id_b v_rb₁)).AllUniqueAbs := by
         unfold State.AllUniqueAbs; rw [State.abs_map_absId_update hupd₁]; exact hwf.allUniqueAbs
@@ -4557,7 +4763,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
             by_cases hB : B.absId = pipeId
             · have hnone : (pipe_vals.findSome? (Val.findSharedLoan? ℓ')) = none := by
                 rw [List.findSome?_eq_none_iff]; intro w hw
-                rcases hpipeV_props w hw with ⟨_, _, _, _, _, _, _, _, hls, _⟩
+                rcases hpipeV_props w hw with ⟨_, _, _, _, _, hls, _⟩
                 exact Val.findSharedLoan?_eq_none_iff.mpr (Val.countLoanShr_eq_zero_of_containsLoanShr_false (hls ℓ'))
               have hBA : B = A_pipe := abs_eq_of_nodup (by simpa [State.AllUniqueAbs] using hall₂)
                 (hsub B (.head _)) (List.mem_of_find?_eq_some hpipe) (hB.trans hAp_id.symm)
@@ -4680,7 +4886,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
             simp only [List.mem_append] at hz
             rcases hz with hz | hz
             · exact .inr ⟨A_pipe, hAp_mem, List.any_eq_true.mpr ⟨z, hz, hzc⟩⟩
-            · obtain ⟨_, _, rfl, _⟩ := hpipeV_props z hz; simp [Val.containsLoanMut] at hzc
+            · rcases (hpipeV_props z hz).1 with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> simp [Val.containsLoanMut] at hzc
     have hcontains_vals_sym : ∀ σ, Ω_fin.containsValsSym σ → Ω.containsValsSym σ := by
       intro σ hc
       rcases hc with ⟨id', u', hg', hcs⟩ | ⟨B', hB', hcs⟩
@@ -4710,7 +4916,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           simp only [List.mem_append] at hz
           rcases hz with hz | hz
           · exact .inr ⟨A_pipe, hAp_mem, List.any_eq_true.mpr ⟨z, hz, hzc⟩⟩
-          · obtain ⟨_, _, rfl, _⟩ := hpipeV_props z hz; simp [Val.containsSym] at hzc
+          · rcases (hpipeV_props z hz).1 with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> simp [Val.containsSym] at hzc
     have hExt' : ExtSymCtxPinNested S_sym_ext S_sym Ω_fin := by
       intro σ sr hS_eq
       obtain ⟨⟨A_s, hAs, τ_s, R_s, hpb_s⟩, hpl_s, hnv_s, hS_σ⟩ := hExt σ sr hS_eq
@@ -4809,7 +5015,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     rw [hwp_eq]; iapply LLBC.Iris.LUpd_intro
     iexists ρ', ctx'; isplitl []; · ipureintro; exact ⟨hwf', universalNestedCtxWF_splitLoanCtx hctxWF⟩
     isplitr [Hwp]
-    · iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
+    · iexists L, S, S_sym, uMap, fracsEnv', loanFracsEnv, fracsReq, fracsOut', f_pool, ls_pool
       isplitl []; · ipureintro; exact hExt'
       iapply OwnStateNested.iff_open.mpr
       iexists edges'
@@ -4820,12 +5026,12 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           fun ℓ' hc => hpool_res ℓ' ((hcls_iff ℓ').mp hc), ?_, ?_, ?_, ?_, ?_, ?_, hL_ext', hS_ext,
           hdag'⟩,
           handoffEdgesRetiredWF_none_iff.mpr hedges'⟩
-        · intro ℓ' ⟨id', u', hg', hcs⟩; rw [hfold_env, hfold_l_env, hfold_abs]
+        · intro ℓ' ⟨id', u', hg', hcs⟩; rw [hfold_total, hfold_l_env]
           dsimp only [State.get?] at hg'; rw [hΩ_fin_env_eq] at hg'; change (Ω.set id_b v_rb₁).get? id' = some u' at hg'
           by_cases hid : id' = id_b
           · subst hid; rw [State.set_self] at hg'; cases hg'; rw [hls_b_eq] at hcs; exact hshr_env ℓ' ⟨id', v_rb, hget_b, hcs⟩
           · rw [State.set_ne _ _ hid] at hg'; exact hshr_env ℓ' ⟨id', u', hg', hcs⟩
-        · intro ℓ' B hB hcs; rw [hfold_env, hfold_abs]
+        · intro ℓ' B hB hcs; rw [hfold_total]
           obtain ⟨B₀, hB₀, _, hB_eq⟩ := hAbs_cases B hB
           rcases hB_eq with rfl | ⟨_, rfl, _⟩ | ⟨_, rfl, _⟩
           · exact hshr_abs ℓ' B hB₀ hcs
@@ -4833,8 +5039,8 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
           · rw [hls_A_pipe'] at hcs; exact hshr_abs ℓ' A_pipe hAp_mem hcs
         · intro ℓ' q hqf
           obtain ⟨hbr_q, hnoc, hft⟩ := hq ℓ' q hqf
-          exact ⟨hbr_fwd ℓ' hbr_q, fun hc' => hnoc ((hcls_iff ℓ').mp hc'), by rw [hfold_env, hfold_abs]; exact hft⟩
-        · intro ℓ' hs; rw [hfold_env, hfold_abs] at hs; exact hS ℓ' hs
+          exact ⟨hbr_fwd ℓ' hbr_q, fun hc' => hnoc ((hcls_iff ℓ').mp hc'), by rw [hfold_total]; exact hft⟩
+        · intro ℓ' hs; rw [hfold_total] at hs; exact hS ℓ' hs
         · intro ℓ' v_shr hf'; rw [hfind_shr] at hf'
           obtain ⟨u_pl, hv_s, hSℓ, hno_ls, hvm⟩ := hval ℓ' v_shr hf'
           exact ⟨u_pl, hv_s, hSℓ, hno_ls, ValMatchesLLBCShr.congr_env (fun _ _ => rfl) hvm⟩

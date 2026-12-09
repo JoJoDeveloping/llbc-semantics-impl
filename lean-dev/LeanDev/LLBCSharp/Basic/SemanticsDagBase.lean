@@ -287,14 +287,15 @@ def Ty.nestedMutInnerDataTysForOuterDag (ρ_out ρ_in : RegionVar) : Ty → List
     else []
   | _ => []
 
-/-- Whether every nested `&^ρ' mut τ_in` slot inside `τ` containing inner `r` has a defined
-    give-back type `(giveBackDataTyDag? [r] τ_in).isSome`. (Permits multi-inner products
-    `&'b mut (&'c mut Int, &'d mut Int)` as well as depth ≥ 3 `&'c mut &'b mut &'a mut Int`.) -/
+/-- Whether every nested `&^ρ' mut τ_in` slot inside `τ` containing inner `r` with mutable
+    borrows in `[r]` has a defined give-back type `(giveBackDataTyDag? [r] τ_in).isSome`.
+    (Permits shared inner refs `&'a mut &'b Int`, multi-inner products
+    `&'b mut (&'c mut Int, &'d mut Int)`, and depth ≥ 3 `&'c mut &'b mut &'a mut Int`.) -/
 def Ty.nestedChildGiveBackSomeDag (r : RegionVar) : Ty → Bool
   | .pair τ₀ τ₁ => τ₀.nestedChildGiveBackSomeDag r && τ₁.nestedChildGiveBackSomeDag r
   | .refMut ρ' τ_in =>
       if ρ' != r && τ_in.hasBorrows && τ_in.nestedMutShapeOk && τ_in.containsRegion r then
-        (giveBackDataTyDag? [r] τ_in).isSome
+        !τ_in.hasMutBorrowsIn [r] || (giveBackDataTyDag? [r] τ_in).isSome
       else Bool.true
   | _ => Bool.true
 

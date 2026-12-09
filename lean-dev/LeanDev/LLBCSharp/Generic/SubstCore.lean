@@ -110,7 +110,7 @@ theorem substGTySym_isCopy_of_isCopyOf {tps : List TyParamDecl} {fnRegs : List L
       have hmem := List.mem_of_find?_eq_some hfind
       have hbeq : (tp.id == α) = true := List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind
       have heq : tp.id = α := beq_iff_eq.mp hbeq
-      have hcopy := (hval tp hmem).2.2.2.2.2.2.2.1 h
+      have hcopy := (hval tp hmem).2.2.2.2.2.1 h
       rw [← heq]
       simpa [substGTySym, substGTy, toSymbolicTy_isCopy_eq] using hcopy
 
@@ -171,7 +171,7 @@ theorem substGTySym_hasBorrows_false_of_hasBorrowsOf_false {tps : List TyParamDe
       have hbeq : (tp.id == α) = true := List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind
       have heq : tp.id = α := beq_iff_eq.mp hbeq
       rw [← heq]
-      exact (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 h
+      exact (hval tp hmem).2.2.2.2.2.2.2.2.2.1 h
 end
 
 private theorem llbcTyFlags_eq_of_llbcEqUpToRegions :
@@ -497,11 +497,13 @@ def GTy.flatMutOf (tps : List TyParamDecl) : GTy → Bool
   | .adt s => !s.typeArgs.hasBorrowsOf tps
   | .tvar α => (tps.find? (·.id == α)).isSome
 
-/-- Conservative `hasTopRef` predicate on `GTy` under `tps`: `.tvar α` is top-ref-free when `α ∈ tps`. -/
+/-- Conservative `hasTopRef` predicate on `GTy` under `tps`: `.tvar α` is top-ref-free only when `tp.noBorrows = true`. -/
 def GTy.hasTopRefOf (tps : List TyParamDecl) : GTy → Bool
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasTopRefOf tps || τ₁.hasTopRefOf tps
   | .ref _ _ => true
-  | .tvar α => (tps.find? (·.id == α)).isNone
+  | .tvar α => match tps.find? (·.id == α) with
+    | some tp => !tp.noBorrows
+    | none => true
   | _ => false
 
 /-- Conservative `noRefInRef` predicate on `GTy` under `tps`. -/
@@ -511,6 +513,15 @@ def GTy.noRefInRefOf (tps : List TyParamDecl) : GTy → Bool
   | .refMut _ τ | .unsafeCell τ => τ.noRefInRefOf tps
   | .tvar α => (tps.find? (·.id == α)).isSome
   | _ => true
+
+private theorem hasTopRef_false_of_hasBorrows_false :
+    ∀ {τ : LLBCSharp.Ty}, τ.hasBorrows = false → τ.hasTopRef = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .refMut _ _, _ | .unsafeCell _, _ | .adt _, _ => rfl
+  | .ref _ _, h => by simp [LLBCSharp.Ty.hasBorrows] at h
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.hasTopRef, hasTopRef_false_of_hasBorrows_false h.1,
+      hasTopRef_false_of_hasBorrows_false h.2]
 
 theorem substGTySym_hasTopRef_false {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ) :
@@ -530,11 +541,13 @@ theorem substGTySym_hasTopRef_false {tps : List TyParamDecl} {fnRegs : List LLBC
     cases hfind : tps.find? (·.id == α) with
     | none => rw [hfind] at h; cases h
     | some tp =>
+      rw [hfind] at h
+      simp only [Bool.not_eq_false'] at h
       have hmem := List.mem_of_find?_eq_some hfind
       have hbeq : (tp.id == α) = true := List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind
       have heq : tp.id = α := beq_iff_eq.mp hbeq
       rw [← heq]
-      exact (hval tp hmem).2.1
+      exact hasTopRef_false_of_hasBorrows_false ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 h)
 
 theorem substGTySym_noRefInRef {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ) :
@@ -573,7 +586,7 @@ theorem substGTySym_noRefInRef {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
       have hbeq : (tp.id == α) = true := List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind
       have heq : tp.id = α := beq_iff_eq.mp hbeq
       rw [← heq]
-      exact (hval tp hmem).2.2.1
+      exact (hval tp hmem).1
 
 theorem substGTySym_flatMut {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ) :
@@ -623,7 +636,7 @@ theorem substGTySym_flatMut {tps : List TyParamDecl} {fnRegs : List LLBC.RegionV
       have hbeq : (tp.id == α) = true := List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind
       have heq : tp.id = α := beq_iff_eq.mp hbeq
       rw [← heq]
-      exact (hval tp hmem).2.2.2.1
+      exact (hval tp hmem).2.1
 
 mutual
 private theorem substGTyList_noRawPtrRegions {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -685,7 +698,7 @@ theorem substGTySym_noRawPtrRegions {tps : List TyParamDecl} {fnRegs : List LLBC
       have hbeq : (tp.id == α) = true := List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind
       have heq : tp.id = α := beq_iff_eq.mp hbeq
       rw [← heq]
-      exact (hval tp hmem).2.2.2.2.2.1
+      exact (hval tp hmem).2.2.2.1
 end
 
 theorem substGValWith_canTakeImmBor (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)

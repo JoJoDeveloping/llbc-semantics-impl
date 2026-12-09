@@ -152,7 +152,7 @@ private theorem las_validTyInst_boxLeak (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gBoxLeakValSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, Nat.zero_le 1, (fun h => by cases h),
+  refine ⟨rfl, rfl, rfl, rfl, Nat.zero_le 1, (fun h => by cases h),
     (fun h => by cases h), (fun h => by cases h), (fun h => by cases h), fun _ => rfl,
     (fun ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h),
     (fun _ _ _ ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h)⟩
@@ -163,7 +163,7 @@ private theorem las_validTyInst_memSwap (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [Decls.gMemSwapSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, Nat.zero_le 1, (fun h => by cases h),
+  refine ⟨rfl, rfl, rfl, rfl, Nat.zero_le 1, (fun h => by cases h),
     (fun h => by cases h), (fun h => by cases h), (fun h => by cases h), fun _ => rfl,
     (fun ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h),
     (fun _ _ _ ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h)⟩

@@ -1584,8 +1584,8 @@ def applyReorgEndAbsNestedITree {E : Effect} {R : Type} (A : RegionAbs)
 
 /-- Structural well-formedness predicate for `v_gb` at type `τ` under split region set `R`:
     permits plain values, `.loanMut` at `!hasBorrows` or nested `&^ρ' mut τ_in` (`ρ' ∈ R`),
-    `.borrowMut` at `R.contains ρ'` with plain payload, `.symB` when `containsAnyRegion R ∨ !hasShrBorrows`,
-    `.pair`, and `.left`/`.right`. -/
+    `.borrowMut` at `R.contains ρ'` with plain payload, `.borrowShr` at `R.contains ρ'`,
+    `.symB` when `containsAnyRegion R ∨ !hasShrBorrows`, `.pair`, and `.left`/`.right`. -/
 def SplitPendingArgOK (R : List RegionVar) : Val → Ty → Bool
   | .lit (.bool _), .bool => Bool.true
   | .lit (.int _), .int => Bool.true
@@ -1601,6 +1601,8 @@ def SplitPendingArgOK (R : List RegionVar) : Val → Ty → Bool
   | .borrowMut _ w, .refMut ρ' τ' =>
       R.contains ρ' && (τ'.hasBorrows == Bool.false) &&
         SplitPendingArgOK R w τ'
+  | .borrowShr _ τ_v, .ref ρ' τ' =>
+      R.contains ρ' && decide (EqUpToRegions τ_v τ') && !τ'.hasTopRef && τ'.flatMut && τ'.noRawPtrRegions
   | .symB _ τ_s, τ' =>
       (τ_s == τ') && (τ_s.containsAnyRegion R || !τ_s.hasShrBorrows)
   | .left w τ₁_v, .sum τ₀ τ₁ =>
@@ -1632,14 +1634,16 @@ def noShrProjIn (R : List RegionVar) : Ty → Bool
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => noShrProjIn R τ₀ && noShrProjIn R τ₁
   | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => Bool.true
 
-/-- Whether every `.symB σ τ_s` leaf in `v` that intersects `R` also satisfies `noShrProjIn R τ_s`
-    (so `pipe_projs` incurs no linear `symRawShrTok` obligation in `A_pipe`'s pure-shared conjunct). -/
+/-- Whether `v` contains no concrete `.borrowShr` and every `.symB σ τ_s` leaf in `v`
+    that intersects `R` also satisfies `noShrProjIn R τ_s` (so `pipe_vals`/`pipe_projs`
+    incur no linear shared-borrow / `symRawShrTok` obligation in `A_pipe`'s pure-shared conjunct). -/
 def noShrPipeSymB (R : List RegionVar) : Val → Bool
   | .symB _ τ_s => !τ_s.containsAnyRegion R || noShrProjIn R τ_s
+  | .borrowShr _ _ => Bool.false
   | .left w _ | .right w _ | .borrowMut _ w | .loanShr _ w => noShrPipeSymB R w
   | .pair v₀ v₁ => noShrPipeSymB R v₀ && noShrPipeSymB R v₁
   | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .loanMut _ _
-  | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => Bool.true
+  | .borrowRes _ _ | .ignored _ => Bool.true
 
 /-- Split a nested give-back value `v : τ` with respect to inner regions `R` into
     `(v_outer, pipe_vals, pipe_projs)` where `v_outer` keeps outer loans/structure for
@@ -1662,6 +1666,9 @@ def splitPendingByTy (R : List RegionVar) : Val → Ty → Val × List Val × Li
     else
       let (wo, ws, ps) := splitPendingByTy R w τ'
       (.borrowMut ℓ wo, ws, ps)
+  | .borrowShr ℓ τ_v, .ref ρ' τ' =>
+    if R.contains ρ' then (.ignored (.ref ρ' τ'), [.borrowShr ℓ τ_v], [])
+    else (.borrowShr ℓ τ_v, [], [])
   | .loanMut ℓ τ', .refMut ρ' _ =>
     if R.contains ρ' && τ'.containsAnyRegion R then
       (.loanMut ℓ τ', [], [.pendingProjBorrows ℓ τ' R])
@@ -1800,6 +1807,8 @@ def SplitPendingArgOKDag (R : List RegionVar) : Val → Ty → Bool
         | _ => Bool.false)
   | .borrowMut _ w, .refMut ρ' τ' =>
       R.contains ρ' && τ'.nestedMutShapeOk && noShrAdtIn R τ' && SplitPendingArgOKDag R w τ'
+  | .borrowShr _ τ_v, .ref ρ' τ' =>
+      R.contains ρ' && decide (EqUpToRegions τ_v τ') && !τ'.hasTopRef && τ'.flatMut && τ'.noRawPtrRegions
   | .symB _ τ_s, τ' =>
       (τ_s == τ') && (τ_s.containsAnyRegion R || !τ_s.hasShrBorrows)
   | .left w τ₁_v, .sum τ₀ τ₁ =>
@@ -1849,6 +1858,9 @@ def splitPendingByTyDag (R : List RegionVar) : Val → Ty → Val × List Val ×
     else
       let (wo, ws, ps) := splitPendingByTyDag R w τ'
       (.borrowMut ℓ wo, ws, ps)
+  | .borrowShr ℓ τ_v, .ref ρ' τ' =>
+    if R.contains ρ' then (.ignored (.ref ρ' τ'), [.borrowShr ℓ τ_v], [])
+    else (.borrowShr ℓ τ_v, [], [])
   | .loanMut ℓ τ', .refMut _ _ =>
     if τ'.containsAnyRegion R then
       (.loanMut ℓ τ', [], [.pendingProjBorrows ℓ τ' R])

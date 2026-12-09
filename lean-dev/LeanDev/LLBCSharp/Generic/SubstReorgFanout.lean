@@ -1070,7 +1070,7 @@ theorem mapRegion_nodup {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
   | none => simp
   | some tp =>
     have hmem := List.mem_of_find?_eq_some hfind
-    exact (hval tp hmem).2.2.2.2.2.2.1
+    exact (hval tp hmem).2.2.2.2.1
 
 theorem fanoutRegions_nodup_of_isFannedOut {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -1198,7 +1198,7 @@ theorem substGTySym_nestedMutShapeOk_of_gen_multi {tps : List TyParamDecl}
       have hid : tp.id = α :=
         beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hfind)
       rw [← hid]
-      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.2.2.1
+      exact LLBCSharp.Ty.flatMut_imp_nestedMutShapeOk (hval tp hmem).2.1
 
 theorem substGTySym_noRawPtrRegions_of_strictGen_multi {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst}

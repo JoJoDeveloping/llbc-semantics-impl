@@ -359,7 +359,7 @@ def FunDecl.finalDagStateAutoFrom? (fd : FunDecl) (Ω₀ Ω' Ω_links : State) :
           fd.outerRegionsOfInnerDag fd.outlives
         let outlLinks := buildOutlLinksDag fd Ω_links
         if fd.nestedInnerRegionsDag.all (fun ρ =>
-             (pipeLinks ρ).all (fun l => (l.dataTy ρ).isSome) &&
+             (pipeLinks ρ).all (fun l => fd.hasMutSignature || (l.dataTy ρ).isSome) &&
              ((pipeLinks ρ).filterMap (InternalLink.dataTy ρ) == fd.remSlotTysFor ρ) &&
              InternalLink.mutBeforeSymProjDag (pipeLinks ρ)) &&
            fd.regions.all (fun r_long =>

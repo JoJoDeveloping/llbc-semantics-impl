@@ -63,7 +63,7 @@ theorem tvarSymProjOk_isSymProjHeadDag {tps : List TyParamDecl} {fnRegs : List L
         · exfalso; simp only [substGTySym, substGTy, ← heq, hno] at hb; cases hb
         · simpa [substGTySym, substGTy, ← heq] using hhd
       · exfalso
-        have hfb := hv.2.2.2.2.2.2.2.2.2.2.2.1 hnb
+        have hfb := hv.2.2.2.2.2.2.2.2.2.1 hnb
         simp only [substGTySym, substGTy, ← heq, hfb] at hb; cases hb
   | .bool, _, h, _, _ | .int, _, h, _, _ | .unit, _, h, _, _ | .rawPtr _, _, h, _, _
   | .pair _ _, _, h, _, _ | .ref _ _, _, h, _, _ | .refMut _ _, _, h, _, _ | .unsafeCell _, _, h, _, _ => by
@@ -688,7 +688,7 @@ private theorem giveBackDataTyLLBC?_none_of_not_hasMut {tps : List TyParamDecl} 
             have heq := mapRegion_inj_of_scoped_multi hval himp_uniq htp_uniq hr
               (.inr ⟨tp, hmem, hnb, himp_r⟩) hc hc_r0
             exact hno (by rw [heq, himp_r])
-        · have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb)
+        · have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb)
           rw [hnil] at hc_in; cases hc_in
       rw [toSymbolicTy_allRegions_eq_llbc] at hnot_in
       simpa [substGTy] using giveBackDataTyLLBC?_none_of_not_mem c (θ tp.id) hnot_in
@@ -1793,7 +1793,7 @@ theorem projOutputGen_substDagFanout {tps : List TyParamDecl} {fnRegs : List LLB
           [.pendingProjBorrows ℓ (substGTySym θ (.tvar tp.id)) [c]] else [],
         ?_, fun r c hr hc => ?_, fun σ' h => ?_, fun ℓ' h => ?_⟩
       · simpa [substGStateFanout, substGTySym_refMut, substGValWith, hb] using
-          LLBCSharp.ProjOutputDag.refMutNested (ρ' := ρ) hb hsh_c hnoSelf' hfl hfs hv.2.2.1
+          LLBCSharp.ProjOutputDag.refMutNested (ρ' := ρ) hb hsh_c hnoSelf' hfl hfs hv.1
       · have hceq_ρ : c = ρ ↔ r = ρ :=
           ⟨fun h' => mapRegion_inj_of_scoped_multi hval himp_uniq htp_uniq hr (.inl hρ)
             (h' ▸ hc) (by rw [hρ.mapRegion_eq]; simp),
@@ -1881,7 +1881,7 @@ theorem projOutputGen_substDagFanout {tps : List TyParamDecl} {fnRegs : List LLB
           ([], [.projLoans σ (substGTySym θ (.tvar tp.id)) [c]]) else ([], []),
         fun _ => [], ?_, fun r c hr hc => ?_, fun σ' h => ?_, fun ℓ h => ?_⟩
       · simpa [substGStateFanout, substGValWith, hb] using
-          LLBCSharp.ProjOutputDag.symProj hb hv.2.2.2.1 hfs hhd hv.2.2.1
+          LLBCSharp.ProjOutputDag.symProj hb hv.2.1 hfs hhd hv.1
       · have hcin_iff : (substGTySym θ (.tvar tp.id)).containsRegion c = true ↔ r = r_tp :=
           ⟨fun hc' => by
             rw [containsRegion_llbc_iff_mem_allRegions] at hc'
@@ -2180,7 +2180,7 @@ theorem hasSelfNestedMutGen_subst_multi {tps : List TyParamDecl} {fnRegs : List 
     | none => simp [hf] at hsh
     | some tp =>
       obtain ⟨hmem, rfl⟩ := find_tvar_mem_eq hf
-      simpa [substGTySym, substGTy] using flatMut_imp_hasSelfNestedMut_false (hval tp hmem).2.2.2.1
+      simpa [substGTySym, substGTy] using flatMut_imp_hasSelfNestedMut_false (hval tp hmem).2.1
 
 theorem hasSelfNestedMutTys_of_gen {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -2402,7 +2402,7 @@ theorem hasMutBorrows_false_of_hasMutBorrowsInGen_false {tps : List TyParamDecl}
         have hr_R : R.contains r_tp = true := List.contains_iff_mem.mpr (hall r_tp hr_in)
         simp only [hnb, Bool.false_eq_true, ↓reduceIte, hreg, hr_R] at hm
         cases hm
-      · have hfb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      · have hfb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
         simpa [substGTySym, substGTy] using llbcHasBorrows_false_imp_hasMutBorrows_false_top _ hfb
 
 theorem noNestedMutInSumGen_substDag_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -2588,7 +2588,7 @@ theorem collectNestedOuterRegionsDag_eq_collectOuterOf {tps : List TyParamDecl} 
     | some tp =>
       obtain ⟨hmem, rfl⟩ := find_tvar_mem_eq hf
       simpa [substGTySym, substGTy, GTy.collectOuterOf] using
-        collectNestedOuterRegionsDag_eq_nil_of_flatMut c (hval tp hmem).2.2.2.1
+        collectNestedOuterRegionsDag_eq_nil_of_flatMut c (hval tp hmem).2.1
 
 theorem mem_collectNestedOuterRegions_imp_dag (c : LLBC.RegionVar) :
     ∀ {τ : LLBCSharp.Ty} {ρ' : LLBC.RegionVar},
@@ -2991,7 +2991,7 @@ theorem giveBackDataTyDag?_isSome_imp_giveBackGTyGen?_isSome {tps : List TyParam
           (Or.inr ⟨tp, hmem, hnb, hreg⟩) hc hcon
         subst heq_r
         simp [giveBackGTyGen?, GTy.hasMutBorrowsInGen, hf, hnb, hreg]
-      · have hfb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb
+      · have hfb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
         rw [show substGTySym θ (.tvar tp.id) = LLBCSharp.toSymbolicTy (θ tp.id) from rfl,
           LLBCSharp.giveBackDataTyDag?_eq_none_of_hasBorrows_false _ hfb] at h
         cases h
@@ -3967,7 +3967,7 @@ private theorem nestedMutInnerDataTysAtDag_ne_nil_imp_gen {tps : List TyParamDec
     | none => simp [hf] at hsh
     | some tp =>
       obtain ⟨hmem, rfl⟩ := find_tvar_mem_eq hf
-      have hfl := (hval tp hmem).2.2.2.1
+      have hfl := (hval tp hmem).2.1
       have hm : (substGTySym θ (.tvar tp.id)).nestedMutInnerDataTysAtDag c = [] := by
         have : ∀ {t : LLBCSharp.Ty}, t.flatMut = true → t.nestedMutInnerDataTysAtDag c = [] := by
           intro t ht
@@ -4139,7 +4139,7 @@ private theorem mayEmitDirectMutProjDag_imp_gen {tps : List TyParamDecl} {fnRegs
       have hnb : tp.noBorrows = false := by
         cases hnb' : tp.noBorrows
         · rfl
-        · have hfb := (hval tp hmem).2.2.2.2.2.2.2.2.2.2.2.1 hnb'
+        · have hfb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb'
           rw [show substGTySym θ (.tvar tp.id) = LLBCSharp.toSymbolicTy (θ tp.id) from rfl, hfb] at hb_c
           cases hb_c
       obtain ⟨r_tp, hreg⟩ := himp tp hmem hnb
@@ -4190,8 +4190,7 @@ private theorem nestedRetChildPairsDag_eq_of_single_outer (ρ₀ c : LLBC.Region
     simp [LLBCSharp.Ty.nestedRetChildPairsDag, LLBCSharp.Ty.nestedMutInnerDataTysForOuterDag, List.map_append,
       nestedRetChildPairsDag_eq_of_single_outer ρ₀ c hgb.1 (fun ρ' hρ' => h ρ' (Or.inl hρ')),
       nestedRetChildPairsDag_eq_of_single_outer ρ₀ c hgb.2 (fun ρ' hρ' => h ρ' (Or.inr hρ'))]
-  | .refMut ρ' τ_in, hgb, h => by
-    dsimp only [LLBCSharp.Ty.nestedChildGiveBackSomeDag] at hgb
+  | .refMut ρ' τ_in, _, h => by
     dsimp only [LLBCSharp.Ty.nestedRetChildPairsDag, LLBCSharp.Ty.nestedMutInnerDataTysForOuterDag]
     by_cases hcond : (ρ' != c && τ_in.hasBorrows && τ_in.nestedMutShapeOk && τ_in.containsRegion c) = true
     · have hmem : ρ' ∈ (LLBCSharp.Ty.refMut ρ' τ_in).collectNestedOuterRegionsDag c := by
@@ -4200,10 +4199,10 @@ private theorem nestedRetChildPairsDag_eq_of_single_outer (ρ₀ c : LLBC.Region
         exact List.mem_cons_self
       have heq : ρ' = ρ₀ := h ρ' hmem
       subst heq
-      simp only [hcond, ↓reduceIte] at hgb ⊢
+      simp only [hcond, ↓reduceIte]
       simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hcond
-      cases hdb : LLBCSharp.giveBackDataTyDag? [c] τ_in with
-      | none => rw [hdb] at hgb; cases hgb
+      cases LLBCSharp.giveBackDataTyDag? [c] τ_in with
+      | none => simp [hcond]
       | some dty => simp [hcond]
     · have hfalse : (ρ' != c && τ_in.hasBorrows && τ_in.nestedMutShapeOk && τ_in.containsRegion c) = false :=
         Bool.eq_false_iff.mpr hcond
@@ -4427,7 +4426,7 @@ private theorem giveBackGTyGen_isSome_imp_giveBackDataTyDag?_isSome
         have hgb := htvar_here tp hmem hnb hreg c hc_in
         rw [show LLBCSharp.giveBackDataTyDag? [c] (substGTySym θ (.tvar tp.id)) =
             LLBCSharp.giveBackDataTy? [c] (substGTySym θ (.tvar tp.id)) from
-            giveBackDataTyDag?_eq_giveBackDataTy?_of_flatMut [c] (hval tp hmem).2.2.2.1, hgb]
+            giveBackDataTyDag?_eq_giveBackDataTy?_of_flatMut [c] (hval tp hmem).2.1, hgb]
         rfl
       · simp [hnb] at h
 
@@ -4466,7 +4465,7 @@ private theorem retTy_nestedChildGiveBackSomeDag_of_gen
     | none => simp [hf] at hsh
     | some tp =>
       obtain ⟨hmem, rfl⟩ := find_tvar_mem_eq hf
-      have hfl := (hval tp hmem).2.2.2.1
+      have hfl := (hval tp hmem).2.1
       have : ∀ {t : LLBCSharp.Ty}, t.flatMut = true → t.nestedChildGiveBackSomeDag c = true := by
         intro t ht
         induction t with
@@ -4523,8 +4522,9 @@ private theorem retTy_nestedChildGiveBackSomeDag_of_gen
       have hsome_g : (giveBackGTyGen? tps [r] τ_in).isSome = true := by simp [her]
       have hne_list : (GTy.refMut ρ' τ_in).nestedMutInnerDataTysGen tps r ≠ [] := by
         simp [GTy.nestedMutInnerDataTysGen, hne_r, hbor, hfl, hcr, her]
-      exact giveBackGTyGen_isSome_imp_giveBackDataTyDag?_isSome hval himp himp_none himp_uniq htp_uniq
-        hr hc (htvar hne_list) hfl (fun ρ hρ => hexp ρ (Or.inr hρ)) hsome_g
+      exact (Bool.or_eq_true _ _).mpr (.inr
+        (giveBackGTyGen_isSome_imp_giveBackDataTyDag?_isSome hval himp himp_none himp_uniq htp_uniq
+          hr hc (htvar hne_list) hfl (fun ρ hρ => hexp ρ (Or.inr hρ)) hsome_g))
     · rfl
 
 private theorem mem_collectOuterOf_imp_allExplicitRegions {r : LLBC.RegionVar} {tps : List TyParamDecl} :
