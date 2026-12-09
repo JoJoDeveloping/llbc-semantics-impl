@@ -1856,12 +1856,13 @@ private theorem svg_validTyInst_guard (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gMutexLockSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy]
   · intro h; cases h
   · intro h; cases h
   · intro _; rfl
   · intro h; cases h
+  · intro _; rfl
   · intro _; rfl
   · intro ρ h; simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h
   · intro _ _ _ ρ h; simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h
@@ -1872,13 +1873,14 @@ private theorem svg_validTyInst_memSwap (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gMemSwapSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy]
   · intro h; cases h
   · intro h; cases h
   · intro h; cases h
   · intro h; cases h
   · intro h; cases h
+  · intro _; rfl
   · intro ρ h; simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h
   · intro _ _ _ ρ h; simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h
 

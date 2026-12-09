@@ -1,4 +1,5 @@
 import LeanDev.LinkedProgNested
+import LeanDev.Elab.CompileLLBC
 
 /-!
 # Wrapper Adequacy Theorems for `LinkedProgNested` (`LeanDev/LinkedProgNestedAdequacy.lean`)
@@ -247,5 +248,19 @@ theorem pl_adequate_lit_of_linkedProgDag_wp
         (fun MSpecs => safeFnBodySoundNestedProp_of_dag MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt))
     hout
+
+/-- Congruence of `BorrowChecksSafeNested` along `fnEnv` agreement on `fd.body.calledFuns`. -/
+theorem _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv {Eff : LeanDev.ITree.Effect}
+    {prog : LeanDev.LLBCSharp.Prog} {fnEnv₀ fnEnv₁ : LeanDev.LLBCSharp.FnEnv Eff}
+    {fd : LeanDev.LLBCSharp.FunDecl} {fSem : LeanDev.LLBCSharp.FnSem Eff}
+    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
+    (hbc : BorrowChecksSafeNested prog fnEnv₀ fd fSem) :
+    BorrowChecksSafeNested prog fnEnv₁ fd fSem := by
+  have h' : ∀ fn, fd.body.callsFun? fn = Bool.true → fnEnv₁ fn = fnEnv₀ fn :=
+    fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc)
+  rcases hbc with hflat | hnest | ⟨hnot1b, hdag⟩
+  · exact .inl (LeanDev.LLBCSharp.BorrowChecksSem.congr_fnEnv h' hflat)
+  · exact .inr (.inl (LeanDev.LLBCSharp.BorrowChecksSemNested.congr_fnEnv h' hnest))
+  · exact .inr (.inr ⟨hnot1b, LeanDev.LLBCSharp.BorrowChecksSemDag.congr_fnEnv h' hdag⟩)
 
 end LeanDev.LLBC

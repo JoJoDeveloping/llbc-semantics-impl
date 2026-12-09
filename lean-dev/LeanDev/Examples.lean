@@ -57,6 +57,7 @@ import LeanDev.Examples.GenericSafe
 import LeanDev.Examples.MutexBorrowAdequacy
 import LeanDev.Examples.GenericSafeAdequacyMemSwapBorrow
 import LeanDev.Examples.GenericSafeAdequacyMemSwapShr
+import LeanDev.Examples.NoPureShrCertRegression
 
 namespace LeanDev.LLBC
 
@@ -106,6 +107,8 @@ def example_unsafe_refmut : IO Unit := UnsafeRefMut.example_unsafe_refmut
 def example_unsafe_mutex_guard : IO Unit := UnsafeMutexGuard.example_unsafe_mutex_guard
 def example_unsafe_mutex_guard_loop : IO Unit := UnsafeMutexGuardLoop.example_unsafe_mutex_guard_loop
 def example_mutex_incr : IO Unit := MutexIncr.example_mutex_incr
+def example_no_pure_shr_cert_regression : IO Unit :=
+  NoPureShrCertRegression.example_no_pure_shr_cert_regression
 
 def runAllExamples : IO Unit := do
   example1
@@ -154,10 +157,11 @@ def runAllExamples : IO Unit := do
   example_unsafe_mutex_guard
   example_unsafe_mutex_guard_loop
   example_mutex_incr
+  example_no_pure_shr_cert_regression
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 114 closed `PL` entry points (113 borrow-checked compiled `LLBC` programs: 57 Stage 1a + 25 unconditional Stage 1b/2a/2b + 29 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 125 closed `PL` entry points (124 borrow-checked compiled `LLBC` programs: 59 Stage 1a + 25 unconditional Stage 1b/2a/2b + 38 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -502,7 +506,51 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_mem_swap_shr_int" [])
       (initPLProgRtState GenericSafeMemSwapShr.mainMemSwapShrIntLinkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 57)]) :=
+      (fun v _ => v = .val [.lit (.int 57)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_no_pure_shr_cert" [])
+      (initPLProgRtState NoPureShrCertRegression.noPureShrCertLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_mutex_impure_region" [])
+      (initPLProgRtState NoPureShrCertRegression.mutexImpureLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 52)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_dup_copy_int" [])
+      (initPLProgRtState GenericSafePolyShowcase.dupCopyIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_dup_copy_pair" [])
+      (initPLProgRtState GenericSafePolyShowcase.dupCopyPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 64)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_dup_shr_int" [])
+      (initPLProgRtState GenericSafePolyShowcase.dupShrIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_dup_shr_cell" [])
+      (initPLProgRtState GenericSafePolyShowcase.dupShrCellLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_int_cell" [])
+      (initPLProgRtState GenericSafePolyShowcase.pairSwapIntCellLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 52)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_opt_shr2" [])
+      (initPLProgRtState GenericSafePolyShowcase.pairSwapOptShr2LP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 73)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_twice_opt_shr_int" [])
+      (initPLProgRtState GenericSafeCompose.mainIdTwiceOptShrIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 77)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_twice_cell" [])
+      (initPLProgRtState GenericSafeCompose.mainIdTwiceCellLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_twice_mutex_guard" [])
+      (initPLProgRtState GenericSafeCompose.mainIdTwiceMutexGuardLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 65)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -616,7 +664,18 @@ theorem all_examples_main_adequate :
    GenericSafe.choose_shr_int_adequate,
    GenericSafe.f_mut2_shr_int_adequate,
    GenericSafeMemSwapBorrow.mem_swap_mut_int_adequate,
-   GenericSafeMemSwapShr.mem_swap_shr_int_adequate⟩
+   GenericSafeMemSwapShr.mem_swap_shr_int_adequate,
+   NoPureShrCertRegression.main_no_pure_shr_cert_adequate,
+   NoPureShrCertRegression.main_mutex_impure_region_adequate,
+   GenericSafePolyShowcase.dup_copy_int_adequate,
+   GenericSafePolyShowcase.dup_copy_pair_adequate,
+   GenericSafePolyShowcase.dup_shr_int_adequate,
+   GenericSafePolyShowcase.dup_shr_cell_adequate,
+   GenericSafePolyShowcase.pair_swap_int_cell_adequate,
+   GenericSafePolyShowcase.pair_swap_opt_shr2_adequate,
+   GenericSafeCompose.id_twice_opt_shr_int_adequate,
+   GenericSafeCompose.id_twice_cell_adequate,
+   GenericSafeCompose.id_twice_mutex_guard_adequate⟩
 
 #print axioms all_examples_main_adequate
 

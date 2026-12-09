@@ -58,19 +58,6 @@ private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
   borrowChecksSafeNested_of_flat_compiled
     (borrowChecksSem_of_synthesizeFunSemITree? (Option.some_get hsome).symm)
 
-private theorem borrowChecksSafeNested_congr_fnEnv {E : Effect}
-    {prog : LLBCSharp.Prog} {fnEnv₀ fnEnv₁ : FnEnv E} {fd : LLBCSharp.FunDecl}
-    {fSem : FnSem E}
-    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
-    (hbc : BorrowChecksSafeNested prog fnEnv₀ fd fSem) :
-    BorrowChecksSafeNested prog fnEnv₁ fd fSem := by
-  have h' : ∀ fn, fd.body.callsFun? fn = true → fnEnv₁ fn = fnEnv₀ fn :=
-    fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc)
-  rcases hbc with hflat | hnest | ⟨hnot1b, hdag⟩
-  · exact .inl (BorrowChecksSem.congr_fnEnv h' hflat)
-  · exact .inr (.inl (BorrowChecksSemNested.congr_fnEnv h' hnest))
-  · exact .inr (.inr ⟨hnot1b, BorrowChecksSemDag.congr_fnEnv h' hdag⟩)
-
 def mainMemSwapShrIntDecl : LLBC.FunDecl :=
   let a := Var.of "a" .int
   let b := Var.of "b" .int
@@ -187,7 +174,7 @@ theorem mem_swap_shr_int_adequate :
     · rfl
     · have hprog : mainMemSwapShrIntLinkedProg.toSymbolicProg = mainMemSwapShrIntProg := rfl
       rw [hprog]
-      refine borrowChecksSafeNested_congr_fnEnv (fun fn hfn => ?_)
+      refine BorrowChecksSafeNested.congr_fnEnv (fun fn hfn => ?_)
         (mainMemSwapShrInt_borrowChecksSafeNested memSwapShrIntBaseEnv)
       have hcf : (SafeFunDecl.ofDecl mainMemSwapShrIntDecl).toSymbolicFunDecl.body.calledFuns =
           ["mem_swap"] := rfl

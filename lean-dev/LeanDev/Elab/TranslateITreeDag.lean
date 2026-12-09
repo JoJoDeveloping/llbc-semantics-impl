@@ -196,14 +196,13 @@ def prepOutlivesDagSteps (fd : FunDecl) (Ω' : State) : State × List StateRelSt
 /-- Check a single post-execution branch for a Stage 2b DAG function using `finalDagStateAuto?`
     (with fallback to `prepOutlivesDagSteps` + `finalDagStateAutoFrom?` when `fd.outlives` is
     non-empty) and `finalContDagITree`. -/
-def checkBranchDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def checkBranchDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
     Outcome × State → Option (ContITree E (FnRetData E))
   | (.panic, _) => some (fun _ => ITree.panic)
   | (.ret, Ω') =>
     match fd.finalDagStateAuto? Ω₀ Ω' with
     | some (_, Ω₁) =>
-      (stateRelToTargetITree? Ω' (solveStateRelSteps Ω' Ω₁) Ω₁ childTys).map fun K =>
+      (stateRelToTargetITree? Ω' (solveStateRelSteps Ω' Ω₁) Ω₁).map fun K =>
         K (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
     | none =>
       if fd.outlives.isEmpty then none
@@ -213,19 +212,19 @@ def checkBranchDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
         | some (_, Ω₁) =>
           let st1 := prepSteps ++ solveStateRelSteps Ω_prep Ω₁
           let rel? :=
-            (stateRelToTargetITree? Ω' st1 Ω₁ childTys).orElse fun _ =>
+            (stateRelToTargetITree? Ω' st1 Ω₁).orElse fun _ =>
               let st2 := prepSteps ++ clearVarsToTargetBotSteps Ω₁ Ω_prep ++
                 solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω_prep) Ω₁
-              stateRelToTargetITree? Ω' st2 Ω₁ childTys
+              stateRelToTargetITree? Ω' st2 Ω₁
           rel?.map fun K =>
             K (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
         | none => none
   | _ => none
 
 theorem branch_ok_of_checkBranchDagITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {childTys : AbsId → List DataTy} {res : Outcome × State}
+    {res : Outcome × State}
     {k : ContITree E (FnRetData E)}
-    (h : checkBranchDagITree? fd Ω₀ childTys res = some k) :
+    (h : checkBranchDagITree? fd Ω₀ res = some k) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSymDag fd fd.regions fd.extAbsDag Ω₀ Ω' Ω₁ ∧
       StateRelITree Ω' Ω₁ (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) k) := by
@@ -258,19 +257,17 @@ theorem branch_ok_of_checkBranchDagITree? {E : Effect} {fd : FunDecl} {Ω₀ : S
           stateRelITree_of_stateRelToTargetITree? hrel _⟩
 
 /-- Synthesize final branch continuations for all leaves `S` of a Stage 2b DAG function. -/
-def finalContsDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def finalContsDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
     List (Outcome × State) → Option (List (ContITree E (FnRetData E)))
   | [] => some []
   | res :: rest =>
-    match checkBranchDagITree? fd Ω₀ childTys res, finalContsDagITree? fd Ω₀ childTys rest with
+    match checkBranchDagITree? fd Ω₀ res, finalContsDagITree? fd Ω₀ rest with
     | some k, some ks => some (k :: ks)
     | _, _ => none
 
 theorem finalContsDagITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {childTys : AbsId → List DataTy}
     {S : List (Outcome × State)} {K : List (ContITree E (FnRetData E))}
-    (h : finalContsDagITree? fd Ω₀ childTys S = some K) :
+    (h : finalContsDagITree? fd Ω₀ S = some K) :
     ∃ (hlen : S.length = K.length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -294,17 +291,17 @@ theorem finalContsDagITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
     | succ i' => simpa using hrest i' (by simpa using hi)
 
 theorem finalContDagITree_of_isSome {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {childTys : AbsId → List DataTy} {S : List (Outcome × State)}
-    (hsome : (finalContsDagITree? (E := E) fd Ω₀ childTys S).isSome = Bool.true) :
-    ∃ (hlen : S.length = ((finalContsDagITree? (E := E) fd Ω₀ childTys S).get hsome).length),
+    {S : List (Outcome × State)}
+    (hsome : (finalContsDagITree? (E := E) fd Ω₀ S).isSome = Bool.true) :
+    ∃ (hlen : S.length = ((finalContsDagITree? (E := E) fd Ω₀ S).get hsome).length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧
-          ((finalContsDagITree? (E := E) fd Ω₀ childTys S).get hsome)[i]'(by omega) =
+          ((finalContsDagITree? (E := E) fd Ω₀ S).get hsome)[i]'(by omega) =
             fun _ => ITree.panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSymDag fd fd.regions fd.extAbsDag Ω₀ Ω' Ω₁ ∧
           StateRelITree Ω' Ω₁ (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
-            (((finalContsDagITree? (E := E) fd Ω₀ childTys S).get hsome)[i]'(by omega))) :=
+            (((finalContsDagITree? (E := E) fd Ω₀ S).get hsome)[i]'(by omega))) :=
   finalContsDagITree?_spec (Option.some_get hsome).symm
 
 /-- Synthesize the semantic `FnSem E` for a Stage 2b DAG function declaration `fd`. -/
@@ -317,9 +314,9 @@ def synthesizeFunSemDagITree? {E : Effect}
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
-      match evalStmtWithPolicyChildITree? policy allAbsIds fuel prog fnEnv Ω₀ fd.body fd.retVar (fun _ => []) with
-      | some (S, F, childTys) =>
-        match finalContsDagITree? fd Ω₀ childTys S with
+      match evalStmtWithPolicyITree? policy allAbsIds fuel prog fnEnv Ω₀ fd.body fd.retVar with
+      | some (S, F) =>
+        match finalContsDagITree? fd Ω₀ S with
         | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
         | none => none
       | none => none
@@ -338,7 +335,7 @@ theorem borrowChecksSemDag_of_synthesizeFunSemDagITree? {E : Effect}
   rename_i hregs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
-  rename_i S F childTys heval
+  rename_i S F heval
   split at h <;> try contradiction
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
@@ -346,7 +343,7 @@ theorem borrowChecksSemDag_of_synthesizeFunSemDagITree? {E : Effect}
   obtain ⟨hlen, hbranches⟩ := finalContsDagITree?_spec hK
   exact ⟨fd.regions, fd.extAbsDag, paramVals, Ω₀, S, K, e_body,
     initSymDag_of_initStateAutoDag? hinit,
-    symEvalStmtITree_of_evalStmtWithPolicyChildITree? heval hF,
+    symEvalStmtITree_of_evalStmtWithPolicyITree? heval hF,
     hlen, hregs.1, hregs.2, fun _ => rfl, hbranches⟩
 
 theorem borrowChecksITreeDag_of_synthesizeFunSemDagITree? {E : Effect}
@@ -377,14 +374,14 @@ theorem borrowChecksITreeDag_of_isSome {E : Effect}
 
 /-- Certified variant of `checkBranchDagITree?` accepting precomputed `StateRelStep`s. -/
 def checkBranchWithCertDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
-    (steps? : Option (List StateRelStep)) (childTys : AbsId → List DataTy := fun _ => []) :
+    (steps? : Option (List StateRelStep)) :
     Outcome × State → Option (ContITree E (FnRetData E))
   | (.panic, _) => some (fun _ => ITree.panic)
   | (.ret, Ω') =>
     match fd.finalDagStateAuto? Ω₀ Ω' with
     | some (_, Ω₁) =>
       let steps := match steps? with | some st => st | none => solveStateRelSteps Ω' Ω₁
-      (stateRelToTargetITree? Ω' steps Ω₁ childTys).map fun K =>
+      (stateRelToTargetITree? Ω' steps Ω₁).map fun K =>
         K (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
     | none =>
       if fd.outlives.isEmpty then none
@@ -394,22 +391,22 @@ def checkBranchWithCertDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
         | some (_, Ω₁) =>
           let rel? :=
             match steps? with
-            | some st => stateRelToTargetITree? Ω' st Ω₁ childTys
+            | some st => stateRelToTargetITree? Ω' st Ω₁
             | none =>
               let st1 := prepSteps ++ solveStateRelSteps Ω_prep Ω₁
-              (stateRelToTargetITree? Ω' st1 Ω₁ childTys).orElse fun _ =>
+              (stateRelToTargetITree? Ω' st1 Ω₁).orElse fun _ =>
                 let st2 := prepSteps ++ clearVarsToTargetBotSteps Ω₁ Ω_prep ++
                   solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω_prep) Ω₁
-                stateRelToTargetITree? Ω' st2 Ω₁ childTys
+                stateRelToTargetITree? Ω' st2 Ω₁
           rel?.map fun K =>
             K (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
         | none => none
   | _ => none
 
 theorem branch_ok_of_checkBranchWithCertDagITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {steps? : Option (List StateRelStep)} {childTys : AbsId → List DataTy}
+    {steps? : Option (List StateRelStep)}
     {res : Outcome × State} {k : ContITree E (FnRetData E)}
-    (h : checkBranchWithCertDagITree? fd Ω₀ steps? childTys res = some k) :
+    (h : checkBranchWithCertDagITree? fd Ω₀ steps? res = some k) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSymDag fd fd.regions fd.extAbsDag Ω₀ Ω' Ω₁ ∧
       StateRelITree Ω' Ω₁ (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) k) := by
@@ -447,27 +444,25 @@ theorem branch_ok_of_checkBranchWithCertDagITree? {E : Effect} {fd : FunDecl} {�
             stateRelITree_of_stateRelToTargetITree? hrel _⟩
 
 /-- Certified variant of `finalContsDagITree?` threading precomputed `StateRelStep` lists. -/
-def finalContsWithCertDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def finalContsWithCertDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
     List (Option (List StateRelStep)) → List (Outcome × State) →
       Option (List (ContITree E (FnRetData E)))
   | _, [] => some []
   | st? :: restSt, res :: rest =>
-    match checkBranchWithCertDagITree? fd Ω₀ st? childTys res,
-          finalContsWithCertDagITree? fd Ω₀ childTys restSt rest with
+    match checkBranchWithCertDagITree? fd Ω₀ st? res,
+          finalContsWithCertDagITree? fd Ω₀ restSt rest with
     | some k, some ks => some (k :: ks)
     | _, _ => none
   | [], res :: rest =>
-    match checkBranchWithCertDagITree? fd Ω₀ none childTys res,
-          finalContsWithCertDagITree? fd Ω₀ childTys [] rest with
+    match checkBranchWithCertDagITree? fd Ω₀ none res,
+          finalContsWithCertDagITree? fd Ω₀ [] rest with
     | some k, some ks => some (k :: ks)
     | _, _ => none
 
 theorem finalContsWithCertDagITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {childTys : AbsId → List DataTy}
     {stepsList : List (Option (List StateRelStep))} {S : List (Outcome × State)}
     {K : List (ContITree E (FnRetData E))}
-    (h : finalContsWithCertDagITree? fd Ω₀ childTys stepsList S = some K) :
+    (h : finalContsWithCertDagITree? fd Ω₀ stepsList S = some K) :
     ∃ (hlen : S.length = K.length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -507,9 +502,9 @@ def synthesizeFunSemWithCertDagITree? {E : Effect}
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
-      match evalStmtWithCertChildITree? (lookupJoinOracle joinEntries) policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
-      | some (S, F, childTys) =>
-        match finalContsWithCertDagITree? fd Ω₀ childTys finalSteps S with
+      match evalStmtWithCertITree? (lookupJoinOracle joinEntries) policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
+      | some (S, F) =>
+        match finalContsWithCertDagITree? fd Ω₀ finalSteps S with
         | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
         | none => none
       | none => none
@@ -529,7 +524,7 @@ theorem borrowChecksSemDag_of_synthesizeFunSemWithCertDagITree? {E : Effect}
   rename_i hregs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
-  rename_i S F childTys heval
+  rename_i S F heval
   split at h <;> try contradiction
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
@@ -537,7 +532,7 @@ theorem borrowChecksSemDag_of_synthesizeFunSemWithCertDagITree? {E : Effect}
   obtain ⟨hlen, hbranches⟩ := finalContsWithCertDagITree?_spec hK
   exact ⟨fd.regions, fd.extAbsDag, paramVals, Ω₀, S, K, e_body,
     initSymDag_of_initStateAutoDag? hinit,
-    symEvalStmtITree_of_evalStmtWithCertChildITree? heval hF,
+    symEvalStmtITree_of_evalStmtWithCertITree? heval hF,
     hlen, hregs.1, hregs.2, fun _ => rfl, hbranches⟩
 
 theorem borrowChecksITreeDag_of_synthesizeFunSemWithCertDagITree? {E : Effect}
@@ -567,11 +562,10 @@ theorem borrowChecksITreeDag_of_certIsSome {E : Effect}
   borrowChecksITreeDag_of_synthesizeFunSemWithCertDagITree? (Option.some_get hsome).symm heq
 
 /-- Precompute per-branch `StateRelStep` certificates for a Stage 2b DAG function. -/
-def collectFinalStepsDag? (fd : FunDecl) (Ω₀ : State)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def collectFinalStepsDag? (fd : FunDecl) (Ω₀ : State) :
     List (Outcome × State) → Option (List (Option (List StateRelStep)))
   | [] => some []
-  | (.panic, _) :: rest => (collectFinalStepsDag? fd Ω₀ childTys rest).map (none :: ·)
+  | (.panic, _) :: rest => (collectFinalStepsDag? fd Ω₀ rest).map (none :: ·)
   | (.ret, Ω') :: rest =>
     let resolved? : Option (State × List StateRelStep × State) :=
       match fd.finalDagStateAuto? Ω₀ Ω' with
@@ -585,12 +579,12 @@ def collectFinalStepsDag? (fd : FunDecl) (Ω₀ : State)
     | some (Ω₁, prepSteps, Ω_prep) =>
       let st1 := prepSteps ++ solveStateRelSteps Ω_prep Ω₁
       let steps :=
-        match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ childTys with
+        match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ with
         | some _ => st1
         | none =>
           prepSteps ++ clearVarsToTargetBotSteps Ω₁ Ω_prep ++
             solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω_prep) Ω₁
-      (collectFinalStepsDag? fd Ω₀ childTys rest).map (some steps :: ·)
+      (collectFinalStepsDag? fd Ω₀ rest).map (some steps :: ·)
     | none => none
   | _ :: _ => none
 
@@ -605,8 +599,8 @@ def extractSynthCertsDag? {E : Effect}
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
-      match evalStmtTraceCertsChild? policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
-      | some (S, ct, joins) => (collectFinalStepsDag? fd Ω₀ ct S).map (fun finals => (joins, finals))
+      match evalStmtTraceCerts? policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
+      | some (S, joins) => (collectFinalStepsDag? fd Ω₀ S).map (fun finals => (joins, finals))
       | none => none
     else none
   | none => none

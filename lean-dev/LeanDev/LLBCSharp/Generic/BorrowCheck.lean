@@ -2496,7 +2496,9 @@ def ValidTyInstGen (tps : List TyParamDecl) (sigRegs : List LLBC.RegionVar)
     τ.noRawPtrRegionsGen tps = true ∧ (τ.allRegionsGen tps).length ≤ 1 ∧
     (tp.isCopy = true → τ.isCopyOf tps = true) ∧ (tp.isFreeze = true → τ.isFreezeGen tps = true) ∧
     (tp.isSend = true → τ.isSendGen tps = true) ∧ (tp.isSync = true → τ.isSyncGen tps = true) ∧
-    (tp.noBorrows = true → τ.hasBorrowsOf tps = false) ∧ (∀ ρ ∈ τ.allRegionsGen tps, ρ ∉ sigRegs) ∧
+    (tp.noBorrows = true → τ.hasBorrowsOf tps = false) ∧
+    (tp.outlivesRegions ≠ [] → τ.hasBorrowsOf tps = false) ∧
+    (∀ ρ ∈ τ.allRegionsGen tps, ρ ∉ sigRegs) ∧
     (∀ tp' ∈ sigTps, tp'.id ≠ tp.id → ∀ ρ ∈ τ.allRegionsGen tps, ρ ∉ (mapRegionsGTy regMap (tyInst tp'.id)).allRegionsGen tps)
 
 mutual

@@ -21,52 +21,74 @@ semantically, classifying each by whether it is a limitation of:
 
 --------------------------------------------------------------------------------
 
-## Summary Table
+## Summary Overview
 
-| \#      | Example / Pattern  | Category        | Status / Where the Limitation Lives                                                                                                                           |
-| ------- | ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1.1** | Loops reborrowing  | **Heuristic     | Supported via `synthesizeLoopInvariant?` / `postReorgForLoopBody` in                                                                                          |
-:         : a shared reference : (Resolved)**    : [`EvalStmt.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean) — see            :
-:         : (`&'a T`)          :                 : [`SharedBorrowLoop.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SharedBorrowLoop.lean)        :
-| **1.2** | Loops mutating     | **Heuristic     | Supported via recursive `alignValAtHoleSteps`, `joinAndCollapse?`, and `widenStatePlainList` in                                                               |
-:         : composite values   : (Resolved)**    : [`ReorgAndStateRel.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/ReorgAndStateRel.lean), :
-:         : containing borrows :                 : [`JoinCollapse.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean), and     :
-:         : (`(&'a mut i32,    :                 : [`EvalStmt.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean) — see            :
-:         : &'a mut i32)`)     :                 : [`CompositeBorrowLoop.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/CompositeBorrowLoop.lean)  :
-| **1.3** | Multi-`continue`   | **Heuristic     | Supported via fixed-point `joinStateList?` + `checkStateRelWithJoin` in                                                                                       |
-:         : loops reborrowing  : (Resolved)**    : [`EvalStmt.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean) — see            :
-:         : distinct targets   :                 : [`MultiContinueLoop.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MultiContinueLoop.lean)      :
-:         : across branches    :                 :                                                                                                                                                               :
-| **2.1** | Heterogeneous sum  | **Theory        | [`SymEvalStmtITree.loop`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean)    |
-:         : variants with      : (`LLBCSharp`)** : (single invariant state `Ω₁`) +                                                                                                                               :
-:         : borrows            :                 : [`JoinCollapse.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean) /        :
-:         : (`Left(&mut x)`    :                 : [`StateRel.toSymbolic`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean)         :
-:         : vs. `Right(())`)   :                 :                                                                                                                                                               :
-:         : across a **loop    :                 :                                                                                                                                                               :
-:         : header**           :                 :                                                                                                                                                               :
-| **2.2** | One-sided dead     | **Heuristic &   | `SymEvalStmt.postReorg` + `postReorgForJoin` / `postReorgForLoopBody` in                                                                                      |
-:         : nested borrow      : Theory          : [`EvalStmt.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean) — see            :
-:         : blocking eager     : (Resolved)**    : [`PostReorg.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PostReorg.lean) and                  :
-:         : `Join-MutBorrows`  :                 : [`PostReorgLoop.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PostReorgLoop.lean)              :
-| **3.1** | Ending a joined    | **Theory        | Stages 1b–2b verify 2-level & general-DAG nested mutable borrows, shared reborrowing (`&'b (&'a T)`), `Mutex::incr`, multi-outer/multi-inner/depth-3 callees  |
-:         : mutable borrow of  : (`LLBCSharp`,   : (`DagBorrows`), and flat-mut split projectors (`EitherMut`, `Pair2Mut` in `SplitProj`), with                                                                  :
-:         : a non-plain type   : Stages 1b–4     : `paramKeyPreserving`/`AbsProj.keyPres`/`InternalLink.pendingMut`/`Stmt.noEmitBackCalls` removed, `remSlotTys` moved out of TCB `LLBC/*`, real `mv`-dependent  :
-:         : (`&mut (&'a mut    : Complete)**     : `adtForgetBackVal`, and all hypothesis-bundling structs removed. Stages 3, 3b (`3b-1`/`3b-2`/`3b-3`), and 4 add polymorphic generic borrow-checking           :
-:         : T)`) whose loan is :                 : (`LLBCSharp/Generic/*`), `&'a Int` instantiation (`noShrBorrows`/`hasTopRef` lift + linear concrete `.borrowShr` in `splitPendingMutBorrow{,Multi}`), DAG     :
-:         : inside an          :                 : externs (`ExternFunNested.WellFormedDag` for borrow-generalized `mem\:\:swap` at `&'a mut Int` and `&'a Int`), direct `PL`-level `Mutex<&'b mut Int>`         :
-:         : abstraction;       :                 : adequacy (`MutexBorrowAdequacy.mutex_borrow_swap_adequate`; safe `LLBC` `LinkedProgNested` extern integration of `Mutex<&'b mut Int>` remains open),          :
-:         : nested borrows     :                 : multi-lifetime fan-out (`(&'2 mut Int, &'3 mut Int)`), and polymorphic `box_leak_val` / `leak_and_swap`. All **114** closed adequacy entry points in          :
-:         : across calls;      :                 : [`Examples.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean) (**113** borrow-checked         :
-:         : generic            :                 : compiled `LLBC` programs + **1** direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate`) verify with `[propext,              :
-:         : borrow-checking &  :                 : Classical.choice, Quot.sound]`, zero `sorry`, and zero `LLBC/*` TCB edits. Residual structural guards and generic boundaries are tracked in §3.2 and §3.3     :
-:         : borrow-generalized :                 :                                                                                                                                                               :
-:         : unsafe externs     :                 :                                                                                                                                                               :
-| **4.1** | Multi-variable /   | **Theory        | Single-`x_acc` `.loop` in historical `HLLC/Semantics.lean` & hardcoded continuations in `LLBCSharp/HLLC/Basic/Semantics.lean` (superseded by ITree semantics) |
-:         : multi-borrow loop  : (`HLLC`         :                                                                                                                                                               :
-:         : accumulators and   : translation,    :                                                                                                                                                               :
-:         : multi-region       : historical)**   :                                                                                                                                                               :
-:         : backward functions :                 :                                                                                                                                                               :
-:         : in HLLC            :                 :                                                                                                                                                               :
+-   **1.1 — Loops reborrowing a shared reference (`&'a T`)** (**Heuristic,
+    Resolved**): Supported via `synthesizeLoopInvariant?` /
+    `postReorgForLoopBody` in
+    [`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean)
+    — see
+    [`SharedBorrowLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SharedBorrowLoop.lean).
+-   **1.2 — Loops mutating composite values containing borrows
+    (`(&'a mut i32, &'a mut i32)`)** (**Heuristic, Resolved**): Supported via
+    recursive `alignValAtHoleSteps`, `joinAndCollapse?`, and
+    `widenStatePlainList` in
+    [`ReorgAndStateRel.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/ReorgAndStateRel.lean),
+    [`JoinCollapse.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean),
+    and
+    [`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean)
+    — see
+    [`CompositeBorrowLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/CompositeBorrowLoop.lean).
+-   **1.3 — Multi-`continue` loops reborrowing distinct targets across
+    branches** (**Heuristic, Resolved**): Supported via fixed-point
+    `joinStateList?` + `checkStateRelWithJoin` in
+    [`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean)
+    — see
+    [`MultiContinueLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MultiContinueLoop.lean).
+-   **2.1 — Heterogeneous sum variants with borrows (`Left(&mut x)` vs.
+    `Right(())`) across a loop header** (**Theory (`LLBCSharp`)**):
+    [`SymEvalStmtITree.loop`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean)
+    (single invariant state `Ω₁`) +
+    [`JoinCollapse.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean)
+    /
+    [`StateRel.toSymbolic`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean).
+-   **2.2 — One-sided dead nested borrow blocking eager `Join-MutBorrows`**
+    (**Heuristic & Theory, Resolved**): `SymEvalStmt.postReorg` +
+    `postReorgForJoin` / `postReorgForLoopBody` in
+    [`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean)
+    — see
+    [`PostReorg.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PostReorg.lean)
+    and
+    [`PostReorgLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PostReorgLoop.lean).
+-   **3.1 — Ending a joined mutable borrow of a non-plain type
+    (`&mut (&'a mut T)`) whose loan is inside an abstraction; nested borrows
+    across calls; generic borrow-checking & borrow-generalized unsafe externs**
+    (**Theory (`LLBCSharp`, Stages 1b–4 Complete)**): Stages 1b–2b verify
+    2-level & general-DAG nested mutable borrows, shared reborrowing
+    (`&'b (&'a T)`), `Mutex::incr`, multi-outer/multi-inner/depth-3 callees
+    (`DagBorrows`), and flat-mut split projectors (`EitherMut`, `Pair2Mut` in
+    `SplitProj`), with
+    `paramKeyPreserving`/`AbsProj.keyPres`/`InternalLink.pendingMut`/`Stmt.noEmitBackCalls`
+    removed, `remSlotTys` moved out of TCB `LLBC/*`, real `mv`-dependent
+    `adtForgetBackVal`, and all hypothesis-bundling structs removed. Stages 3,
+    3b (`3b-1`/`3b-2`/`3b-3`), and 4 add polymorphic generic borrow-checking
+    (`LLBCSharp/Generic/*`), `&'a Int` instantiation (`noShrBorrows`/`hasTopRef`
+    lift + linear concrete `.borrowShr` in `splitPendingMutBorrow{,Multi}`), DAG
+    externs (`ExternFunNested.WellFormedDag` for borrow-generalized `mem::swap`
+    at `&'a mut Int` and `&'a Int`), direct `PL`-level `Mutex<&'b mut Int>`
+    adequacy (`MutexBorrowAdequacy.mutex_borrow_swap_adequate`; safe `LLBC`
+    `LinkedProgNested` extern integration of `Mutex<&'b mut Int>` remains open),
+    multi-lifetime fan-out (`(&'2 mut Int, &'3 mut Int)`), and polymorphic
+    `box_leak_val` / `leak_and_swap`. All closed adequacy entry points in
+    [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
+    verify with `[propext, Classical.choice, Quot.sound]`, zero `sorry`, and
+    zero `LLBC/*` TCB edits. Residual structural guards and generic boundaries
+    are tracked in §3.2 and §3.3.
+-   **4.1 — Multi-variable / multi-borrow loop accumulators and multi-region
+    backward functions in HLLC** (**Theory (`HLLC` translation, historical)**):
+    Single-`x_acc` `.loop` in historical `HLLC/Semantics.lean` & hardcoded
+    continuations in `LLBCSharp/HLLC/Basic/Semantics.lean` (superseded by ITree
+    semantics).
 
 --------------------------------------------------------------------------------
 
@@ -493,10 +515,10 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
         [`GenericSafeInstBoxLeak.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeInstBoxLeak.lean),
         [`GenericSafeAdequacyBoxLeak.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeAdequacyBoxLeak.lean)),
         closing `leak_and_swap_int_adequate` and `leak_and_swap_cell_adequate`.
--   **Adequacy status**: All **114** closed adequacy entry points in
+-   **Adequacy status**: All **125** closed adequacy entry points in
     [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
-    (**113** borrow-checked compiled `LLBC` programs — `57` Stage 1a + `25`
-    Stage 1b/2a/2b + `31` Stage 3 / Stage 3b / Stage 4 generic &
+    (**124** borrow-checked compiled `LLBC` programs — `59` Stage 1a + `25`
+    Stage 1b/2a/2b + `40` Stage 3 / Stage 3b / Stage 4 generic &
     borrow-generalized `LLBC` programs — plus **1** direct `PL`-level Iris
     adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate`) are closed
     `_root_.Iris.ProgramLogic.adequate .NotStuck` theorems with strictly
@@ -508,106 +530,166 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
 Every known program-rejecting core/nested/DAG structural side condition is
 tracked below:
 
-| Guard / Restriction                     | What It Rejects / Requires                                        | Where It Lives                                                                                                                                                                                 | Status / Planned |
-:                                         :                                                                   :                                                                                                                                                                                                : Owner            :
-| --------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Nested callee parameter `Ty.noRefInRef` | Rejects `&'b (&'a T)` parameters on nested/DAG callees (flat      | [`funDeclNestedSigWF` / `funDeclDagSigWF`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean),                                 | Flat resolved    |
-: (`isEmpty || params.all Ty.noRefInRef`) : callers & callees support `&'b (&'a T)` via Layer `0b-i`)         : [`Stage1bSound.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/Stage1bSound.lean)                                         : (`#8b`);         :
-:                                         :                                                                   :                                                                                                                                                                                                : nested/DAG       :
-:                                         :                                                                   :                                                                                                                                                                                                : deferred         :
-| Layer `0b-i` shared-reborrow guards     | `Ty.canUnfoldShared` is `false` for                               | [`Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Syntax.lean),                                                      | Open             |
-: (`Ty.canUnfoldShared`,                  : `.sum`/`.adt`/`.refMut`/`.rawPtr`/`.unsafeCell` pointees          : [`SemanticsBase.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean)                                        :                  :
-: `opaqueSharedRetOk`)                    : (blocking shared-reborrow unfolding through those pointees);      :                                                                                                                                                                                                :                  :
-:                                         : calls passing an opaque `&ρ_b τ_in` argument additionally require :                                                                                                                                                                                                :                  :
-:                                         : `opaqueSharedRetOk` (callee `retTy` may not mention any region of :                                                                                                                                                                                                :                  :
-:                                         : `τ_in` other than `ρ_b`)                                          :                                                                                                                                                                                                :                  :
-| `wellShapedDagSig` (`#9b`) —            | Resolved for general DAG callees &                                | [`SemanticsDagBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean),                                  | Partially        |
-: **depth-≥-3, sibling outlives,          : depth-2/sibling/multi-outer/multi-inner callers in `#9b`          : [`Examples/DagBorrows.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean)                                            : resolved         :
-: multi-outer, multi-inner**              : (`choose_outlives`, `id_second_outlives`, `f_mut2`,               :                                                                                                                                                                                                : (`#9b` + Stage   :
-:                                         : `id_pair_mut`, `set_mut3`, `id_mut3`);                            :                                                                                                                                                                                                : 3b-1); remaining :
-:                                         : `nestedChildGiveBackSomeDag` generalized in Stage 3b-1 for        :                                                                                                                                                                                                : checks open      :
-:                                         : shared-only inner regions (`&'b mut &'a Int`); still requires     :                                                                                                                                                                                                :                  :
-:                                         : `noDeepAdtShr`, `nestedParamInnerCleanDag`,                       :                                                                                                                                                                                                :                  :
-:                                         : `mayEmitDirectMutProjDag` disjointness, return alignment          :                                                                                                                                                                                                :                  :
-:                                         : (`retNestedChildMatchesEraseDag`), `isDagAcyclic`, and outlives   :                                                                                                                                                                                                :                  :
-:                                         : endpoint membership in `regions`                                  :                                                                                                                                                                                                :                  :
-| Depth-≥-3 concrete local-root calling   | Concrete local-root ending of depth-≥-3 borrows stops at `endMut` | [`Examples/DagBorrows.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean),                                            | Open post-`#9b`  |
-: (`main_mut3_*`) & depth-3-in-depth-3    : because `OwnVal.ProjResMut` does not propagate `resBor`           : [`StmtSoundDagPost.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundDagPost.lean)                                 : limitation       :
-: wrappers (`wrap_set_mut3`)              : hop-by-hop across multiple nested levels; depth-3 wrappers        :                                                                                                                                                                                                :                  :
-:                                         : calling depth-3 callees hit a redundant transitive `waitsOn` edge :                                                                                                                                                                                                :                  :
-:                                         : in `mergeAbsWaits` (`A2.waitsOn = [4, 1]` vs `[4]`). Depth-3      :                                                                                                                                                                                                :                  :
-:                                         : callees themselves (`set_mut3`, `id_mut3`) compile and certify    :                                                                                                                                                                                                :                  :
-:                                         : via `idMut3OnlyProg_fnSpecs_sound`                                :                                                                                                                                                                                                :                  :
-| Split-projector rules (`splitProjLoans` | Flat-mut split projectors (`EitherMut`, `Pair2Mut`) resolved in   | [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean),                                    | Resolved         |
-: / `splitProjBorrows`) &                 : Layer `0b-iii` (`Examples/SplitProj.lean`); split rules require   : [`StateRelSoundSplitProj.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StateRelSoundSplitProj.lean),                    : (`0b-iii`) for   :
-: `wellShapedDagSig.noNestedMutInSumDag`  : `hflat \: τ.flatMut = true` (excluding nested `.refMut r1         : [`Examples/SplitProj.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SplitProj.lean)                                              : `τ.flatMut =     :
-:                                         : (.refMut r2 T)`), `hnr \: τ.noRawPtrRegions = true`, `hnotValSym` :                                                                                                                                                                                                : true`; guards    :
-:                                         : (`splitProjLoans` fires only once `.symB σ` has left all values), :                                                                                                                                                                                                : explicit         :
-:                                         : and `hfreshGlobal`/`hlocalFresh`; `mergeGB`/`splitGB` return      :                                                                                                                                                                                                :                  :
-:                                         : `Option` (`none` → `ITree.panic` discharged by user WP);          :                                                                                                                                                                                                :                  :
-:                                         : `noNestedMutInSumDag` still guards nested `&mut` under a `.sum`   :                                                                                                                                                                                                :                  :
-:                                         : on DAG callees                                                    :                                                                                                                                                                                                :                  :
-| `hasSelfNestedMut == false` & `!isEmpty | Rejects `&'a mut &'a T`; forbids residual slot hints on flat      | [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean),                                        | By design        |
-: || (remSlotTys.isEmpty &&               : Stage 1a functions                                                : [`LinkedProgNested.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean)                                                  :                  :
-: remEdgeSlotTys.isEmpty)`                :                                                                   :                                                                                                                                                                                                :                  :
-| `InstSig.mkNested.hord` /               | Requires nested mutable borrows in call arguments to appear       | [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean),                                        | Stage 2b         |
-: `InstSigDag.hord`                       : before symbolic projectors in fixed slot order                    : [`SemanticsDagBase.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean)                                  :                  :
-| `FinalSym.mkNested` / `FinalSymDag.mk`  | `mutBeforeSymProj` / `houtlInLinksOrder` / `hnoMutRemEmpty`       | [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean),                                        | Stage 2b + Stage |
-: link-ordering & `remSlotTys` /          : enforce residual link ordering matching declared `remSlotTysFor`  : [`Generic/BorrowCheck.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean)                                  : 3b-1             :
-: `remEdgeSlotTys`                        : / `remEdgeSlotTysFor`; Stage 3b-1 dropped `!hasShrBorrows` from   :                                                                                                                                                                                                :                  :
-:                                         : `mutBeforeSymProj{Gen,Dag}` and weakened                          :                                                                                                                                                                                                :                  :
-:                                         : `FinalSymDag.mk.hlinksValid` to `fd.hasMutSignature = true ∨      :                                                                                                                                                                                                :                  :
-:                                         : (l.dataTy ρ).isSome = true` (allowing zero-`DataVal`              :                                                                                                                                                                                                :                  :
-:                                         : shared-borrow `.symProj` links such as `choose<'0, &'2 Int>`)     :                                                                                                                                                                                                :                  :
-| Extern & entry-point signature          | General DAG extern signatures **resolved in Stage 3b-2** via      | [`LinkedProgNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean),                                                  | DAG externs      |
-: restrictions                            : `ExternFunNested.WellFormedDag` /                                 : [`LinkedProgNestedAdequacy.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNestedAdequacy.lean),                                 : (`mem\:\:swap`)  :
-: (`ExternFunNested.WellFormedDag`,       : `pl_adequate_lit_of_linkedProgDag_wp` for borrow-generalized      : [`LinkedProg.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProg.lean)                                                              : **Resolved       :
-: `outlives = []`)                        : `mem\:\:swap` at `&'a mut Int` and `&'a Int`; **safe `LLBC`       :                                                                                                                                                                                                : (Stage 3b-2)**;  :
-:                                         : `LinkedProgNested` extern integration of `Mutex<&'b mut Int>`     :                                                                                                                                                                                                : safe `LLBC`      :
-:                                         : (`guard_deref_mut` on `&'1 mut MutexGuard<'0, &'b mut Int>`)      :                                                                                                                                                                                                : `Mutex<&'b mut   :
-:                                         : remains OPEN** (gated on `.adt` `flatMut`, see §3.3 —             :                                                                                                                                                                                                : Int>` linking    :
-:                                         : `MutexBorrowAdequacy.mutex_borrow_swap_adequate` proves a direct  :                                                                                                                                                                                                : **Open**;        :
-:                                         : hand-written `PL.Prog` client); flat Stage 1a externs still       :                                                                                                                                                                                                : entry-point      :
-:                                         : require `outlives.isEmpty` and top-level entry points require     :                                                                                                                                                                                                : `outlives = []`  :
-:                                         : `sig.outlives = []`                                               :                                                                                                                                                                                                : by design        :
-| `splitPendingMutBorrow` /               | Multi-inner-region outer loans (`&'b mut (&'c mut Int, &'d mut    | [`Val.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Val.lean),                                                            | **Resolved       |
-: `splitPendingMutBorrowMulti`            : Int)`) **resolved in `#9b`** (`main_rebor_multi_inner_adequate`); : [`SemanticsITree.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean),                                     : (`#9b` + Stage   :
-:                                         : `&'b mut &'a T` exit **resolved in Stage 3b-1** for               : [`ReorgSoundSplitPendingFinal.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/ReorgSoundSplitPendingFinal.lean),          : 3b-1)** for      :
-:                                         : `EqUpToRegions τ_v τ' ∧ !τ'.hasTopRef ∧ τ'.flatMut ∧              : [`ReorgSoundSplitPendingMultiFinal.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/ReorgSoundSplitPendingMultiFinal.lean) : `EqUpToRegions ∧ :
-:                                         : τ'.noRawPtrRegions`, transferring concrete `.borrowShr` leaves    :                                                                                                                                                                                                : !hasTopRef ∧     :
-:                                         : linearly into `A_pipe` (with per-target `borLeavesFrac`           :                                                                                                                                                                                                : flatMut ∧        :
-:                                         : conservation in `splitPendingMutBorrowMulti`)                     :                                                                                                                                                                                                : noRawPtrRegions` :
-| `toAbs.hnonNested`,                     | `toAbs` rejects nested borrows into abstractions; ending an       | [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean),                                    | Open             |
-: `endAbstraction`/`endAbstractionNested` : abstraction requires no active waiter (`hnoWaiter`) and flat      : [`SemanticsITree.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean)                                      :                  :
-: (`hwaits`/`hnoWaiter`), and flat-only   : `endAbstraction` requires `waitsOn = []`                          :                                                                                                                                                                                                :                  :
-: `mergeAbs`                              :                                                                   :                                                                                                                                                                                                :                  :
-| `absChildOutShrInputs` (`#6`) —         | Upgraded from `emp` to live per-edge `remAbsShr` +                | [`OwnStateNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/OwnStateNested.lean),                                     | **Resolved       |
-: **RESOLVED in `#9a`**                   : `HandoffEdge.shrPred` + `outerChildEdgeShr` across                : [`StmtSoundNested.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundNested.lean)                                   : (`#9a`)**        :
-:                                         : `OwnStateNested`, `ConcreteAbsInterp{Outer,Pipe,Main}NestedG`,    :                                                                                                                                                                                                :                  :
-:                                         : `ConcreteAbsInterpDag{Pipe,Main}G`, and `funSpecPostNested`       :                                                                                                                                                                                                :                  :
-| `Stmt.noEmitBackCalls` (`#11`) →        | `Stmt.noEmitBackCalls` deleted globally and replaced by           | [`State.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/State.lean),                                                        | Partially        |
-: `RegionAbs.noPureShr`                   : per-abstraction `RegionAbs.noPureShr` +                           : [`Translation/Syntax.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean),                                             : resolved         :
-:                                         : `StateRelITree.absTaintNoPureShr`; safe `&Mutex<T>` helpers whose : [`Examples/MutexIncr.lean`](file\:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MutexIncr.lean)                                              : (`#9a`);         :
-:                                         : `emitBack = true` callee abstraction ends before exit verify with :                                                                                                                                                                                                : safe-wrapper     :
-:                                         : `pureShrOk = true` (`Examples/MutexIncr.lean`). Remaining guard\: :                                                                                                                                                                                                : signature-taint  :
-:                                         : `pureShrOk` is hardcoded `true` on `SafeFunDecl`                  :                                                                                                                                                                                                : guard open       :
-:                                         : (`Translation/Syntax.lean`); flat `InitSym`/`FinalSym.mk` pin     :                                                                                                                                                                                                :                  :
-:                                         : `noPureShr \:= !fd.isPureShrCallee`, whereas nested/DAG           :                                                                                                                                                                                                :                  :
-:                                         : `InitSym.mkNested`/`FinalSym.mkNested`/`InitSymDag`/`FinalSymDag` :                                                                                                                                                                                                :                  :
-:                                         : pin `noPureShr \:= fd.hasMutSignature || !fd.isPureShrCallee`,    :                                                                                                                                                                                                :                  :
-:                                         : `MergeAbs` ORs `noPureShr`, `splitPendingMutBorrow{,Multi}` ORs   :                                                                                                                                                                                                :                  :
-:                                         : `!noShrPipeSymB`, and taint only goes `false → true`, so a safe   :                                                                                                                                                                                                :                  :
-:                                         : function cannot exit with a signature abstraction that absorbed   :                                                                                                                                                                                                :                  :
-:                                         : an `emitBack = true` callee's abstraction (e.g., a safe wrapper   :                                                                                                                                                                                                :                  :
-:                                         : returning `guard_deref_mut(g)` directly)                          :                                                                                                                                                                                                :                  :
-| `mergeAbsWaits` (`hnoBoth`,             | `hmergeWaiters ≤ 1` and `duplicable ∨ waiterCount ≤ 1` **dropped  | [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean)                                     | Partially        |
-: `hdisjWaits`, `hnoReach`) &             : in `#9a`** via per-edge `SlotKey.childOut prodId consId idx` +    :                                                                                                                                                                                                : resolved (`#9a`) :
-: `mergeParentChildWaits`                 : `RegionAbs.edgeOutTys`; remaining pending-free / disjoint-waits   :                                                                                                                                                                                                :                  :
-: (`hnoPending₀/₁`, `hnoOtherWaiter₁`,    : merge preconditions stay                                          :                                                                                                                                                                                                :                  :
-: `hdisjWaits`, `hnoReach₁₀`)             :                                                                   :                                                                                                                                                                                                :                  :
-| `UniversalNestedCtxWF.{hresLoan_indep,  | `ctx.resLoan` ignores return `DataVal` (`hresLoan_indep`),        | [`OwnStateNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/OwnStateNested.lean)                                      | Open             |
-: hresBor_dup, hresLoan_dup}` &           : `ctx.resBor`/`ctx.resLoan` are duplicable, and forwarded nested   :                                                                                                                                                                                                :                  :
-: `splitLoanCtx` `⌜shr = []⌝`             : loan residuals require empty shared list (`shr = []`)             :                                                                                                                                                                                                :                  :
+-   **Nested callee parameter `Ty.noRefInRef`
+    (`isEmpty || params.all Ty.noRefInRef`)** — *Flat resolved (`#8b`);
+    nested/DAG deferred*: Rejects `&'b (&'a T)` parameters on nested/DAG callees
+    (flat callers & callees support `&'b (&'a T)` via Layer `0b-i`). Lives in
+    [`funDeclNestedSigWF` / `funDeclDagSigWF`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean)
+    and
+    [`Stage1bSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/Stage1bSound.lean).
+-   **Layer `0b-i` shared-reborrow guards (`Ty.canUnfoldShared`,
+    `opaqueSharedRetOk`)** — *Open*: `Ty.canUnfoldShared` is `false` for
+    `.sum`/`.adt`/`.refMut`/`.rawPtr`/`.unsafeCell` pointees (blocking
+    shared-reborrow unfolding through those pointees); calls passing an opaque
+    `&ρ_b τ_in` argument additionally require `opaqueSharedRetOk` (callee
+    `retTy` may not mention any region of `τ_in` other than `ρ_b`). Lives in
+    [`Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Syntax.lean)
+    and
+    [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean).
+-   **`wellShapedDagSig` (`#9b`) — depth-≥-3, sibling outlives, multi-outer,
+    multi-inner** — *Partially resolved (`#9b` + Stage 3b-1); remaining checks
+    open*: Resolved for general DAG callees &
+    depth-2/sibling/multi-outer/multi-inner callers in `#9b` (`choose_outlives`,
+    `id_second_outlives`, `f_mut2`, `id_pair_mut`, `set_mut3`, `id_mut3`);
+    `nestedChildGiveBackSomeDag` generalized in Stage 3b-1 for shared-only inner
+    regions (`&'b mut &'a Int`); still requires `noDeepAdtShr`,
+    `nestedParamInnerCleanDag`, `mayEmitDirectMutProjDag` disjointness, return
+    alignment (`retNestedChildMatchesEraseDag`), `isDagAcyclic`, and outlives
+    endpoint membership in `regions`. Lives in
+    [`SemanticsDagBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean)
+    and
+    [`Examples/DagBorrows.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean).
+-   **Depth-≥-3 concrete local-root calling (`main_mut3_*`) & depth-3-in-depth-3
+    wrappers (`wrap_set_mut3`)** — *Open post-`#9b` limitation*: Concrete
+    local-root ending of depth-≥-3 borrows stops at `endMut` because
+    `OwnVal.ProjResMut` does not propagate `resBor` hop-by-hop across multiple
+    nested levels; depth-3 wrappers calling depth-3 callees hit a redundant
+    transitive `waitsOn` edge in `mergeAbsWaits` (`A2.waitsOn = [4, 1]` vs
+    `[4]`). Depth-3 callees themselves (`set_mut3`, `id_mut3`) compile and
+    certify via `idMut3OnlyProg_fnSpecs_sound`. Lives in
+    [`Examples/DagBorrows.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean)
+    and
+    [`StmtSoundDagPost.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundDagPost.lean).
+-   **Split-projector rules (`splitProjLoans` / `splitProjBorrows`) &
+    `wellShapedDagSig.noNestedMutInSumDag`** — *Resolved (`0b-iii`) for
+    `τ.flatMut = true`; guards explicit*: Flat-mut split projectors
+    (`EitherMut`, `Pair2Mut`) resolved in Layer `0b-iii`
+    ([`Examples/SplitProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SplitProj.lean));
+    split rules require `hflat : τ.flatMut = true` (excluding nested
+    `.refMut r1 (.refMut r2 T)`), `hnr : τ.noRawPtrRegions = true`, `hnotValSym`
+    (`splitProjLoans` fires only once `.symB σ` has left all values), and
+    `hfreshGlobal`/`hlocalFresh`; `mergeGB`/`splitGB` return `Option` (`none` →
+    `ITree.panic` discharged by user WP); `noNestedMutInSumDag` still guards
+    nested `&mut` under a `.sum` on DAG callees. Lives in
+    [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean)
+    and
+    [`StateRelSoundSplitProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StateRelSoundSplitProj.lean).
+-   **`hasSelfNestedMut == false` &
+    `!isEmpty || (remSlotTys.isEmpty && remEdgeSlotTys.isEmpty)`** — *By
+    design*: Rejects `&'a mut &'a T`; forbids residual slot hints on flat Stage
+    1a functions. Lives in
+    [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean)
+    and
+    [`LinkedProgNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean).
+-   **`InstSig.mkNested.hord` / `InstSigDag.hord`** — *Stage 2b*: Requires
+    nested mutable borrows in call arguments to appear before symbolic
+    projectors in fixed slot order. Lives in
+    [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean)
+    and
+    [`SemanticsDagBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean).
+-   **`FinalSym.mkNested` / `FinalSymDag.mk` link-ordering & `remSlotTys` /
+    `remEdgeSlotTys`** — *Stage 2b + Stage 3b-1*: `mutBeforeSymProj` /
+    `houtlInLinksOrder` / `hnoMutRemEmpty` enforce residual link ordering
+    matching declared `remSlotTysFor` / `remEdgeSlotTysFor`; Stage 3b-1 dropped
+    `!hasShrBorrows` from `mutBeforeSymProj{Gen,Dag}` and weakened
+    `FinalSymDag.mk.hlinksValid` to
+    `fd.hasMutSignature = true ∨ (l.dataTy ρ).isSome = true` (allowing
+    zero-`DataVal` shared-borrow `.symProj` links such as
+    `choose<'0, &'2 Int>`). Lives in
+    [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean)
+    and
+    [`Generic/BorrowCheck.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean).
+-   **Extern & entry-point signature restrictions
+    (`ExternFunNested.WellFormedDag`, `outlives = []`)** — *DAG externs
+    (`mem::swap`) **Resolved (Stage 3b-2)**; safe `LLBC` `Mutex<&'b mut Int>`
+    linking **Open**; entry-point `outlives = []` by design*: General DAG extern
+    signatures resolved in Stage 3b-2 via `ExternFunNested.WellFormedDag` /
+    `pl_adequate_lit_of_linkedProgDag_wp` for borrow-generalized `mem::swap` at
+    `&'a mut Int` and `&'a Int`; **safe `LLBC` `LinkedProgNested` extern
+    integration of `Mutex<&'b mut Int>` (`guard_deref_mut` on
+    `&'1 mut MutexGuard<'0, &'b mut Int>`) remains OPEN** (gated on `.adt`
+    `flatMut`, see §3.3 — `MutexBorrowAdequacy.mutex_borrow_swap_adequate`
+    proves a direct hand-written `PL.Prog` client); flat Stage 1a externs still
+    require `outlives.isEmpty` and top-level entry points require
+    `sig.outlives = []`. Lives in
+    [`LinkedProgNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean),
+    [`LinkedProgNestedAdequacy.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNestedAdequacy.lean),
+    and
+    [`LinkedProg.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProg.lean).
+-   **`splitPendingMutBorrow` / `splitPendingMutBorrowMulti`** — ***Resolved
+    (`#9b` + Stage 3b-1)** for
+    `EqUpToRegions ∧ !hasTopRef ∧ flatMut ∧ noRawPtrRegions`*:
+    Multi-inner-region outer loans (`&'b mut (&'c mut Int, &'d mut Int)`)
+    resolved in `#9b` (`main_rebor_multi_inner_adequate`); `&'b mut &'a T` exit
+    resolved in Stage 3b-1 for
+    `EqUpToRegions τ_v τ' ∧ !τ'.hasTopRef ∧ τ'.flatMut ∧ τ'.noRawPtrRegions`,
+    transferring concrete `.borrowShr` leaves linearly into `A_pipe` (with
+    per-target `borLeavesFrac` conservation in `splitPendingMutBorrowMulti`).
+    Lives in
+    [`Val.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Val.lean),
+    [`SemanticsITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean),
+    [`ReorgSoundSplitPendingFinal.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/ReorgSoundSplitPendingFinal.lean),
+    and
+    [`ReorgSoundSplitPendingMultiFinal.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/ReorgSoundSplitPendingMultiFinal.lean).
+-   **`toAbs.hnonNested`, `endAbstraction`/`endAbstractionNested`
+    (`hwaits`/`hnoWaiter`), and flat-only `mergeAbs`** — *Open*: `toAbs` rejects
+    nested borrows into abstractions; ending an abstraction requires no active
+    waiter (`hnoWaiter`) and flat `endAbstraction` requires `waitsOn = []`.
+    Lives in
+    [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean)
+    and
+    [`SemanticsITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean).
+-   **`absChildOutShrInputs` (`#6`)** — ***Resolved (`#9a`)***: Upgraded from
+    `emp` to live per-edge `remAbsShr` + `HandoffEdge.shrPred` +
+    `outerChildEdgeShr` across `OwnStateNested`,
+    `ConcreteAbsInterp{Outer,Pipe,Main}NestedG`,
+    `ConcreteAbsInterpDag{Pipe,Main}G`, and `funSpecPostNested`. Lives in
+    [`OwnStateNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/OwnStateNested.lean)
+    and
+    [`StmtSoundNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundNested.lean).
+-   **`Stmt.noEmitBackCalls` (`#11`) → `RegionAbs.noPureShr`** — *Partially
+    resolved (`#9a`); safe-wrapper signature-taint guard open*:
+    `Stmt.noEmitBackCalls` deleted globally and replaced by per-abstraction
+    `RegionAbs.noPureShr` + `StateRelITree.absTaintNoPureShr`; safe `&Mutex<T>`
+    helpers whose `emitBack = true` callee abstraction ends before exit verify
+    with `pureShrOk = true`
+    ([`Examples/MutexIncr.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MutexIncr.lean)).
+    Remaining guard: `pureShrOk` defaults to `true` on `SafeFunDecl`
+    ([`Translation/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean));
+    flat `InitSym`/`FinalSym.mk` (and `collectFinalSteps?` in
+    [`TranslateITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/TranslateITree.lean))
+    pin `noPureShr := !fd.isPureShrCallee`, whereas nested/DAG
+    `InitSym.mkNested`/`FinalSym.mkNested`/`InitSymDag`/`FinalSymDag` pin
+    `noPureShr := fd.hasMutSignature || !fd.isPureShrCallee`, `MergeAbs` ORs
+    `noPureShr`, `splitPendingMutBorrow{,Multi}` ORs `!noShrPipeSymB`, and taint
+    only goes `false → true`, so a `pureShrOk = true` function cannot exit with
+    a signature abstraction that absorbed an `emitBack = true` callee's
+    abstraction (e.g., returning `guard_deref_mut(g)` directly without setting
+    `pureShrOk := false`). Lives in
+    [`State.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/State.lean).
+-   **`mergeAbsWaits` (`hnoBoth`, `hdisjWaits`, `hnoReach`) &
+    `mergeParentChildWaits` (`hnoPending₀/₁`, `hnoOtherWaiter₁`, `hdisjWaits`,
+    `hnoReach₁₀`)** — *Partially resolved (`#9a`)*: `hmergeWaiters ≤ 1` and
+    `duplicable ∨ waiterCount ≤ 1` dropped in `#9a` via per-edge
+    `SlotKey.childOut prodId consId idx` + `RegionAbs.edgeOutTys`; remaining
+    pending-free / disjoint-waits merge preconditions stay in
+    [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean).
+-   **`UniversalNestedCtxWF.{hresLoan_indep, hresBor_dup, hresLoan_dup}` &
+    `splitLoanCtx` `⌜shr = []⌝`** — *Open*: `ctx.resLoan` ignores return
+    `DataVal` (`hresLoan_indep`), `ctx.resBor`/`ctx.resLoan` are duplicable, and
+    forwarded nested loan residuals require empty shared list (`shr = []`).
+    Lives in
+    [`OwnStateNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/OwnStateNested.lean).
 
 ### 3.3 Generic Borrow-Checking Residual Boundaries (Stages 3 / 3b / 4)
 
@@ -692,7 +774,8 @@ retains eight explicit architectural boundaries:
         [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean))
         covers flat Stage 1a generic derivations without `.callSymbolic`,
         `.endAbstraction*`, `.splitPendingMutBorrow`, or `.mergeAbs*`.
-6.  **Remaining `ValidTySubst` / `ValidTySubstMulti` conjuncts**:
+6.  **Remaining `ValidTySubst` / `ValidTySubstMulti` / `ValidTyInstGen`
+    conjuncts**:
     -   [`ValidTySubst`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/Syntax.lean)
         (`12` conjuncts) and
         [`ValidTySubstMulti`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstCoreFanout.lean)
@@ -701,7 +784,11 @@ retains eight explicit architectural boundaries:
         `allRegions.Nodup` (`ValidTySubstMulti`), trait bounds (`isCopy`,
         `isFreeze`, `isSend`, `isSync`, `noBorrows`), disjointness of
         `τs.allRegions` from `fnRegions`, and pairwise region disjointness
-        across distinct type parameters.
+        across distinct type parameters; generic call-site
+        [`ValidTyInstGen`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean)
+        (`13` conjuncts) additionally enforces
+        `tp.outlivesRegions ≠ [] → τ.hasBorrowsOf tps = false` on outlives-free
+        `SymEvalStmtGen.callSymbolic` callees.
 7.  **Per-instantiation `θ` lowering validation premises**:
     -   Lowering theorems (`borrowChecksSafeNested_of_genDeriv_*` in
         [`SubstTop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTop.lean),

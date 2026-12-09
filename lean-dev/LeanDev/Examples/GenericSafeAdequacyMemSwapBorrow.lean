@@ -19,19 +19,6 @@ open LeanDev.LLBC
 open LeanDev.LLBCSharp
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
-private theorem borrowChecksSafeNested_congr_fnEnv {E : Effect}
-    {prog : LLBCSharp.Prog} {fnEnv₀ fnEnv₁ : FnEnv E} {fd : LLBCSharp.FunDecl}
-    {fSem : FnSem E}
-    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
-    (hbc : BorrowChecksSafeNested prog fnEnv₀ fd fSem) :
-    BorrowChecksSafeNested prog fnEnv₁ fd fSem := by
-  have h' : ∀ fn, fd.body.callsFun? fn = true → fnEnv₁ fn = fnEnv₀ fn :=
-    fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc)
-  rcases hbc with hflat | hnest | ⟨hnot1b, hdag⟩
-  · exact .inl (BorrowChecksSem.congr_fnEnv h' hflat)
-  · exact .inr (.inl (BorrowChecksSemNested.congr_fnEnv h' hnest))
-  · exact .inr (.inr ⟨hnot1b, BorrowChecksSemDag.congr_fnEnv h' hdag⟩)
-
 private def memSwapMutIntBaseEnv : FnEnv EmptyE := fun name =>
   if name == "mem_swap" then some (memSwapMutIntExtern (Eff := EmptyE)).fSem else none
 
@@ -76,7 +63,7 @@ theorem mem_swap_mut_int_adequate :
     · rfl
     · have hprog : mainMemSwapMutIntLinkedProg.toSymbolicProg = mainMemSwapMutIntProg := rfl
       rw [hprog]
-      refine borrowChecksSafeNested_congr_fnEnv (fun fn hfn => ?_)
+      refine BorrowChecksSafeNested.congr_fnEnv (fun fn hfn => ?_)
         (mainMemSwapMutInt_borrowChecksSafeNested memSwapMutIntBaseEnv)
       have hcf : (SafeFunDecl.ofDecl mainMemSwapMutIntDecl).toSymbolicFunDecl.body.calledFuns =
           ["mem_swap"] := rfl

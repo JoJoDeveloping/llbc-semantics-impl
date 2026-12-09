@@ -1245,8 +1245,7 @@ private theorem runAbsUpdateStepStrict?_eq (Ω : State) (s : StateRelStep) :
     runAbsUpdateStepStrict? Ω s = runStateRelStep? Ω s := by
   cases s <;> simp only [runAbsUpdateStepStrict?, runStateRelStep?, updateAbsValsStrict_eq] <;> rfl
 
-def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep)
-    (_childTys : AbsId → List DataTy := fun _ => []) :
+def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep) :
     Option (State × ContITreeT E R) :=
   match s with
   | .eraseAnon _ | .eraseAllAnons | .freshSharedLoan _ _ | .absEndSharedLoan _
@@ -2153,8 +2152,8 @@ private theorem noCancelLoan_sharedCancel {Ω : State} {A₀ A₁ A_new : Region
     · exact List.any_eq_true.mpr ⟨w, by rw [hvals]; exact List.mem_append_right _ (List.mem_append_right _ hs), hc⟩
 
 theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {step : StateRelStep} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : runStateRelStepITree? Ω step childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {step : StateRelStep} {K : ContITreeT E R}
+    (h : runStateRelStepITree? Ω step = some (Ω', K)) (k : ContITree E R) :
     StateRelITree Ω Ω' k (K k) := by
   cases step with
   | mergeUnion absId₀ absId₁ newAbsId =>
@@ -2587,21 +2586,21 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
          exact stateRelITree_of_runStateRelStepPart2ITree? h k)
 
 def runStateRelStepsITree? {E : Effect} {R : Type} (Ω : State)
-    (steps : List StateRelStep) (childTys : AbsId → List DataTy := fun _ => []) :
+    (steps : List StateRelStep) :
     Option (State × ContITreeT E R) :=
   match steps with
   | [] => some (Ω, fun k => k)
   | s :: ss =>
-    match runStateRelStepITree? Ω s childTys with
+    match runStateRelStepITree? Ω s with
     | some (Ω₁, K₁) =>
-      match runStateRelStepsITree? Ω₁ ss childTys with
+      match runStateRelStepsITree? Ω₁ ss with
       | some (Ω₂, K₂) => some (Ω₂, fun k => K₁ (K₂ k))
       | none => none
     | none => none
 
 theorem stateRelITree_of_runStateRelStepsITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {steps : List StateRelStep} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : runStateRelStepsITree? Ω steps childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {steps : List StateRelStep} {K : ContITreeT E R}
+    (h : runStateRelStepsITree? Ω steps = some (Ω', K)) (k : ContITree E R) :
     StateRelITree Ω Ω' k (K k) := by
   induction steps generalizing Ω Ω' K with
   | nil =>
@@ -2617,15 +2616,14 @@ theorem stateRelITree_of_runStateRelStepsITree? {E : Effect} {R : Type}
     exact .trans (stateRelITree_of_runStateRelStepITree? h₁ (K₂ k)) (ih h₂)
 
 def stateRelToTargetITree? {E : Effect} {R : Type}
-    (Ω : State) (steps : List StateRelStep) (Ω_target : State)
-    (childTys : AbsId → List DataTy := fun _ => []) : Option (ContITreeT E R) :=
-  match runStateRelStepsITree? Ω steps childTys with
+    (Ω : State) (steps : List StateRelStep) (Ω_target : State) : Option (ContITreeT E R) :=
+  match runStateRelStepsITree? Ω steps with
   | some (Ω', K) => if Ω'.stateBeq Ω_target then some K else none
   | none => none
 
 theorem stateRelITree_of_stateRelToTargetITree? {E : Effect} {R : Type}
-    {Ω Ω_target : State} {steps : List StateRelStep} {childTys : AbsId → List DataTy}
-    {K : ContITreeT E R} (h : stateRelToTargetITree? Ω steps Ω_target childTys = some K)
+    {Ω Ω_target : State} {steps : List StateRelStep}
+    {K : ContITreeT E R} (h : stateRelToTargetITree? Ω steps Ω_target = some K)
     (k : ContITree E R) :
     StateRelITree Ω Ω_target k (K k) := by
   simp only [stateRelToTargetITree?] at h
@@ -2641,30 +2639,28 @@ theorem stateRelITree_of_stateRelToTargetITree? {E : Effect} {R : Type}
 
 /-- Computable `StateRelITree.splitProjLoans` step wrapper. -/
 def splitProjLoansITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId) (idx : Nat)
-    (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+    (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar) :
     Option (State × ContITreeT E R) :=
-  runStateRelStepITree? Ω (.splitProjLoans absId idx σ τ τ₁ τ₂ Rs R₁ R₂) childTys
+  runStateRelStepITree? Ω (.splitProjLoans absId idx σ τ τ₁ τ₂ Rs R₁ R₂)
 
 theorem stateRelITree_of_splitProjLoansITree? {E : Effect} {R : Type}
     {Ω Ω' : State} {absId : AbsId} {idx : Nat} {σ : SymId} {τ τ₁ τ₂ : Ty}
-    {Rs R₁ R₂ : List RegionVar} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : splitProjLoansITree? Ω absId idx σ τ τ₁ τ₂ Rs R₁ R₂ childTys = some (Ω', K))
+    {Rs R₁ R₂ : List RegionVar} {K : ContITreeT E R}
+    (h : splitProjLoansITree? Ω absId idx σ τ τ₁ τ₂ Rs R₁ R₂ = some (Ω', K))
     (k : ContITree E R) :
     StateRelITree Ω Ω' k (K k) :=
   stateRelITree_of_runStateRelStepITree? h k
 
 /-- Computable `StateRelITree.splitProjBorrows` step wrapper. -/
 def splitProjBorrowsITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId) (idx : Nat)
-    (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+    (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar) :
     Option (State × ContITreeT E R) :=
-  runStateRelStepITree? Ω (.splitProjBorrows absId idx σ τ τ₁ τ₂ Rs R₁ R₂) childTys
+  runStateRelStepITree? Ω (.splitProjBorrows absId idx σ τ τ₁ τ₂ Rs R₁ R₂)
 
 theorem stateRelITree_of_splitProjBorrowsITree? {E : Effect} {R : Type}
     {Ω Ω' : State} {absId : AbsId} {idx : Nat} {σ : SymId} {τ τ₁ τ₂ : Ty}
-    {Rs R₁ R₂ : List RegionVar} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : splitProjBorrowsITree? Ω absId idx σ τ τ₁ τ₂ Rs R₁ R₂ childTys = some (Ω', K))
+    {Rs R₁ R₂ : List RegionVar} {K : ContITreeT E R}
+    (h : splitProjBorrowsITree? Ω absId idx σ τ τ₁ τ₂ Rs R₁ R₂ = some (Ω', K))
     (k : ContITree E R) :
     StateRelITree Ω Ω' k (K k) :=
   stateRelITree_of_runStateRelStepITree? h k
@@ -2672,8 +2668,7 @@ theorem stateRelITree_of_splitProjBorrowsITree? {E : Effect} {R : Type}
 /-- Search `Ω.abs` for a `.projLoans σ τ₀ R₀` mismatched with another abstraction's `.projBorrows σ τ₁ R₁`
     whose mask is a strict submask (or strict overlap) of `projPosMask τ₀ R₀`, and produce a certified
     `StateRelITree.splitProjLoans` step. -/
-def trySplitProjLoansStep? {E : Effect} {R : Type} (Ω : State)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def trySplitProjLoansStep? {E : Effect} {R : Type} (Ω : State) :
     Option (State × ContITreeT E R) :=
   Ω.abs.findSome? fun (A₀ : RegionAbs) =>
     (List.range A₀.projs.length).findSome? fun idx₀ =>
@@ -2690,15 +2685,15 @@ def trySplitProjLoansStep? {E : Effect} {R : Type} (Ω : State)
                     withNat (max Ω.nextRegionBound τ₀.nextRegionBound) fun r₁ =>
                     withNat (r₁ + 1) fun r₂ =>
                     let τ' := replaceTyByMasks τ₀ m₁ m₂ r₁ r₂
-                    splitProjLoansITree? Ω A₀.absId idx₀ σ τ₀ τ' τ' R₀ [r₁] [r₂] childTys
+                    splitProjLoansITree? Ω A₀.absId idx₀ σ τ₀ τ' τ' R₀ [r₁] [r₂]
                   | none => none
                 else none
               | _ => none
       | _ => none
 
 theorem stateRelITree_of_trySplitProjLoansStep? {E : Effect} {R : Type}
-    {Ω Ω' : State} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : trySplitProjLoansStep? Ω childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {K : ContITreeT E R}
+    (h : trySplitProjLoansStep? Ω = some (Ω', K)) (k : ContITree E R) :
     StateRelITree Ω Ω' k (K k) := by
   simp only [trySplitProjLoansStep?, withNat_eq] at h
   obtain ⟨A₀, _, hA₀⟩ := exists_of_findSome?_eq_some h
@@ -2715,8 +2710,7 @@ theorem stateRelITree_of_trySplitProjLoansStep? {E : Effect} {R : Type}
 /-- Search `Ω.abs` for a `.projBorrows σ τ₁ R₁` mismatched with another abstraction's `.projLoans σ τ₀ R₀`
     whose mask is a strict submask (or strict overlap) of `projPosMask τ₁ R₁`, and produce a certified
     `StateRelITree.splitProjBorrows` step. -/
-def trySplitProjBorrowsStep? {E : Effect} {R : Type} (Ω : State)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def trySplitProjBorrowsStep? {E : Effect} {R : Type} (Ω : State) :
     Option (State × ContITreeT E R) :=
   Ω.abs.findSome? fun (A₁ : RegionAbs) =>
     (List.range A₁.projs.length).findSome? fun idx₁ =>
@@ -2733,15 +2727,15 @@ def trySplitProjBorrowsStep? {E : Effect} {R : Type} (Ω : State)
                     withNat (max Ω.nextRegionBound τ₁.nextRegionBound) fun r₁ =>
                     withNat (r₁ + 1) fun r₂ =>
                     let τ' := replaceTyByMasks τ₁ m₁ m₂ r₁ r₂
-                    splitProjBorrowsITree? Ω A₁.absId idx₁ σ τ₁ τ' τ' R₁ [r₁] [r₂] childTys
+                    splitProjBorrowsITree? Ω A₁.absId idx₁ σ τ₁ τ' τ' R₁ [r₁] [r₂]
                   | none => none
                 else none
               | _ => none
       | _ => none
 
 theorem stateRelITree_of_trySplitProjBorrowsStep? {E : Effect} {R : Type}
-    {Ω Ω' : State} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : trySplitProjBorrowsStep? Ω childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {K : ContITreeT E R}
+    (h : trySplitProjBorrowsStep? Ω = some (Ω', K)) (k : ContITree E R) :
     StateRelITree Ω Ω' k (K k) := by
   simp only [trySplitProjBorrowsStep?, withNat_eq] at h
   obtain ⟨A₁, _, hA₁⟩ := exists_of_findSome?_eq_some h
@@ -3280,8 +3274,8 @@ theorem releaseAbsValsNestedI_of_releaseAbsValsNested? {projs : List AbsProj} {�
              · contradiction)
       | _ => contradiction
 
-def reorgEndAbsNestedITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId)
-    (_childTys : AbsId → List DataTy := fun _ => []) : Option (State × ContITreeT E R) :=
+def reorgEndAbsNestedITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId) :
+    Option (State × ContITreeT E R) :=
   match Ω.findAbs? absId with
   | some A =>
     if A.absId == absId && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
@@ -3302,8 +3296,8 @@ def reorgEndAbsNestedITree? {E : Effect} {R : Type} (Ω : State) (absId : AbsId)
   | none => none
 
 theorem reorgITree_of_reorgEndAbsNestedITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {absId : AbsId} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : reorgEndAbsNestedITree? Ω absId childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {absId : AbsId} {K : ContITreeT E R}
+    (h : reorgEndAbsNestedITree? Ω absId = some (Ω', K)) (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   simp only [reorgEndAbsNestedITree?, withNat_eq] at h
   split at h <;> try contradiction
@@ -3324,7 +3318,7 @@ theorem reorgITree_of_reorgEndAbsNestedITree? {E : Effect} {R : Type}
     (bindShrReleasesITree_of_bindShrReleasesITree? hshr k) huniq
 
 def reorgSplitPendingMutHoleITree? {E : Effect} {R : Type} (Ω : State)
-    (h_loan h_bor : Hole) (pipeId : AbsId) (_childTys : AbsId → List DataTy := fun _ => []) :
+    (h_loan h_bor : Hole) (pipeId : AbsId) :
     Option (State × ContITreeT E R) :=
   match Ω.lookup h_loan, Ω.lookup h_bor with
   | some (.loanMut ℓ τ_in), some (.borrowMut ℓ' v_gb) =>
@@ -3367,9 +3361,8 @@ def reorgSplitPendingMutHoleITree? {E : Effect} {R : Type} (Ω : State)
   | _, _ => none
 
 theorem reorgITree_of_reorgSplitPendingMutHoleITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {h_loan h_bor : Hole} {pipeId : AbsId}
-    {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId childTys = some (Ω', K))
+    {Ω Ω' : State} {h_loan h_bor : Hole} {pipeId : AbsId} {K : ContITreeT E R}
+    (h : reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId = some (Ω', K))
     (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   simp only [reorgSplitPendingMutHoleITree?] at h
@@ -3408,15 +3401,14 @@ theorem reorgITree_of_reorgSplitPendingMutHoleITree? {E : Effect} {R : Type}
       hpipe₂ hprojs hul huniq₂ hsplitOK (splitPendingNoOtherPend_of_bool hnoOther)
       (by simpa [hroot, List.contains_eq_mem] using hwaits)
 
-def reorgSplitPendingMutMultiITree? {E : Effect} {R : Type} (Ω : State)
-    (ℓ : Loan) (_childTys : AbsId → List DataTy := fun _ => []) :
+def reorgSplitPendingMutMultiITree? {E : Effect} {R : Type} (Ω : State) (ℓ : Loan) :
     Option (State × ContITreeT E R) :=
   (reorgSplitPendingMutMultiInfo? Ω ℓ).map fun (Ω', h_loan, h_bor, τ_in, targets) =>
     (Ω', fun k => applyReorgSplitPendingMultiITree Ω h_loan h_bor ℓ τ_in targets k)
 
 theorem reorgITree_of_reorgSplitPendingMutMultiITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {ℓ : Loan} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : reorgSplitPendingMutMultiITree? Ω ℓ childTys = some (Ω', K))
+    {Ω Ω' : State} {ℓ : Loan} {K : ContITreeT E R}
+    (h : reorgSplitPendingMutMultiITree? Ω ℓ = some (Ω', K))
     (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   simp only [reorgSplitPendingMutMultiITree?, Option.map_eq_some_iff] at h
@@ -3456,8 +3448,7 @@ theorem reorgITree_of_reorgSplitPendingMutMultiITree? {E : Effect} {R : Type}
     (fun t ht => List.all_eq_true.mp htno t ht)
     (noPendNestedBor_of_bool hnpb)
 
-def runReorgStepITree? {E : Effect} {R : Type} (Ω : State) (step : ReorgStep)
-    (childTys : AbsId → List DataTy := fun _ => []) :
+def runReorgStepITree? {E : Effect} {R : Type} (Ω : State) (step : ReorgStep) :
     Option (State × ContITreeT E R) :=
   match step with
   | .endMut ℓ =>
@@ -3488,19 +3479,19 @@ def runReorgStepITree? {E : Effect} {R : Type} (Ω : State) (step : ReorgStep)
       (reorgActivateReservedHole? Ω h_loan h_bor).map fun Ω' => (Ω', fun k => k)
     | _, _ => none
   | .endAbs absId => reorgEndAbsITree? Ω absId
-  | .endAbsNested absId => reorgEndAbsNestedITree? Ω absId childTys
+  | .endAbsNested absId => reorgEndAbsNestedITree? Ω absId
   | .splitPendingMut ℓ =>
     if shouldUseSplitPendingMulti Ω ℓ then
-      reorgSplitPendingMutMultiITree? Ω ℓ childTys
+      reorgSplitPendingMutMultiITree? Ω ℓ
     else
       match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ,
             Ω.abs.findSome? (fun B =>
               if B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ) then some B.absId else none) with
-      | some h_loan, some h_bor, some pipeId => reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId childTys
+      | some h_loan, some h_bor, some pipeId => reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId
       | _, _, _ => none
-  | .splitPendingMutMulti ℓ => reorgSplitPendingMutMultiITree? Ω ℓ childTys
+  | .splitPendingMutMulti ℓ => reorgSplitPendingMutMultiITree? Ω ℓ
   | .splitPendingMutHole h_loan h_bor pipeId =>
-    reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId childTys
+    reorgSplitPendingMutHoleITree? Ω h_loan h_bor pipeId
   | .expandPair h => reorgExpandPairITree? Ω h
   | .expandSymPair h => reorgExpandSymPairITree? Ω h
   | .expandSymRefMut h => reorgExpandSymRefMutITree? Ω h
@@ -3508,8 +3499,8 @@ def runReorgStepITree? {E : Effect} {R : Type} (Ω : State) (step : ReorgStep)
   | .expandSymRef h => reorgExpandSymRefITree? Ω h
 
 theorem reorgITree_of_runReorgStepITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {step : ReorgStep} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : runReorgStepITree? Ω step childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {step : ReorgStep} {K : ContITreeT E R}
+    (h : runReorgStepITree? Ω step = some (Ω', K)) (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   cases step with
   | endMut ℓ =>
@@ -3564,21 +3555,21 @@ theorem reorgITree_of_runReorgStepITree? {E : Effect} {R : Type}
     simp only [runReorgStepITree?] at h; exact reorgITree_of_reorgExpandSymRefITree? h k
 
 def reorgStepsITree? {E : Effect} {R : Type} (Ω : State)
-    (steps : List ReorgStep) (childTys : AbsId → List DataTy := fun _ => []) :
+    (steps : List ReorgStep) :
     Option (State × ContITreeT E R) :=
   match steps with
   | [] => some (Ω, fun k => k)
   | s :: ss =>
-    match runReorgStepITree? Ω s childTys with
+    match runReorgStepITree? Ω s with
     | some (Ω₁, K₁) =>
-      match reorgStepsITree? Ω₁ ss childTys with
+      match reorgStepsITree? Ω₁ ss with
       | some (Ω₂, K₂) => some (Ω₂, fun k => K₁ (K₂ k))
       | none => none
     | none => none
 
 theorem reorgITree_of_reorgStepsITree? {E : Effect} {R : Type}
-    {Ω Ω' : State} {steps : List ReorgStep} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : reorgStepsITree? Ω steps childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {steps : List ReorgStep} {K : ContITreeT E R}
+    (h : reorgStepsITree? Ω steps = some (Ω', K)) (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   induction steps generalizing Ω Ω' K with
   | nil =>
@@ -3594,25 +3585,24 @@ theorem reorgITree_of_reorgStepsITree? {E : Effect} {R : Type}
     exact .seq (reorgITree_of_runReorgStepITree? h₁ (K₂ k)) (ih h₂)
 
 def runPostReorgLoopITree {E : Effect} {R : Type} (pick : State → Option ReorgStep)
-    (n : Nat) (Ω : State) (childTys : AbsId → List DataTy := fun _ => []) :
+    (n : Nat) (Ω : State) :
     State × ContITreeT E R :=
   match n with
   | 0 => (Ω, fun k => k)
   | n + 1 =>
     match pick Ω with
     | some step =>
-      match runReorgStepITree? Ω step childTys with
+      match runReorgStepITree? Ω step with
       | some (Ω₁, K₁) =>
-        let (Ω₂, K₂) := runPostReorgLoopITree pick n Ω₁ childTys
+        let (Ω₂, K₂) := runPostReorgLoopITree pick n Ω₁
         (Ω₂, fun k => K₁ (K₂ k))
       | none => (Ω, fun k => k)
     | none => (Ω, fun k => k)
 
 theorem reorgITree_of_runPostReorgLoopITree {E : Effect} {R : Type}
-    (pick : State → Option ReorgStep) (n : Nat) (Ω : State)
-    (childTys : AbsId → List DataTy := fun _ => []) (k : ContITree E R) :
-    ReorgITree Ω (runPostReorgLoopITree (E := E) (R := R) pick n Ω childTys).1 k
-      ((runPostReorgLoopITree (E := E) (R := R) pick n Ω childTys).2 k) := by
+    (pick : State → Option ReorgStep) (n : Nat) (Ω : State) (k : ContITree E R) :
+    ReorgITree Ω (runPostReorgLoopITree (E := E) (R := R) pick n Ω).1 k
+      ((runPostReorgLoopITree (E := E) (R := R) pick n Ω).2 k) := by
   induction n generalizing Ω with
   | zero => exact .none
   | succ n ih =>
@@ -3620,18 +3610,17 @@ theorem reorgITree_of_runPostReorgLoopITree {E : Effect} {R : Type}
     cases pick Ω with
     | none => exact .none
     | some step =>
-      cases hstep : runReorgStepITree? (E := E) (R := R) Ω step childTys with
+      cases hstep : runReorgStepITree? (E := E) (R := R) Ω step with
       | none => simp only [hstep]; exact .none
       | some res => simp only [hstep]; exact .seq (reorgITree_of_runReorgStepITree? hstep _) (ih res.1)
 
 def reorgAutoITree? {E : Effect} {R : Type} (fixedAbs : List AbsId) (Ω : State)
-    (s : Stmt) (retVar : Var := "ret")
-    (childTys : AbsId → List DataTy := fun _ => []) : Option (State × ContITreeT E R) :=
-  (pickReorgForStmt? fixedAbs Ω s retVar).bind (fun step => runReorgStepITree? Ω step childTys)
+    (s : Stmt) (retVar : Var := "ret") : Option (State × ContITreeT E R) :=
+  (pickReorgForStmt? fixedAbs Ω s retVar).bind (fun step => runReorgStepITree? Ω step)
 
 theorem reorgITree_of_reorgAutoITree? {E : Effect} {R : Type} {fixedAbs : List AbsId}
-    {Ω Ω' : State} {s : Stmt} {retVar : Var} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
-    (h : reorgAutoITree? fixedAbs Ω s retVar childTys = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {s : Stmt} {retVar : Var} {K : ContITreeT E R}
+    (h : reorgAutoITree? fixedAbs Ω s retVar = some (Ω', K)) (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   simp only [reorgAutoITree?, Option.bind_eq_some_iff] at h
   obtain ⟨step, _, hstep⟩ := h

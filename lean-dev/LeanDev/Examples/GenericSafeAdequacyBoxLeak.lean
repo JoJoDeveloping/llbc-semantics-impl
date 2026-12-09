@@ -1,5 +1,6 @@
 import LeanDev.Examples.GenericSafeBoxLeakCallers
 import LeanDev.Examples.NormITreeLhs
+import LeanDev.LinkedProgNestedAdequacy
 import LeanDev.UnsafeAutomation
 import LeanDev.ITree.Iris.Tactics
 
@@ -27,19 +28,6 @@ open LeanDev.LLBC.GenericSafeBoxLeakCallers
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 /-! ## Section 1: Shared `SpecE` Linked-Program & Adequacy Wrapper -/
-
-private theorem borrowChecksSafeNested_congr_fnEnv {E : Effect}
-    {prog : LLBCSharp.Prog} {fnEnv₀ fnEnv₁ : FnEnv E} {fd : LLBCSharp.FunDecl}
-    {fSem : FnSem E}
-    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
-    (hbc : BorrowChecksSafeNested prog fnEnv₀ fd fSem) :
-    BorrowChecksSafeNested prog fnEnv₁ fd fSem := by
-  have h' : ∀ fn, fd.body.callsFun? fn = true → fnEnv₁ fn = fnEnv₀ fn :=
-    fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc)
-  rcases hbc with hflat | hnest | ⟨hnot1b, hdag⟩
-  · exact .inl (BorrowChecksSem.congr_fnEnv h' hflat)
-  · exact .inr (.inl (BorrowChecksSemNested.congr_fnEnv h' hnest))
-  · exact .inr (.inr ⟨hnot1b, BorrowChecksSemDag.congr_fnEnv h' hdag⟩)
 
 private def boxLeakBaseEnv (exts : List (ExternFunNested SpecE))
     (calleeName : String) (f_sem_callee : FnSem SpecE) : FnEnv SpecE :=
@@ -164,7 +152,7 @@ private theorem boxLeakCaller_adequate_of_wp
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, boxLeakCallerLinkedProg, LinkedProgNested.fnEnv, hfind_callee_none], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, boxLeakCallerLinkedProg, LinkedProgNested.fnEnv, hfind_main_none, hne.symm], ?_⟩
-      refine borrowChecksSafeNested_congr_fnEnv (fun fn hmem => ?_) hbc_main
+      refine BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_) hbc_main
       have hfn_ne : fn ≠ mainFd.name := fun heq => hno_rec (heq ▸ hmem)
       simp only [lp, boxLeakCallerLinkedProg, LinkedProgNested.fnEnv, baseEnv, boxLeakBaseEnv]
       cases hfind : exts.find? (·.sig.name == fn) with

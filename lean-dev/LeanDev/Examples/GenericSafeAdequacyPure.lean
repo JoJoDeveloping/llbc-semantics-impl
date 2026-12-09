@@ -1,6 +1,7 @@
 import LeanDev.Examples.GenericSafeCallers
 import LeanDev.Examples.Lib.Cell
 import LeanDev.Examples.NormITreeLhs
+import LeanDev.LinkedProgNestedAdequacy
 import LeanDev.UnsafeAutomation
 import LeanDev.ITree.Iris.Tactics
 
@@ -52,19 +53,6 @@ elab "gen_wp_cont" : tactic => Lean.Elab.Tactic.withMainContext do
 
 macro "step_wp_itree" : tactic =>
   `(tactic| ((conv => arg 2; arg 3; norm_itree_lhs); try wp_pures))
-
-private theorem borrowChecksSafeNested_congr_fnEnv {E : Effect}
-    {prog : LLBCSharp.Prog} {fnEnv₀ fnEnv₁ : FnEnv E} {fd : LLBCSharp.FunDecl}
-    {fSem : FnSem E}
-    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
-    (hbc : BorrowChecksSafeNested prog fnEnv₀ fd fSem) :
-    BorrowChecksSafeNested prog fnEnv₁ fd fSem := by
-  have h' : ∀ fn, fd.body.callsFun? fn = true → fnEnv₁ fn = fnEnv₀ fn :=
-    fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc)
-  rcases hbc with hflat | hnest | ⟨hnot1b, hdag⟩
-  · exact .inl (BorrowChecksSem.congr_fnEnv h' hflat)
-  · exact .inr (.inl (BorrowChecksSemNested.congr_fnEnv h' hnest))
-  · exact .inr (.inr ⟨hnot1b, BorrowChecksSemDag.congr_fnEnv h' hdag⟩)
 
 private def pureCallerLinkedProg (callee : SafeFunDecl) (mainFd : LLBC.FunDecl)
     (f_sem_callee : FnSem EmptyE) (f_sem_main : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -141,7 +129,7 @@ private theorem pureCaller_adequate_of_wp
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv, hne.symm], ?_⟩
-      refine borrowChecksSafeNested_congr_fnEnv (fun fn hmem => ?_) hbc_main
+      refine BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_) hbc_main
       rw [hcalled] at hmem
       simp only [List.mem_singleton] at hmem
       subst hmem
@@ -203,7 +191,7 @@ private theorem pureCallerDag_adequate_of_wp
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv, hne.symm], ?_⟩
-      refine borrowChecksSafeNested_congr_fnEnv (fun fn hmem => ?_) hbc_main
+      refine BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_) hbc_main
       rw [hcalled] at hmem
       simp only [List.mem_singleton] at hmem
       subst hmem
@@ -780,7 +768,7 @@ private theorem cellCaller_adequate_of_wp
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, cellCallerLinkedProg, LinkedProgNested.fnEnv, hfind_callee_none], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, cellCallerLinkedProg, LinkedProgNested.fnEnv, hfind_main_none, hne.symm], ?_⟩
-      refine borrowChecksSafeNested_congr_fnEnv (fun fn hmem => ?_) hbc_main
+      refine BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_) hbc_main
       have hfn_ne : fn ≠ mainFd.name := fun heq => hno_rec (heq ▸ hmem)
       simp only [lp, cellCallerLinkedProg, LinkedProgNested.fnEnv, baseEnv, cellBaseEnv]
       by_cases hcal : fn == callee.decl.name
