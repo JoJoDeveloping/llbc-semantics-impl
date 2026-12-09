@@ -979,4 +979,181 @@ theorem allConcreteCallers_wf :
   rcases hfd with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
+/-! ### 4.6 Shared `Cell<Int>` `ExternFunNested.fSem` WP Helpers -/
+
+section SharedCellIntFSemWP
+
+theorem wpWith_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
+      wpWith MSpec M Φ_panic
+        ((cellNewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
+  iintro HQ
+  have heq : (cellNewExternOf .int name).toNested.fSem [.lit (.int n)] =
+      ITree.bind (SpecE.call "cell" "new" [.lit (.int n)]
+        (.data (.adt "Cell" .nat)) (some (1, .bot .int)))
+        (fun cid => ITree.ret (.adt "Cell" (.nat cid), [])) := rfl
+  rw [heq, wpWith_bind_eq]
+  have h1 := wp_cell_new_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic) .int n
+  dsimp only [toSymbolicTy, toDataVal] at h1
+  rw [SpecE.call]
+  ihave H1 := h1
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %cid Hmod
+  rw [wpWith_ret]; imodintro
+  iapply HQ $$ Hmod
+
+theorem wp_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
+      ITree.Iris.wp MSpec M
+        ((cellNewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
+  dsimp only [ITree.Iris.wp]
+  exact wpWith_cellNew_int_fSem hc n name Q
+
+theorem wpWith_cellSet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
+    (cid : Nat) {hv_old : LLBCSharp.DataVal} (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid hv_old -∗
+      (cellModel cid (.lit (.int n)) -∗ Q (.lit .unit, [])) -∗
+      wpWith MSpec M Φ_panic
+        ((cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)]) Q := by
+  iintro Hmod HQ
+  have heq : (cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)] =
+      ITree.bind (SpecE.call "cell" "set" [.adt "Cell" (.nat cid), .lit (.int n)]
+        (.data .unit) (some (1, .bot .int)))
+        (fun _ => ITree.ret (.lit .unit, [])) := rfl
+  rw [heq, wpWith_bind_eq]
+  have h1 := wp_cell_set_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
+    .int cid (hv_old := hv_old) n
+  dsimp only [toSymbolicTy, toDataVal] at h1
+  rw [SpecE.call]
+  ihave H1 := h1 $$ Hmod
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %_ Hmod'
+  rw [wpWith_ret]; imodintro
+  iapply HQ $$ Hmod'
+
+theorem wp_cellSet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
+    (cid : Nat) {hv_old : LLBCSharp.DataVal} (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid hv_old -∗
+      (cellModel cid (.lit (.int n)) -∗ Q (.lit .unit, [])) -∗
+      ITree.Iris.wp MSpec M
+        ((cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)]) Q := by
+  dsimp only [ITree.Iris.wp]
+  exact wpWith_cellSet_int_fSem hc hnb cid n name Q
+
+theorem wpWith_cellGet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
+    (cid : Nat) (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid (.lit (.int n)) -∗
+      (cellModel cid (.lit (.int n)) -∗ Q (.lit (.int n), [])) -∗
+      wpWith MSpec M Φ_panic
+        ((cellGetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
+  iintro Hmod HQ
+  have heq : (cellGetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid)] =
+      ITree.bind (ITree.bind (SpecE.call "cell" "get" [.adt "Cell" (.nat cid)]
+        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
+        (fun res => ITree.ret (.lit (.int res), [])) := rfl
+  rw [heq, wpWith_bind_eq, wpWith_bind_eq]
+  have h1 := wp_cell_get_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
+    .int .int cid n
+  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
+  rw [SpecE.call]
+  ihave H1 := h1 $$ Hmod
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %z ⟨%hz, Hmod'⟩
+  rw [hz]
+  simp only [dataToEraseTy, ofDataValD, Option.getD]
+  rw [wpWith_ret]; imodintro
+  rw [wpWith_ret]; imodintro
+  iapply HQ $$ Hmod'
+
+theorem wp_cellGet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
+    (cid : Nat) (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid (.lit (.int n)) -∗
+      (cellModel cid (.lit (.int n)) -∗ Q (.lit (.int n), [])) -∗
+      ITree.Iris.wp MSpec M
+        ((cellGetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
+  dsimp only [ITree.Iris.wp]
+  exact wpWith_cellGet_int_fSem hc hnb cid n name Q
+
+theorem wpWith_cellIntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (cid : Nat) (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid (.lit (.int n)) -∗
+      Q (.lit (.int n), []) -∗
+      wpWith MSpec M Φ_panic
+        ((cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
+  iintro Hmod HQ
+  have heq : (cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)] =
+      ITree.bind (ITree.bind (SpecE.call "cell" "into_inner" [.adt "Cell" (.nat cid)]
+        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
+        (fun res => ITree.ret (.lit (.int res), [])) := rfl
+  rw [heq, wpWith_bind_eq, wpWith_bind_eq]
+  have h1 := wp_cell_into_inner_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
+    .int .int cid n
+  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
+  rw [SpecE.call]
+  ihave H1 := h1 $$ Hmod
+  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
+  iintro %z %hz
+  rw [hz]
+  simp only [dataToEraseTy, ofDataValD, Option.getD]
+  rw [wpWith_ret]; imodintro
+  rw [wpWith_ret]; imodintro
+  iexact HQ
+
+theorem wp_cellIntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
+    (cid : Nat) (n : Int) (name : String)
+    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    ⊢@{IProp GF}
+      cellModel cid (.lit (.int n)) -∗
+      Q (.lit (.int n), []) -∗
+      ITree.Iris.wp MSpec M
+        ((cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
+  dsimp only [ITree.Iris.wp]
+  exact wpWith_cellIntoInner_int_fSem hc cid n name Q
+
+end SharedCellIntFSemWP
+
 end LeanDev.LLBC.GenericSafeExterns

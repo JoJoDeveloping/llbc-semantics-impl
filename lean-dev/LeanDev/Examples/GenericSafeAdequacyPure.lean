@@ -734,7 +734,7 @@ private theorem cellCaller_adequate_of_wp
     (hparams : mainFd.sig.params = [] := by rfl)
     (hnb : (toSymbolicTy mainFd.sig.retTy).hasBorrows = false := by rfl)
     (hout : mainFd.sig.outlives = [] := by rfl)
-    (hwp : ∀ [LLBC.Iris.LLBCGS .hasLC MgCellS] [_root_.Iris.InvGS_gen .hasLC MgCellS]
+    (hwp : ∀ [LLBC.Iris.LLBCGS .hasLC MgCellS]
       [CellGpreS MgCellS] (γt : LLBC.ThreadId) (MSpec : MagicSpecs MgCellS SpecE),
       CellMagicSpecsIn γt MSpec →
       ⊢@{IProp MgCellS}
@@ -804,100 +804,7 @@ private theorem cellCaller_adequate_of_wp
   imodintro; iexists MSpecs
   isplitl []
   · ipureintro; exact ⟨hsafe, hext⟩
-  · exact @hwp _ _ instPair.2 γt (MSpecs γt) (mgCellMagicSpecs_cellMagicSpecsIn γt)
-
-private theorem cellNew_int_fSem_eq (n : Int) (name : String) :
-    (cellNewExternOf .int name).toNested.fSem [.lit (.int n)] =
-      ITree.bind (SpecE.call "cell" "new" [.lit (.int n)]
-        (.data (.adt "Cell" .nat)) (some (1, .bot .int)))
-        (fun cid => ITree.ret (.adt "Cell" (.nat cid), [])) := rfl
-
-private theorem wp_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
-    (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
-      ITree.Iris.wp MSpec M
-        ((cellNewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
-  iintro HQ
-  dsimp only [ITree.Iris.wp]
-  rw [cellNew_int_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_cell_new_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := iprop(False)) .int n
-  dsimp only [toSymbolicTy, toDataVal] at h1
-  rw [SpecE.call]
-  ihave H1 := h1
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %cid Hmod
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod
-
-private theorem cellIntoInner_int_fSem_eq (cid : Nat) (name : String) :
-    (cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)] =
-      ITree.bind (ITree.bind (SpecE.call "cell" "into_inner" [.adt "Cell" (.nat cid)]
-        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
-        (fun res => ITree.ret (.lit (.int res), [])) := rfl
-
-private theorem wp_cellIntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
-    (cid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      cellModel cid (.lit (.int n)) -∗
-      Q (.lit (.int n), []) -∗
-      ITree.Iris.wp MSpec M
-        ((cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
-  iintro Hmod HQ
-  dsimp only [ITree.Iris.wp]
-  rw [cellIntoInner_int_fSem_eq, wpWith_bind_eq, wpWith_bind_eq]
-  have h1 := wp_cell_into_inner_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := iprop(False))
-    .int .int cid n
-  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
-  rw [SpecE.call]
-  ihave H1 := h1 $$ Hmod
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z %hz
-  rw [hz]
-  simp only [dataToEraseTy, ofDataValD, Option.getD]
-  rw [wpWith_ret]; imodintro
-  rw [wpWith_ret]; imodintro
-  iexact HQ
-
-private theorem cellSet_int_fSem_eq (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
-    (cid : Nat) (n : Int) (name : String) :
-    (cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)] =
-      ITree.bind (SpecE.call "cell" "set" [.adt "Cell" (.nat cid), .lit (.int n)]
-        (.data .unit) (some (1, .bot .int)))
-        (fun _ => ITree.ret (.lit .unit, [])) := rfl
-
-private theorem wp_cellSet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset}
-    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
-    (cid : Nat) {hv_old : LLBCSharp.DataVal} (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      cellModel cid hv_old -∗
-      (cellModel cid (.lit (.int n)) -∗ Q (.lit .unit, [])) -∗
-      ITree.Iris.wp MSpec M
-        ((cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)]) Q := by
-  iintro Hmod HQ
-  dsimp only [ITree.Iris.wp]
-  rw [cellSet_int_fSem_eq hnb, wpWith_bind_eq]
-  have h1 := wp_cell_set_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := iprop(False))
-    .int cid (hv_old := hv_old) n
-  dsimp only [toSymbolicTy, toDataVal] at h1
-  rw [SpecE.call]
-  ihave H1 := h1 $$ Hmod
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %_ Hmod'
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod'
+  · exact @hwp _ instPair.2 γt (MSpecs γt) (mgCellMagicSpecs_cellMagicSpecsIn γt)
 
 noncomputable def mainIdCellLinkedProg (f_sem_id : FnSem SpecE) : LinkedProgNested SpecE :=
   let baseEnv := cellBaseEnv "id" f_sem_id
@@ -917,7 +824,7 @@ theorem mainIdCell_adequate (f_sem_id : FnSem SpecE)
       (fun v _ => v = .val [.lit (.int 42)]) := by
   refine cellCaller_adequate_of_wp idCellIntSafeDecl mainIdCellDecl f_sem_id mainIdCellSem
     42 idCellIntSafeDecl_wf (by decide) (by decide) (by decide) (by decide) hbc_id
-    (mainIdCell_borrowChecksSafeNested _) (hwp := fun [_] [_] [_] γt MSpec hin => ?_)
+    (mainIdCell_borrowChecksSafeNested _) (hwp := fun [_] [_] γt MSpec hin => ?_)
   istart
   unfold mainIdCellSem
   conv => arg 2; arg 3; congr; · whnf
@@ -966,7 +873,7 @@ theorem mainSwapCell_adequate (f_sem_swap : FnSem SpecE)
       (fun v _ => v = .val [.lit (.int 99)]) := by
   refine cellCaller_adequate_of_wp swapCellIntSafeDecl mainSwapCellDecl f_sem_swap mainSwapCellSem
     99 swapCellIntSafeDecl_wf (by decide) (by decide) (by decide) (by decide) hbc_swap
-    (mainSwapCell_borrowChecksSafeNested _) (hwp := fun [_] [_] [_] γt MSpec hin => ?_)
+    (mainSwapCell_borrowChecksSafeNested _) (hwp := fun [_] [_] γt MSpec hin => ?_)
   istart
   unfold mainSwapCellSem
   conv => arg 2; arg 3; congr; · whnf
@@ -1038,7 +945,7 @@ theorem mainChooseCell_adequate (f_sem_choose : FnSem SpecE)
       (fun v _ => v = .val [.lit (.int 77)]) := by
   refine cellCaller_adequate_of_wp chooseCellIntSafeDecl mainChooseCellDecl f_sem_choose mainChooseCellSem
     77 chooseCellIntSafeDecl_wf (by decide) (by decide) (by decide) (by decide) hbc_choose
-    (mainChooseCell_borrowChecksSafeNested _) (hwp := fun [_] [_] [_] γt MSpec hin => ?_)
+    (mainChooseCell_borrowChecksSafeNested _) (hwp := fun [_] [_] γt MSpec hin => ?_)
   istart
   unfold mainChooseCellSem
   conv => arg 2; arg 3; congr; · whnf
@@ -1113,7 +1020,7 @@ theorem mainFMut2Cell_adequate (f_sem_fmut2 : FnSem SpecE)
       (fun v _ => v = .val [.lit (.int 20)]) := by
   refine cellCaller_adequate_of_wp fMut2CellIntSafeDecl mainFMut2CellDecl f_sem_fmut2 mainFMut2CellSem
     20 fMut2CellIntSafeDecl_wf (by decide) (by decide) (by decide) (by decide) hbc_fmut2
-    (mainFMut2Cell_borrowChecksSafeNested _) (hwp := fun [_] [_] [_] γt MSpec hin => ?_)
+    (mainFMut2Cell_borrowChecksSafeNested _) (hwp := fun [_] [_] γt MSpec hin => ?_)
   istart
   unfold mainFMut2CellSem
   conv => arg 2; arg 3; congr; · whnf

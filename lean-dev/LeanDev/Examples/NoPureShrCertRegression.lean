@@ -440,12 +440,12 @@ noncomputable def mutexImpureClientFnEnv : LLBCSharp.FnEnv SpecE :=
   mutexImpureSymProg
   (LLBCSharp.toSymbolicFunDecl mainMutexImpureRegionDecl)
 
-noncomputable def mutexImpureSafeProg : LLBCSharp.SafeProg :=
+abbrev mutexImpureSafeProg : LLBCSharp.SafeProg :=
   [addViaMutexSafeDecl, LLBCSharp.SafeFunDecl.ofDecl mainMutexImpureRegionDecl]
 
 noncomputable def mutexImpureLinkedProg : LinkedProgNested SpecE :=
   { externFuns := mgExternFuns
-    safeFuns := [addViaMutexSafeDecl, LLBCSharp.SafeFunDecl.ofDecl mainMutexImpureRegionDecl]
+    safeFuns := mutexImpureSafeProg
     safeFnEnv := LLBCSharp.buildFnEnv
       [ ("add_via_mutex",
           LLBCSharp.wrapFnToSem addViaMutexSafeDecl.toSymbolicFunDecl add_via_mutex),

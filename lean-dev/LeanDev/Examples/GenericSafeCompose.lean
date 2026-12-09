@@ -6,6 +6,7 @@ import LeanDev.Examples.Utils.BorrowCheck
 import LeanDev.Examples.Utils.EvalStmt
 import LeanDev.Examples.Utils.ReorgAndStateRel
 import LeanDev.Examples.NormITreeLhs
+import LeanDev.Examples.NormITreeMulti
 import LeanDev.UnsafeAutomationProj
 import LeanDev.LinkedProgNestedAdequacy
 import LeanDev.ITree.Iris.Tactics
@@ -34,6 +35,7 @@ open LeanDev.LLBCSharp.IrisWP
 open LeanDev.LLBCSharp.Generic
 open LeanDev.LLBCSharp.Generic.Decls
 open LeanDev.LLBCSharp.Generic.PolyShowcase
+open LeanDev.LLBC.NormITreeMulti
 open LeanDev.LLBC.UnsafeCellLib
 open LeanDev.LLBC.CellLib
 open LeanDev.LLBC.MutexGuardLib
@@ -58,202 +60,11 @@ local macro "mg_wp_step_later" : tactic =>
 
 /-! ## Section 0: Computable Lowering Checkers & 3-Safe-Function `LinkedProgNested` Harness -/
 
-/-- Concrete substitution `T ↦ Option<&'c Int>` (`Sum (&'c Int) Unit`), satisfying
-    `isSymProjHead = true` (`flatTvarShapeOk false = true`) on bare `.tvar 0` parameters. -/
-def θ_optShrInt (c : LLBC.RegionVar) : TySubst :=
-  fun _ => .sum (.ref c .int) .unit
-
 theorem validTySubst_id_optShrInt :
     ValidTySubst Decls.idGenDecl.tyParams Decls.idGenDecl.regions (θ_optShrInt 2) :=
   validTySubstBool_sound (by decide)
 
-theorem validTySubst_applyIdTwice_optShrInt :
-    ValidTySubst applyIdTwiceGenDecl.tyParams applyIdTwiceGenDecl.regions (θ_optShrInt 2) :=
-  validTySubstBool_sound (by decide)
-
 section Helpers
-
-private abbrev noPol : LLBCSharp.State → LLBCSharp.Stmt → Option (List LLBCSharp.ReorgStep) :=
-  fun _ _ => none
-
-private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
-    {prog : LLBCSharp.Prog} {fnEnv : LLBCSharp.FnEnv E} {fd : LLBCSharp.FunDecl} {fuel : Nat}
-    (hsome : (synthesizeFunSemITree? noPol prog fnEnv fd fuel).isSome = true) :
-    BorrowChecksSafeNested prog fnEnv fd
-      ((synthesizeFunSemITree? noPol prog fnEnv fd fuel).getD (fun _ => ITree.panic)) := by
-  cases h : synthesizeFunSemITree? noPol prog fnEnv fd fuel with
-  | none => simp [h] at hsome
-  | some sem =>
-    exact borrowChecksSafeNested_of_flat_compiled
-      (borrowChecksSem_of_synthesizeFunSemITree? h)
-
-private def mergeConcreteValidBool (tps : List TyParamDecl) (θ : TySubst)
-    (Ω_l : GState) (A₀ A₁ A_out : GRegionAbs) : Bool :=
-  (A₀.isErased tps θ && A₁.isErased tps θ) ||
-  (!A₀.isErased tps θ && !A₁.isErased tps θ &&
-    Ω_l.abs.all (fun B => B.waitsOn.isEmpty && B.edgeOutIds.isEmpty) &&
-    (A₀.regions ++ A₁.regions).all (fun r₁ =>
-      (A₀.regions ++ A₁.regions).all (fun r₂ =>
-        (r₁ == r₂) || (mapRegion tps θ r₁).all (fun c => !(mapRegion tps θ r₂).contains c))) &&
-    A₀.projs.all (fun | .projLoans _ τ _ => τ.noRawPtrRegionsOf tps | _ => true) &&
-    (let Ω_c := substGStateWith false (fun _ => 0) tps θ Ω_l
-     let keptIds := (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).abs.filter
-       (fun B => !B.isErased tps θ)).map GRegionAbs.absId ++ [A_out.absId]
-     match Ω_c.findAbs? A₀.absId, Ω_c.findAbs? A₁.absId,
-           substGRegionAbsWith? false (fun _ => 0) tps θ keptIds A_out with
-     | some A₀_c, some A₁_c, some A_c =>
-       A₀_c.vals.isEmpty && A₁_c.vals.isEmpty &&
-       A₀_c.projs.all (fun
-         | .projLoans σ τ₀ R₀ =>
-           A₁_c.projs.all (fun
-             | .projBorrows σ' τ₁ R₁ =>
-               (σ != σ') ||
-               (!A_c.projs.contains (.projLoans σ τ₀ R₀) &&
-                !A_c.projs.contains (.projBorrows σ τ₁ R₁))
-             | _ => true)
-         | _ => true) &&
-       A₀_c.projBorrowsData.all (fun p => A₁_c.projBorrowsData.all (fun q => p.1 != q.1)) &&
-       A₀_c.uniqProjCancel A₁_c
-     | _, _, _ => false))
-
-private theorem mergeConcreteValidBool_sound (tps : List TyParamDecl) (θ : TySubst)
-    (Ω_l : GState) (A₀ A₁ A_out : GRegionAbs)
-    (hb : mergeConcreteValidBool tps θ Ω_l A₀ A₁ A_out = true) :
-    MergeConcreteValid false (fun _ => 0) tps θ Ω_l A₀ A₁ A_out false false := by
-  refine ⟨(fun h => by rcases h with h | h <;> cases h), ?_⟩
-  simp only [mergeConcreteValidBool, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hb
-  rcases hb with ⟨he₀, he₁⟩ | ⟨⟨⟨⟨⟨hne₀, hne₁⟩, hwe⟩, hreg⟩, hnr⟩, hbody⟩
-  · exact Or.inl ⟨he₀, he₁⟩
-  · right
-    rw [List.all_eq_true] at hwe hreg hnr
-    refine ⟨hne₀, hne₁, ?_, ?_, ?_, ?_, (fun h => by cases h), ?_⟩
-    · intro B hB _ _
-      have hw := hwe B hB
-      simp only [Bool.and_eq_true, List.isEmpty_iff] at hw
-      simp [hw.2]
-    · intro B hB
-      have hw := hwe B hB
-      simp only [Bool.and_eq_true, List.isEmpty_iff] at hw
-      simp [hw.1, hw.2]
-    · intro r₁ hr₁ r₂ hr₂ hne_r c hc₁ hc₂
-      have hr := hreg r₁ hr₁
-      rw [List.all_eq_true] at hr
-      have hr' := hr r₂ hr₂
-      simp only [Bool.or_eq_true, beq_iff_eq, List.all_eq_true] at hr'
-      rcases hr' with rfl | hdisj
-      · exact hne_r rfl
-      · have hnc := hdisj c hc₁
-        rw [List.contains_iff_mem.mpr hc₂] at hnc
-        cases hnc
-    · intro σ τ R hp
-      exact hnr _ hp
-    · dsimp only at hbody ⊢
-      cases hf₀ : (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A₀.absId with
-      | none => simp [hf₀] at hbody
-      | some A₀_c =>
-        cases hf₁ : (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A₁.absId with
-        | none => simp [hf₀, hf₁] at hbody
-        | some A₁_c =>
-          cases hfo : substGRegionAbsWith? false (fun _ => 0) tps θ
-              ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).abs.filter
-                (fun B => !B.isErased tps θ)).map GRegionAbs.absId ++ [A_out.absId]) A_out with
-          | none => simp [hf₀, hf₁, hfo] at hbody
-          | some A_c =>
-            simp only [hf₀, hf₁, hfo, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at hbody
-            rcases hbody with ⟨⟨⟨⟨hv₀, hv₁⟩, hunc⟩, hdisjB⟩, huniqC⟩
-            dsimp only [Bool.false_eq_true, ↓reduceIte]
-            refine ⟨?_, ?_, ?_, ?_, ?_, huniqC, ?_, ?_,
-              (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
-            · intro ℓ hc; simp [LLBCSharp.RegionAbs.containsBorrowShrRes, hv₁] at hc
-            · intro ℓ hc; simp [LLBCSharp.RegionAbs.containsLoanMut, hv₀] at hc
-            · intro ℓ hc; simp [LLBCSharp.RegionAbs.containsLoanMut, hv₀] at hc
-            · intro σ τ₀ τ₁ R₀ R₁ hp₀ hp₁
-              have h1 := hunc _ hp₀
-              rw [List.all_eq_true] at h1
-              have h2 := h1 _ hp₁
-              simp only [Bool.or_eq_true, bne_iff_ne, Bool.and_eq_true, Bool.not_eq_true'] at h2
-              rcases h2 with hne | ⟨hnc₀, hnc₁⟩
-              · exact absurd rfl hne
-              · exact ⟨fun hm => Bool.false_ne_true (hnc₀.symm.trans (List.contains_iff_mem.mpr hm)),
-                       fun hm => Bool.false_ne_true (hnc₁.symm.trans (List.contains_iff_mem.mpr hm))⟩
-            · intro p hp q hq
-              simpa [bne_iff_ne] using hdisjB p hp q hq
-            · intro _ _ _ _ h; rw [hv₀, hv₁] at h; rcases h with h | h <;> cases h
-            · intro _ _ _ _ h
-              simp [LLBCSharp.RegionAbs.containsLoanMut, hv₀, hv₁] at h
-
-private def stateRelValidBool (tps : List TyParamDecl) (fnRegs : List LLBC.RegionVar)
-    (θ : TySubst) : {Ω_l Ω_r : GState} → StateRelGen tps Ω_l Ω_r → Bool
-  | _, _, .refl _ => true
-  | _, _, .trans a b => stateRelValidBool tps fnRegs θ a && stateRelValidBool tps fnRegs θ b
-  | _, _, .toSymbolic .. => true
-  | _, _, .moveValue .. => true
-  | _, _, .toAbs (As := As) .. => As.isEmpty
-  | _, _, .toAbsSymB .. => false
-  | _, _, .substSymBAt .. => true
-  | _, _, .substLoan .. => false
-  | _, _, .reborrowMutBorrow .. => true
-  | Ω_l, _, .mergeAbs (A₀ := A₀) (A₁ := A₁) (A := A) .. =>
-    mergeConcreteValidBool tps θ Ω_l A₀ A₁ A
-  | _, _, .mergeAbsWaits .. => false
-  | _, _, .mergeParentChildWaits .. => false
-  | _, _, .absPerm .. => true
-  | Ω_l, _, .absPermProjs (A := A) .. =>
-    match (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A.absId with
-    | none => true
-    | some A_c =>
-      decide (A_c.pendingProjLoansData.Nodup ∧ A_c.pendingProjBorrowsData.Nodup)
-  | _, _, .absClearValue .. => true
-  | _, _, .absTaintNoPureShr .. => true
-
-private theorem validForConcrete_toAbs_nil {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
-    {θ : TySubst} {Ω_l : GState} {u : LLBCSharp.Unnamed} {v : GVal}
-    {h₁ : Ω_l.lookupIdent? (.unnamed u) = some v}
-    {h₂ : ToAbsGen tps v []} {h₃ : (([] : List GRegionAbs).map GRegionAbs.absId).Nodup}
-    {h₄ : ∀ A ∈ ([] : List GRegionAbs), Ω_l.FreshAbsId A.absId} :
-    StateRelGen.validForConcrete false (fun _ => 0) tps fnRegs θ
-      (StateRelGen.toAbs h₁ h₂ h₃ h₄) := by
-  dsimp only [StateRelGen.validForConcrete]
-  exact ⟨(fun _ hm => by cases hm), (fun _ hm => by cases hm),
-    (fun _ hm => by cases hm), (fun _ hm => by cases hm)⟩
-
-private theorem validForConcrete_absPermProjs_false {tps : List TyParamDecl}
-    {fnRegs : List LLBC.RegionVar} {θ : TySubst} {Ω_l : GState} {A : GRegionAbs}
-    {projs' : List GAbsProj} {h₁ : Ω_l.lookupAbs? A.absId = some A}
-    {h₂ : A.projs.Perm projs'}
-    {h₃ : A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup}
-    {h₄ : Ω_l.UniqueAbsAt A.absId}
-    (hnd : ∀ A_c, (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A.absId = some A_c →
-      A_c.pendingProjLoansData.Nodup ∧ A_c.pendingProjBorrowsData.Nodup) :
-    StateRelGen.validForConcrete false (fun _ => 0) tps fnRegs θ
-      (StateRelGen.absPermProjs (tps := tps) (Ω_l := Ω_l) (A := A) (projs' := projs') h₁ h₂ h₃ h₄) := by
-  dsimp only [StateRelGen.validForConcrete]
-  exact hnd
-
-private theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List LLBC.RegionVar)
-    (θ : TySubst) {Ω_l Ω_r : GState} (r : StateRelGen tps Ω_l Ω_r)
-    (h : stateRelValidBool tps fnRegs θ r = true) :
-    r.validForConcrete false (fun _ => 0) tps fnRegs θ := by
-  induction r with
-  | refl => trivial
-  | trans a b iha ihb =>
-    simp only [stateRelValidBool, Bool.and_eq_true] at h
-    exact ⟨iha h.1, ihb h.2⟩
-  | toSymbolic | moveValue | absPerm | absClearValue | absTaintNoPureShr => trivial
-  | substSymBAt | reborrowMutBorrow => exact fun hf => by cases hf
-  | toAbs =>
-    simp only [stateRelValidBool, List.isEmpty_iff] at h
-    subst h
-    exact validForConcrete_toAbs_nil
-  | mergeAbs =>
-    exact mergeConcreteValidBool_sound tps θ _ _ _ _ h
-  | toAbsSymB | substLoan | mergeAbsWaits | mergeParentChildWaits =>
-    simp [stateRelValidBool] at h
-  | absPermProjs =>
-    refine validForConcrete_absPermProjs_false (fun A_c hA_c => ?_)
-    dsimp only [stateRelValidBool] at h
-    rw [hA_c] at h
-    simpa [decide_eq_true_eq] using h
 
 private def applyIdTwiceCallValidBool (prog : LLBCSharp.Prog) (θ : TySubst) : Bool :=
   let tps := applyIdTwiceGenDecl.tyParams
@@ -575,89 +386,6 @@ private theorem dataValHasTy_int (n : Int) :
     LLBCSharp.DataValHasTy (LLBCSharp.toDataVal (toSymbolicTy .int) n)
       (LLBCSharp.eraseTyData (toSymbolicTy .int)) :=
   LLBCSharp.toDataVal_hasTy (toSymbolicTy .int) n
-
-private theorem wp_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
-      wpWith MSpec M Φ_panic
-        ((cellNewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
-  iintro HQ
-  have heq : (cellNewExternOf .int name).toNested.fSem [.lit (.int n)] =
-      ITree.bind (SpecE.call "cell" "new" [.lit (.int n)]
-        (.data (.adt "Cell" .nat)) (some (1, .bot .int)))
-        (fun cid => ITree.ret (.adt "Cell" (.nat cid), [])) := rfl
-  rw [heq, wpWith_bind_eq]
-  have h1 := wp_cell_new_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic) .int n
-  dsimp only [toSymbolicTy, toDataVal] at h1
-  rw [SpecE.call]
-  ihave H1 := h1
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %cid Hmod
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod
-
-private theorem wp_cellSet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
-    (cid : Nat) {hv_old : LLBCSharp.DataVal} (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      cellModel cid hv_old -∗
-      (cellModel cid (.lit (.int n)) -∗ Q (.lit .unit, [])) -∗
-      wpWith MSpec M Φ_panic
-        ((cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)]) Q := by
-  iintro Hmod HQ
-  have heq : (cellSetExternOf .int hnb name).toNested.fSem [.adt "Cell" (.nat cid), .lit (.int n)] =
-      ITree.bind (SpecE.call "cell" "set" [.adt "Cell" (.nat cid), .lit (.int n)]
-        (.data .unit) (some (1, .bot .int)))
-        (fun _ => ITree.ret (.lit .unit, [])) := rfl
-  rw [heq, wpWith_bind_eq]
-  have h1 := wp_cell_set_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
-    .int cid (hv_old := hv_old) n
-  dsimp only [toSymbolicTy, toDataVal] at h1
-  rw [SpecE.call]
-  ihave H1 := h1 $$ Hmod
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %_ Hmod'
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod'
-
-private theorem wp_cellIntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (cid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      cellModel cid (.lit (.int n)) -∗
-      Q (.lit (.int n), []) -∗
-      wpWith MSpec M Φ_panic
-        ((cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
-  iintro Hmod HQ
-  have heq : (cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)] =
-      ITree.bind (ITree.bind (SpecE.call "cell" "into_inner" [.adt "Cell" (.nat cid)]
-        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
-        (fun res => ITree.ret (.lit (.int res), [])) := rfl
-  rw [heq, wpWith_bind_eq, wpWith_bind_eq]
-  have h1 := wp_cell_into_inner_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
-    .int .int cid n
-  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
-  rw [SpecE.call]
-  ihave H1 := h1 $$ Hmod
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z %hz
-  rw [hz]
-  simp only [dataToEraseTy, ofDataValD, Option.getD]
-  rw [wpWith_ret]; imodintro
-  rw [wpWith_ret]; imodintro
-  iexact HQ
 
 private theorem wp_mutex3New_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
@@ -1010,7 +738,7 @@ private theorem mainIdTwiceOptShrInt_hbc :
       mainIdTwiceOptShrIntProg]
   rw [hprog]
   refine _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_)
-    (borrowChecksSafeNested_of_synthSome (prog := mainIdTwiceOptShrIntProg)
+    (borrowChecksSafeNested_of_synthSome_getD (prog := mainIdTwiceOptShrIntProg)
       (fnEnv := mkThreeFunBaseFnEnv [] fSemIdOptShrInt fSemApplyIdTwiceOptShrInt)
       (fd := toSymbolicFunDecl mainIdTwiceOptShrIntDecl) (fuel := 200) rfl)
   have hne : fn ≠ mainIdTwiceOptShrIntDecl.name := by
@@ -1168,7 +896,7 @@ private theorem mainIdTwiceCell_hbc :
       (mainIdTwiceCellSem
         (mkThreeFunBaseFnEnv cellExternFunsInt fSemIdCell fSemApplyIdTwiceCell)) := by
   refine _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_)
-    (borrowChecksSafeNested_of_synthSome (prog := mainIdTwiceCellProg)
+    (borrowChecksSafeNested_of_synthSome_getD (prog := mainIdTwiceCellProg)
       (fnEnv := mkThreeFunBaseFnEnv cellExternFunsInt fSemIdCell fSemApplyIdTwiceCell)
       (fd := toSymbolicFunDecl mainIdTwiceCellDecl) (fuel := 200) rfl)
   have hne : fn ≠ mainIdTwiceCellDecl.name := by
@@ -1194,7 +922,7 @@ private theorem wp_main_id_twice_cell {hlc : HasLC} {GF : BundledGFunctors}
   -- 1. `cell_new(10)`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellNew_int_fSem hc 10 "cell_new")
+  iapply (wpWith_cellNew_int_fSem hc 10 "cell_new")
   iintro %cid Hmod
   step_wp_itree
   -- 2. `apply_id_twice(move c)` (`apply_id_twice` → `id` → `id` = 3 `later` steps)
@@ -1204,13 +932,13 @@ private theorem wp_main_id_twice_cell {hlc : HasLC} {GF : BundledGFunctors}
   -- 3. `cell_set(move rc, 99)`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellSet_int_fSem hc rfl cid 99 "cell_set") $$ Hmod
+  iapply (wpWith_cellSet_int_fSem hc rfl cid 99 "cell_set") $$ Hmod
   iintro Hmod'
   step_wp_itree
   -- 4. `cell_into_inner(move c2)`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellIntoInner_int_fSem hc cid 99 "cell_into_inner") $$ Hmod'
+  iapply (wpWith_cellIntoInner_int_fSem hc cid 99 "cell_into_inner") $$ Hmod'
   step_wp_itree
 
 theorem id_twice_cell_adequate :
@@ -1373,7 +1101,7 @@ private theorem mainIdTwiceMutexGuard_hbc :
       (mainIdTwiceMutexGuardSem
         (mkThreeFunBaseFnEnv mgIntExterns fSemIdMutexGuard fSemApplyIdTwiceMutexGuard)) := by
   refine _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv (fun fn hmem => ?_)
-    (borrowChecksSafeNested_of_synthSome (prog := mainIdTwiceMutexGuardProg)
+    (borrowChecksSafeNested_of_synthSome_getD (prog := mainIdTwiceMutexGuardProg)
       (fnEnv := mkThreeFunBaseFnEnv mgIntExterns fSemIdMutexGuard fSemApplyIdTwiceMutexGuard)
       (fd := toSymbolicFunDecl mainIdTwiceMutexGuardDecl) (fuel := 200) rfl)
   have hne : fn ≠ mainIdTwiceMutexGuardDecl.name := by

@@ -202,7 +202,7 @@ def checkBranchDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
   | (.ret, Ω') =>
     match fd.finalDagStateAuto? Ω₀ Ω' with
     | some (_, Ω₁) =>
-      (stateRelToTargetITree? Ω' (solveStateRelSteps Ω' Ω₁) Ω₁).map fun K =>
+      (stateRelWithJoinITree? Ω' Ω₁).map fun K =>
         K (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
     | none =>
       if fd.outlives.isEmpty then none
@@ -241,7 +241,7 @@ theorem branch_ok_of_checkBranchDagITree? {E : Effect} {fd : FunDecl} {Ω₀ : S
       simp only [Option.map_eq_some_iff] at h
       obtain ⟨K, hrel, rfl⟩ := h
       exact Or.inr ⟨Ω', Ω₁, rfl, finalSymDag_of_finalDagStateAuto? hfin,
-        stateRelITree_of_stateRelToTargetITree? hrel _⟩
+        stateRelITree_of_stateRelWithJoinITree? hrel _⟩
     · split at h <;> try contradiction
       split at h <;> try contradiction
       rename_i v_out Ω₁ hfin
@@ -380,8 +380,11 @@ def checkBranchWithCertDagITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
   | (.ret, Ω') =>
     match fd.finalDagStateAuto? Ω₀ Ω' with
     | some (_, Ω₁) =>
-      let steps := match steps? with | some st => st | none => solveStateRelSteps Ω' Ω₁
-      (stateRelToTargetITree? Ω' steps Ω₁).map fun K =>
+      let rel? :=
+        match steps? with
+        | some st => stateRelToTargetITree? Ω' st Ω₁
+        | none => stateRelWithJoinITree? Ω' Ω₁
+      rel?.map fun K =>
         K (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
     | none =>
       if fd.outlives.isEmpty then none
@@ -422,8 +425,13 @@ theorem branch_ok_of_checkBranchWithCertDagITree? {E : Effect} {fd : FunDecl} {�
     · rename_i v_out Ω₁ hfin
       simp only [Option.map_eq_some_iff] at h
       obtain ⟨K, hrel, rfl⟩ := h
-      exact Or.inr ⟨Ω', Ω₁, rfl, finalSymDag_of_finalDagStateAuto? hfin,
-        stateRelITree_of_stateRelToTargetITree? hrel _⟩
+      cases steps? with
+      | some st =>
+        exact Or.inr ⟨Ω', Ω₁, rfl, finalSymDag_of_finalDagStateAuto? hfin,
+          stateRelITree_of_stateRelToTargetITree? hrel _⟩
+      | none =>
+        exact Or.inr ⟨Ω', Ω₁, rfl, finalSymDag_of_finalDagStateAuto? hfin,
+          stateRelITree_of_stateRelWithJoinITree? hrel _⟩
     · split at h <;> try contradiction
       split at h <;> try contradiction
       rename_i v_out Ω₁ hfin

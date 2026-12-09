@@ -2556,4 +2556,26 @@ theorem multiCallerDag_adequate_of_wp
   · ipureintro; exact ⟨hsafe, fun _ h => nomatch h⟩
   · exact @hwp _
 
+abbrev noPol : LLBCSharp.State → LLBCSharp.Stmt → Option (List ReorgStep) :=
+  fun _ _ => none
+
+theorem borrowChecksSafeNested_of_synthSome {E : Effect}
+    {prog : LLBCSharp.Prog} {fnEnv : FnEnv E} {fd : LLBCSharp.FunDecl} {fuel : Nat}
+    (hsome : (synthesizeFunSemITree? noPol prog fnEnv fd fuel).isSome = true) :
+    BorrowChecksSafeNested prog fnEnv fd
+      ((synthesizeFunSemITree? noPol prog fnEnv fd fuel).get hsome) :=
+  borrowChecksSafeNested_of_flat_compiled
+    (borrowChecksSem_of_synthesizeFunSemITree? (Option.some_get hsome).symm)
+
+theorem borrowChecksSafeNested_of_synthSome_getD {E : Effect}
+    {prog : LLBCSharp.Prog} {fnEnv : FnEnv E} {fd : LLBCSharp.FunDecl} {fuel : Nat}
+    (hsome : (synthesizeFunSemITree? noPol prog fnEnv fd fuel).isSome = true) :
+    BorrowChecksSafeNested prog fnEnv fd
+      ((synthesizeFunSemITree? noPol prog fnEnv fd fuel).getD (fun _ => ITree.panic)) := by
+  cases h : synthesizeFunSemITree? noPol prog fnEnv fd fuel with
+  | none => simp [h] at hsome
+  | some sem =>
+    exact borrowChecksSafeNested_of_flat_compiled
+      (borrowChecksSem_of_synthesizeFunSemITree? h)
+
 end LeanDev.LLBC.NormITreeMulti

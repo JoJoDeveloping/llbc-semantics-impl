@@ -664,18 +664,22 @@ tracked below:
     helpers whose `emitBack = true` callee abstraction ends before exit verify
     with `pureShrOk = true`
     ([`Examples/MutexIncr.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MutexIncr.lean)).
-    Remaining guard: `pureShrOk` defaults to `true` on `SafeFunDecl`
-    ([`Translation/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean));
-    flat `InitSym`/`FinalSym.mk` (and `collectFinalSteps?` in
+    Remaining guard: while `LLBCSharp.FunDecl` and `LLBC.FunSig` default
+    `pureShrOk` to `true` (and support `pureShrOk := false`, tested directly in
+    [`Examples/NoPureShrCertRegression.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/NoPureShrCertRegression.lean)),
+    `SafeFunDecl` in
+    [`Translation/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean)
+    currently hardcodes `toSymbolicFunDecl.pureShrOk = true`; flat
+    `InitSym`/`FinalSym.mk` (and `collectFinalSteps?` in
     [`TranslateITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/TranslateITree.lean))
     pin `noPureShr := !fd.isPureShrCallee`, whereas nested/DAG
     `InitSym.mkNested`/`FinalSym.mkNested`/`InitSymDag`/`FinalSymDag` pin
     `noPureShr := fd.hasMutSignature || !fd.isPureShrCallee`, `MergeAbs` ORs
     `noPureShr`, `splitPendingMutBorrow{,Multi}` ORs `!noShrPipeSymB`, and taint
-    only goes `false → true`, so a `pureShrOk = true` function cannot exit with
-    a signature abstraction that absorbed an `emitBack = true` callee's
-    abstraction (e.g., returning `guard_deref_mut(g)` directly without setting
-    `pureShrOk := false`). Lives in
+    only goes `false → true`, so a `SafeFunDecl` (`pureShrOk = true`) cannot
+    exit with a signature abstraction that absorbed an `emitBack = true`
+    callee's abstraction (e.g., returning `guard_deref_mut(g)` directly without
+    extending `SafeFunDecl` with a `pureShrOk` field). Lives in
     [`State.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/State.lean).
 -   **`mergeAbsWaits` (`hnoBoth`, `hdisjWaits`, `hnoReach`) &
     `mergeParentChildWaits` (`hnoPending₀/₁`, `hnoOtherWaiter₁`, `hdisjWaits`,

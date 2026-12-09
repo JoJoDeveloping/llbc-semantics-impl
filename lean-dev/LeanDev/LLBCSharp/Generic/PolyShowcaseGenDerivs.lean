@@ -1187,4 +1187,143 @@ theorem pairSwapFinalHint_type_ok :
     FinalHint pairSwapGenDecl [] pairSwap_A_ext pairSwap_P_ext pairSwap_M_ext pairSwap_Ω₀ :=
   rfl
 
+/-! ## Section 5: Shared `StateRelGen.validForConcrete` Decidable Checker (`stateRelValidBool`) -/
+
+def mergeConcreteValidBool (tps : List TyParamDecl) (θ : TySubst)
+    (Ω_l : GState) (A₀ A₁ A_out : GRegionAbs) : Bool :=
+  (A₀.isErased tps θ && A₁.isErased tps θ) ||
+  (!A₀.isErased tps θ && !A₁.isErased tps θ &&
+    Ω_l.abs.all (fun B => B.waitsOn.isEmpty && B.edgeOutIds.isEmpty) &&
+    (A₀.regions ++ A₁.regions).all (fun r₁ =>
+      (A₀.regions ++ A₁.regions).all (fun r₂ =>
+        (r₁ == r₂) || (mapRegion tps θ r₁).all (fun c => !(mapRegion tps θ r₂).contains c))) &&
+    A₀.projs.all (fun | .projLoans _ τ _ => τ.noRawPtrRegionsOf tps | _ => true) &&
+    (let Ω_c := substGStateWith false (fun _ => 0) tps θ Ω_l
+     let keptIds := (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).abs.filter
+       (fun B => !B.isErased tps θ)).map GRegionAbs.absId ++ [A_out.absId]
+     match Ω_c.findAbs? A₀.absId, Ω_c.findAbs? A₁.absId,
+           substGRegionAbsWith? false (fun _ => 0) tps θ keptIds A_out with
+     | some A₀_c, some A₁_c, some A_c =>
+       A₀_c.vals.isEmpty && A₁_c.vals.isEmpty &&
+       A₀_c.projs.all (fun
+         | .projLoans σ τ₀ R₀ =>
+           A₁_c.projs.all (fun
+             | .projBorrows σ' τ₁ R₁ =>
+               (σ != σ') ||
+               (!A_c.projs.contains (.projLoans σ τ₀ R₀) &&
+                !A_c.projs.contains (.projBorrows σ τ₁ R₁))
+             | _ => true)
+         | _ => true) &&
+       A₀_c.projBorrowsData.all (fun p => A₁_c.projBorrowsData.all (fun q => p.1 != q.1)) &&
+       A₀_c.uniqProjCancel A₁_c
+     | _, _, _ => false))
+
+theorem mergeConcreteValidBool_sound (tps : List TyParamDecl) (θ : TySubst)
+    (Ω_l : GState) (A₀ A₁ A_out : GRegionAbs)
+    (hb : mergeConcreteValidBool tps θ Ω_l A₀ A₁ A_out = true) :
+    MergeConcreteValid false (fun _ => 0) tps θ Ω_l A₀ A₁ A_out false false := by
+  refine ⟨(fun h => by rcases h with h | h <;> cases h), ?_⟩
+  simp only [mergeConcreteValidBool, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hb
+  rcases hb with ⟨he₀, he₁⟩ | ⟨⟨⟨⟨⟨hne₀, hne₁⟩, hwe⟩, hreg⟩, hnr⟩, hbody⟩
+  · exact Or.inl ⟨he₀, he₁⟩
+  · right
+    rw [List.all_eq_true] at hwe hreg hnr
+    refine ⟨hne₀, hne₁, ?_, ?_, ?_, ?_, (fun h => by cases h), ?_⟩
+    · intro B hB _ _
+      have hw := hwe B hB
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hw
+      simp [hw.2]
+    · intro B hB
+      have hw := hwe B hB
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hw
+      simp [hw.1, hw.2]
+    · intro r₁ hr₁ r₂ hr₂ hne_r c hc₁ hc₂
+      have hr := hreg r₁ hr₁
+      rw [List.all_eq_true] at hr
+      have hr' := hr r₂ hr₂
+      simp only [Bool.or_eq_true, beq_iff_eq, List.all_eq_true] at hr'
+      rcases hr' with rfl | hdisj
+      · exact hne_r rfl
+      · have hnc := hdisj c hc₁
+        rw [List.contains_iff_mem.mpr hc₂] at hnc
+        cases hnc
+    · intro σ τ R hp
+      exact hnr _ hp
+    · dsimp only at hbody ⊢
+      cases hf₀ : (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A₀.absId with
+      | none => simp [hf₀] at hbody
+      | some A₀_c =>
+        cases hf₁ : (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A₁.absId with
+        | none => simp [hf₀, hf₁] at hbody
+        | some A₁_c =>
+          cases hfo : substGRegionAbsWith? false (fun _ => 0) tps θ
+              ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).abs.filter
+                (fun B => !B.isErased tps θ)).map GRegionAbs.absId ++ [A_out.absId]) A_out with
+          | none => simp [hf₀, hf₁, hfo] at hbody
+          | some A_c =>
+            simp only [hf₀, hf₁, hfo, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at hbody
+            rcases hbody with ⟨⟨⟨⟨hv₀, hv₁⟩, hunc⟩, hdisjB⟩, huniqC⟩
+            dsimp only [Bool.false_eq_true, ↓reduceIte]
+            refine ⟨?_, ?_, ?_, ?_, ?_, huniqC, ?_, ?_,
+              (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
+            · intro ℓ hc; simp [LLBCSharp.RegionAbs.containsBorrowShrRes, hv₁] at hc
+            · intro ℓ hc; simp [LLBCSharp.RegionAbs.containsLoanMut, hv₀] at hc
+            · intro ℓ hc; simp [LLBCSharp.RegionAbs.containsLoanMut, hv₀] at hc
+            · intro σ τ₀ τ₁ R₀ R₁ hp₀ hp₁
+              have h1 := hunc _ hp₀
+              rw [List.all_eq_true] at h1
+              have h2 := h1 _ hp₁
+              simp only [Bool.or_eq_true, bne_iff_ne, Bool.and_eq_true, Bool.not_eq_true'] at h2
+              rcases h2 with hne | ⟨hnc₀, hnc₁⟩
+              · exact absurd rfl hne
+              · exact ⟨fun hm => Bool.false_ne_true (hnc₀.symm.trans (List.contains_iff_mem.mpr hm)),
+                       fun hm => Bool.false_ne_true (hnc₁.symm.trans (List.contains_iff_mem.mpr hm))⟩
+            · intro p hp q hq
+              simpa [bne_iff_ne] using hdisjB p hp q hq
+            · intro _ _ _ _ h; rw [hv₀, hv₁] at h; rcases h with h | h <;> cases h
+            · intro _ _ _ _ h
+              simp [LLBCSharp.RegionAbs.containsLoanMut, hv₀, hv₁] at h
+
+def stateRelValidBool (tps : List TyParamDecl) (fnRegs : List LLBC.RegionVar)
+    (θ : TySubst) : {Ω_l Ω_r : GState} → StateRelGen tps Ω_l Ω_r → Bool
+  | _, _, .refl _ => true
+  | _, _, .trans a b => stateRelValidBool tps fnRegs θ a && stateRelValidBool tps fnRegs θ b
+  | _, _, .toSymbolic .. | _, _, .moveValue .. | _, _, .substSymBAt ..
+  | _, _, .reborrowMutBorrow .. | _, _, .absPerm .. | _, _, .absClearValue ..
+  | _, _, .absTaintNoPureShr .. => true
+  | _, _, .toAbs (As := As) .. => As.isEmpty
+  | Ω_l, _, .mergeAbs (A₀ := A₀) (A₁ := A₁) (A := A) .. =>
+    mergeConcreteValidBool tps θ Ω_l A₀ A₁ A
+  | Ω_l, _, .absPermProjs (A := A) .. =>
+    match (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A.absId with
+    | none => true
+    | some A_c =>
+      decide (A_c.pendingProjLoansData.Nodup ∧ A_c.pendingProjBorrowsData.Nodup)
+  | _, _, _ => false
+
+theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List LLBC.RegionVar)
+    (θ : TySubst) {Ω_l Ω_r : GState} (r : StateRelGen tps Ω_l Ω_r)
+    (h : stateRelValidBool tps fnRegs θ r = true) :
+    r.validForConcrete false (fun _ => 0) tps fnRegs θ := by
+  induction r with
+  | refl | toSymbolic | moveValue | absPerm | absClearValue | absTaintNoPureShr => trivial
+  | trans a b iha ihb =>
+    simp only [stateRelValidBool, Bool.and_eq_true] at h
+    exact ⟨iha h.1, ihb h.2⟩
+  | substSymBAt | reborrowMutBorrow => exact fun hf => by cases hf
+  | toAbs =>
+    simp only [stateRelValidBool, List.isEmpty_iff] at h
+    subst h
+    exact ⟨(fun _ hm => by cases hm), (fun _ hm => by cases hm),
+      (fun _ hm => by cases hm), (fun _ hm => by cases hm)⟩
+  | mergeAbs =>
+    exact mergeConcreteValidBool_sound tps θ _ _ _ _ h
+  | toAbsSymB | substLoan | mergeAbsWaits | mergeParentChildWaits =>
+    simp [stateRelValidBool] at h
+  | absPermProjs =>
+    intro A_c hA_c
+    dsimp only [stateRelValidBool] at h
+    rw [hA_c] at h
+    simpa [decide_eq_true_eq] using h
+
 end LeanDev.LLBCSharp.Generic.PolyShowcase

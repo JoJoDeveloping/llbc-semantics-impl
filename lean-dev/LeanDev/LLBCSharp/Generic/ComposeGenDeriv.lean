@@ -1,6 +1,7 @@
 import LeanDev.LLBCSharp.Generic.BorrowCheck
 import LeanDev.LLBCSharp.Generic.Decls
 import LeanDev.LLBCSharp.Generic.SubstTop
+import LeanDev.LLBCSharp.Generic.PolyShowcaseGenDerivs
 
 /-!
 # Generic-Calling-Generic Single-Pass `GenDeriv` (`Generic/ComposeGenDeriv.lean`)
@@ -15,10 +16,13 @@ type parameter `T`:
   `applyIdTwiceGen_borrowChecksGen : BorrowChecksGen composeGProg [] applyIdTwiceGenDecl`
 - Public `applyIdTwiceFinalHint` + `@[simp] applyIdTwiceFinalHint_exit`
 - `ValidTySubst` witnesses for `T = Int` (`Decls.θ_int`), `T = Cell<Int>` (`Decls.θ_cellInt`),
-  `T = &'2 Int` (`Decls.θ_shrInt 2`), and `T = MutexGuard<'2, Int>` (`Decls.θ_mutexGuardInt 2`).
+  `T = Option<&'2 Int>` (`θ_optShrInt 2`), `T = &'2 Int` (`Decls.θ_shrInt 2`), and
+  `T = MutexGuard<'2, Int>` (`Decls.θ_mutexGuardInt 2`).
 -/
 
 namespace LeanDev.LLBCSharp.Generic
+
+open LeanDev.LLBCSharp.Generic.PolyShowcase
 
 /-! ## Section 1: `applyIdTwiceGenDecl` & `composeGProg` -/
 
@@ -49,57 +53,7 @@ def idGenSig : GFunSig :=
     retTy := Decls.idGenDecl.retTy
     outlives := Decls.idGenDecl.outlives }
 
-/-! ## Section 2: Small Generic Derivation Helpers -/
-
-theorem applyIdTwice_sizeEqBool_of_eqUpToRegions {τ₁ τ₂ : GTy} (h : τ₁.eqUpToRegions τ₂ = true) :
-    sizeEqBool τ₁ τ₂ = true := by
-  unfold sizeEqBool sizeEqBoolAux
-  simp [h]
-
-theorem applyIdTwice_not_containsLoan_empty (ℓ : LLBC.Loan) :
-    ¬ GAbsMap.containsLoan (fun _ => ([], [])) (fun _ => []) (fun _ => []) ℓ := by
-  rintro ⟨_, h | h | h | h⟩ <;> simp at h
-
-theorem applyIdTwice_not_containsSym_empty (σ : LLBCSharp.SymId) :
-    ¬ GAbsMap.containsSym (fun _ => ([], [])) (fun _ => []) (fun _ => []) σ := by
-  rintro ⟨_, h | h | h | h⟩ <;> simp at h
-
-def applyIdTwice_initExternList_cast {tps : List TyParamDecl} {Ω : GState} {τs : List GTy}
-    {A₀ A₁ : LLBC.RegionVar → List GVal × List GAbsProj}
-    {P₀ P₁ M₀ M₁ : LLBC.RegionVar → List GAbsProj}
-    (hA : A₀ = A₁) (hP : P₀ = P₁) (hM : M₀ = M₁)
-    (hx : InitExternGenList tps Ω τs A₀ P₀ M₀) :
-    InitExternGenList tps Ω τs A₁ P₁ M₁ :=
-  hA ▸ hP ▸ hM ▸ hx
-
-def applyIdTwice_projOutputList_cast {tps : List TyParamDecl} {Ω : GState} {τs : List GTy}
-    {vs : List GVal}
-    {A₀ A₁ : LLBC.RegionVar → List GVal × List GAbsProj}
-    {P₀ P₁ M₀ M₁ : LLBC.RegionVar → List GAbsProj}
-    (hA : A₀ = A₁) (hP : P₀ = P₁) (hM : M₀ = M₁)
-    (hx : ProjOutputGenList tps Ω τs vs A₀ P₀ M₀) :
-    ProjOutputGenList tps Ω τs vs A₁ P₁ M₁ :=
-  hA ▸ hP ▸ hM ▸ hx
-
-theorem applyIdTwice_projsTy_of_bool {tps : List TyParamDecl} {Ω : GState}
-    {σ : LLBCSharp.SymId} {τ : GTy}
-    (h : Ω.abs.all (fun A => A.projs.all (fun p =>
-      !p.containsSym σ || (A.isImplicit && decide (p.ty = τ) &&
-        p.regions.all (fun r => decide (r ∈ τ.allRegionsGen tps))))) = true) :
-    ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.containsSym σ = true →
-      A.isImplicit = true ∧ p.ty = τ ∧ ∀ r ∈ p.regions, r ∈ τ.allRegionsGen tps := by
-  intro A hA p hp hcs
-  rw [List.all_eq_true] at h
-  have hpall := h A hA
-  rw [List.all_eq_true] at hpall
-  have hok := hpall p hp
-  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, decide_eq_true_eq,
-    List.all_eq_true] at hok
-  rcases hok with hfalse | ⟨⟨himp, hty⟩, hregs⟩
-  · rw [hcs] at hfalse; cases hfalse
-  · exact ⟨himp, hty, hregs⟩
-
-/-! ## Section 3: `InitSymGen` (`applyIdTwice_init`) -/
+/-! ## Section 2: `InitSymGen` (`applyIdTwice_init`) -/
 
 def applyIdTwice_A_ext : LLBC.RegionVar → List GVal × List GAbsProj := fun _ => ([], [])
 def applyIdTwice_P_ext : LLBC.RegionVar → List GAbsProj := fun _ => []
@@ -138,20 +92,20 @@ def applyIdTwice_init :
     (A_out := applyIdTwice_A_out0) (P_out := applyIdTwice_P_out0) (M_out := applyIdTwice_M_out0)
     (A_in := applyIdTwice_abs_in)
     rfl rfl rfl (by decide) (by decide) (by decide) ?_ ?_ ?_ ?_ rfl rfl
-  · refine applyIdTwice_initExternList_cast
+  · refine initExternList_cast
       (by funext r; simp [applyIdTwice_A_ext])
       (by funext r; simp [applyIdTwice_P_ext])
       (by funext r; simp [applyIdTwice_M_ext])
       (InitExternGenList.cons hext0 .nil ?_ ?_)
-    · intro ℓ _; exact applyIdTwice_not_containsLoan_empty ℓ
-    · intro σ _; exact applyIdTwice_not_containsSym_empty σ
-  · refine applyIdTwice_projOutputList_cast
+    · intro ℓ _; exact not_containsLoan_empty ℓ
+    · intro σ _; exact not_containsSym_empty σ
+  · refine projOutputList_cast
       (by funext r; simp [applyIdTwice_A_out0])
       (by funext r; simp [applyIdTwice_P_out0])
       (by funext r; simp [applyIdTwice_M_out0])
       (ProjOutputGenList.cons hout0 .nil ?_)
-    · refine ⟨fun ℓ _ => ⟨rfl, applyIdTwice_not_containsLoan_empty ℓ⟩,
-              fun σ _ => ⟨rfl, applyIdTwice_not_containsSym_empty σ⟩⟩
+    · refine ⟨fun ℓ _ => ⟨rfl, not_containsLoan_empty ℓ⟩,
+              fun σ _ => ⟨rfl, not_containsSym_empty σ⟩⟩
   · intro ℓ h
     simp only [GAbsMap.containsLoan, applyIdTwice_A_ext, applyIdTwice_P_ext,
       applyIdTwice_M_ext, List.any_nil] at h
@@ -223,7 +177,7 @@ def applyIdTwice_step1 :
   have hx : EvalOpGen applyIdTwiceGenDecl.tyParams applyIdTwice_Ω₀
       (.move (.var "x" (.tvar 0))) (.symB 0 (.tvar 0)) applyIdTwice_Ω₁_n :=
     EvalOpGen.move rfl (ResolvePlaceGen.base rfl) rfl rfl rfl
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide))
+      (sizeEqBool_of_eqUpToRegions (by decide))
   have hwt : WellTypedArgsGen applyIdTwiceGenDecl.tyParams applyIdTwice_Ω₁_n [10]
       [.symB 0 (.tvar 0)] [.tvar 0] :=
     WellTypedArgsGen.cons
@@ -256,7 +210,7 @@ def applyIdTwice_step1 :
     refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := [2])
       (A_in_vals := fun _ => []) (A_in_projs := A_in_projs₁) (P_in := fun _ => [])
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide))
+      (sizeEqBool_of_eqUpToRegions (by decide))
       (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl
     · intro id hm; simp at hm; subst hm; rfl
     · intro v hv _ hc; simp at hv; subst hv; cases hc
@@ -264,8 +218,8 @@ def applyIdTwice_step1 :
   have hupd : UpdatePlaceGen applyIdTwice_Ω₁_abs (.var "y" (.tvar 0)) (.symB 2 (.tvar 0))
       (.bot (.tvar 0)) applyIdTwice_Ω₁_u :=
     UpdatePlaceGen.mk rfl (ResolvePlaceGen.base rfl) rfl rfl rfl
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide))
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl
+      (sizeEqBool_of_eqUpToRegions (by decide))
+      (sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl
   exact SymEvalStmtGen.callSymbolic (sig := idGenSig) (tyInst := fun _ => .tvar 0)
     (regMap := id) (u := 0)
     rfl (Or.inr ⟨Decls.idGenDecl, List.mem_cons_self, rfl⟩) rfl (by decide)
@@ -300,7 +254,7 @@ def applyIdTwice_step2 :
   have hy : EvalOpGen applyIdTwiceGenDecl.tyParams applyIdTwice_Ω₁
       (.move (.var "y" (.tvar 0))) (.symB 2 (.tvar 0)) applyIdTwice_Ω₂_n :=
     EvalOpGen.move rfl (ResolvePlaceGen.base rfl) rfl rfl rfl
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide))
+      (sizeEqBool_of_eqUpToRegions (by decide))
   have hwt : WellTypedArgsGen applyIdTwiceGenDecl.tyParams applyIdTwice_Ω₂_n [10]
       [.symB 2 (.tvar 0)] [.tvar 0] :=
     WellTypedArgsGen.cons
@@ -333,7 +287,7 @@ def applyIdTwice_step2 :
     refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := [3])
       (A_in_vals := fun _ => []) (A_in_projs := A_in_projs₂) (P_in := fun _ => [])
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide))
+      (sizeEqBool_of_eqUpToRegions (by decide))
       (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl
     · intro id hm; simp at hm; subst hm; rfl
     · intro v hv _ hc; simp at hv; subst hv; cases hc
@@ -341,8 +295,8 @@ def applyIdTwice_step2 :
   have hupd : UpdatePlaceGen applyIdTwice_Ω₂_abs (.var "ret" (.tvar 0)) (.symB 3 (.tvar 0))
       (.bot (.tvar 0)) applyIdTwice_Ω₂_u :=
     UpdatePlaceGen.mk rfl (ResolvePlaceGen.base rfl) rfl rfl rfl
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide))
-      (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl
+      (sizeEqBool_of_eqUpToRegions (by decide))
+      (sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl
   exact SymEvalStmtGen.callSymbolic (sig := idGenSig) (tyInst := fun _ => .tvar 0)
     (regMap := id) (u := 1)
     rfl (Or.inr ⟨Decls.idGenDecl, List.mem_cons_self, rfl⟩) rfl (by decide)
@@ -428,7 +382,7 @@ def applyIdTwice_rel_final :
     · exact MergeAbsGen.projCancel
         (pre₀ := [.projBorrows 1 (.tvar 0) [10]]) (suf₀ := [])
         (pre₁ := []) (suf₁ := [.projLoans 2 (.tvar 0) [10]])
-        rfl rfl (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl rfl
+        rfl rfl (sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl rfl
         (MergeAbsGen.union _ _ 1 ⟨(fun h => by cases h), (fun h => by cases h)⟩ ⟨rfl, rfl⟩)
     · intro σ τ₀ τ₁ R₀ R₁ hp₀ hp₁
       simp only [applyIdTwice_init_abs, List.mem_cons, List.not_mem_nil, or_false] at hp₀
@@ -455,7 +409,7 @@ def applyIdTwice_rel_final :
     · exact MergeAbsGen.projCancel
         (pre₀ := [.projBorrows 1 (.tvar 0) [10]]) (suf₀ := [])
         (pre₁ := []) (suf₁ := [.projLoans 3 (.tvar 0) [10]])
-        rfl rfl (applyIdTwice_sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl rfl
+        rfl rfl (sizeEqBool_of_eqUpToRegions (by decide)) rfl rfl rfl
         (MergeAbsGen.union _ _ 1 ⟨(fun h => by cases h), (fun h => by cases h)⟩ ⟨rfl, rfl⟩)
     · intro σ τ₀ τ₁ R₀ R₁ hp₀ hp₁
       simp only [applyIdTwice_merged12_abs, List.mem_cons, List.not_mem_nil, or_false] at hp₀
@@ -470,7 +424,7 @@ def applyIdTwice_rel_final :
     · intro _ _ _ _ h; rcases h with h | h <;> cases h
   have hsub : StateRelGen applyIdTwiceGenDecl.tyParams applyIdTwice_Ω_m2 applyIdTwice_Ω_sub :=
     StateRelGen.substSymBAt (.inVar (.var "ret") .hole) 4 3 (.tvar 0)
-      rfl rfl rfl rfl (applyIdTwice_projsTy_of_bool (by decide)) rfl
+      rfl rfl rfl rfl (projsTy_of_bool (by decide)) rfl
   let A_sub : GRegionAbs :=
     { absId := 1, regions := [10],
       projs := [.projBorrows 1 (.tvar 0) [10], .projLoans 4 (.tvar 0) [10]],
@@ -544,6 +498,13 @@ theorem validTySubst_applyIdTwice_cellInt :
 
 theorem validTySubst_applyIdTwice_shrInt :
     ValidTySubst applyIdTwiceGenDecl.tyParams applyIdTwiceGenDecl.regions (Decls.θ_shrInt 2) :=
+  validTySubstBool_sound (by decide)
+
+def θ_optShrInt (c : LLBC.RegionVar) : TySubst :=
+  fun _ => .sum (.ref c .int) .unit
+
+theorem validTySubst_applyIdTwice_optShrInt :
+    ValidTySubst applyIdTwiceGenDecl.tyParams applyIdTwiceGenDecl.regions (θ_optShrInt 2) :=
   validTySubstBool_sound (by decide)
 
 theorem validTySubst_applyIdTwice_mutexGuardInt :
