@@ -60,8 +60,9 @@ function body:
 ## 2. Exact Signature-Only Formulas (`LeanDev/Translation/InferRemSlots.lean`)
 
 We introduce a lightweight (`~300–450` LOC) pure companion module
-`LeanDev/Translation/InferRemSlots.lean` importing `LeanDev.Translation.Syntax`
-and `LeanDev.LLBCSharp.Basic.SemanticsITree`.
+`LeanDev/Translation/InferRemSlots.lean` importing `LeanDev.Translation.Syntax`,
+`LeanDev.LLBC.Extern` (`48` LOC, pure `LLBC.FunSig` with zero Iris imports), and
+`LeanDev.LLBCSharp.Basic.SemanticsITree`.
 
 ### 2.1 Canonical `DataTy → LLBC.Ty` Representative & Multiset Slot Subtraction
 
@@ -161,38 +162,48 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         or expands into branch `.loanMut`s rather than crossing `(r_short, r)`
         as `[r_short]`-tagged `InternalLink.symProj`).
 4.  Determine active shorter sinks and propagate transitive multi-hop `outlives`
-    chains (`'0 : '1, '1 : '2, ...`) in longest-to-shortest order (bounded by
-    `regions.length` fuel so termination is structural on `Nat`):
+    chains (`'0 : '1, '1 : '2, ...`) via **Kahn-style in-degree-0 topological
+    peeling** over `outlChildren` (analogous to `peelDagStep`/`peelDagLayers` in
+    `SemanticsDagBase.lean:443-450`, bounded by `regions.length` fuel so
+    evaluation is `fd.regions`-order-independent, evaluates each region at most
+    once, and safely leaves cyclic regions at `[]` before `wellShapedDagSig`
+    runs):
+    -   Define `outlReachable (r_from r_to : LLBC.RegionVar) : Bool` as
+        `regions.length`-bounded **reflexive** transitive reachability
+        (`r_from == r_to || ...`) strictly along **`outlChildren`** (never raw
+        `outlives`, so structural nesting edges excluded by
+        `outlivesChildrenFor` are never traversed).
     -   Define `hasLocalMutSink r : Bool := !(retTy.flatDirectMutDataTysAt
         r).isEmpty || !(paramTys.flatMap
         (LLBCSharp.Ty.nestedMutInnerDataTysAtDag r)).isEmpty` (matching
         `TranslateITreeDag.lean:162`'s flat-return-hole guard), and define
-        `reachesLocalMutSink r : Bool` by bounded `regions.length`-step
-        reachability along `outlChildren` to any `r'` with
-        `hasLocalMutSink r' = true`.
-    -   For each `r_long`, let `activeShorts r_long := (outlChildren
-        r_long).filter reachesLocalMutSink`,
-        `ownIn r_long := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long)`,
-        `relayedIn r_long :=` concatenation of `edgeSlots (r_long, r_anc)`
-        across ancestors `r_anc ∈ regions` with `r_long ∈ outlChildren r_anc`,
-        and `unretLong r_long := subtractSlotDataTys (ownIn r_long ++ relayedIn
-        r_long) (retTy.flatDirectMutDataTysAt r_long)` (subtracting
-        `retTy.flatDirectMutDataTysAt` — not `mutBorrowDataTysAt` — so a
-        returned nested outer borrow `&'0 mut (&'2 mut Int)` never falsely
-        cancels an unreturned flat `&'0 mut Int` parameter!).
-    -   Select the immediate active hop `immediateActiveShorts r_long := let
-        act := activeShorts r_long; act.filter (fun r_t => act.all (fun r_s =>
-        outlReachable r_t r_s))` (so transitively closed linear chains such as
-        `outlives = [(0, 1), (1, 2), (0, 2)]` emitted by `rustc`/Charon uniquely
-        select `r_target = 1` rather than colliding with the transitive chord
-        `(0, 2)`, while genuinely incomparable branching targets still evaluate
-        to `[]`). When `immediateActiveShorts r_long = [r_target]` (covering
-        `choose_outlives`, `id_second_outlives`, multi-param
-        `(&'0 mut Int, &'0 mut Int, &'1 mut Int) -> &'1 mut Int where '0 : '1`,
-        compound `&'0 mut (Int, Int)`, mixed nested+flat signatures, and both
-        chord-free and transitively closed chains `'0 : '1, '1 : '2`), assign
-        `edgeSlots (r_target, r_long) := unretLong r_long` (and `[]` to all
-        other children).
+        `reachesLocalMutSink r : Bool := regions.any (fun r' => outlReachable r
+        r' && hasLocalMutSink r')`.
+    -   At each of `regions.length` Kahn peeling steps over remaining region set
+        `rem` (initialized to `regions.eraseDups`), peel all `r_long ∈ rem`
+        having no unpeeled ancestor `r_anc ∈ rem` with
+        `r_long ∈ outlChildren r_anc`; for each peeled `r_long`:
+        -   Let `activeShorts r_long := (outlChildren r_long).filter
+            reachesLocalMutSink`, `ownIn r_long := paramTys.flatMap
+            (Ty.flatDirectMutDataTysAt r_long)`, `relayedIn r_long :=`
+            concatenation of already-computed `edgeSlots (r_long, r_anc)` across
+            `r_anc ∈ regions` with `r_long ∈ outlChildren r_anc`, and `unretLong
+            r_long := subtractSlotDataTys (ownIn r_long ++ relayedIn r_long)
+            (retTy.flatDirectMutDataTysAt r_long)` (subtracting
+            `retTy.flatDirectMutDataTysAt` — not `mutBorrowDataTysAt` — so a
+            returned nested outer borrow `&'0 mut (&'2 mut Int)` never falsely
+            cancels an unreturned flat `&'0 mut Int` parameter!).
+        -   Select the immediate active hop `immediateActiveShorts r_long := let
+            act := activeShorts r_long; act.filter (fun r_t => act.all (fun r_s
+            => outlReachable r_t r_s))` (because `outlReachable` is reflexive on
+            `r_s = r_t`, singleton `[r_1]` evaluates to `[r_1]`, transitively
+            closed linear chains `outlives = [(0, 1), (1, 2), (0, 2)]` emitted
+            by `rustc`/Charon uniquely select `r_target = 1` rather than
+            colliding with the chord `(0, 2)`, and genuinely incomparable
+            branching targets evaluate to `[]`). When
+            `immediateActiveShorts r_long = [r_target]`, assign
+            `edgeSlots (r_target, r_long) := unretLong r_long` (and `[]` to all
+            other children).
 5.  **Explicit Guard Against `FunDecl.remEdgeSlotTysFor`'s Fallback
     (`Basic/DataVal.lean:470`)**:
     -   In
@@ -251,11 +262,13 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
 ### 3.2 Automatic Inference in `#compile_llbc_prog` & `#compile_llbc` (`Elab/CompileLLBC.lean`)
 
 1.  Keep `LeanDev/Translation/InferRemSlots.lean` **strictly pure** (importing
-    only `LeanDev.Translation.Syntax` and
+    only `LeanDev.Translation.Syntax`, `LeanDev.LLBC.Extern`, and
     `LeanDev.LLBCSharp.Basic.SemanticsITree`, with zero Iris /
     `LinkedProgNested` imports so `Elab/CompileLLBC.lean` and Stage 1a examples
     never pull in `IrisWP`), and export:
     -   `SafeFunDecl.inferOfDecl (decl : LLBC.FunDecl) : SafeFunDecl`
+    -   `inferRemSlotTysFunSig (sig : LLBC.FunSig) : List (LLBC.RegionVar × List
+        LLBC.Ty)`
     -   `SafeProg.inferOfProg (prog : LLBC.Prog) : SafeProg := prog.map
         SafeFunDecl.inferOfDecl`
     -   `@[simp] theorem SafeProg.toLLBCProg_inferOfProg (prog : LLBC.Prog) :
@@ -264,12 +277,16 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `fd ∈ prog` has non-empty `nestedInnerRegionsDag` or non-empty
         `outlives`).
 2.  In a separate small Iris adequacy companion module
-    `LeanDev/AdequacyNested.lean` (`~180` LOC, importing
+    `LeanDev/AdequacyNested.lean` (`~200` LOC, importing
     `LeanDev.LinkedProgNested` and `LeanDev.Translation.InferRemSlots` while
     leaving `LinkedProgNested.lean` untouched so `Generic/*` `.olean`s stay
-    cached), export whole-program `LLBC.Prog` adequacy wrappers so callers prove
-    adequacy directly on `initPLProgRtState (PL.compileProg prog)` /
-    `initPLRtState prog` without mentioning `SafeFunDecl` or `SafeProg`:
+    cached), export `ExternFunNested.inferOf` (populating
+    `remSlotTys := inferRemSlotTysFunSig sig` so
+    `ExternFunNested.toSymbolicStub` agrees definitionally with
+    `VecMutRef.withRemSlotTys sig (inferRemSlotTysFunSig sig)`) plus
+    whole-program `LLBC.Prog` adequacy wrappers so callers prove adequacy
+    directly on `initPLProgRtState (PL.compileProg prog)` / `initPLRtState prog`
+    without mentioning `SafeFunDecl` or `SafeProg`:
     -   `pl_adequate_int_of_llbc_dag_itree_wp` (consuming `#compile_llbc_prog`'s
         `BorrowChecksSem ∨ BorrowChecksSemNested ∨ BorrowChecksSemDag` over
         `(SafeProg.inferOfProg prog).toSymbolicProg`, guarding
@@ -346,12 +363,26 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `SafeFunDecl` / `SafeProg` with manual `remSlotTys` to plain
         **`LLBC.FunDecl`** / **`LLBC.Prog`**.
 3.  **Generic & Extern Helpers**:
-    -   Provide `substGFunDeclAuto (θ : TySubst) (gfd : GFunDecl) :
-        SafeFunDecl := SafeFunDecl.inferOfDecl (substGFunDecl θ gfd).decl` and
-        `inferRemSlotTysFunSig (sig : LLBC.FunSig)`, removing manual
-        `remSlotTys` lists in `GenericSafeCallersMulti.lean`,
-        `GenericSafeRepeatedChooseMut.lean`, `GenericSafeRepeatedMixedShr.lean`,
-        `MemSwapBorrow.lean`, `VecMutRef.lean`, and `UnsafeVecMutRef.lean`.
+    -   Add a tiny pure Stage 2 generic helper module
+        `LeanDev/LLBCSharp/Generic/InferRemSlots.lean` (`~45` LOC, importing
+        `LeanDev.LLBCSharp.Generic.Syntax` and
+        `LeanDev.Translation.InferRemSlots`, zero Iris imports) exporting
+        `inferSubstRemSlotTys θ gfd`, `inferSubstRemEdgeSlotTys θ gfd`, and
+        `substGFunDeclAuto (θ : TySubst) (gfd : GFunDecl) : SafeFunDecl :=
+        substGFunDecl θ gfd (inferSubstRemSlotTys θ gfd)
+        (inferSubstRemEdgeSlotTys θ gfd)` (definitionally equal to
+        `SafeFunDecl.inferOfDecl (substGFunDecl θ gfd).decl`, and supplying the
+        matching `rem := inferSubstRemSlotTys θ gfd` argument to
+        `SubstTopFanout` proof sites in `Examples/GenericSafeInstMulti.lean`,
+        `GenericSafeRepeatedChooseMut.lean`, and
+        `GenericSafeRepeatedMixedShr.lean`).
+    -   Use `SafeFunDecl.inferOfDecl` directly in
+        `Examples/GenericSafeCallersMulti.lean` (preserving its zero-`Generic/`
+        import boundary), and use `inferRemSlotTysFunSig` /
+        `ExternFunNested.inferOf` across `MemSwapBorrow.lean`, `VecMutRef.lean`,
+        and `UnsafeVecMutRef.lean` (keeping
+        `vecMutRefLinkedProg.toSymbolicProg = vecMutRefSymProg` definitional by
+        `rfl`).
 4.  **Documentation
     ([`Examples/LIMITATIONS.md`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/LIMITATIONS.md))**:
     -   Document signature-only `remSlotTys` & `remEdgeSlotTys` inference and
@@ -373,8 +404,9 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
 1.  **Stage 1 (Plan Review Loop)**: Format this plan with `mdformat`, commit,
     and iterate `review-agent` (`review_timeout_seconds=3600`) until `0`
     comments.
-2.  **Stage 2 (Core Inference, Adequacy Companion, & Elaborator)**: Implement
-    pure `LeanDev/Translation/InferRemSlots.lean`, Iris companion
+2.  **Stage 2 (Core Inference, Generic/Adequacy Companions, & Elaborator)**:
+    Implement pure `LeanDev/Translation/InferRemSlots.lean`, pure
+    `LeanDev/LLBCSharp/Generic/InferRemSlots.lean`, Iris companion
     `LeanDev/AdequacyNested.lean`, `.unnamed u` + relay hardening in
     `LeanDev/Elab/TranslateITreeDag.lean`, and `LLBC.Prog` inference dispatch in
     `LeanDev/Elab/CompileLLBC.lean`; lock `.olean`s with
@@ -385,12 +417,16 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `Examples/SplitProj.lean`.
     -   **Lane 2**: `Examples/NestedMutSwap.lean` &
         `Examples/NestedMutSwapAdequacy.lean`.
-    -   **Lane 3**: `GenericSafeCallersMulti.lean`,
-        `GenericSafeRepeatedChooseMut.lean`, `GenericSafeRepeatedMixedShr.lean`,
-        `MemSwapBorrow.lean`, `VecMutRef.lean`, & `UnsafeVecMutRef.lean`.
+    -   **Lane 3**: `Examples/GenericSafeCallersMulti.lean`,
+        `Examples/GenericSafeInstMulti.lean` (ordered before its downstream
+        importers), `Examples/GenericSafeRepeatedChooseMut.lean`,
+        `Examples/GenericSafeRepeatedMixedShr.lean`, `MemSwapBorrow.lean`,
+        `VecMutRef.lean`, & `UnsafeVecMutRef.lean`.
 4.  **Stage 4 (Wiring, Full Build, Executable, & Axiom-Closure Gate)**: Wire the
-    2 new `DagBorrows` adequacy theorems into `Examples.lean` (`137 → 139`),
-    update `LIMITATIONS.md` (`mdformat`-idempotent), and verify
+    2 new `DagBorrows` adequacy theorems (and drop `.toLLBCProg` on migrated
+    plain-`LLBC.Prog` terms `DagBorrows.*Prog` and `SplitProj.eitherMutProg`) in
+    `Examples.lean` (`137 → 139`), update `LIMITATIONS.md`
+    (`mdformat`-idempotent), and verify
     `lake build LeanDev LeanDev.Examples lean-dev` + `lake exe lean-dev` (`0`
     warnings, `exit 0`, `[propext, Classical.choice, Quot.sound]`, `0`
     TCB/`IrisWP` edits).
