@@ -99,10 +99,12 @@ any `GenDeriv`):
         `(LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap`.
     -   Because `ρ_in ∈ xs.eraseDups ↔ ρ_in ∈ xs` and `[].eraseDups = []` by
         `rfl`, all 11 existing `instOutlives` call sites across `Generic/*` and
-        `Examples/*` remain valid with zero edits aside from a 1-line
-        `have hc := List.mem_eraseDups.mp hc` unwrap in
+        `Examples/*` remain valid with zero edits aside from two 1-line
+        `have hc := List.mem_eraseDups.mp hc` unwraps in
         `SubstInitFinalDag.outlivesChildrenFor_substGFunDecl_eq_nil`
-        (`SubstInitFinalDag.lean:1946`).
+        (`SubstInitFinalDag.lean:1946`) and
+        `SubstInitFinalDagFanout.outlivesChildrenFor_substGFunDecl_eq_nil_multi`
+        (`SubstInitFinalDagFanout.lean:1509`, applied inside Lane A).
 
 #### Step A2 — Drop `τs.allRegions.Nodup` from `ValidTySubstMulti` & Deduplicate Fan-Out Region Projection (`Subst*Fanout*.lean`)
 
@@ -164,37 +166,52 @@ any `GenDeriv`):
             `absPermProjs_substFanout`, `toAbsGen_toITreeFanout`, and
             `toAbsSymB_substFanout` lemmas) to `substGAbsProjDedup?` and
             `(regions.flatMap (mapRegionDedup tps θ)).eraseDups`.
-    3.  **`SubstReorgFanout.lean` & `SubstGInstSigFanout.lean`**:
+    3.  **`SubstReorgFanout{,Top}.lean` & `SubstGInstSigFanout.lean`**:
         -   Discharge `(mapRegionDedup tps θ r).Nodup` unconditionally via
             `Generic.nodup_eraseDups` (keeping raw `mapRegion` in
             `substGTySym_allRegions_eq_flatMap_multi` and `regionCountsGen`,
             where Section 1B's `expandByCounts` already handles multiplicity
             `≥ 1`).
-        -   In `SubstReorgFanout.lean`, update `R_all` in
-            `lowerReleaseProjsAtAux` (`#L2292-L2318`, so releasing from an
-            explicit `cOpt = none` abstraction to a fanned-out ancestor hits the
-            `[c]` branch when `R` maps to repeated `[2, 2]`), `R_c` in
-            `expandGSplitTargets` (`#L2383`), and the `cOpt = none`
-            `substGAbsProj?` calls
-            (`#L1311, 2313, 2317, 2387-2388, 2851, 2867, 2915`) to use
+        -   In `SubstReorgFanout.lean` and `SubstReorgFanoutTop.lean`, update
+            `R_all` in `lowerReleaseProjsAtAux` (`#L2292-L2318`, so releasing
+            from an explicit `cOpt = none` abstraction to a fanned-out ancestor
+            hits the `[c]` branch when `R` maps to repeated `[2, 2]`),
+            `ReleaseAbsProjsGen.validFanout` (`#L2494-L2498`), `R_c` in
+            `expandGSplitTargets` (`#L2383`), the `cOpt = none` `substGAbsProj?`
+            calls (`#L1311, 2313, 2317, 2387-2388, 2851, 2867, 2915`), and
+            `SubstReorgFanoutTop.lean`'s non-fanned projector lemmas
+            (`substGAbsProj?_isProjLoans`, `fanoutMappedProjs_false_eq`,
+            `projsSliceRel_step_upd` at `#L734`, `lowerReleaseProjsAtAux_sound`
+            at `#L1016-L1273`, and
+            `lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh` at
+            `#L1351-L1373`) to use
             `(R.flatMap (mapRegionDedup tps θ)).eraseDups` and
             `substGAbsProjDedup?`.
-        -   Mirror non-fanout `SubstTop.lean:815-840, 3040-3117` across
-            `SubstReorgFanout.lean` and `SubstTopFanout.lean`: compare
+        -   Mirror non-fanout `SubstReorg.lean:2450, 2521` and
+            `SubstTop.lean:815-840, 3040-3117` across
+            `SubstReorgFanout{,Top}.lean` and `SubstTopFanout.lean`: compare
             `substGStateFanout tps θ (updateGAbsListMulti tps Ω₂ targets v_gb
             τ_in)` against `updateAbsListMultiKeepNoPureShr` in
-            `ReorgGen.splitPendingValidFanout` and thread
-            `SymEvalStmtGenSplitTaintOk_fan θ g_ids b d`
+            `ReorgGen.splitPendingValidFanout`, add
+            `ReorgGen.splitPendingTaintOkFanout` to `ReorgGen.validFanout` on
+            `.splitPendingMutBorrow` (`SubstReorgFanout.lean:2570`, bridging to
+            `LLBCSharp.updateAbsListMulti` via
+            `updateAbsListMultiKeepNoPureShr_eq_updateAbsListMulti` in
+            `SubstReorgFanoutTop.reorgGen_splitPendingMutBorrow_fanout_sound`
+            and `SubstTopFanout.postSplitPendingAndClear_substFanout_itree`),
+            and thread `SymEvalStmtGenSplitTaintOk_fan θ g_ids b d`
             (`(b = true → ∀ t ∈ targets, t.pipeId ∈ g_ids) ∧ (b = false → ...)`)
             through `symEvalStmtGen_postSplit_fanout_tainted` (so `A_pipe_c`
             already has `noPureShr = true` under `b = true` when `T` contains
             `.ref` in `choose`).
         -   In `SubstGInstSigFanout.lean`, update `bs_c`, `g_c`, and
             `split_proj_parts_congr` in `projPartition_bs_congr`
-            (`#L1950, 1957, 2021`) to iterate over `mapRegionDedup tps θ` so
-            positional bitmasks `projPosMask τ [c]` are summed once per unique
-            concrete region `c` rather than double-counted on repeated
-            lifetimes.
+            (`#L1950, 1957, 2021`), `projPartition_ls_congr` (`#L2308, 2392`,
+            `substGAbsProjDedup?` on non-fanned abstractions), and
+            `projPartitionOkGen_substFanout` (`#L2441, 2445, 2519`) to use
+            `mapRegionDedup tps θ` and `substGAbsProjDedup?` so positional
+            bitmasks `projPosMask τ [c]` are summed once per unique concrete
+            region `c` rather than double-counted on repeated lifetimes.
     4.  **`SubstInitFinalDagFanout{,Abs,Top}.lean` & `SubstTopFanout.lean`**:
         -   Fix `SubstInitFinalDagFanout.giveBackLLBCTy?` on `.pair τ₀ τ₁` to
             match `DataVal.combinePairBackTy`: `match giveBackLLBCTy? R τ₀,
@@ -202,13 +219,19 @@ any `GenDeriv`):
             some a, none => some a | none, some b => some b | none, none =>
             none`.
         -   Replace raw `.allRegions` with `.allRegions.eraseDups` in
-            `remSlotTysForSubstFanout` (`#L209`, avoiding duplicate `(c, tys)`
-            entries on `choose<'0, (&'2 mut Int, &'2 mut Int)>`),
+            `remSlotTysForSubstFanout` (`SubstInitFinalDagFanout.lean:209`,
+            avoiding duplicate `(c, tys)` entries on
+            `choose<'0, (&'2 mut Int, &'2 mut Int)>`),
+            `instRegions_eq_append_flat_multi`
+            (`SubstInitFinalDagFanout.lean:554`),
             `dagNestedInner_substGFunDecl_eq_multi`
-            (`SubstInitFinalDagFanoutTop.lean:1967`),
-            `instRegions_eq_append_flat_fanout`, `fanoutDagAbsIds`,
-            `fanoutDagPipeIds`, and `1 < ...allRegions.eraseDups.length` (plus
-            an explicit-region / `Nodup` hypothesis on `A.regions` in
+            (`SubstInitFinalDagFanout.lean:1378`), `fanoutDagAbsIds`,
+            `fanoutDagPipeIds`, `fanoutDagBuildAbsIds`
+            (`SubstInitFinalDagFanoutTop.lean:540-549`),
+            `remSlotTysFor_substGFunDecl_of_remSlotTysForSubst_fanout`
+            (`SubstInitFinalDagFanoutTop.lean:1950, 1967`), and
+            `1 < ...allRegions.eraseDups.length` (plus an explicit-region /
+            `Nodup` hypothesis on `A.regions` in
             `SubstTopFanout.substGAbsListFanout_explicit_eq_map` at `#L631`).
         -   Relax `himpLinksValid` / `GenDerivDagExitValidFanout` (`#L4489`) to
             `((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature =
@@ -342,14 +365,20 @@ any `GenDeriv`):
             `hnoPureShr` obligation holds cleanly.
     2.  **Expand-Mode `MergeAbsGen.projCancel` Lowering
         (`mergeAbsGen_subst_expand`)**:
-        -   Reuse `SubstStateRelMain.stateRelGen_substWith true loanOf` directly
-            (with zero `StateRelITree.absPerm` wrapper and zero `StateRelGen`
-            proof duplication!) by requiring
-            `A₁.vals = [] ∨ extraVals(A₀.projs) = []` in `MergeConcreteValid`
-            (satisfied automatically on all implicit call and signature
-            abstractions where `isImplicit = true → vals = []`, so `(V₀ ++
-            extra₀) ++ (V₁ ++ extra₁) = (V₀ ++ V₁) ++ (extra₀ ++ extra₁)` holds
-            definitionally at `MergeAbsGen.union`).
+        -   Keep `SubstStateRel.lean` and `SubstStateRelMain.lean` **`0`-byte
+            modified**: in `Generic/SubstTopExpandCall.lean`, reuse
+            `SubstStateRelMain.synthStateRelGenITree true loanOf` together with
+            the exported per-constructor
+            `SubstStateRel.stateRelGen_*_substWith true loanOf` lemmas (and
+            `SubstTopExpand.stateRelGen_substWith_noMerge` for non-merge steps),
+            while defining a local `StateRelGen.validExpandCall` (conjoining
+            `A₁.vals = [] ∨ absPermProjsExpandVals loanOf tps θ A₀.projs = []`
+            and `loanOf` injectivity onto merge steps — satisfied automatically
+            on all implicit call and signature abstractions where
+            `isImplicit = true → vals = []`) and local
+            `stateRelGen_mergeAbs*_substExpand` / `stateRelGen_substExpandCall`
+            lemmas that invoke `mergeAbsGen_subst_expand` directly on the
+            specific `(A₀, A₁, A)` of each merge step!
         -   Handle all 3 `MergeAbsGen.projCancel` regimes cleanly:
             1.  `(R.flatMap (mapRegion tps θ)).isEmpty = true` (erased
                 projector, e.g. `(substGTySym θ τ).hasBorrows = false`) → lower
@@ -443,12 +472,16 @@ any `GenDeriv`):
             and `wellShapedNested2Sig fd.regions (fd.params.map Prod.snd)
             fd.retTy = true`.
     2.  **Value & Abstraction Lowering (Both Borrow-Free & 2-Tier Nested
-        Branches)**:
-        -   Parameterized by injective `(outerLoanOf : SymId → Loan)` and
-            `(innerSymOf : SymId → SymId)`, branching on
-            `(substGTySym θ (.tvar α)).hasBorrows` (so mixed instantiations like
-            `pair_swap<&'2 mut (&'3 mut Int), Int>` where `U = Int` has
-            `noBorrows = false` in `pairSwapGenDeriv` lower seamlessly):
+        Branches, Preserving `SymId`s via `innerSymOf := id`)**:
+        -   Parameterized by injective `(outerLoanOf : SymId → Loan)` (above
+            explicit loans), while **preserving generic `SymId`s directly**
+            (`innerSymOf := id`, since 2-tier nested lowering produces at most
+            one concrete `.symB` per generic `.symB σ`, avoiding any
+            cross-domain `SymId` collision between 2-tier nested `T` and
+            borrow-free `U = Int` and discharging `FreshSym`,
+            `DisjProjOutputNested`, and `InitSym.mkNested.hdisjExtParamsSym`
+            directly from generic freshness/disjointness!). Branching on
+            `(substGTySym θ (.tvar α)).hasBorrows`:
             -   **Borrow-free branch
                 (`(substGTySym θ (.tvar α)).hasBorrows = false`,
                 `τs := substGTySym θ (.tvar α)`)**: `.symB σ (.tvar α)` lowers
@@ -457,9 +490,9 @@ any `GenDeriv`):
                 `main` abstraction `A` for `r_tp` erases to `[]`.
             -   **2-tier nested branch (`θ α = .refMut ρ_out τ_in`)**:
                 `.symB σ (.tvar α)` lowers to
-                `.borrowMut (outerLoanOf σ) (.symB (innerSymOf σ) τ_in)`, and
-                the generic implicit `main` abstraction `A` (`regions = [r_tp]`,
-                holding `.projBorrows σ_ext (.tvar α) [r_tp]` and
+                `.borrowMut (outerLoanOf σ) (.symB σ τ_in)`, and the generic
+                implicit `main` abstraction `A` (`regions = [r_tp]`, holding
+                `.projBorrows σ_ext (.tvar α) [r_tp]` and
                 `.projLoans σ_in (.tvar α) [r_tp]`) lowers to the exact Stage 1b
                 triple `[main_{ρ_out}, pipe_{ρ_in}, main_{ρ_in}]` (at
                 `[fanoutAbsId A.absId 0, fanoutAbsId A.absId 1, fanoutAbsId
@@ -478,10 +511,9 @@ any `GenDeriv`):
                     .pendingProjBorrows (outerLoanOf σ_in) τ_in [ρ_in]]`
                 -   `main_{ρ_in}` (`regions = [ρ_in]`,
                     `waitsOn = [pipe_{ρ_in}.absId]`, `edgeOutTys = []`):
-                    `vals = []`, `projs = [.projBorrows (innerSymOf σ_ext) τ_in
-                    [ρ_in], .projLoans (innerSymOf σ_in) τ_in [ρ_in]]` (with
-                    `noPureShr := true` via `taintAllNoPureShr` since
-                    `hasMutSignature = true`).
+                    `vals = []`, `projs = [.projBorrows σ_ext τ_in [ρ_in],
+                    .projLoans σ_in τ_in [ρ_in]]` (with `noPureShr := true` via
+                    `taintAllNoPureShr` since `hasMutSignature = true`).
     3.  **Statement & `StateRelGen` Lowering**:
         -   Straight-line `EvalOpGen` (`.move`, `.copy` plain, `.pair`),
             `EvalRvalGen`, `UpdatePlaceGen`, `SymEvalStmtGen` (`.assign`,
@@ -491,10 +523,9 @@ any `GenDeriv`):
             `(substGTySym θ τ).hasBorrows = false`, lowered via
             `StateRelITree.toSymbolic`; when 2-tier nested, lowered to
             **`StateRelITree.substLoan (outerLoanOf σ_new) (outerLoanOf σ_old)`**
-            composed with
-            **`StateRelITree.substSymB (innerSymOf σ_new) (innerSymOf σ_old)`**,
-            using the fact that `Val.substSymB` recurses inside `.borrowMut`!),
-            and `StateRelGen.absPermProjs` (when `A` is erased, lowered via
+            composed with **`StateRelITree.substSymB σ_new σ_old`**, using the
+            fact that `Val.substSymB` recurses inside `.borrowMut`!), and
+            `StateRelGen.absPermProjs` (when `A` is erased, lowered via
             `StateRelITree.refl`; when 2-tier nested, lowered to
             `StateRelITree.absPerm` on `main_{ρ_out}` +
             `StateRelITree.absPermProjs` on `pipe_{ρ_in}` and `main_{ρ_in}`).
@@ -514,7 +545,7 @@ re-borrow-checking on any generic callee!) in two new modular example files
 and
 [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean):
 
-1.  **`Examples/GenericSafeRepeatedLifetimes.lean` (Wave A — `6` new closed
+1.  **`Examples/GenericSafeRepeatedLifetimes.lean` (Wave A — `7` new closed
     `.NotStuck` adequacy theorems)**:
     -   `id_same_mut_pair_adequate` (`id<(&'2 mut Int, &'2 mut Int)>`, mutating
         both aliased-lifetime fields to `100, 200`, asserting & returning `300`)
@@ -530,6 +561,10 @@ and
     -   `swap_mixed_same_reg_adequate` (`swap<'0, (&'2 mut Int, &'2 Int)>`,
         mixed mutable + shared borrow on the same lifetime `'2`, returning
         `142`)
+    -   `choose_mixed_same_reg_adequate` (`choose<'0, (&'2 mut Int, &'2 Int)>`,
+        `remSlotTys = [(2, [.int])]`, directly exercising `giveBackLLBCTy?`'s
+        `combinePairBackTy` fix and mixed `postSplitPendingAndClear` tainting on
+        region `'2`, returning `142`)
     -   `choose_same_shr_pair_adequate` (`choose<'0, (&'2 Int, &'2 Int)>`,
         0-`DataVal` `.symProj` link on repeated shared lifetime `'2`, returning
         `99`)
@@ -553,8 +588,8 @@ and
         `&'2 mut (&'3 mut Int)` with `Int`, replacing inner borrow, returning
         `52`)
 
-*(Total closed `.NotStuck` adequacy theorems in `Examples.lean`: `125 → 136`,
-with `GenericSafe.lean`: `38 → 49`.)*
+*(Total closed `.NotStuck` adequacy theorems in `Examples.lean`: `125 → 137`,
+with `GenericSafe.lean`: `38 → 50`.)*
 
 --------------------------------------------------------------------------------
 
@@ -577,21 +612,26 @@ for incremental checking):
     -   **Lane B3** (`Generic/SubstNestedTvarCore.lean` +
         `Generic/SubstNestedTvarTop.lean`): Sub-Wave B3 2-tier nested
         `&mut &mut` inside `T`.
-    -   *(Lock in upstream `.olean`s once `Syntax.lean`'s `nodup_eraseDups` +
-        `instOutlives` `.eraseDups` change and `SubstInitFinalDag.lean:1946`'s
-        1-line `List.mem_eraseDups.mp` unwrap are applied first, then run Lanes
-        A, B2, and B3 completely in parallel on frozen upstream `.olean`s; run a
-        single `timeout 300 lake build` checkpoint once all three lanes report
-        `0` `lean-lsp` diagnostics.)*
+    -   *(First apply `Syntax.lean`'s `nodup_eraseDups` + `instOutlives`
+        `.eraseDups` change and the two 1-line `List.mem_eraseDups.mp` unwraps
+        at `SubstInitFinalDag.lean:1946` and
+        `SubstInitFinalDagFanout.lean:1509`, lock in upstream `.olean`s with
+        targeted `timeout 300 lake build
+        LeanDev.LLBCSharp.Generic.SubstTopExpand
+        LeanDev.LLBCSharp.Generic.TaintFloor
+        LeanDev.LLBCSharp.Generic.SubstInitFinalDag`, then run Lanes A, B2, and
+        B3 completely in parallel on frozen upstream `.olean`s; run a single
+        `timeout 300 lake build` checkpoint once all three lanes report `0`
+        `lean-lsp` diagnostics.)*
 3.  **Stage 3 (Parallel `Examples/*` Adequacy Waves — 2 Disjoint Subagent
     Lanes)**:
-    -   **Lane E-A**: `Examples/GenericSafeRepeatedLifetimes.lean` (`6` adequacy
+    -   **Lane E-A**: `Examples/GenericSafeRepeatedLifetimes.lean` (`7` adequacy
         theorems).
     -   **Lane E-B**: `Examples/GenericSafeMutInT.lean` (`5` adequacy theorems).
 4.  **Stage 4 (Wiring, `LIMITATIONS.md` Refresh, Full Build Gate, &
     Implementation `review-agent` Loop)**:
-    -   Wire all `11` new adequacy theorems into `Examples/GenericSafe.lean`
-        (`49`) and `Examples.lean` (`136`), update `Examples/LIMITATIONS.md`
+    -   Wire all `12` new adequacy theorems into `Examples/GenericSafe.lean`
+        (`50`) and `Examples.lean` (`137`), update `Examples/LIMITATIONS.md`
         §3.3 (and run `mdformat`), verify `lake build LeanDev LeanDev.Examples`
         +   `lake exe lean-dev` (`0` warnings, `exit 0`,
             `[propext, Classical.choice, Quot.sound]`, `0` TCB edits), and run
