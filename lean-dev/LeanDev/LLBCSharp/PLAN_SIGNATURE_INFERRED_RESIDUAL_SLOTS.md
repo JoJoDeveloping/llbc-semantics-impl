@@ -148,33 +148,45 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         already excludes structural nesting edges `r_in : r_out` where
         `r_out ∈ outerOf r_in`, so generic `choose`/`swap`/`f_mut2` have
         `outlChildren r = []` and `inferRemEdgeSlotTysSig = []`!).
-3.  Define flat/moveable direct mutable input slots on `r_long`
-    (`Ty.flatDirectMutDataTysAt r_long`):
+3.  Define flat/moveable direct mutable borrow slots on region `r`
+    (`Ty.flatDirectMutDataTysAt r`):
     -   For `.pair τ₀ τ₁`: recurse on both components.
     -   For `.refMut ρ' τ_in`: if
-        `ρ' == r_long && !(τ_in.hasBorrows && τ_in.nestedMutShapeOk)` then
+        `ρ' == r && !(τ_in.hasBorrows && τ_in.nestedMutShapeOk)` then
         `[LLBCSharp.eraseTyData τ_in]` else `[]` (outer borrows of nested
-        `&^{r_long} mut (&^ρ_in mut _)` carry `pendingProjBorrows` in
-        `pipe_{ρ_in}` and end via `splitPendingMutBorrow`, never as sibling
-        outlives links).
-    -   Let `inLong := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long) ++
-        paramTys.flatMap (LLBCSharp.Ty.projMutDataTysAt r_long)`.
-    -   Let `unretLong := subtractSlotDataTys inLong (retTy.mutBorrowDataTysAt
-        r_long)`.
-4.  Determine active mutable sink children `activeShorts` among
-    `outlChildren r_long`:
-    -   A child `r_short ∈ outlChildren r_long` has mutable sink capacity iff
-        `!(retTy.mutBorrowDataTysAt r_short).isEmpty || !(paramTys.flatMap
-        (LLBCSharp.Ty.nestedMutInnerDataTysAtDag r_short)).isEmpty` (ruling out
-        purely shared-borrow outlives like
-        `(&'0 Int, &'1 Int) -> &'1 Int where '0 : '1` where `unretLong` is
-        already `[]`, as well as `retTy = ()` when `'1` has no mutable sink).
-    -   When `activeShorts = [r_target]` (unique active shorter sink, covering
-        `choose_outlives`, `id_second_outlives`, multi-param
+        `&^r mut (&^ρ_in mut _)` carry `pendingProjBorrows` in `pipe_{ρ_in}` and
+        end via `splitPendingMutBorrow`, never as sibling outlives links;
+        top-level `.adt`/`.sum` symbolic-projector slots in `projMutDataTysAt r`
+        are likewise excluded because `.projLoans σ τ [r]` cancels inside `A_r`
+        or expands into branch `.loanMut`s rather than crossing `(r_short, r)`
+        as `[r_short]`-tagged `InternalLink.symProj`).
+4.  Determine active shorter sinks and propagate transitive multi-hop `outlives`
+    chains (`'0 : '1, '1 : '2, ...`) in longest-to-shortest order (bounded by
+    `regions.length` fuel so termination is structural on `Nat`):
+    -   Define `hasLocalMutSink r : Bool := !(retTy.flatDirectMutDataTysAt
+        r).isEmpty || !(paramTys.flatMap
+        (LLBCSharp.Ty.nestedMutInnerDataTysAtDag r)).isEmpty` (matching
+        `TranslateITreeDag.lean:162`'s flat-return-hole guard), and define
+        `reachesLocalMutSink r : Bool` by bounded `regions.length`-step
+        reachability along `outlChildren` to any `r'` with
+        `hasLocalMutSink r' = true`.
+    -   For each `r_long`, let `activeShorts r_long := (outlChildren
+        r_long).filter reachesLocalMutSink`,
+        `ownIn r_long := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long)`,
+        `relayedIn r_long :=` concatenation of `edgeSlots (r_long, r_anc)`
+        across ancestors `r_anc ∈ regions` with `r_long ∈ outlChildren r_anc`,
+        and `unretLong r_long := subtractSlotDataTys (ownIn r_long ++ relayedIn
+        r_long) (retTy.flatDirectMutDataTysAt r_long)` (subtracting
+        `retTy.flatDirectMutDataTysAt` — not `mutBorrowDataTysAt` — so a
+        returned nested outer borrow `&'0 mut (&'2 mut Int)` never falsely
+        cancels an unreturned flat `&'0 mut Int` parameter!).
+    -   When `activeShorts r_long = [r_target]` (unique active shorter sink,
+        covering `choose_outlives`, `id_second_outlives`, multi-param
         `(&'0 mut Int, &'0 mut Int, &'1 mut Int) -> &'1 mut Int where '0 : '1`,
-        and compound `&'0 mut (Int, Int)`), assign
-        `edgeSlots (r_target, r_long) := unretLong` (and `[]` to any inactive
-        children).
+        compound `&'0 mut (Int, Int)`, mixed nested+flat signatures, and
+        transitive chains `'0 : '1, '1 : '2`), assign
+        `edgeSlots (r_target, r_long) := unretLong r_long` (and `[]` to any
+        inactive children).
 5.  **Explicit Guard Against `FunDecl.remEdgeSlotTysFor`'s Fallback
     (`Basic/DataVal.lean:470`)**:
     -   In
@@ -205,20 +217,30 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
     and untouched nested parameters (`noop_inner`) already split automatically
     at `.ret` via `pendingSplitStep?`
     ([`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean#L2980-L2986)).
--   **Gap to close in `Elab/TranslateITreeDag.lean` (`~40` LOC)**:
-    -   Currently `absorbReborrowChainStep?` (`#L98`) and
-        `satisfyOneOutlSlot?.fromNonRetVar?` (`#L154`) ignore `.unnamed u`
-        entries in `Ω.env` (`| .unnamed _ => none`). Because `stepAssignITree?`
-        stores overwritten values in `.unnamed u` and `prepOutlivesDagSteps`
-        runs before `clearVarsToTargetBotSteps`, overwriting an `&'0 mut` local
-        before `return` leaves `.borrowMut ℓ` inside `.unnamed u` where
-        `prepOutlivesDagSteps` misses it.
-    -   Extend both helpers to handle `.unnamed u` entries as well: when
-        `h == .id (.unnamed u)`, apply `StateRelStep.anonMutBorMutLoanToAbs u` /
+-   **Gaps to close in `Elab/TranslateITreeDag.lean` (`~55` LOC)**:
+    1.  **`.unnamed u` harvesting**: Currently `absorbReborrowChainStep?`
+        (`#L98`) and `satisfyOneOutlSlot?.fromNonRetVar?` (`#L154`) ignore
+        `.unnamed u` entries in `Ω.env` (`| .unnamed _ => none`). Because
+        `stepAssignITree?` stores overwritten values in `.unnamed u` and
+        `prepOutlivesDagSteps` runs before `clearVarsToTargetBotSteps`,
+        overwriting an `&'0 mut` local before `return` leaves `.borrowMut ℓ`
+        inside `.unnamed u` where `prepOutlivesDagSteps` misses it. Extend both
+        helpers to handle `.unnamed u` entries: when `h == .id (.unnamed u)`,
+        apply `StateRelStep.anonMutBorMutLoanToAbs u` /
         `StateRelStep.anonMutBorToAbs u` directly; when `h` projects inside a
         pair/sum stored at `.unnamed u`, apply
         `StateRelStep.moveHoleToAnon h v_hole.ty u_fresh` followed by
         `anonMutBor*ToAbs u_fresh`.
+    2.  **Multi-hop relay reborrowing for un-reborrowed locals**: When
+        `fromNonRetVar?` harvests an un-reborrowed borrow at hole `h` for edge
+        `(r_short, r_long)` and `r_short` itself still has unsatisfied outgoing
+        outlives slots
+        (`(fd.missingOutlEdgesDag Ω).any (fun (_, rl, _) => rl == r_short)`),
+        apply `StateRelStep.reborrowMutBorAbs h ℓ_fresh tmpId []` +
+        `tryMergeAbsIntoShort?` (just like `fromRetVar` does), placing both
+        `.borrowMut ℓ (.ignored τ)` and `.loanMut ℓ_fresh τ` into `A_{r_short}`
+        while leaving `.borrowMut ℓ_fresh w` at `h` so subsequent iterations of
+        `satisfyOutlEdgesLoop` relay the slot across `'0 : '1, '1 : '2, ...`!
 
 ### 3.2 Automatic Inference in `#compile_llbc_prog` & `#compile_llbc` (`Elab/CompileLLBC.lean`)
 
@@ -236,10 +258,16 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `pl_adequate_int_of_llbc_nested_itree_wp`, and 1-`Bool`-arg variant) so
         callers prove adequacy directly on
         `initPLProgRtState (PL.compileProg prog)` / `initPLRtState prog` without
-        mentioning `SafeFunDecl` or `SafeProg`!
+        mentioning `SafeFunDecl` or `SafeProg` — guarding
+        `d.isStage1bNested2Sig = Bool.false` **per declaration on the
+        `BorrowChecksSemDag` disjunct only** (since `#compile_llbc_prog`'s
+        `classifySigMode` classifies Stage 1b Nested-2 functions into the
+        `BorrowChecksSemNested` disjunct even when `hasAnyDag = true`), so a
+        single `LLBC.Prog` can freely mix Stage 1a flat, Stage 1b Nested-2 (e.g.
+        `noop_inner`), and Stage 2b DAG functions!
 2.  In
-    [`Elab/CompileLLBC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/CompileLLBC.lean#L5769-L5781)
-    (`resolveSymProg` and `#compile_llbc`):
+    [`Elab/CompileLLBC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/CompileLLBC.lean#L5710-L5781)
+    (`resolveSymProg`, `resolveSymFunDecl`, and `elabCompileLLBC`):
     -   When `progStx` elaborates to `LLBC.Prog`:
         -   If `progNeedsRemSlotInference` reduces to `false` (all 59 existing
             Stage 1a flat programs), keep
@@ -249,6 +277,14 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
             Nested or Stage 2b DAG `LLBC.Prog`), elaborate `symProg` to
             `LeanDev.LLBCSharp.SafeProg.toSymbolicProg
             (LeanDev.LLBCSharp.SafeProg.inferOfProg progRaw)`!
+    -   In single-function `elabCompileLLBC` (`#compile_llbc`, `#L5710-L5719`),
+        replace the hardcoded `LLBCSharp.Prog` / `LLBCSharp.FunDecl` type
+        expectations with `resolveSymProg` + a coordinated `resolveSymFunDecl`
+        (accepting `LLBC.FunDecl`, `LLBCSharp.SafeFunDecl`, or
+        `LLBCSharp.FunDecl`, mapping `fdRaw : LLBC.FunDecl` to
+        `(SafeFunDecl.inferOfDecl fdRaw).toSymbolicFunDecl` whenever the
+        companion `progStx` uses `SafeProg.inferOfProg` or `fdRaw` itself needs
+        inference, and `toSymbolicFunDecl fdRaw` otherwise).
     -   Keep `LLBCSharp.SafeProg` and `LLBCSharp.Prog` accepted for backward
         compatibility with `LinkedProgNested` / `GenericSafe*` harnesses.
 
