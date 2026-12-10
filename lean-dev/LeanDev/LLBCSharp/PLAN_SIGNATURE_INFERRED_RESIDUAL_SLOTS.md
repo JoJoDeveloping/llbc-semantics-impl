@@ -180,13 +180,19 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `retTy.flatDirectMutDataTysAt` — not `mutBorrowDataTysAt` — so a
         returned nested outer borrow `&'0 mut (&'2 mut Int)` never falsely
         cancels an unreturned flat `&'0 mut Int` parameter!).
-    -   When `activeShorts r_long = [r_target]` (unique active shorter sink,
-        covering `choose_outlives`, `id_second_outlives`, multi-param
+    -   Select the immediate active hop `immediateActiveShorts r_long := let
+        act := activeShorts r_long; act.filter (fun r_t => act.all (fun r_s =>
+        outlReachable r_t r_s))` (so transitively closed linear chains such as
+        `outlives = [(0, 1), (1, 2), (0, 2)]` emitted by `rustc`/Charon uniquely
+        select `r_target = 1` rather than colliding with the transitive chord
+        `(0, 2)`, while genuinely incomparable branching targets still evaluate
+        to `[]`). When `immediateActiveShorts r_long = [r_target]` (covering
+        `choose_outlives`, `id_second_outlives`, multi-param
         `(&'0 mut Int, &'0 mut Int, &'1 mut Int) -> &'1 mut Int where '0 : '1`,
-        compound `&'0 mut (Int, Int)`, mixed nested+flat signatures, and
-        transitive chains `'0 : '1, '1 : '2`), assign
-        `edgeSlots (r_target, r_long) := unretLong r_long` (and `[]` to any
-        inactive children).
+        compound `&'0 mut (Int, Int)`, mixed nested+flat signatures, and both
+        chord-free and transitively closed chains `'0 : '1, '1 : '2`), assign
+        `edgeSlots (r_target, r_long) := unretLong r_long` (and `[]` to all
+        other children).
 5.  **Explicit Guard Against `FunDecl.remEdgeSlotTysFor`'s Fallback
     (`Basic/DataVal.lean:470`)**:
     -   In
