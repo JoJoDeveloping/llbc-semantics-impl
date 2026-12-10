@@ -244,7 +244,11 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
 
 ### 3.2 Automatic Inference in `#compile_llbc_prog` & `#compile_llbc` (`Elab/CompileLLBC.lean`)
 
-1.  In `LeanDev/Translation/InferRemSlots.lean`, export:
+1.  Keep `LeanDev/Translation/InferRemSlots.lean` **strictly pure** (importing
+    only `LeanDev.Translation.Syntax` and
+    `LeanDev.LLBCSharp.Basic.SemanticsITree`, with zero Iris /
+    `LinkedProgNested` imports so `Elab/CompileLLBC.lean` and Stage 1a examples
+    never pull in `IrisWP`), and export:
     -   `SafeFunDecl.inferOfDecl (decl : LLBC.FunDecl) : SafeFunDecl`
     -   `SafeProg.inferOfProg (prog : LLBC.Prog) : SafeProg := prog.map
         SafeFunDecl.inferOfDecl`
@@ -253,19 +257,30 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
     -   `progNeedsRemSlotInference (prog : LLBC.Prog) : Bool` (`true` iff any
         `fd ∈ prog` has non-empty `nestedInnerRegionsDag` or non-empty
         `outlives`).
-    -   Stage 1b and Stage 2b whole-program `LLBC.Prog` adequacy wrappers
-        (`pl_adequate_int_of_llbc_dag_itree_wp`,
-        `pl_adequate_int_of_llbc_nested_itree_wp`, and 1-`Bool`-arg variant) so
-        callers prove adequacy directly on
-        `initPLProgRtState (PL.compileProg prog)` / `initPLRtState prog` without
-        mentioning `SafeFunDecl` or `SafeProg` — guarding
+2.  In a separate small Iris adequacy companion module
+    `LeanDev/AdequacyNested.lean` (`~180` LOC, importing
+    `LeanDev.LinkedProgNested` and `LeanDev.Translation.InferRemSlots` while
+    leaving `LinkedProgNested.lean` untouched so `Generic/*` `.olean`s stay
+    cached), export whole-program `LLBC.Prog` adequacy wrappers so callers prove
+    adequacy directly on `initPLProgRtState (PL.compileProg prog)` /
+    `initPLRtState prog` without mentioning `SafeFunDecl` or `SafeProg`:
+    -   `pl_adequate_int_of_llbc_dag_itree_wp` (consuming `#compile_llbc_prog`'s
+        `BorrowChecksSem ∨ BorrowChecksSemNested ∨ BorrowChecksSemDag` over
+        `(SafeProg.inferOfProg prog).toSymbolicProg`, guarding
         `d.isStage1bNested2Sig = Bool.false` **per declaration on the
-        `BorrowChecksSemDag` disjunct only** (since `#compile_llbc_prog`'s
-        `classifySigMode` classifies Stage 1b Nested-2 functions into the
-        `BorrowChecksSemNested` disjunct even when `hasAnyDag = true`), so a
-        single `LLBC.Prog` can freely mix Stage 1a flat, Stage 1b Nested-2 (e.g.
-        `noop_inner`), and Stage 2b DAG functions!
-2.  In
+        `BorrowChecksSemDag` disjunct only** so a single `LLBC.Prog` can freely
+        mix Stage 1a flat, Stage 1b Nested-2, and Stage 2b DAG functions!).
+    -   `pl_adequate_int_of_llbc_nested_itree_wp` (consuming
+        `BorrowChecksSemNested` over
+        `(SafeProg.inferOfProg prog).toSymbolicProg`).
+    -   `pl_adequate_int_boolArg_of_llbc_flat_itree_wp` (1-`Bool`-arg wrapper
+        consuming `BorrowChecksSem (LLBCSharp.toSymbolicProg prog)`, matching
+        `#compile_llbc_prog`'s `progNeedsRemSlotInference = false` branch on
+        flat-signature programs such as `joinNestedMutProg` and `eitherMutProg`;
+        0-arg flat `Int`-returning callers such as
+        `main_split_proj_{true,false}_adequate` in `eitherMutProg` similarly
+        consume `BorrowChecksSem (LLBCSharp.toSymbolicProg prog)`).
+3.  In
     [`Elab/CompileLLBC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/CompileLLBC.lean#L5710-L5781)
     (`resolveSymProg`, `resolveSymFunDecl`, and `elabCompileLLBC`):
     -   When `progStx` elaborates to `LLBC.Prog`:
@@ -352,8 +367,9 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
 1.  **Stage 1 (Plan Review Loop)**: Format this plan with `mdformat`, commit,
     and iterate `review-agent` (`review_timeout_seconds=3600`) until `0`
     comments.
-2.  **Stage 2 (Core Inference & Elaborator)**: Implement
-    `LeanDev/Translation/InferRemSlots.lean`, `.unnamed u` hardening in
+2.  **Stage 2 (Core Inference, Adequacy Companion, & Elaborator)**: Implement
+    pure `LeanDev/Translation/InferRemSlots.lean`, Iris companion
+    `LeanDev/AdequacyNested.lean`, `.unnamed u` + relay hardening in
     `LeanDev/Elab/TranslateITreeDag.lean`, and `LLBC.Prog` inference dispatch in
     `LeanDev/Elab/CompileLLBC.lean`; lock `.olean`s with
     `timeout 300 lake build`.
