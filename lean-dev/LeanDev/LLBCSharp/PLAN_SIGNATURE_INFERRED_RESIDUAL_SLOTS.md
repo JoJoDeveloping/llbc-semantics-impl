@@ -248,16 +248,31 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         pair/sum stored at `.unnamed u`, apply
         `StateRelStep.moveHoleToAnon h v_hole.ty u_fresh` followed by
         `anonMutBor*ToAbs u_fresh`.
-    2.  **Multi-hop relay reborrowing for un-reborrowed locals**: When
-        `fromNonRetVar?` harvests an un-reborrowed borrow at hole `h` for edge
-        `(r_short, r_long)` and `r_short` itself still has unsatisfied outgoing
-        outlives slots
-        (`(fd.missingOutlEdgesDag Ω).any (fun (_, rl, _) => rl == r_short)`),
-        apply `StateRelStep.reborrowMutBorAbs h ℓ_fresh tmpId []` +
+    2.  **`DataTy`-typed multi-hop relay reborrowing for un-reborrowed locals**:
+        When `fromNonRetVar?` harvests an un-reborrowed borrow at hole `h` for
+        edge `(r_short, r_long)` of type `dty` and `r_short` itself still has an
+        unsatisfied outgoing outlives slot of that **same `dty`**
+        (`(fd.missingOutlEdgesDag Ω).any (fun (_, rl, dtys) => rl == r_short &&
+        dtys.contains dty)`), apply
+        `StateRelStep.reborrowMutBorAbs h ℓ_fresh tmpId []` +
         `tryMergeAbsIntoShort?` (just like `fromRetVar` does), placing both
         `.borrowMut ℓ (.ignored τ)` and `.loanMut ℓ_fresh τ` into `A_{r_short}`
         while leaving `.borrowMut ℓ_fresh w` at `h` so subsequent iterations of
         `satisfyOutlEdgesLoop` relay the slot across `'0 : '1, '1 : '2, ...`!
+    3.  **Nested-inner sink protection in `absorbReborrowChainStep?` &
+        `satisfyOneOutlSlot?`**: When an outlives parameter `x : &'0 mut τ` is
+        reborrowed into a nested-inner sink `w : &'2 mut (&'1 mut τ)`
+        (`*w = &mut *x` under `'0 : '1`), splitting `w` at `.ret` places
+        `.borrowMut ℓ₁ (.ignored τ)` in `pipe_1` while leaving
+        `x = .borrowMut ℓ₀ (.loanMut ℓ₁ τ)` in `Ω.env`. Skip cancelling
+        `.borrowMut ℓ₀ (.loanMut ℓ₁ τ)` into `A_long` in
+        `absorbReborrowChainStep?` whenever `.borrowMut ℓ₁ (.ignored τ)` resides
+        in a `pipe` abstraction (`pid ∈ fd.pipeIdsDag`), exclude
+        `fd.pipeIdsDag.contains A_other.absId` in
+        `satisfyOneOutlSlot?.fromOtherAbs?`, and allow `satisfyOneOutlSlot?` to
+        move `.borrowMut ℓ₀ (.loanMut ℓ₁ τ)` via `anonMutBorMutLoanToAbs` +
+        `tryMergeAbsIntoShort?` into `A_{r_short}` (`main_1`), simultaneously
+        satisfying `pipe_1 → main_1` (`ℓ₁`) and `main_1 → main_0` (`ℓ₀`)!
 
 ### 3.2 Automatic Inference in `#compile_llbc_prog` & `#compile_llbc` (`Elab/CompileLLBC.lean`)
 
@@ -361,7 +376,10 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `getDecl`, `idNestedDecl`, `reborPairSwapTupleDecl` (and all 7 programs
         in `NestedMutSwap.lean`, plus `eitherMutProg` in `SplitProj.lean`) from
         `SafeFunDecl` / `SafeProg` with manual `remSlotTys` to plain
-        **`LLBC.FunDecl`** / **`LLBC.Prog`**.
+        **`LLBC.FunDecl`** / **`LLBC.Prog`**, migrating the 7 pure-safe
+        `NestedMutSwapAdequacy` theorems directly to
+        `PL.compileProg NestedMutSwap.*Prog` via `AdequacyNested` (retaining
+        `boxLeakLinkedProg` for the extern `box_leak_mut` tests).
 3.  **Generic & Extern Helpers**:
     -   Add a tiny pure Stage 2 generic helper module
         `LeanDev/LLBCSharp/Generic/InferRemSlots.lean` (`~45` LOC, importing
@@ -423,10 +441,10 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `Examples/GenericSafeRepeatedMixedShr.lean`, `MemSwapBorrow.lean`,
         `VecMutRef.lean`, & `UnsafeVecMutRef.lean`.
 4.  **Stage 4 (Wiring, Full Build, Executable, & Axiom-Closure Gate)**: Wire the
-    2 new `DagBorrows` adequacy theorems (and drop `.toLLBCProg` on migrated
-    plain-`LLBC.Prog` terms `DagBorrows.*Prog` and `SplitProj.eitherMutProg`) in
-    `Examples.lean` (`137 → 139`), update `LIMITATIONS.md`
-    (`mdformat`-idempotent), and verify
+    2 new `DagBorrows` adequacy theorems and update the migrated pure-safe
+    program terms (`PL.compileProg NestedMutSwap.*Prog`, `DagBorrows.*Prog`, and
+    `SplitProj.eitherMutProg`) in `Examples.lean` (`137 → 139`), update
+    `LIMITATIONS.md` (`mdformat`-idempotent), and verify
     `lake build LeanDev LeanDev.Examples lean-dev` + `lake exe lean-dev` (`0`
     warnings, `exit 0`, `[propext, Classical.choice, Quot.sound]`, `0`
     TCB/`IrisWP` edits).
