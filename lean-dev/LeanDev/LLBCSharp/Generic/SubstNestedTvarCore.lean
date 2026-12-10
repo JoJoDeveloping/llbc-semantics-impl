@@ -81,12 +81,24 @@ def noExplicitNestedMut (tps : List TyParamDecl) : GTy → Bool
   | .refMut _ τ_in => !τ_in.hasBorrowsOf tps && noExplicitNestedMut tps τ_in
   | _ => true
 
-/-- Whether `τ` syntactically mentions type variable `α`. -/
+mutual
+/-- Whether `τs : GTyList` syntactically mentions type variable `α`. -/
+def GTyList.containsTvar (α : TyVar) : GTyList → Bool
+  | .nil => false
+  | .cons τ τs => τ.containsTvar α || τs.containsTvar α
+
+/-- Whether `s : GAdtSpec` syntactically mentions type variable `α` in its type arguments. -/
+def GAdtSpec.containsTvar (α : TyVar) : GAdtSpec → Bool
+  | .mk _ args _ _ _ _ _ _ _ _ => args.containsTvar α
+
+/-- Whether `τ : GTy` syntactically mentions type variable `α`. -/
 def GTy.containsTvar (α : TyVar) : GTy → Bool
+  | .bool | .int | .unit => false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsTvar α || τ₁.containsTvar α
   | .ref _ τ | .refMut _ τ | .rawPtr τ | .unsafeCell τ => τ.containsTvar α
+  | .adt s => s.containsTvar α
   | .tvar β => α == β
-  | _ => false
+end
 
 /-- Plain-`Prop` admissibility condition on `θ : TySubst` allowing each `tp ∈ tps` to be
     either borrow-free or a 2-tier nested mutable reference `&^ρ_out mut τ_in`. -/

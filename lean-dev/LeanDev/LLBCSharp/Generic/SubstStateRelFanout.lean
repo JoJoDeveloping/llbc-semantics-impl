@@ -2456,19 +2456,6 @@ private theorem containsRegion_of_mem_distinctRegions_fan (τ : LLBCSharp.Ty) (c
   rw [← toSymbolicTy_allRegions_eq_fan, hs]
   exact hm
 
-private theorem eraseDups_eq_self_of_nodup_fan {α : Type _} [BEq α] [LawfulBEq α] :
-    ∀ {xs : List α}, xs.Nodup → xs.eraseDups = xs
-  | [], _ => rfl
-  | x :: xs, hnd => by
-    rw [List.nodup_cons] at hnd
-    rw [List.eraseDups_cons]
-    have hflt : xs.filter (fun b => !b == x) = xs := by
-      rw [List.filter_eq_self]
-      intro b hb
-      have hne : b ≠ x := fun h => hnd.1 (h ▸ hb)
-      simp [hne]
-    rw [hflt, eraseDups_eq_self_of_nodup_fan hnd.2]
-
 private theorem filterMap_projBorrows_of_le_one_fan (tps : List TyParamDecl) (θ : TySubst)
     (σ : LLBCSharp.SymId) (τ : GTy) :
     ∀ rs : List LLBC.RegionVar, (∀ r ∈ rs, (mapRegionDedup tps θ r).length ≤ 1) →
@@ -2879,7 +2866,7 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
         rw [← hdist_eq]; exact ty_distinctRegions_nodup_fan _
       have hfr_eq : A.fanoutRegions tps θ = regions.flatMap (mapRegionDedup tps θ) := by
         dsimp only [GRegionAbs.fanoutRegions, A]
-        exact eraseDups_eq_self_of_nodup_fan hnd_fr
+        exact eraseDups_eq_self_of_nodup hnd_fr
       have hval_sb : substGValWith false (fun _ => 0) θ (.symB σ τ) = .symB σ (substGTySym θ τ) := by
         simp [substGValWith, hbor_true]
       change LLBCSharp.ToAbsITree m_u _ (substGAbsListFanout false (fun _ => 0) tps θ [A]) _ _
@@ -3600,7 +3587,7 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
       rw [← hdist_eq]; exact ty_distinctRegions_nodup_fan _
     have hfr_eq : A.fanoutRegions tps θ = regions.flatMap (mapRegionDedup tps θ) := by
       dsimp only [GRegionAbs.fanoutRegions, A]
-      exact eraseDups_eq_self_of_nodup_fan hnd_fr
+      exact eraseDups_eq_self_of_nodup hnd_fr
     have hval_sb : substGValWith false (fun _ => 0) θ (.symB σ τ) = .symB σ (substGTySym θ τ) := by
       simp [substGValWith, hbor_true]
     have hlook_sb : (substGStateFanout tps θ Ω_l) (.unnamed u) = some (.symB σ (substGTySym θ τ)) := by

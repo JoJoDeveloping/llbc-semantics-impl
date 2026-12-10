@@ -1113,6 +1113,106 @@ theorem nodup_eraseDups {α : Type _} [BEq α] [LawfulBEq α] (xs : List α) :
     xs.eraseDups.Nodup :=
   nodup_eraseDupsBy_loop_aux (· == ·) (fun _ _ => rfl) xs [] .nil
 
+/-- `List.eraseDups` is the identity on any already-`Nodup` list. -/
+theorem eraseDups_eq_self_of_nodup {α : Type _} [BEq α] [LawfulBEq α] :
+    ∀ {xs : List α}, xs.Nodup → xs.eraseDups = xs
+  | [], _ => rfl
+  | x :: xs, hnd => by
+    rw [List.nodup_cons] at hnd
+    rw [List.eraseDups_cons]
+    have hflt : xs.filter (fun b => !b == x) = xs := by
+      rw [List.filter_eq_self]
+      intro b hb
+      have hne : b ≠ x := fun h => hnd.1 (h ▸ hb)
+      simp [hne]
+    rw [hflt, eraseDups_eq_self_of_nodup hnd.2]
+
+theorem dedupRegionsAux_congr :
+    ∀ {xs s₁ s₂ : List LLBC.RegionVar},
+      (∀ z ∈ xs, s₁.contains z = s₂.contains z) →
+      dedupRegionsAux s₁ xs = dedupRegionsAux s₂ xs
+  | [], _, _, _ => rfl
+  | x :: xs, s₁, s₂, h => by
+    dsimp only [dedupRegionsAux]
+    rw [h x List.mem_cons_self]
+    cases hs : s₂.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      congr 1
+      apply dedupRegionsAux_congr
+      intro z hz
+      apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_cons]
+      have hz' := Bool.eq_iff_iff.mp (h z (List.mem_cons_of_mem _ hz))
+      simp only [List.contains_iff_mem] at hz'
+      exact or_congr Iff.rfl hz'
+    · simp only [↓reduceIte]
+      exact dedupRegionsAux_congr (fun z hz => h z (List.mem_cons_of_mem _ hz))
+
+theorem dedupRegionsAux_cons_not_mem (a : LLBC.RegionVar) (seen ys : List LLBC.RegionVar)
+    (ha : a ∉ ys) :
+    dedupRegionsAux (a :: seen) ys = dedupRegionsAux seen ys :=
+  dedupRegionsAux_congr (fun z hz => by
+    have hne : z ≠ a := fun h => ha (h ▸ hz)
+    apply Bool.eq_iff_iff.mpr
+    simp only [List.contains_iff_mem, List.mem_cons, hne, false_or])
+
+theorem dedupRegionsAux_append_disj (seen xs ys : List LLBC.RegionVar)
+    (hdisj : ∀ x ∈ xs, x ∉ ys) :
+    dedupRegionsAux seen (xs ++ ys) = dedupRegionsAux seen xs ++ dedupRegionsAux seen ys := by
+  induction xs generalizing seen with
+  | nil => rfl
+  | cons x xs ih =>
+    have hx : x ∉ ys := hdisj x List.mem_cons_self
+    have hdisj' : ∀ z ∈ xs, z ∉ ys := fun z hz => hdisj z (List.mem_cons_of_mem _ hz)
+    simp only [List.cons_append, dedupRegionsAux]
+    cases hcx : seen.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte, List.cons_append]
+      rw [ih (x :: seen) hdisj', dedupRegionsAux_cons_not_mem x seen ys hx]
+    · simp only [↓reduceIte]
+      exact ih seen hdisj'
+
+theorem dedupRegionsAux_disj_seen (seen xs : List LLBC.RegionVar)
+    (hdisj : ∀ x ∈ xs, x ∉ seen) :
+    dedupRegionsAux seen xs = dedupRegionsAux [] xs :=
+  dedupRegionsAux_congr (fun z hz => by
+    have hz' : z ∉ seen := hdisj z hz
+    apply Bool.eq_iff_iff.mpr
+    simp only [List.contains_iff_mem, List.not_mem_nil, iff_false]
+    exact hz')
+
+private theorem any_beq_eq_contains_regionVar (x : LLBC.RegionVar) :
+    ∀ (acc : List LLBC.RegionVar), (acc.any fun y => x == y) = acc.contains x
+  | [] => rfl
+  | a :: as => by
+    have hcomm : (x == a) = (a == x) := by
+      rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+      exact @eq_comm _ x a
+    have hcont : (a :: as).contains x = ((a == x) || as.contains x) := by
+      rw [Bool.eq_iff_iff, List.contains_iff_mem, List.mem_cons, Bool.or_eq_true, beq_iff_eq,
+        List.contains_iff_mem]
+      exact or_congr (@eq_comm _ x a) Iff.rfl
+    dsimp only [List.any_cons]
+    rw [hcomm, any_beq_eq_contains_regionVar x as, hcont]
+
+theorem eraseDupsBy_loop_eq_dedupRegionsAux :
+    ∀ (xs acc : List LLBC.RegionVar),
+      List.eraseDupsBy.loop (· == ·) xs acc = acc.reverse ++ dedupRegionsAux acc xs
+  | [], acc => by simp [List.eraseDupsBy.loop, dedupRegionsAux]
+  | x :: xs, acc => by
+    dsimp only [List.eraseDupsBy.loop, dedupRegionsAux]
+    rw [any_beq_eq_contains_regionVar x acc]
+    cases hc : acc.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [eraseDupsBy_loop_eq_dedupRegionsAux xs (x :: acc), List.reverse_cons, List.append_assoc,
+        List.singleton_append]
+    · simp only [↓reduceIte]
+      exact eraseDupsBy_loop_eq_dedupRegionsAux xs acc
+
+theorem dedupRegionsAux_nil_eq_eraseDups (xs : List LLBC.RegionVar) :
+    dedupRegionsAux [] xs = xs.eraseDups := by
+  have h := eraseDupsBy_loop_eq_dedupRegionsAux xs []
+  simpa [List.eraseDups, List.eraseDupsBy] using h.symm
+
 /-- Instantiate outlives edges: combines `baseOutlives` with `(ρ_in, ρ_out)` for each
     unique region `ρ_in` inside `θ tp.id` and declared `ρ_out ∈ tp.outlivesRegions`. -/
 def instOutlives (tps : List TyParamDecl) (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar))

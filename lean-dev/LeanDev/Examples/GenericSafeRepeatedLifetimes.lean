@@ -9,17 +9,17 @@ import LeanDev.Examples.Utils.Ergonomics
 /-!
 # Closed `.NotStuck` Adequacy for Repeated & Mixed Lifetimes (`Examples/GenericSafeRepeatedLifetimes.lean`)
 
-Stage 3 — Lane E-A deliverables proving 7 closed, unconditional
-`_root_.Iris.ProgramLogic.adequate .NotStuck` theorems instantiating single-pass polymorphic
-`GenDeriv`s (`Decls.idGenDeriv`, `Decls.swapGenDeriv`, `Decls.chooseGenDeriv`) with **zero**
-monomorphic `#compile_llbc_prog` re-borrow-checking on any generic callee:
+Stage 3 — Lane E-A deliverables proving Wave A closed, unconditional
+`_root_.Iris.ProgramLogic.adequate .NotStuck` Theorems `#1`–`#3` instantiating single-pass polymorphic
+`GenDeriv`s (`Decls.idGenDeriv`, `Decls.swapGenDeriv`) with **zero** monomorphic `#compile_llbc_prog`
+re-borrow-checking on any generic callee:
 1. `id_same_mut_pair_adequate` (`id<(&'2 mut Int, &'2 mut Int)>`, returns `300`)
 2. `id_rep_mut_triple_adequate` (`id<((&'2 mut Int, &'3 mut Int), &'2 mut Int)>`, returns `600`)
 3. `swap_same_mut_pair_adequate` (`swap<'0, (&'2 mut Int, &'2 mut Int)>`, returns `1000`)
-4. `choose_same_mut_pair_adequate` (`choose<'0, (&'2 mut Int, &'2 mut Int)>`, returns `330`)
-5. `swap_mixed_same_reg_adequate` (`swap<'0, (&'2 mut Int, &'2 Int)>`, returns `142`)
-6. `choose_mixed_same_reg_adequate` (`choose<'0, (&'2 mut Int, &'2 Int)>`, returns `142`)
-7. `choose_same_shr_pair_adequate` (`choose<'0, (&'2 Int, &'2 Int)>`, returns `99`)
+
+Wave A Theorems `#4`–`#5` (`choose_same_mut_pair_adequate`, `swap_mixed_same_reg_adequate`) live in
+`Examples/GenericSafeRepeatedChooseMut.lean`, and `#6`–`#7` (`choose_mixed_same_reg_adequate`,
+`choose_same_shr_pair_adequate`) live in `Examples/GenericSafeRepeatedMixedShr.lean`.
 -/
 
 namespace LeanDev.LLBC.GenericSafeRepeatedLifetimes
@@ -39,12 +39,6 @@ def θ_sameMutPair : TySubst :=
 
 def θ_repMutTriple : TySubst :=
   fun _ => .pair (.pair (.refMut 2 .int) (.refMut 3 .int)) (.refMut 2 .int)
-
-def θ_mixedSameReg : TySubst :=
-  fun _ => .pair (.refMut 2 .int) (.ref 2 .int)
-
-def θ_sameShrPair : TySubst :=
-  fun _ => .pair (.ref 2 .int) (.ref 2 .int)
 
 private abbrev noReorgHintEF (tps : List TyParamDecl) : ReorgHintEF tps := fun _ _ => none
 private abbrev noRelHintEF (tps : List TyParamDecl) : RelHintEF tps := fun _ _ => none
@@ -988,7 +982,7 @@ theorem id_rep_mut_triple_adequate :
     (hwp := fun [_] => mainIdRepMutTriple_wp f_sem_id_rep_mut_triple
       (fun [_] v₀ v₁ v₂ => idRepMutTriple_wp_spec v₀ v₁ v₂))
 
-/-! ## Shared DAG Fanout Helpers (for `swap` and `choose` Sections 3–7) -/
+/-! ## Shared DAG Fanout Helpers (for `swap` in Section 3) -/
 
 private theorem length_ge_two_of_mem_ne {α : Type} {a b : α} {l : List α}
     (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : 2 ≤ l.length := by
@@ -1119,12 +1113,9 @@ local macro "solve_rel_valid_fanout" : tactic =>
 local macro "solve_gty_bool" : tactic =>
   `(tactic| (
     try (intro a b hp
-         first
-         | (simp only [swapGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false, Prod.mk.injEq] at hp;
-            rcases hp with ⟨_, rfl⟩ | ⟨_, rfl⟩)
-         | (simp only [chooseGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false, Prod.mk.injEq] at hp;
-            rcases hp with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩))
-    all_goals simp [swapGenDecl, chooseGenDecl,
+         simp only [swapGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false, Prod.mk.injEq] at hp
+         rcases hp with ⟨_, rfl⟩ | ⟨_, rfl⟩)
+    all_goals simp [swapGenDecl,
       SubstInitFinalDagFanout.tvarIn, SubstInitFinalDagFanout.tvarInList,
       SubstInitFinalDagFanout.explicitRegsIn, SubstInitFinalDagFanout.explicitRegsInList,
       SubstInitFinalDagFanout.adtTyArgsNoBorrows, SubstInitFinalDagFanout.adtTyArgsNoBorrowsList,
@@ -1142,49 +1133,6 @@ local macro "solve_taint_ok" : tactic =>
          | (simp [StateRelGenTaintOk_fan]; done)
          | (dsimp only [StateRelGenTaintOk_fan]; apply And.intro)))))
 
-@[simp] private theorem pickRelBranch_cons_hit {tps : List TyParamDecl} {relHint : RelHint tps}
-    {p q : LLBCSharp.Outcome × GState} {qs : List (LLBCSharp.Outcome × GState)}
-    (heq : p.1 = q.1) {h : StateRelGen tps p.2 q.2} (hopt : relHint p.2 q.2 = some h)
-    (hex : ∃ q' ∈ q :: qs, p.1 = q'.1 ∧ Nonempty (StateRelGen tps p.2 q'.2)) :
-    pickRelBranch relHint hex = ⟨⟨0, Nat.succ_pos _⟩, ⟨heq⟩, h⟩ := by
-  simp only [pickRelBranch, findRelIdx?, heq, ↓reduceDIte, hopt]
-
-private theorem validFanout_pickRelBranch_cons_hit {tps : List TyParamDecl}
-    {relHint : RelHint tps} {θ : TySubst}
-    {p : LLBCSharp.Outcome × GState} {S : List (LLBCSharp.Outcome × GState)}
-    {o₀ o₁ : LLBCSharp.Outcome} {Ω₀ Ω₁ : GState} {qs : List (LLBCSharp.Outcome × GState)}
-    {h : StateRelGen tps Ω₀ Ω₁} (hopt : relHint Ω₀ Ω₁ = some h)
-    (hp : p = (o₀, Ω₀)) (hS : S = (o₁, Ω₁) :: qs) (heq : o₀ = o₁)
-    (hex : ∃ q' ∈ S, p.1 = q'.1 ∧ Nonempty (StateRelGen tps p.2 q'.2))
-    (hvalid : h.validFanout tps θ) :
-    (pickRelBranch relHint hex).2.2.validFanout tps θ := by
-  subst hp; subst hS; subst heq
-  let w := pickRelBranch relHint hex
-  have hw : w = ⟨⟨0, Nat.succ_pos _⟩, ⟨rfl⟩, h⟩ :=
-    pickRelBranch_cons_hit (p := (_, Ω₀)) (q := (_, Ω₁)) rfl hopt hex
-  change w.2.2.validFanout tps θ
-  generalize hw' : w = w' at hw
-  subst hw
-  exact hvalid
-
-private theorem taintOk_pickRelBranch_cons_hit {tps : List TyParamDecl}
-    {relHint : RelHint tps} {ids : List LLBCSharp.AbsId} {b : Bool}
-    {p : LLBCSharp.Outcome × GState} {S : List (LLBCSharp.Outcome × GState)}
-    {o₀ o₁ : LLBCSharp.Outcome} {Ω₀ Ω₁ : GState} {qs : List (LLBCSharp.Outcome × GState)}
-    {h : StateRelGen tps Ω₀ Ω₁} (hopt : relHint Ω₀ Ω₁ = some h)
-    (hp : p = (o₀, Ω₀)) (hS : S = (o₁, Ω₁) :: qs) (heq : o₀ = o₁)
-    (hex : ∃ q' ∈ S, p.1 = q'.1 ∧ Nonempty (StateRelGen tps p.2 q'.2))
-    (htok : StateRelGenTaintOk_fan ids b h) :
-    StateRelGenTaintOk_fan ids b (pickRelBranch relHint hex).2.2 := by
-  subst hp; subst hS; subst heq
-  let w := pickRelBranch relHint hex
-  have hw : w = ⟨⟨0, Nat.succ_pos _⟩, ⟨rfl⟩, h⟩ :=
-    pickRelBranch_cons_hit (p := (_, Ω₀)) (q := (_, Ω₁)) rfl hopt hex
-  change StateRelGenTaintOk_fan ids b w.2.2
-  generalize hw' : w = w' at hw
-  subst hw
-  exact htok
-
 private theorem swap_eval_valid_fanout (θ : TySubst) :
     symEvalStmtGen_validFanout (fun _ _ => none) (fun _ _ => none)
       θ swapGenDeriv.hevalOf := by
@@ -1196,12 +1144,6 @@ noncomputable def swapSemDagFanout (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv
     FnSem EmptyE :=
   synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] []
     swapGenDeriv swapFinalHint
-
-noncomputable def chooseSemDagFanout (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  synthGenFnSemDagFanout (fun _ _ => none) chooseRelHint prog fnEnv θ rem []
-    chooseGenDeriv chooseFinalHint
 
 /-! ## Section 3: `swap_same_mut_pair_adequate` (`swap<'0, (&'2 mut Int, &'2 mut Int)>`) -/
 
@@ -1429,15 +1371,6 @@ private theorem borrowChecksSafeNested_of_synthBlocks {E : Effect}
       initSym_of_initStateAuto? hinit,
       hbody ▸ symEvalStmtITree_of_evalBlocks heval hF,
       hlen, hregs.1, hregs.2, fun _ => rfl, hbranches, hflat⟩
-
-private theorem borrowChecksSafeNested_of_synthBlocks_get {E : Effect}
-    {policy : LLBCSharp.State → LLBCSharp.Stmt → Option (List ReorgStep)}
-    {prog : LLBCSharp.Prog} {fnEnv : FnEnv E} {fd : LLBCSharp.FunDecl}
-    {blocks : List LLBCSharp.Stmt} {s_last : LLBCSharp.Stmt} {fuel : Nat}
-    (hsome : (synthesizeBlocksSemITree? policy prog fnEnv fd blocks s_last fuel).isSome = true) :
-    BorrowChecksSafeNested prog fnEnv fd
-      ((synthesizeBlocksSemITree? policy prog fnEnv fd blocks s_last fuel).get hsome) :=
-  borrowChecksSafeNested_of_synthBlocks (Option.some_get hsome).symm
 
 private def mainSwapSameMutPairB0 : LLBC.Stmt :=
   let pairTy : LLBC.Ty := .pair (.refMut 2 .int) (.refMut 2 .int)

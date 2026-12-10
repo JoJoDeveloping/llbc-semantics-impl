@@ -4239,19 +4239,6 @@ theorem expandSymBVal_toAbsITree {E : Effect} {R : Type} (loanOf : PathLoanFn)
     rw [hb]
     cases path.isEmpty <;> exact .empty (by simp [LLBCSharp.Val.hasNoLoansOrBorrows])
 
-theorem eraseDups_eq_self_of_nodup_ef {α : Type _} [BEq α] [LawfulBEq α] :
-    ∀ {xs : List α}, xs.Nodup → xs.eraseDups = xs
-  | [], _ => rfl
-  | x :: xs, hnd => by
-    rw [List.nodup_cons] at hnd
-    rw [List.eraseDups_cons]
-    have hflt : xs.filter (fun b => !(b == x)) = xs := by
-      rw [List.filter_eq_self]
-      intro b hb
-      simp only [Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq]
-      exact fun h => hnd.1 (h ▸ hb)
-    rw [hflt, eraseDups_eq_self_of_nodup_ef hnd.2]
-
 theorem expandSymBValAbsList_eq_zipIdx (loanOf : PathLoanFn)
     (σ : LLBCSharp.SymId) (aid : LLBCSharp.AbsId) :
     ∀ path idx τc, flatTvarShapeOkExpandFanout τc = true →
@@ -4293,7 +4280,7 @@ theorem expandSymBValAbsList_eq_substGRegionAbs_of_fanout (loanOf : PathLoanFn)
   rw [expandSymBValAbsList_eq_zipIdx loanOf σ aid [] 0 (substGTySym θ τ) hok]
   have hregs : A.fanoutRegions tps θ = tyRefMutRegionsEF (substGTySym θ τ) := by
     simp only [A, GRegionAbs.fanoutRegions, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-      mapRegionDedup, hmap, eraseDups_eq_self_of_nodup_ef hnd]
+      mapRegionDedup, hmap, eraseDups_eq_self_of_nodup hnd]
   have hAer : A.isErased tps θ = false := by
     simp only [A, GRegionAbs.isErased, List.flatMap_cons, List.flatMap_nil, List.append_nil, hmap]
     cases he : tyRefMutRegionsEF (substGTySym θ τ)

@@ -453,6 +453,165 @@ theorem substGValWith_hasPlainTy_multi (expandRefMut : Bool) (loanOf : LLBCSharp
     intro τ hp _ _ _
     simp [GVal.isPlain] at hp
 
+private theorem mem_implicitRegions_iff_cf {gfd : GFunDecl} {tp : TyParamDecl} {r_tp : LLBC.RegionVar} :
+    (tp, r_tp) ∈ gfd.implicitRegions ↔
+      tp ∈ gfd.tyParams ∧ tp.noBorrows = false ∧ tp.implicitRegion = some r_tp := by
+  simp only [GFunDecl.implicitRegions, List.mem_filterMap]
+  constructor
+  · rintro ⟨tp', hmem, h⟩
+    cases hnb : tp'.noBorrows <;> simp [hnb] at h
+    cases hreg : tp'.implicitRegion <;> simp [hreg] at h
+    rcases h with ⟨rfl, rfl⟩
+    exact ⟨hmem, hnb, hreg⟩
+  · rintro ⟨hmem, hnb, hreg⟩
+    exact ⟨tp, hmem, by simp [hnb, hreg]⟩
+
+mutual
+private theorem allRegionsLLBC_eq_nil_of_hasBorrows_false_cf :
+    ∀ (τ : LLBC.Ty), τ.hasBorrows = false → τ.allRegions = []
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .ref _ _, h | .refMut _ _, h => by simp [LLBC.Ty.hasBorrows] at h
+  | .unsafeCell τ', h => by
+    simp only [LLBC.Ty.hasBorrows] at h
+    exact allRegionsLLBC_eq_nil_of_hasBorrows_false_cf τ' h
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+    simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBC.Ty.allRegions, allRegionsLLBC_eq_nil_of_hasBorrows_false_cf τ₀ h.1,
+      allRegionsLLBC_eq_nil_of_hasBorrows_false_cf τ₁ h.2]
+  | .adt (.mk nm args szm m fl rs bms), h => by
+    simp only [LLBC.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq, Bool.or_eq_false_iff] at h
+    have hrs : rs = [] := by
+      cases rs with | nil => rfl | cons _ _ => exact Bool.noConfusion h.1
+    simp [LLBC.Ty.allRegions, LLBC.AdtSpec.allRegions, hrs]
+    exact allRegionsList_eq_nil_of_hasBorrows_false_cf args h.2
+termination_by τ => sizeOf τ
+decreasing_by all_goals (simp_wf; try omega)
+
+private theorem allRegionsList_eq_nil_of_hasBorrows_false_cf :
+    ∀ (xs : LLBC.TyList), xs.hasBorrows = false → xs.allRegions = []
+  | .nil, _ => rfl
+  | .cons x xs', h => by
+    simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBC.TyList.allRegions, allRegionsLLBC_eq_nil_of_hasBorrows_false_cf x h.1,
+      allRegionsList_eq_nil_of_hasBorrows_false_cf xs' h.2]
+termination_by xs => sizeOf xs
+decreasing_by all_goals (simp_wf; try omega)
+end
+
+private theorem allRegions_eq_nil_of_hasBorrows_false_cf :
+    ∀ {τ : LLBCSharp.Ty}, τ.hasBorrows = false → τ.allRegions = [] := by
+  intro τ h
+  induction τ with
+  | bool | int | unit | rawPtr _ => rfl
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at h
+  | unsafeCell τ' ih =>
+    simp only [LLBCSharp.Ty.hasBorrows] at h
+    exact ih h
+  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.allRegions, ih₀ h.1, ih₁ h.2]
+  | adt s =>
+    rcases s with ⟨nm, args, szm, m, fl, rs, bms⟩
+    simp only [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq, Bool.or_eq_false_iff] at h
+    have hrs : rs = [] := by
+      cases rs with | nil => rfl | cons _ _ => exact Bool.noConfusion h.1
+    simp [LLBCSharp.Ty.allRegions, LLBC.AdtSpec.allRegions, hrs]
+    exact allRegionsList_eq_nil_of_hasBorrows_false_cf args h.2
+
+theorem instRegions_eq_append_flat_multi {gfd : GFunDecl} {θ : TySubst}
+    (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
+    (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
+    (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true) :
+    instRegions gfd.tyParams gfd.regions θ =
+      gfd.regions ++ gfd.implicitRegions.flatMap
+        (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups) := by
+  dsimp only [instRegions]
+  have himp_part :
+      (gfd.tyParams.flatMap fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) =
+      gfd.implicitRegions.flatMap (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) := by
+    have hsub : ∀ xs : List TyParamDecl,
+        (∀ tp ∈ xs, tp ∈ gfd.tyParams) →
+        (xs.flatMap fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) =
+        ((xs.filterMap fun tp => if tp.noBorrows then none else tp.implicitRegion.map (tp, ·)).flatMap
+          fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) := by
+      intro xs hxs
+      induction xs with
+      | nil => rfl
+      | cons tp tps ih =>
+        have htp := hxs tp List.mem_cons_self
+        have htail := ih (fun tp' hm => hxs tp' (List.mem_cons_of_mem _ hm))
+        dsimp only [List.flatMap_cons, List.filterMap_cons]
+        cases hnb : tp.noBorrows
+        · obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp (himp_complete tp htp hnb)
+          simp only [hr, Option.map_some, List.flatMap_cons]
+          exact congrArg (_ ++ ·) htail
+        · have hnoBor : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false :=
+            (hval tp htp).2.2.2.2.2.2.2.2.1 hnb
+          have hnil : (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions = [] :=
+            allRegions_eq_nil_of_hasBorrows_false_cf hnoBor
+          simp [hnil]
+          exact htail
+    exact hsub gfd.tyParams (fun _ hm => hm)
+  rw [himp_part]
+  have hnd_imp : (gfd.implicitRegions.map (fun p => p.1.id)).Nodup := by
+    have hsub : ∀ xs : List TyParamDecl, (xs.map TyParamDecl.id).Nodup →
+        ((xs.filterMap fun tp => if tp.noBorrows then none else tp.implicitRegion.map (tp, ·)).map
+          (fun p => p.1.id)).Nodup := by
+      intro xs hxs
+      induction xs with
+      | nil => exact .nil
+      | cons x xs ih =>
+        simp only [List.map_cons, List.nodup_cons] at hxs
+        dsimp only [List.filterMap_cons]
+        cases hxb : x.noBorrows
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          cases x.implicitRegion with
+          | none => exact ih hxs.2
+          | some r =>
+            simp only [Option.map_some, List.map_cons]
+            rw [List.nodup_cons]
+            refine ⟨fun hm => hxs.1 (by
+              rw [List.mem_map] at hm
+              rcases hm with ⟨⟨tp', r'⟩, hmem', heq⟩
+              dsimp only at heq
+              rw [List.mem_filterMap] at hmem'
+              rcases hmem' with ⟨tp'', hmem'', hopt⟩
+              cases hnb'' : tp''.noBorrows <;> simp [hnb''] at hopt
+              cases hreg'' : tp''.implicitRegion <;> simp [hreg''] at hopt
+              rcases hopt with ⟨rfl, rfl⟩
+              exact heq ▸ List.mem_map_of_mem hmem''), ih hxs.2⟩
+        · simp only [↓reduceIte]
+          exact ih hxs.2
+    exact hsub gfd.tyParams hnd_id
+  have hdedup_imps : ∀ (seen : List LLBC.RegionVar) (ps : List (TyParamDecl × LLBC.RegionVar)),
+      (∀ p ∈ ps, p.1 ∈ gfd.tyParams) → (ps.map (fun p => p.1.id)).Nodup →
+      (∀ p ∈ ps, ∀ ρ ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions, ρ ∉ seen) →
+      dedupRegionsAux seen (ps.flatMap (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)) =
+        ps.flatMap (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups) := by
+    intro seen ps hsub hndp hdisj_s
+    induction ps with
+    | nil => rfl
+    | cons p ps ih =>
+      simp only [List.map_cons, List.nodup_cons] at hndp
+      simp only [List.flatMap_cons]
+      have hp_mem : p.1 ∈ gfd.tyParams := hsub p List.mem_cons_self
+      have hdisj_tail : ∀ ρ₁ ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions,
+          ρ₁ ∉ ps.flatMap (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) := by
+        intro ρ₁ hρ₁ hρ₂
+        rw [List.mem_flatMap] at hρ₂
+        rcases hρ₂ with ⟨q, hq, hρq⟩
+        have hq_mem : q.1 ∈ gfd.tyParams := hsub q (List.mem_cons_of_mem _ hq)
+        have hne_id : q.1.id ≠ p.1.id := fun heq => hndp.1 (heq ▸ List.mem_map_of_mem hq)
+        exact (hval p.1 hp_mem).2.2.2.2.2.2.2.2.2.2 q.1 hq_mem hne_id ρ₁ hρ₁ hρq
+      rw [dedupRegionsAux_append_disj seen _ _ hdisj_tail,
+        dedupRegionsAux_disj_seen seen _ (hdisj_s p List.mem_cons_self),
+        dedupRegionsAux_nil_eq_eraseDups,
+        ih (fun q hq => hsub q (List.mem_cons_of_mem _ hq)) hndp.2
+          (fun q hq => hdisj_s q (List.mem_cons_of_mem _ hq))]
+  rw [hdedup_imps gfd.regions gfd.implicitRegions (fun p hp => (mem_implicitRegions_iff_cf.mp hp).1) hnd_imp
+    (fun ⟨tp, r_tp⟩ hm ρ hρ_tp hρ_base =>
+      (hval tp (mem_implicitRegions_iff_cf.mp hm).1).2.2.2.2.2.2.2.2.2.1 ρ hρ_tp hρ_base)]
+
 /-! ## Section 2: Collision-Free Cantor Pairing (`fanoutAbsId`) -/
 
 /-- Collision-free bijective Cantor pairing encoding `(aid, idx) ↦ AbsId`. -/

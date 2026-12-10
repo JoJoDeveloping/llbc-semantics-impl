@@ -264,19 +264,6 @@ private theorem find?_zip_unique_fst {α β : Type} [BEq β] [LawfulBEq β]
         simp only [List.zip_cons_cons, List.find?_cons, List.getElem_cons_succ, hne]
         exact ih hlen hnd.2 hj
 
-private theorem eraseDups_eq_self_of_nodup_abs :
-    ∀ {xs : List LLBC.RegionVar}, xs.Nodup → xs.eraseDups = xs
-  | [], _ => rfl
-  | x :: xs, hnd => by
-    rw [List.nodup_cons] at hnd
-    rw [List.eraseDups_cons]
-    have hflt : xs.filter (fun b => !b == x) = xs := by
-      rw [List.filter_eq_self]
-      intro b hb
-      have hne : b ≠ x := fun h => hnd.1 (h ▸ hb)
-      simp [hne]
-    rw [hflt, eraseDups_eq_self_of_nodup_abs hnd.2]
-
 private theorem eraseDups_isEmpty_eq_abs (xs : List LLBC.RegionVar) :
     xs.eraseDups.isEmpty = xs.isEmpty := by
   cases h1 : xs.eraseDups with
@@ -369,7 +356,7 @@ theorem fd_regions_nodup {gfd : GFunDecl} {θ : TySubst}
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true) :
     (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions.Nodup := by
   dsimp only [substGFunDecl, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl]
-  rw [instRegions_eq_append_flat_multi hval hnd_id himp_complete hnodupRegs]
+  rw [instRegions_eq_append_flat_multi hval hnd_id himp_complete]
   rw [List.nodup_append]
   refine ⟨(List.nodup_append.mp hnodupRegs).1, ?_, ?_⟩
   · exact nodup_flatMap_regions hval hnd_id (fun p hp => (mem_implicitRegions_iff.mp hp).1)
@@ -387,7 +374,7 @@ theorem fanoutDagAbsIds_length (gfd : GFunDecl) (θ : TySubst)
     (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
-    (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (_hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true)
     {absIds mainImpIds : List LLBCSharp.AbsId}
     (hlenAbs : absIds.length = gfd.regions.length)
@@ -395,7 +382,7 @@ theorem fanoutDagAbsIds_length (gfd : GFunDecl) (θ : TySubst)
     (fanoutDagAbsIds gfd θ absIds mainImpIds).length =
       (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions.length := by
   dsimp only [substGFunDecl, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl]
-  rw [instRegions_eq_append_flat_multi hval hnd_id himp_complete hnodupRegs]
+  rw [instRegions_eq_append_flat_multi hval hnd_id himp_complete]
   dsimp only [fanoutDagAbsIds]
   simp only [List.length_append, List.length_map, hlenAbs]
   congr 1
@@ -1085,7 +1072,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
   have hdisj_regs := (List.nodup_append.mp hnodupRegs).2.2
   have hfd_regs : fd.regions = gfd.regions ++
       gfd.implicitRegions.flatMap (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups) :=
-    instRegions_eq_append_flat_multi hval hnd_id himp_complete hnodupRegs
+    instRegions_eq_append_flat_multi hval hnd_id himp_complete
   have hfd_nest : fd.nestedInnerRegionsDag = gfd.implicitRegions.flatMap (fun (tp, r_tp) =>
       if (gfd.outerRegionsOfImplicit r_tp).isEmpty then []
       else (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups) :=
@@ -1725,7 +1712,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
                               (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups := by
                             simp only [GRegionAbs.fanoutRegions, hAp_regs, List.flatMap_singleton,
                               mapRegionDedup, mapRegion_implicit hnodupRegs hnone θ hp_reg.1 hp_reg.2.2]
-                            exact eraseDups_eq_self_of_nodup_abs (nodup_eraseDups _)
+                            exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
                           have hcnt : A_pipe.fanoutCount gfd.tyParams θ =
                               (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.length := by
                             simp [GRegionAbs.fanoutCount, hAp_ner, GRegionAbs.isFannedOut,
@@ -1803,9 +1790,9 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
             have hmap_ρ_dedup : (mapRegionDedup gfd.tyParams θ ρ).eraseDups = [ρ] := by
               have h1 : mapRegionDedup gfd.tyParams θ ρ = [ρ] := by
                 simp only [mapRegionDedup, hmap_ρ]
-                exact eraseDups_eq_self_of_nodup_abs (by simp)
+                exact eraseDups_eq_self_of_nodup (by simp)
               rw [h1]
-              exact eraseDups_eq_self_of_nodup_abs (by simp)
+              exact eraseDups_eq_self_of_nodup (by simp)
             dsimp only [substGRegionAbsFanout?, GRegionAbs.isErased, GRegionAbs.isFannedOut,
               GRegionAbs.fanoutRegions]
             simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, List.flatMap_singleton,
@@ -2314,11 +2301,11 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
                   have hfr_p : Ap.fanoutRegions gfd.tyParams θ =
                       (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups := by
                     simp only [GRegionAbs.fanoutRegions, Ap, List.flatMap_singleton, mapRegionDedup, hmap_r]
-                    exact eraseDups_eq_self_of_nodup_abs (nodup_eraseDups _)
+                    exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
                   have hfr_m : Am.fanoutRegions gfd.tyParams θ =
                       (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups := by
                     simp only [GRegionAbs.fanoutRegions, Am, List.flatMap_singleton, mapRegionDedup, hmap_r]
-                    exact eraseDups_eq_self_of_nodup_abs (nodup_eraseDups _)
+                    exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
                   have hfan_p : substGRegionAbsFanout? false (fun _ => 0) gfd.tyParams θ metaList Ap =
                       ((LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.zipIdx 0).map fun (c, idx) =>
                         substGRegionAbsOne false (fun _ => 0) gfd.tyParams θ metaList Ap idx [c] (some c) := by
@@ -2565,7 +2552,7 @@ theorem buildGenAbsList_subst_dag_fanout {gfd : GFunDecl} {θ : TySubst} (b : Bo
                 · have hfr_m : Am.fanoutRegions gfd.tyParams θ =
                       (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups := by
                     simp only [GRegionAbs.fanoutRegions, Am, List.flatMap_singleton, mapRegionDedup, hmap_r]
-                    exact eraseDups_eq_self_of_nodup_abs (nodup_eraseDups _)
+                    exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
                   have hfan_m : substGRegionAbsFanout? false (fun _ => 0) gfd.tyParams θ metaList Am =
                       ((LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.zipIdx 0).map fun (c, idx) =>
                         substGRegionAbsOne false (fun _ => 0) gfd.tyParams θ metaList Am idx [c] (some c) := by

@@ -1459,7 +1459,7 @@ theorem expandSymBVal_toAbs_grouped_itree {E : Effect} {R : Type}
       dsimp only [A, GRegionAbs.fanoutRegions, uniqRegs, τc]
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup]
       rw [hmap]
-      exact eraseDups_eq_self_of_nodup_ef (nodup_eraseDups _)
+      exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
     have hAer : A.isErased tps θ = false := by
       dsimp only [A, GRegionAbs.isErased]
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hmap]

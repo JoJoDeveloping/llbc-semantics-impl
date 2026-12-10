@@ -80,12 +80,12 @@ theorem tpNested2Regions_eq_of_valid {tps : List TyParamDecl} {fnRegs : List LLB
     · simp [tpNested2Regions, hτs, hbor, hed]
     · simp [tpNested2InnerRegions, hτs, hbor, hed]
 
-private theorem dedupRegionsAux_cons_mem {seen : List LLBC.RegionVar} {a : LLBC.RegionVar}
+private theorem dedupRegionsAux_cons_mem_n2 {seen : List LLBC.RegionVar} {a : LLBC.RegionVar}
     (ha : a ∈ seen) (xs : List LLBC.RegionVar) :
     dedupRegionsAux seen (a :: xs) = dedupRegionsAux seen xs := by
   simp [dedupRegionsAux, ha]
 
-private theorem dedupRegionsAux_cons_not_mem {seen : List LLBC.RegionVar} {a : LLBC.RegionVar}
+private theorem dedupRegionsAux_cons_not_mem_n2 {seen : List LLBC.RegionVar} {a : LLBC.RegionVar}
     (ha : a ∉ seen) (xs : List LLBC.RegionVar) :
     dedupRegionsAux seen (a :: xs) = a :: dedupRegionsAux (a :: seen) xs := by
   simp [dedupRegionsAux, ha]
@@ -141,7 +141,7 @@ private theorem dedupRegionsAux_append_nested2 {tps : List TyParamDecl}
         | nil => rfl
         | cons x xs ihxs =>
           rcases hxs x List.mem_cons_self with rfl
-          rw [List.cons_append, dedupRegionsAux_cons_mem (List.mem_cons_self)]
+          rw [List.cons_append, dedupRegionsAux_cons_mem_n2 (List.mem_cons_self)]
           exact ihxs (fun z hz => hxs z (List.mem_cons_of_mem _ hz))
       cases hτin : τ_in.allRegions with
       | nil =>
@@ -151,8 +151,8 @@ private theorem dedupRegionsAux_append_nested2 {tps : List TyParamDecl}
           (ValidTySubstNested2.nested2_mem_eraseDups_iff hed (r := r₀)).mp (by rw [hτin]; exact List.mem_cons_self)
         rw [hr₀] at hτin
         rw [har, hτin, List.cons_append, List.cons_append,
-          dedupRegionsAux_cons_not_mem hro_not_seen,
-          dedupRegionsAux_cons_not_mem (by simp [hne_ri_ro, hri_not_seen])]
+          dedupRegionsAux_cons_not_mem_n2 hro_not_seen,
+          dedupRegionsAux_cons_not_mem_n2 (by simp [hne_ri_ro, hri_not_seen])]
         have hrest_eq : ∀ r ∈ rest, r = ρ_in := fun r hr =>
           (ValidTySubstNested2.nested2_mem_eraseDups_iff hed (r := r)).mp
             (by rw [hτin]; exact List.mem_cons_of_mem _ hr)
@@ -515,10 +515,27 @@ theorem find?_id_eq_some_of_nodup :
       rw [hne]
       exact find?_id_eq_some_of_nodup hnd.2 htail
 
+mutual
+private theorem containsTvarList_false_of_noBorrowTvarInList {tps : List TyParamDecl} {tp : TyParamDecl}
+    (htp : tp ∈ tps) (hnd : (tps.map TyParamDecl.id).Nodup) (hnb : tp.noBorrows = false) :
+    ∀ τs : GTyList, noBorrowTvarInList tps τs = true → τs.containsTvar tp.id = false
+  | .nil, _ => rfl
+  | .cons a τs, h => by
+    simp only [noBorrowTvarInList, Bool.and_eq_true] at h
+    simp [GTyList.containsTvar, containsTvar_false_of_noBorrowTvarIn htp hnd hnb a h.1,
+      containsTvarList_false_of_noBorrowTvarInList htp hnd hnb τs h.2]
+
+private theorem containsTvarAdt_false_of_noBorrowTvarInAdt {tps : List TyParamDecl} {tp : TyParamDecl}
+    (htp : tp ∈ tps) (hnd : (tps.map TyParamDecl.id).Nodup) (hnb : tp.noBorrows = false) :
+    ∀ s : GAdtSpec, noBorrowTvarInAdt tps s = true → s.containsTvar tp.id = false
+  | .mk _ args _ _ _ _ _ _ _ _, h => by
+    simp only [noBorrowTvarInAdt] at h
+    exact containsTvarList_false_of_noBorrowTvarInList htp hnd hnb args h
+
 private theorem containsTvar_false_of_noBorrowTvarIn {tps : List TyParamDecl} {tp : TyParamDecl}
     (htp : tp ∈ tps) (hnd : (tps.map TyParamDecl.id).Nodup) (hnb : tp.noBorrows = false) :
     ∀ τ : GTy, noBorrowTvarIn tps τ = true → τ.containsTvar tp.id = false
-  | .bool, _ | .int, _ | .unit, _ | .adt _, _ => rfl
+  | .bool, _ | .int, _ | .unit, _ => rfl
   | .pair a b, h | .sum a b, h => by
     simp only [noBorrowTvarIn, Bool.and_eq_true] at h
     simp [GTy.containsTvar, containsTvar_false_of_noBorrowTvarIn htp hnd hnb a h.1,
@@ -526,6 +543,9 @@ private theorem containsTvar_false_of_noBorrowTvarIn {tps : List TyParamDecl} {t
   | .ref _ a, h | .refMut _ a, h | .rawPtr a, h | .unsafeCell a, h => by
     simp only [noBorrowTvarIn] at h
     exact containsTvar_false_of_noBorrowTvarIn htp hnd hnb a h
+  | .adt s, h => by
+    simp only [noBorrowTvarIn] at h
+    exact containsTvarAdt_false_of_noBorrowTvarInAdt htp hnd hnb s h
   | .tvar α, h => by
     by_cases heq : tp.id == α
     · have hid : α = tp.id := (beq_iff_eq.mp heq).symm
@@ -534,6 +554,7 @@ private theorem containsTvar_false_of_noBorrowTvarIn {tps : List TyParamDecl} {t
       rw [find?_id_eq_some_of_nodup hnd htp] at h
       cases hnb.symm.trans h
     · simp [GTy.containsTvar, heq]
+end
 
 private theorem mem_collectNestedOuterRegions_of_containsTvar {tps : List TyParamDecl}
     {θ : TySubst} (hnd : (tps.map TyParamDecl.id).Nodup)

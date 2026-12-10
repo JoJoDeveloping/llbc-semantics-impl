@@ -25,19 +25,6 @@ section TopLowering
 
 /-! ## Section 1: `gInstSig_erasedAbsEmptyVals_fanout` & List/Zip Infrastructure -/
 
-private theorem eraseDups_eq_self_of_nodup_final :
-    ∀ {xs : List LLBC.RegionVar}, xs.Nodup → xs.eraseDups = xs
-  | [], _ => rfl
-  | x :: xs, hnd => by
-    rw [List.nodup_cons] at hnd
-    rw [List.eraseDups_cons]
-    have hflt : xs.filter (fun b => !b == x) = xs := by
-      rw [List.filter_eq_self]
-      intro b hb
-      have hne : b ≠ x := fun h => hnd.1 (h ▸ hb)
-      simp [hne]
-    rw [hflt, eraseDups_eq_self_of_nodup_final hnd.2]
-
 private theorem wellTypedArgDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ : List LLBC.RegionVar}
     (hsub : ∀ r ∈ R₁, r ∈ R₂) :
     ∀ {allowAny : Bool} {v : LLBCSharp.Val} {τ : LLBCSharp.Ty},
@@ -642,7 +629,7 @@ private theorem projInputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs 
           have hmr' : mapRegion tps θ r = [r] := by simpa using hmr
           have hmrd : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [r] := by
             simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup, hmr']
-            exact eraseDups_eq_self_of_nodup_final (nodup_eraseDups _)
+            exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
           dsimp only [substGAbsProjDedup?, substGAbsProjAt?]
           rw [hmrd, hmr, hcr]; simp
         rw [hhd, ih.2]
@@ -657,7 +644,7 @@ private theorem projInputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs 
       have hmr' : mapRegion tps θ r = [r] := by simpa using hmr
       have hmrd : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [r] := by
         simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup, hmr']
-        exact eraseDups_eq_self_of_nodup_final (nodup_eraseDups _)
+        exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
       dsimp only [substGAbsProjDedup?, substGAbsProjAt?]
       rw [hmrd, hmr, hcr]; simp
     rw [hhd]
@@ -729,7 +716,7 @@ private theorem projOutputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs
         have hmr' : mapRegion tps θ r = [r] := by simpa using hmr
         have hmrd : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [r] := by
           simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup, hmr']
-          exact eraseDups_eq_self_of_nodup_final (nodup_eraseDups _)
+          exact eraseDups_eq_self_of_nodup (nodup_eraseDups _)
         dsimp only [substGAbsProjDedup?, substGAbsProjAt?]
         rw [hmrd, hmr, hcr]; simp
       rw [hhd]
@@ -1444,15 +1431,15 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     fun r _ => mapRegionDedup_nodup_multi
   have hmr_d_eq : ∀ {r : LLBC.RegionVar}, mapRegion tps θ r = [r] → mapRegionDedup tps θ r = [r] := fun {r} h => by
     simp only [mapRegionDedup, h]
-    exact eraseDups_eq_self_of_nodup_final (by simp)
+    exact eraseDups_eq_self_of_nodup (by simp)
   have hmr_d_emp : ∀ r, (mapRegionDedup tps θ r).isEmpty = (mapRegion tps θ r).isEmpty := fun r => by
     have h1 := flatMap_mapRegionDedup_eraseDups_isEmpty tps θ [r]
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at h1
-    rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r)] at h1
+    rw [eraseDups_eq_self_of_nodup (mapRegionDedup_nodup tps θ r)] at h1
     exact h1
   have hmr_d_fregs : ∀ r, ([r].flatMap (mapRegionDedup tps θ)).eraseDups = mapRegionDedup tps θ r := fun r => by
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    exact eraseDups_eq_self_of_nodup_final mapRegionDedup_nodup_multi
+    exact eraseDups_eq_self_of_nodup mapRegionDedup_nodup_multi
   have hnd_main : (absIds ++ mainImpIds).Nodup := by
     rw [List.nodup_append] at hnodupAbs ⊢
     have h1 := List.nodup_append.mp hnodupAbs.1
@@ -1656,7 +1643,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         GRegionAbs.fanoutCount, GRegionAbs.fanoutRegions] at hres
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.length_singleton, beq_self_eq_true, Bool.and_true] at hres
-      rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
+      rw [eraseDups_eq_self_of_nodup (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
       exact hres.trans (hmeta_clean _ _ _ _ _)
     · have hof' : (outerOf r').isEmpty = false := Bool.eq_false_iff.mpr ho'
       have hmem : A_main_wait_fn r' ∈ newAbs := by
@@ -1669,7 +1656,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         GRegionAbs.fanoutCount, GRegionAbs.fanoutRegions] at hres
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.length_singleton, beq_self_eq_true, Bool.and_true] at hres
-      rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
+      rw [eraseDups_eq_self_of_nodup (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
       exact hres.trans (hmeta_clean _ _ _ _ _)
   have hmeta_pipe : ∀ r' ∈ nestedRegs,
       metaList.find? (fun e => e.1 == pipeIdOf r') =
@@ -1691,7 +1678,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       GRegionAbs.fanoutCount, GRegionAbs.fanoutRegions] at hres
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
       List.length_singleton, beq_self_eq_true, Bool.and_true] at hres
-    rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
+    rw [eraseDups_eq_self_of_nodup (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
     exact hres.trans (hmeta_clean _ _ _ _ _)
   have hvals_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
       (if idx == 0 then ((A_in_vals r ++ (A_out r).1).map (substGValWith false (fun _ => 0) θ)) else []) =
