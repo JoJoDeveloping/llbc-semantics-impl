@@ -26,8 +26,10 @@ inside a single type argument `T` **and** richer `&mut`-in-`T` instantiations
         and `mapRegion` / `substGAbsProj?` in
         [`Generic/BorrowCheck.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean)
         stay untouched so `SubstCore`, `SubstInstSig`, `SubstGInstSig`,
-        `SubstStateRel`, `SubstInitFinal`, `SubstInitFinalDag`, `SubstTop`,
-        `SubstTopExpand`, and `SubstTopNestedCall` require **zero refactoring**.
+        `SubstStateRel`, `SubstInitFinal`, `SubstInitFinalDag` (aside from a
+        1-line `List.mem_eraseDups.mp` membership unwrap at `#L1946` for
+        `instOutlives`), `SubstTop`, `SubstTopExpand`, and `SubstTopNestedCall`
+        require **zero refactoring**.
     -   Repeated-lifetime lowering is unified cleanly inside `ValidTySubstMulti`
         (`Subst*Fanout*` + a new companion `SubstTopExpandFanoutMerge.lean`),
         while new `&mut`-in-`T` capabilities live in dedicated companion modules
@@ -97,8 +99,10 @@ any `GenDeriv`):
         `(LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap`.
     -   Because `ρ_in ∈ xs.eraseDups ↔ ρ_in ∈ xs` and `[].eraseDups = []` by
         `rfl`, all 11 existing `instOutlives` call sites across `Generic/*` and
-        `Examples/*` remain valid with zero or 1-line `List.mem_eraseDups`
-        adjustments.
+        `Examples/*` remain valid with zero edits aside from a 1-line
+        `have hc := List.mem_eraseDups.mp hc` unwrap in
+        `SubstInitFinalDag.outlivesChildrenFor_substGFunDecl_eq_nil`
+        (`SubstInitFinalDag.lean:1946`).
 
 #### Step A2 — Drop `τs.allRegions.Nodup` from `ValidTySubstMulti` & Deduplicate Fan-Out Region Projection (`Subst*Fanout*.lean`)
 
@@ -127,7 +131,14 @@ any `GenDeriv`):
         though `hasMutSignature = true`), and check
         `1 < (toSymbolicTy (θ q.1.id)).allRegions.length` instead of
         `1 < (toSymbolicTy (θ q.1.id)).allRegions.eraseDups.length`.
--   **Changes (`~250` LOC across `Subst*Fanout*.lean`)**:
+    5.  In `SubstReorgFanout.lean:2521` and `SubstTopFanout.lean:2913`,
+        `ReorgGen.splitPendingValidFanout` compares untainted
+        `substGStateFanout tps θ (updateGAbsListMulti ...)` (`noPureShr = false`
+        on `A_pipe`) against `LLBCSharp.updateAbsListMulti` (which sets
+        `noPureShr = true` whenever `T` contains `.ref`, blocking
+        `choose<'0, (&'2 Int, &'2 Int)>` and
+        `choose<'0, (&'2 mut Int, &'2 Int)>`).
+-   **Changes (`~450` LOC across `Subst*Fanout*.lean`)**:
     1.  **`SubstCoreFanout.lean`**:
         -   Delete `τs.allRegions.Nodup` (and `decide τs.allRegions.Nodup`) from
             `ValidTySubstMulti` (`12 → 11` conjuncts) and
@@ -143,7 +154,17 @@ any `GenDeriv`):
             (`cOpt = some c`) and non-fanned-out (`cOpt = none`) concrete
             abstractions and projector region lists are unconditionally `Nodup`
             via `Generic.nodup_eraseDups`.
-    2.  **`SubstReorgFanout.lean` & `SubstGInstSigFanout.lean`**:
+    2.  **`SubstStateRelFanout.lean` & `SubstStateRelFanoutMain.lean`**:
+        -   Migrate non-fanned-out (`cOpt = none` / `isFannedOut = false`)
+            `substGAbsProj?` and `fanoutRegions` sites (including
+            `synthStateRelGenITreeFanout`'s non-fanned `.absPermProjs` branch at
+            `SubstStateRelFanoutMain.lean:968`, `StateRelGen.validFanout`'s
+            `.toAbs` / `.toAbsSymB` guards at `#L984-1000`, and
+            `SubstStateRelFanout.lean`'s `substSymB_regime{1,3}`,
+            `absPermProjs_substFanout`, `toAbsGen_toITreeFanout`, and
+            `toAbsSymB_substFanout` lemmas) to `substGAbsProjDedup?` and
+            `(regions.flatMap (mapRegionDedup tps θ)).eraseDups`.
+    3.  **`SubstReorgFanout.lean` & `SubstGInstSigFanout.lean`**:
         -   Discharge `(mapRegionDedup tps θ r).Nodup` unconditionally via
             `Generic.nodup_eraseDups` (keeping raw `mapRegion` in
             `substGTySym_allRegions_eq_flatMap_multi` and `regionCountsGen`,
@@ -158,13 +179,23 @@ any `GenDeriv`):
             (`#L1311, 2313, 2317, 2387-2388, 2851, 2867, 2915`) to use
             `(R.flatMap (mapRegionDedup tps θ)).eraseDups` and
             `substGAbsProjDedup?`.
+        -   Mirror non-fanout `SubstTop.lean:815-840, 3040-3117` across
+            `SubstReorgFanout.lean` and `SubstTopFanout.lean`: compare
+            `substGStateFanout tps θ (updateGAbsListMulti tps Ω₂ targets v_gb
+            τ_in)` against `updateAbsListMultiKeepNoPureShr` in
+            `ReorgGen.splitPendingValidFanout` and thread
+            `SymEvalStmtGenSplitTaintOk_fan θ g_ids b d`
+            (`(b = true → ∀ t ∈ targets, t.pipeId ∈ g_ids) ∧ (b = false → ...)`)
+            through `symEvalStmtGen_postSplit_fanout_tainted` (so `A_pipe_c`
+            already has `noPureShr = true` under `b = true` when `T` contains
+            `.ref` in `choose`).
         -   In `SubstGInstSigFanout.lean`, update `bs_c`, `g_c`, and
             `split_proj_parts_congr` in `projPartition_bs_congr`
             (`#L1950, 1957, 2021`) to iterate over `mapRegionDedup tps θ` so
             positional bitmasks `projPosMask τ [c]` are summed once per unique
             concrete region `c` rather than double-counted on repeated
             lifetimes.
-    3.  **`SubstInitFinalDagFanout{,Abs,Top}.lean` & `SubstTopFanout.lean`**:
+    4.  **`SubstInitFinalDagFanout{,Abs,Top}.lean` & `SubstTopFanout.lean`**:
         -   Fix `SubstInitFinalDagFanout.giveBackLLBCTy?` on `.pair τ₀ τ₁` to
             match `DataVal.combinePairBackTy`: `match giveBackLLBCTy? R τ₀,
             giveBackLLBCTy? R τ₁ with | some a, some b => some (.pair a b) |
@@ -176,11 +207,19 @@ any `GenDeriv`):
             `dagNestedInner_substGFunDecl_eq_multi`
             (`SubstInitFinalDagFanoutTop.lean:1967`),
             `instRegions_eq_append_flat_fanout`, `fanoutDagAbsIds`,
-            `fanoutDagPipeIds`, and `1 < ...allRegions.eraseDups.length`.
+            `fanoutDagPipeIds`, and `1 < ...allRegions.eraseDups.length` (plus
+            an explicit-region / `Nodup` hypothesis on `A.regions` in
+            `SubstTopFanout.substGAbsListFanout_explicit_eq_map` at `#L631`).
         -   Relax `himpLinksValid` / `GenDerivDagExitValidFanout` (`#L4489`) to
-            `(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature =
-            true ∨ (gLinkLLBCTy? θ c l).isSome = true` (matching Stage 3b-1's
-            `SubstTop.lean:3798`).
+            `((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature =
+            true ∨ (gLinkLLBCTy? θ c l).isSome = true) ∧ (∀ σ τ, l = .symProj σ
+            τ → (substGTySym θ τ).containsRegion c = true)` (preserving
+            `buildGenAbsList_subst_dag_fanout`'s `himp_symProj_cr`), and weaken
+            `remSlotTysFor_substGFunDecl_of_remSlotTysForSubst_fanout`'s
+            `hvalid` (`SubstInitFinalDagFanoutTop.lean:1857`) to `(gLinkLLBCTy?
+            θ c l).map (LLBCSharp.eraseTyData ∘ LLBCSharp.toSymbolicTy) =
+            (substGInternalLink θ l).dataTy c` (handling both `some` and `none`
+            for `choose<'0, (&'2 Int, &'2 Int)>`).
 
 #### Step A3 — Companion Module `Generic/SubstTopExpandFanoutMerge.lean` for Expand+Fan-Out Grouping (`id<(&'2 mut Int, &'2 mut Int)>` & `id<((&'2 mut Int, &'3 mut Int), &'2 mut Int)>`)
 
@@ -244,12 +283,18 @@ any `GenDeriv`):
             (`MergeAbs.union L Dummy (fanoutAbsId absId j)`), cleanly renaming
             `L` to `fanoutAbsId absId j` and appending `A_{c_j}` at the tail in
             exact `eraseDups` order with zero `Basic/*` edits!
-    -   Make thin (`~150` LOC total) call-site updates in
-        `SubstTopExpandFanout{,Top,Final}.lean` (`fanoutMappedProjsExpandPath`
-        using `substGAbsProjDedup?`, `flatExpandFanoutAbsIds` using
-        `.allRegions.eraseDups.length`, and delegating `toAbsSymB` to
-        `SubstTopExpandFanoutMerge.lean`, dropping
-        `(tyRefMutRegionsEF τc).Nodup` from `validForConcreteExpandFanout`).
+    -   Move `synthStateRelGenITreeExpandFanout`
+        (`SubstTopExpandFanout.lean:5980-6050`, which sits at the tail of
+        `SubstTopExpandFanout.lean` with zero internal callers) into
+        `SubstTopExpandFanoutMerge.lean` alongside the grouped `.toAbsSymB`
+        continuation transformer (avoiding any import cycle while shrinking
+        `SubstTopExpandFanout.lean` below `6,000` lines), and make thin (`~150`
+        LOC total) call-site updates in `SubstTopExpandFanout{,Top,Final}.lean`
+        (`fanoutMappedProjsExpandPath` using `substGAbsProjDedup?`,
+        `flatExpandFanoutAbsIds` using `.allRegions.eraseDups.length`, importing
+        `SubstTopExpandFanoutMerge.lean` in `SubstTopExpandFanoutTop.lean`, and
+        dropping `(tyRefMutRegionsEF τc).Nodup` from
+        `validForConcreteExpandFanout`).
 
 --------------------------------------------------------------------------------
 
@@ -297,16 +342,29 @@ any `GenDeriv`):
             `hnoPureShr` obligation holds cleanly.
     2.  **Expand-Mode `MergeAbsGen.projCancel` Lowering
         (`mergeAbsGen_subst_expand`)**:
-        -   When `(substGTySym θ τ) = .refMut ρ τ_in` (`!τ_in.hasBorrows`),
-            `.projLoans σ τ R` in `A₀` and `.projBorrows σ τ R` in `A₁` have
-            expanded into `.loanMut (loanOf σ) τ_in ∈ A₀_c.vals` and
-            `.borrowMut (loanOf σ) (.ignored τ_in) ∈ A₁_c.vals` (`projs = []`).
-        -   Lowers `MergeAbsGen.projCancel` directly to
-            **`LLBCSharp.MergeAbs.mutCancel`** (`RefinementBase.lean:228-232`,
-            canceling `loanOf σ`), composed with `StateRelITree.absPerm` when
-            needed to align `vals` ordering; when
-            `(substGTySym θ τ).hasBorrows = false`, lowers via `MergeAbs.union`
-            (the erased-projector case).
+        -   Reuse `SubstStateRelMain.stateRelGen_substWith true loanOf` directly
+            (with zero `StateRelITree.absPerm` wrapper and zero `StateRelGen`
+            proof duplication!) by requiring
+            `A₁.vals = [] ∨ extraVals(A₀.projs) = []` in `MergeConcreteValid`
+            (satisfied automatically on all implicit call and signature
+            abstractions where `isImplicit = true → vals = []`, so `(V₀ ++
+            extra₀) ++ (V₁ ++ extra₁) = (V₀ ++ V₁) ++ (extra₀ ++ extra₁)` holds
+            definitionally at `MergeAbsGen.union`).
+        -   Handle all 3 `MergeAbsGen.projCancel` regimes cleanly:
+            1.  `(R.flatMap (mapRegion tps θ)).isEmpty = true` (erased
+                projector, e.g. `(substGTySym θ τ).hasBorrows = false`) → lower
+                directly via the IH.
+            2.  Non-empty `R'` with `substGTySym θ τ = .refMut ρ τ_in`
+                (`!τ_in.hasBorrows`), where `.projLoans σ τ R` in `A₀` and
+                `.projBorrows σ τ R` in `A₁` have expanded into
+                `.loanMut (loanOf σ) τ_in ∈ A₀_c.vals` and
+                `.borrowMut (loanOf σ) (.ignored τ_in) ∈ A₁_c.vals` → lower via
+                in-place **`LLBCSharp.MergeAbs.mutCancel`**
+                (`RefinementBase.lean:228-232`, canceling `loanOf σ` at
+                arbitrary `pre ++ [x] ++ suf` positions).
+            3.  Non-empty `R'` with unexpanded borrow-bearing `substGTySym θ τ`
+                (remaining in `mappedProjs`) → lower via
+                `LLBCSharp.MergeAbs.projCancel`.
     3.  **Top-Level Theorem**:
         `borrowChecksSafeNested_of_genDeriv_flat_expand_call_with`, applied to
         `Decls.idGenDeriv` + `applyIdTwiceGenDeriv` at `θ_mutInt 2` to prove
@@ -373,22 +431,39 @@ any `GenDeriv`):
                 `LLBCSharp.giveBackDataTy? [ρ_in] τ_in = some
                 (LLBCSharp.eraseTyData τ_in)` (guaranteeing Stage 1b
                 `nestedChildEraseOk` and `wellShapedNested2Sig`).
-        -   `FunDeclNested2SubstWF` requires `gfd.outlives = []`,
+        -   `FunDeclNested2SubstWF` enforces the standard `GFunDecl` syntactic
+            closure guards (`(gfd.tyParams.map TyParamDecl.id).Nodup`,
+            implicit-region completeness/uniqueness/disjointness from
+            `gfd.regions`, `tvarIn gfd.tyParams`, `explicitRegsIn gfd.regions`,
+            and top-level/`.pair`-only placement with `adtTyArgsNoBorrows` on
+            `gfd.params` and `gfd.retTy`), plus `gfd.outlives = []`,
             `tp.outlivesRegions = []` on borrow-bearing `tp` (so
             `fd.outlives = []` for `InitSym.mkNested.houtlives`),
             `outerRegionsOfImplicit r_tp = []`, `fd.nestedInnerRegions ≠ []`,
             and `wellShapedNested2Sig fd.regions (fd.params.map Prod.snd)
             fd.retTy = true`.
-    2.  **Value & 3-Abstraction Lowering**:
+    2.  **Value & Abstraction Lowering (Both Borrow-Free & 2-Tier Nested
+        Branches)**:
         -   Parameterized by injective `(outerLoanOf : SymId → Loan)` and
-            `(innerSymOf : SymId → SymId)`:
-            -   `.symB σ (.tvar α)` (when `θ α = .refMut ρ_out τ_in`) lowers to
-                `.borrowMut (outerLoanOf σ) (.symB (innerSymOf σ) τ_in)`!
-            -   Generic implicit `main` abstraction `A` (`regions = [r_tp]`,
+            `(innerSymOf : SymId → SymId)`, branching on
+            `(substGTySym θ (.tvar α)).hasBorrows` (so mixed instantiations like
+            `pair_swap<&'2 mut (&'3 mut Int), Int>` where `U = Int` has
+            `noBorrows = false` in `pairSwapGenDeriv` lower seamlessly):
+            -   **Borrow-free branch
+                (`(substGTySym θ (.tvar α)).hasBorrows = false`,
+                `τs := substGTySym θ (.tvar α)`)**: `.symB σ (.tvar α)` lowers
+                to `.sym σ τs` (matching
+                `ProjOutputNested.base (.symbolic ...)`), and the implicit
+                `main` abstraction `A` for `r_tp` erases to `[]`.
+            -   **2-tier nested branch (`θ α = .refMut ρ_out τ_in`)**:
+                `.symB σ (.tvar α)` lowers to
+                `.borrowMut (outerLoanOf σ) (.symB (innerSymOf σ) τ_in)`, and
+                the generic implicit `main` abstraction `A` (`regions = [r_tp]`,
                 holding `.projBorrows σ_ext (.tvar α) [r_tp]` and
                 `.projLoans σ_in (.tvar α) [r_tp]`) lowers to the exact Stage 1b
-                triple `[main_{ρ_out}, pipe_{ρ_in}, main_{ρ_in}]` (in
-                `fd.regions = [ρ_out, ρ_in]` order) produced by
+                triple `[main_{ρ_out}, pipe_{ρ_in}, main_{ρ_in}]` (at
+                `[fanoutAbsId A.absId 0, fanoutAbsId A.absId 1, fanoutAbsId
+                A.absId 2]` in `fd.regions = [ρ_out, ρ_in]` order) produced by
                 `buildNestedAbsList` (`InitSym.mkNested` / `FinalSym.mkNested`
                 with `pipeChildTys := fun _ => []` and
                 `outerEdgeTys := fun _ _ => []`):
@@ -412,14 +487,17 @@ any `GenDeriv`):
             `EvalRvalGen`, `UpdatePlaceGen`, `SymEvalStmtGen` (`.assign`,
             `.seq`, `.ret`, `.skip`).
         -   `StateRelGen.toAbs (.empty)`, `StateRelGen.moveValue`,
-            `StateRelGen.substSymBAt` (lowered to
+            `StateRelGen.substSymBAt` (when
+            `(substGTySym θ τ).hasBorrows = false`, lowered via
+            `StateRelITree.toSymbolic`; when 2-tier nested, lowered to
             **`StateRelITree.substLoan (outerLoanOf σ_new) (outerLoanOf σ_old)`**
             composed with
             **`StateRelITree.substSymB (innerSymOf σ_new) (innerSymOf σ_old)`**,
             using the fact that `Val.substSymB` recurses inside `.borrowMut`!),
-            and `StateRelGen.absPermProjs` (lowered to `StateRelITree.absPerm`
-            on `main_{ρ_out}` + `StateRelITree.absPermProjs` on `pipe_{ρ_in}`
-            and `main_{ρ_in}`).
+            and `StateRelGen.absPermProjs` (when `A` is erased, lowered via
+            `StateRelITree.refl`; when 2-tier nested, lowered to
+            `StateRelITree.absPerm` on `main_{ρ_out}` +
+            `StateRelITree.absPermProjs` on `pipe_{ρ_in}` and `main_{ρ_in}`).
     4.  **Top-Level Theorem**: `borrowChecksSafeNested_of_genDeriv_nested2_with`
         (via `borrowChecksSafeNested_of_nested_compiled`), applied to
         `idGenDeriv` and `pairSwapGenDeriv` at `T = &'2 mut (&'3 mut Int)`!
@@ -499,11 +577,12 @@ for incremental checking):
     -   **Lane B3** (`Generic/SubstNestedTvarCore.lean` +
         `Generic/SubstNestedTvarTop.lean`): Sub-Wave B3 2-tier nested
         `&mut &mut` inside `T`.
-    -   *(Lock in `.olean`s once `Syntax.lean` `instOutlives` 1-line
-        `.eraseDups` change is applied first, then run Lanes A, B2, and B3
-        completely in parallel on frozen upstream `.olean`s; run a single
-        `timeout 300 lake build` checkpoint once all three lanes report `0`
-        `lean-lsp` diagnostics.)*
+    -   *(Lock in upstream `.olean`s once `Syntax.lean`'s `nodup_eraseDups` +
+        `instOutlives` `.eraseDups` change and `SubstInitFinalDag.lean:1946`'s
+        1-line `List.mem_eraseDups.mp` unwrap are applied first, then run Lanes
+        A, B2, and B3 completely in parallel on frozen upstream `.olean`s; run a
+        single `timeout 300 lake build` checkpoint once all three lanes report
+        `0` `lean-lsp` diagnostics.)*
 3.  **Stage 3 (Parallel `Examples/*` Adequacy Waves — 2 Disjoint Subagent
     Lanes)**:
     -   **Lane E-A**: `Examples/GenericSafeRepeatedLifetimes.lean` (`6` adequacy
