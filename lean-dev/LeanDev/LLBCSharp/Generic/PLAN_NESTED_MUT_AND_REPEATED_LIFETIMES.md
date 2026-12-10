@@ -99,12 +99,15 @@ any `GenDeriv`):
         `(LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap`.
     -   Because `ρ_in ∈ xs.eraseDups ↔ ρ_in ∈ xs` and `[].eraseDups = []` by
         `rfl`, all 11 existing `instOutlives` call sites across `Generic/*` and
-        `Examples/*` remain valid with zero edits aside from two 1-line
-        `have hc := List.mem_eraseDups.mp hc` unwraps in
-        `SubstInitFinalDag.outlivesChildrenFor_substGFunDecl_eq_nil`
+        `Examples/*` remain valid with zero edits aside from three 1-line
+        `List.mem_eraseDups` adjustments: `have hc := List.mem_eraseDups.mp hc`
+        in `SubstInitFinalDag.outlivesChildrenFor_substGFunDecl_eq_nil`
         (`SubstInitFinalDag.lean:1946`) and
         `SubstInitFinalDagFanout.outlivesChildrenFor_substGFunDecl_eq_nil_multi`
-        (`SubstInitFinalDagFanout.lean:1509`, applied inside Lane A).
+        (`SubstInitFinalDagFanout.lean:1509`, inside Lane A), plus
+        `List.mem_eraseDups.mpr (by rw [hregs]; exact List.mem_cons_self)` in
+        `SubstInitFinalDagFanoutTop.outlives_substGFunDecl_ne_nil_fanout`
+        (`SubstInitFinalDagFanoutTop.lean:1745`, inside Lane A).
 
 #### Step A2 — Drop `τs.allRegions.Nodup` from `ValidTySubstMulti` & Deduplicate Fan-Out Region Projection (`Subst*Fanout*.lean`)
 
@@ -235,8 +238,11 @@ any `GenDeriv`):
             `SubstTopFanout.substGAbsListFanout_explicit_eq_map` at `#L631`).
         -   Relax `himpLinksValid` / `GenDerivDagExitValidFanout` (`#L4489`) to
             `((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature =
-            true ∨ (gLinkLLBCTy? θ c l).isSome = true) ∧ (∀ σ τ, l = .symProj σ
-            τ → (substGTySym θ τ).containsRegion c = true)` (preserving
+            true ∨ (gLinkLLBCTy? θ c l).isSome = true) ∧ (match l with |
+            .symProj _ τ => (substGTySym θ τ).containsRegion c = true | .mutLoan
+            _ _ => True)` (manifestly `Decidable` without quantifying over
+            `(σ, τ)`, keeping `Examples/GenericSafeInstMulti.lean:658`'s
+            `by decide` proof intact while preserving
             `buildGenAbsList_subst_dag_fanout`'s `himp_symProj_cr`), and weaken
             `remSlotTysFor_substGFunDecl_of_remSlotTysForSubst_fanout`'s
             `hvalid` (`SubstInitFinalDagFanoutTop.lean:1857`) to `(gLinkLLBCTy?
@@ -613,9 +619,11 @@ for incremental checking):
         `Generic/SubstNestedTvarTop.lean`): Sub-Wave B3 2-tier nested
         `&mut &mut` inside `T`.
     -   *(First apply `Syntax.lean`'s `nodup_eraseDups` + `instOutlives`
-        `.eraseDups` change and the two 1-line `List.mem_eraseDups.mp` unwraps
-        at `SubstInitFinalDag.lean:1946` and
-        `SubstInitFinalDagFanout.lean:1509`, lock in upstream `.olean`s with
+        `.eraseDups` change and `SubstInitFinalDag.lean:1946`'s 1-line
+        `List.mem_eraseDups.mp` unwrap — while Lane A applies the two fan-out
+        1-line `List.mem_eraseDups` adjustments at
+        `SubstInitFinalDagFanout.lean:1509` and
+        `SubstInitFinalDagFanoutTop.lean:1745` — lock in upstream `.olean`s with
         targeted `timeout 300 lake build
         LeanDev.LLBCSharp.Generic.SubstTopExpand
         LeanDev.LLBCSharp.Generic.TaintFloor
