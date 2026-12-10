@@ -1,5 +1,6 @@
 import LeanDev.Examples.Lib.VecMutRefClients
 import LeanDev.LinkedProgNested
+import LeanDev.AdequacyNested
 
 /-!
 # End-to-End Safe + Unsafe Adequacy for `VecMutRef<'a, Int>` (`Examples/UnsafeVecMutRef.lean`)
@@ -58,16 +59,10 @@ def vecMutRefNewExtern : ExternFunNested EmptyE :=
     fSem := vecMutRefNewSem }
 
 def vecMutRefPushExtern : ExternFunNested EmptyE :=
-  { sig := vecMutRefPushSig
-    plDecl := vecMutRefPushPLDecl
-    fSem := vecMutRefPushSem
-    remSlotTys := vecMutRefRemSlotTys }
+  ExternFunNested.inferOf vecMutRefPushSig vecMutRefPushPLDecl vecMutRefPushSem
 
 def vecMutRefGetMutExtern : ExternFunNested EmptyE :=
-  { sig := vecMutRefGetMutSig
-    plDecl := vecMutRefGetMutPLDecl
-    fSem := vecMutRefGetMutSem
-    remSlotTys := vecMutRefRemSlotTys }
+  ExternFunNested.inferOf vecMutRefGetMutSig vecMutRefGetMutPLDecl vecMutRefGetMutSem
 
 def vecMutRefFreeExtern : ExternFunNested EmptyE :=
   { sig := vecMutRefFreeSig
@@ -191,7 +186,7 @@ private theorem vecMutRefLinkedProg_externs_sound :
       calleeEnv paramBlocks localBlocks' retBlock hlen_p hlen_l hcallerEnv)
       $$ Hpre' Hret_sz Hret_sl Hblocks
   · intro γt E _hsub i hi_fn hi_fd
-    dsimp only [vecMutRefPushExtern]
+    dsimp only [vecMutRefPushExtern, ExternFunNested.inferOf]
     iintro _Hprog _HfnSpecs Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
       ⟨%hlen_p, %hlen_l, %hcallerEnv⟩ Hret_sz Hret_sl Hblocks
     ihave Hpre' := funSpecPreNested_of_funSpecPreBodyNested γt E vecMutRefLinkedProg.fnEnv i $$ Hpre
@@ -200,7 +195,7 @@ private theorem vecMutRefLinkedProg_externs_sound :
       calleeEnv paramBlocks localBlocks' retBlock hlen_p hlen_l hcallerEnv)
       $$ Hpre' Hret_sz Hret_sl Hblocks
   · intro γt E _hsub i hi_fn hi_fd
-    dsimp only [vecMutRefGetMutExtern]
+    dsimp only [vecMutRefGetMutExtern, ExternFunNested.inferOf]
     iintro _Hprog _HfnSpecs Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
       ⟨%hlen_p, %hlen_l, %hcallerEnv⟩ Hret_sz Hret_sl Hblocks
     ihave Hpre' := funSpecPreNested_of_funSpecPreBodyNested γt E vecMutRefLinkedProg.fnEnv i $$ Hpre

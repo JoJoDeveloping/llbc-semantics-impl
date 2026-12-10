@@ -63,39 +63,68 @@ private def tryMergeMutCancelIntoLong? (Ω : State) (longId otherId : AbsId) (�
     let sNoWaits := StateRelStep.mergeMutCancel longId otherId longId ℓ τ
     (runStateRelStep? Ω sNoWaits).map fun Ω' => (Ω', sNoWaits)
 
+private def findPipeRegionForLoan? (fd : FunDecl) (Ω : State) (ℓ₁ : Loan) :
+    Option (AbsId × RegionVar) :=
+  (fd.pipeIdsDag.zip fd.nestedInnerRegionsDag).findSome? fun (pid, ρ_pipe) =>
+    match Ω.findAbs? pid with
+    | some A_pipe =>
+      if A_pipe.vals.any (fun | .borrowMut ℓ' (.ignored _) => ℓ' == ℓ₁ | _ => Bool.false) then
+        some (pid, ρ_pipe)
+      else none
+    | none => none
+
+private def moveToAnonIfNeeded? (fd : FunDecl) (Ω : State) (id : Ident) (h : Hole) (v_hole : Val) :
+    Option (Unnamed × State × List StateRelStep) :=
+  match id with
+  | .unnamed u =>
+    if h == .id (.unnamed u) then some (u, Ω, [])
+    else
+      let u_fresh := Ω.nextUnnamed
+      let s₁ := StateRelStep.moveHoleToAnon h v_hole.ty u_fresh
+      (runStateRelStep? Ω s₁).map fun Ω₁ => (u_fresh, Ω₁, [s₁])
+  | .var x =>
+    let u_fresh := Ω.nextUnnamed
+    let s₁ :=
+      if h == .id (.var x) then
+        let τ_x := (declVarTy? fd x).getD (stateValTy Ω v_hole)
+        StateRelStep.moveVarToAnon x τ_x u_fresh
+      else
+        StateRelStep.moveHoleToAnon h v_hole.ty u_fresh
+    (runStateRelStep? Ω s₁).map fun Ω₁ => (u_fresh, Ω₁, [s₁])
+
+private def reborrowAndMergeIntoShort? (Ω : State) (r_short : RegionVar) (h : Hole) :
+    Option (State × List StateRelStep) :=
+  let ℓ_fresh := Ω.nextLoan
+  let tmpId := Ω.nextAbsId
+  let s₁ := StateRelStep.reborrowMutBorAbs h ℓ_fresh tmpId []
+  match runStateRelStep? Ω s₁ with
+  | some Ω₁ =>
+    (tryMergeAbsIntoShort? Ω₁ r_short tmpId).map fun (Ω₂, s₂) => (Ω₂, [s₁, s₂])
+  | none => none
+
 private def absorbReborrowChainStep? (fd : FunDecl) (Ω : State) : Option (State × List StateRelStep) :=
   (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? fun (id, val) =>
-    match id with
-    | .var x =>
-      if x == fd.retVar then none
-      else
-        (collectBorMutHoles (.id (.var x)) val).findSome? fun (h, v_hole) =>
-          match v_hole with
-          | .borrowMut ℓ₀ (.loanMut _ℓ₁ τ) =>
-            if !(τ.hasBorrows && τ.nestedMutShapeOk) then
-              Ω.abs.findSome? fun A_long =>
-                if A_long.vals.contains (.loanMut ℓ₀ τ) then
-                  let u := Ω.nextUnnamed
-                  let s₁ :=
-                    if h == .id (.var x) then
-                      let τ_x := (declVarTy? fd x).getD (stateValTy Ω v_hole)
-                      StateRelStep.moveVarToAnon x τ_x u
-                    else
-                      StateRelStep.moveHoleToAnon h v_hole.ty u
-                  match runStateRelStep? Ω s₁ with
-                  | some Ω₁ =>
-                    let tmpId := Ω₁.nextAbsId
-                    let s₂ := StateRelStep.anonMutBorMutLoanToAbs u tmpId []
-                    match runStateRelStep? Ω₁ s₂ with
-                    | some Ω₂ =>
-                      (tryMergeMutCancelIntoLong? Ω₂ A_long.absId tmpId ℓ₀ τ).map fun (Ω₃, s₃) =>
-                        (Ω₃, [s₁, s₂, s₃])
-                    | none => none
+    if id == .var fd.retVar then none
+    else
+      (collectBorMutHoles (.id id) val).findSome? fun (h, v_hole) =>
+        match v_hole with
+        | .borrowMut ℓ₀ (.loanMut ℓ₁ τ) =>
+          if !(τ.hasBorrows && τ.nestedMutShapeOk) && (findPipeRegionForLoan? fd Ω ℓ₁).isNone then
+            Ω.abs.findSome? fun A_long =>
+              if A_long.vals.contains (.loanMut ℓ₀ τ) then
+                match moveToAnonIfNeeded? fd Ω id h v_hole with
+                | some (u_tgt, Ω₁, preSteps) =>
+                  let tmpId := Ω₁.nextAbsId
+                  let s₂ := StateRelStep.anonMutBorMutLoanToAbs u_tgt tmpId []
+                  match runStateRelStep? Ω₁ s₂ with
+                  | some Ω₂ =>
+                    (tryMergeMutCancelIntoLong? Ω₂ A_long.absId tmpId ℓ₀ τ).map fun (Ω₃, s₃) =>
+                      (Ω₃, preSteps ++ [s₂, s₃])
                   | none => none
-                else none
-            else none
-          | _ => none
-    | .unnamed _ => none
+                | none => none
+              else none
+          else none
+        | _ => none
 
 private def absorbReborrowChainsLoop (fd : FunDecl) :
     Nat → State → List StateRelStep → State × List StateRelStep
@@ -109,6 +138,8 @@ private def satisfyOneOutlSlot? (fd : FunDecl) (r_short r_long : RegionVar) (dty
     (Ω : State) : Option (State × List StateRelStep) :=
   match Ω.findAbs? r_short, Ω.findAbs? r_long with
   | some _, some A_long =>
+    let hasOutgoingRelay :=
+      (fd.missingOutlEdgesDag Ω).any (fun (_, rl, dtys) => rl == r_short && dtys.contains dty)
     A_long.vals.findSome? fun v_long =>
       match v_long with
       | .loanMut ℓ τ =>
@@ -117,41 +148,56 @@ private def satisfyOneOutlSlot? (fd : FunDecl) (r_short r_long : RegionVar) (dty
           let fromOtherAbs? :=
             Ω.abs.findSome? fun A_other =>
               if A_other.absId != r_short && A_other.absId != r_long &&
+                 !fd.pipeIdsDag.contains A_other.absId &&
                  A_other.vals.contains (.borrowMut ℓ (.ignored τ)) then
                 (tryMergeAbsIntoShort? Ω r_short A_other.absId).map fun (Ω', s) => (Ω', [s])
               else none
           fromOtherAbs?.orElse fun _ =>
           let fromNonRetVar? :=
             (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? fun (id, val) =>
-              match id with
-              | .var x =>
-                if x == fd.retVar then none
-                else
-                  (collectBorMutHoles (.id (.var x)) val).findSome? fun (h, v_hole) =>
-                    match v_hole with
-                    | .borrowMut ℓ' w =>
-                      if ℓ' == ℓ && w.hasNoBorrowsOrBot && w.hasNoLoansOrBorrows &&
-                         !(w.ty.hasBorrows && w.ty.nestedMutShapeOk) && eraseTyData w.ty == dty then
-                        let u := Ω.nextUnnamed
-                        let s₁ :=
-                          if h == .id (.var x) then
-                            let τ_x := (declVarTy? fd x).getD (stateValTy Ω v_hole)
-                            StateRelStep.moveVarToAnon x τ_x u
-                          else
-                            StateRelStep.moveHoleToAnon h v_hole.ty u
-                        match runStateRelStep? Ω s₁ with
-                        | some Ω₁ =>
+              if id == .var fd.retVar then none
+              else
+                (collectBorMutHoles (.id id) val).findSome? fun (h, v_hole) =>
+                  match v_hole with
+                  | .borrowMut ℓ' (.loanMut ℓ₁ τ_loan) =>
+                    if ℓ' == ℓ && !(τ_loan.hasBorrows && τ_loan.nestedMutShapeOk) &&
+                       eraseTyData τ_loan == dty then
+                      match findPipeRegionForLoan? fd Ω ℓ₁ with
+                      | some (_, ρ_pipe) =>
+                        if ρ_pipe == r_short then
+                          match moveToAnonIfNeeded? fd Ω id h v_hole with
+                          | some (u_tgt, Ω₁, preSteps) =>
+                            let tmpId := Ω₁.nextAbsId
+                            let s₂ := StateRelStep.anonMutBorMutLoanToAbs u_tgt tmpId []
+                            match runStateRelStep? Ω₁ s₂ with
+                            | some Ω₂ =>
+                              (tryMergeAbsIntoShort? Ω₂ r_short tmpId).map fun (Ω₃, s₃) =>
+                                (Ω₃, preSteps ++ [s₂, s₃])
+                            | none => none
+                          | none => none
+                        else if outlivesReachable fd.outlives r_short ρ_pipe then
+                          reborrowAndMergeIntoShort? Ω r_short h
+                        else none
+                      | none => none
+                    else none
+                  | .borrowMut ℓ' w =>
+                    if ℓ' == ℓ && w.hasNoBorrowsOrBot && w.hasNoLoansOrBorrows &&
+                       !(w.ty.hasBorrows && w.ty.nestedMutShapeOk) && eraseTyData w.ty == dty then
+                      if hasOutgoingRelay then
+                        reborrowAndMergeIntoShort? Ω r_short h
+                      else
+                        match moveToAnonIfNeeded? fd Ω id h v_hole with
+                        | some (u_tgt, Ω₁, preSteps) =>
                           let tmpId := Ω₁.nextAbsId
-                          let s₂ := StateRelStep.anonMutBorToAbs u tmpId []
+                          let s₂ := StateRelStep.anonMutBorToAbs u_tgt tmpId []
                           match runStateRelStep? Ω₁ s₂ with
                           | some Ω₂ =>
                             (tryMergeAbsIntoShort? Ω₂ r_short tmpId).map fun (Ω₃, s₃) =>
-                              (Ω₃, [s₁, s₂, s₃])
+                              (Ω₃, preSteps ++ [s₂, s₃])
                           | none => none
                         | none => none
-                      else none
-                    | _ => none
-              | .unnamed _ => none
+                    else none
+                  | _ => none
           fromNonRetVar?.orElse fun _ =>
           match Ω (.var fd.retVar) with
           | some retVal =>
@@ -160,14 +206,7 @@ private def satisfyOneOutlSlot? (fd : FunDecl) (r_short r_long : RegionVar) (dty
                 if ℓ' == ℓ &&
                    (ρ_ret == r_short || outlivesReachable fd.outlives r_short ρ_ret) &&
                    !(w.ty.hasBorrows && w.ty.nestedMutShapeOk) && eraseTyData w.ty == dty then
-                  let ℓ_fresh := Ω.nextLoan
-                  let tmpId := Ω.nextAbsId
-                  let s₁ := StateRelStep.reborrowMutBorAbs h ℓ_fresh tmpId []
-                  match runStateRelStep? Ω s₁ with
-                  | some Ω₁ =>
-                    (tryMergeAbsIntoShort? Ω₁ r_short tmpId).map fun (Ω₂, s₂) =>
-                      (Ω₂, [s₁, s₂])
-                  | none => none
+                  reborrowAndMergeIntoShort? Ω r_short h
                 else none
           | none => none
       | _ => none

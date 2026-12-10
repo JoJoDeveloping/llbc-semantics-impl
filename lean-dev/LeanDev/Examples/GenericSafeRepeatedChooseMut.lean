@@ -1,5 +1,6 @@
 import LeanDev.LLBCSharp.Generic.SubstTopFanout
 import LeanDev.LLBCSharp.Generic.GenDerivs
+import LeanDev.LLBCSharp.Generic.InferRemSlots
 import LeanDev.Examples.GenericSafeInstMulti
 import LeanDev.Examples.NormITreeLhs
 import LeanDev.Examples.NormITreeMulti
@@ -207,23 +208,7 @@ def θ_sameMutPair : TySubst := fun _ => .pair (.refMut 2 .int) (.refMut 2 .int)
 abbrev sameMutPairTy : LLBC.Ty := .pair (.refMut 2 .int) (.refMut 2 .int)
 
 def chooseSameMutPairSafeDecl : SafeFunDecl :=
-  let rTy : LLBC.Ty := .refMut 0 sameMutPairTy
-  { decl :=
-      { name := "choose"
-        regions := [0, 2]
-        params := [("b", .bool), ("x", rTy), ("y", rTy)]
-        locals := []
-        retVar := "ret"
-        retTy := rTy
-        outlives := [(2, 0)]
-        body :=
-          .seq
-            (.ite (.copy (.var "b" .bool))
-              (.assign (.var "ret" rTy) (.op (.move (.var "x" rTy))))
-              (.assign (.var "ret" rTy) (.op (.move (.var "y" rTy)))))
-            .ret }
-    remSlotTys := [(2, [.pair .int .int])]
-    remEdgeSlotTys := [] }
+  substGFunDeclAuto θ_sameMutPair chooseGenDecl
 
 theorem chooseSameMutPairSafeDecl_wf :
     funDeclDagSigWF chooseSameMutPairSafeDecl.toSymbolicFunDecl = true := by decide
@@ -337,15 +322,18 @@ private theorem choose_eval_valid_sameMutPair :
 
 theorem chooseSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseSameMutPairSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout θ_sameMutPair [(2, [.pair .int .int])] prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout chooseGenDecl θ_sameMutPair [(2, [.pair .int .int])] [] :=
+      (chooseSemDagFanout θ_sameMutPair (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl)
+        prog fnEnv) := by
+  have hwf : FunDeclDagSubstWFFanout chooseGenDecl θ_sameMutPair
+      (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl) [] :=
     dagSubstWF_fanout_single_tp0 (gfd := chooseGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) chooseRelHint
-    prog fnEnv θ_sameMutPair [(2, [.pair .int .int])] [] hwf chooseGenDeriv chooseFinalHint
+    prog fnEnv θ_sameMutPair (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl) []
+    hwf chooseGenDeriv chooseFinalHint
     choose_eval_valid_sameMutPair ?_
     (heval_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, GenDeriv.SOf, chooseGenDeriv,
@@ -427,12 +415,13 @@ theorem chooseSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv 
     decide
   · intro c hc
     have hce : c = 2 :=
-      (by decide : ∀ x ∈ (substGFunDecl θ_sameMutPair chooseGenDecl [(2, [.pair .int .int])] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDeclAuto θ_sameMutPair chooseGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2) c hc
     subst hce; rfl
 
 noncomputable def f_sem_choose_same_mut_pair : FnSem EmptyE :=
-  chooseSemDagFanout θ_sameMutPair [(2, [.pair .int .int])] [] (fun _ => none)
+  chooseSemDagFanout θ_sameMutPair (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl) []
+    (fun _ => none)
 
 private abbrev chooseSameSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax bx cy dy : Int) :
     LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE) → IProp LLBC.Iris.LLBCS :=
@@ -698,23 +687,7 @@ def θ_mixedSameReg : TySubst := fun _ => .pair (.refMut 2 .int) (.ref 2 .int)
 abbrev mixedSameRegTy : LLBC.Ty := .pair (.refMut 2 .int) (.ref 2 .int)
 
 def swapMixedSameRegSafeDecl : SafeFunDecl :=
-  let rTy : LLBC.Ty := .refMut 0 mixedSameRegTy
-  let pTy : LLBC.Ty := .pair rTy rTy
-  { decl :=
-      { name := "swap"
-        regions := [0, 2]
-        params := [("x", rTy), ("y", rTy)]
-        locals := []
-        retVar := "ret"
-        retTy := pTy
-        outlives := [(2, 0)]
-        body :=
-          .seq
-            (.assign (.var "ret" pTy)
-              (.op (.pair (.move (.var "y" rTy)) (.move (.var "x" rTy)))))
-            .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+  substGFunDeclAuto θ_mixedSameReg swapGenDecl
 
 theorem swapMixedSameRegSafeDecl_wf :
     funDeclDagSigWF swapMixedSameRegSafeDecl.toSymbolicFunDecl = true := by decide
@@ -764,7 +737,7 @@ theorem swapMixedSameReg_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv :
     rw [hqe] at hl; change l ∈ [] at hl; cases hl
   · intro c hc
     have hce : c = 2 :=
-      (by decide : ∀ x ∈ (substGFunDecl θ_mixedSameReg swapGenDecl [] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDeclAuto θ_mixedSameReg swapGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2) c hc
     subst hce; rfl
 

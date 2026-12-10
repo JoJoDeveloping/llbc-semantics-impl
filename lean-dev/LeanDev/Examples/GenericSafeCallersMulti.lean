@@ -1,4 +1,5 @@
 import LeanDev.Elab.TranslateITree
+import LeanDev.Translation.InferRemSlots
 import LeanDev.Examples.Utils.BorrowCheckDag
 import LeanDev.Examples.Utils.Ergonomics
 import LeanDev.LinkedProgNested
@@ -25,74 +26,66 @@ open LeanDev.LLBCSharp
 abbrev mutPairTy : LLBC.Ty := .pair (.refMut 2 .int) (.refMut 3 .int)
 
 def idMutPairSafeDecl : SafeFunDecl :=
-  { decl :=
-      { name := "id"
-        regions := [2, 3]
-        params := [("x", mutPairTy)]
-        locals := []
-        retVar := "ret"
-        retTy := mutPairTy
-        body := .seq (.assign (.var "ret" mutPairTy) (.op (.move (.var "x" mutPairTy)))) .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+  SafeFunDecl.inferOfDecl
+    { name := "id"
+      regions := [2, 3]
+      params := [("x", mutPairTy)]
+      locals := []
+      retVar := "ret"
+      retTy := mutPairTy
+      body := .seq (.assign (.var "ret" mutPairTy) (.op (.move (.var "x" mutPairTy)))) .ret }
 
 def swapMutPairSafeDecl : SafeFunDecl :=
   let rTy : LLBC.Ty := .refMut 0 mutPairTy
   let pTy : LLBC.Ty := .pair rTy rTy
-  { decl :=
-      { name := "swap"
-        regions := [0, 2, 3]
-        params := [("x", rTy), ("y", rTy)]
-        locals := []
-        retVar := "ret"
-        retTy := pTy
-        outlives := [(2, 0), (3, 0)]
-        body :=
-          .seq
-            (.assign (.var "ret" pTy)
-              (.op (.pair (.move (.var "y" rTy)) (.move (.var "x" rTy)))))
-            .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+  SafeFunDecl.inferOfDecl
+    { name := "swap"
+      regions := [0, 2, 3]
+      params := [("x", rTy), ("y", rTy)]
+      locals := []
+      retVar := "ret"
+      retTy := pTy
+      outlives := [(2, 0), (3, 0)]
+      body :=
+        .seq
+          (.assign (.var "ret" pTy)
+            (.op (.pair (.move (.var "y" rTy)) (.move (.var "x" rTy)))))
+          .ret }
 
 def chooseMutPairSafeDecl : SafeFunDecl :=
   let rTy : LLBC.Ty := .refMut 0 mutPairTy
-  { decl :=
-      { name := "choose"
-        regions := [0, 2, 3]
-        params := [("b", .bool), ("x", rTy), ("y", rTy)]
-        locals := []
-        retVar := "ret"
-        retTy := rTy
-        outlives := [(2, 0), (3, 0)]
-        body :=
-          .seq
-            (.ite (.copy (.var "b" .bool))
-              (.assign (.var "ret" rTy) (.op (.move (.var "x" rTy))))
-              (.assign (.var "ret" rTy) (.op (.move (.var "y" rTy)))))
-            .ret }
-    remSlotTys := [(2, [.int]), (3, [.int])]
-    remEdgeSlotTys := [] }
+  SafeFunDecl.inferOfDecl
+    { name := "choose"
+      regions := [0, 2, 3]
+      params := [("b", .bool), ("x", rTy), ("y", rTy)]
+      locals := []
+      retVar := "ret"
+      retTy := rTy
+      outlives := [(2, 0), (3, 0)]
+      body :=
+        .seq
+          (.ite (.copy (.var "b" .bool))
+            (.assign (.var "ret" rTy) (.op (.move (.var "x" rTy))))
+            (.assign (.var "ret" rTy) (.op (.move (.var "y" rTy)))))
+          .ret }
 
 def fMut2MutPairSafeDecl : SafeFunDecl :=
   let rxTy : LLBC.Ty := .refMut 0 mutPairTy
   let ryTy : LLBC.Ty := .refMut 1 mutPairTy
   let pTy : LLBC.Ty := .pair rxTy ryTy
-  { decl :=
-      { name := "f_mut2"
-        regions := [0, 1, 2, 3]
-        params := [("x", rxTy), ("y", ryTy)]
-        locals := []
-        retVar := "ret"
-        retTy := pTy
-        outlives := [(2, 0), (2, 1), (3, 0), (3, 1)]
-        body :=
-          .seq
-            (.assign (.var "ret" pTy)
-              (.op (.pair (.move (.var "x" rxTy)) (.move (.var "y" ryTy)))))
-            .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+  SafeFunDecl.inferOfDecl
+    { name := "f_mut2"
+      regions := [0, 1, 2, 3]
+      params := [("x", rxTy), ("y", ryTy)]
+      locals := []
+      retVar := "ret"
+      retTy := pTy
+      outlives := [(2, 0), (2, 1), (3, 0), (3, 1)]
+      body :=
+        .seq
+          (.assign (.var "ret" pTy)
+            (.op (.pair (.move (.var "x" rxTy)) (.move (.var "y" ryTy)))))
+          .ret }
 
 theorem idMutPairSafeDecl_wf :
     funDeclNestedSigWF idMutPairSafeDecl.toSymbolicFunDecl = true := by decide

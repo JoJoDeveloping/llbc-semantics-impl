@@ -1,5 +1,6 @@
 import LeanDev.LLBCSharp.Generic.SubstTopFanout
 import LeanDev.LLBCSharp.Generic.GenDerivs
+import LeanDev.LLBCSharp.Generic.InferRemSlots
 import LeanDev.Examples.GenericSafeCallersMulti
 import LeanDev.Examples.NormITreeLhs
 
@@ -588,15 +589,18 @@ noncomputable def chooseSemDagFanout (θ : TySubst)
 
 theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseMutPairSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout (θ_mutPair 2 3) [(2, [.int]), (3, [.int])] prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout chooseGenDecl (θ_mutPair 2 3) [(2, [.int]), (3, [.int])] [] :=
+      (chooseSemDagFanout (θ_mutPair 2 3) (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl)
+        prog fnEnv) := by
+  have hwf : FunDeclDagSubstWFFanout chooseGenDecl (θ_mutPair 2 3)
+      (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl) [] :=
     dagSubstWF_fanout_single_tp0 (gfd := chooseGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) chooseRelHint
-    prog fnEnv (θ_mutPair 2 3) [(2, [.int]), (3, [.int])] [] hwf chooseGenDeriv chooseFinalHint
+    prog fnEnv (θ_mutPair 2 3) (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl) []
+    hwf chooseGenDeriv chooseFinalHint
     choose_eval_valid_mutPair ?_
     (heval_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, GenDeriv.SOf, chooseGenDeriv,
@@ -678,12 +682,13 @@ theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
     decide
   · intro c hc
     have hce : c = 2 ∨ c = 3 :=
-      (by decide : ∀ x ∈ (substGFunDecl (θ_mutPair 2 3) chooseGenDecl [(2, [.int]), (3, [.int])] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDeclAuto (θ_mutPair 2 3) chooseGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2 ∨ x = 3) c hc
     rcases hce with rfl | rfl <;> rfl
 
 noncomputable def f_sem_choose_mut_pair : FnSem EmptyE :=
-  chooseSemDagFanout (θ_mutPair 2 3) [(2, [.int]), (3, [.int])] [] (fun _ => none)
+  chooseSemDagFanout (θ_mutPair 2 3) (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl) []
+    (fun _ => none)
 
 theorem chooseMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax bx cy dy : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}

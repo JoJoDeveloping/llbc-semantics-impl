@@ -161,7 +161,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 137 closed `PL` entry points (136 borrow-checked compiled `LLBC` programs: 59 Stage 1a + 25 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 139 closed `PL` entry points (138 borrow-checked compiled `LLBC` programs: 59 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -281,7 +281,7 @@ theorem all_examples_main_adequate :
       _root_.Iris.ProgramLogic.adequate .NotStuck
         (PL.Iris.Expr.call NestedMutSwap.mainJoinNestedMutDecl.name
           [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-        (initPLProgRtState NestedMutSwap.Adequacy.joinNestedMutLinkedProg.toPLProg)
+        (initPLProgRtState (PL.compileProg NestedMutSwap.joinNestedMutProg))
         (fun v _ => v = .val [.lit (.int 20)])) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainLeakDecl.name [])
@@ -293,31 +293,31 @@ theorem all_examples_main_adequate :
       (fun v _ => v = .val [.lit (.int 10)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainSwapInnerDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.swapInnerLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.swapInnerProg))
       (fun v _ => v = .val [.lit (.int 11)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainReborPairSetDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.reborPairSetLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.reborPairSetProg))
       (fun v _ => v = .val [.lit (.int 120)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainIdNestedDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.idNestedLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.idNestedProg))
       (fun v _ => v = .val [.lit (.int 40)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainReborPairSwapTupleDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.reborPairSwapTupleLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.reborPairSwapTupleProg))
       (fun v _ => v = .val [.lit (.int 32)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainReborPairSwapDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.reborPairSwapLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.reborPairSwapProg))
       (fun v _ => v = .val [.lit (.int 32)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainGetUnchangedDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.getLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.getProg))
       (fun v _ => v = .val [.lit (.int 20)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainGetReplacedDecl.name [])
-      (initPLProgRtState NestedMutSwap.Adequacy.getLinkedProg.toPLProg)
+      (initPLProgRtState (PL.compileProg NestedMutSwap.getProg))
       (fun v _ => v = .val [.lit (.int 12)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_push_mutate_free" [])
@@ -345,35 +345,43 @@ theorem all_examples_main_adequate :
       (fun v _ => v = .val [.lit (.int 12)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_outlives_true" [])
-      (initPLProgRtState (PL.compileProg DagBorrows.chooseOutlivesProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg DagBorrows.chooseOutlivesProg))
       (fun v _ => v = .val [.lit (.int 119)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_outlives_false" [])
-      (initPLProgRtState (PL.compileProg DagBorrows.chooseOutlivesProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg DagBorrows.chooseOutlivesProg))
       (fun v _ => v = .val [.lit (.int 109)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_second_outlives" [])
-      (initPLProgRtState (PL.compileProg DagBorrows.outlivesOkProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg DagBorrows.outlivesOkProg))
       (fun v _ => v = .val [.lit (.int 110)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2" [])
-      (initPLProgRtState (PL.compileProg DagBorrows.fMut2Prog.toLLBCProg))
+      (initPLProgRtState (PL.compileProg DagBorrows.fMut2Prog))
       (fun v _ => v = .val [.lit (.int 33)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_rebor_multi_inner" [])
-      (initPLProgRtState (PL.compileProg DagBorrows.idPairMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg DagBorrows.idPairMutProg))
       (fun v _ => v = .val [.lit (.int 30)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_overwritten_outlives" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.overwrittenOutlivesProg))
+      (fun v _ => v = .val [.lit (.int 114)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_noop_nested_inner" [])
+      (initPLProgRtState (PL.compileProg DagBorrows.noopInnerProg))
+      (fun v _ => v = .val [.lit (.int 31)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_split_proj_true" [])
-      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg))
       (fun v _ => v = .val [.lit (.int 120)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_split_proj_false" [])
-      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg))
       (fun v _ => v = .val [.lit (.int 210)]) ∧
     (∀ c : Bool, _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_split_proj" [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg SplitProj.eitherMutProg))
       (fun v _ => v = .val [.lit (.int (if c then 120 else 210))])) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_pair2_split" [])
@@ -677,6 +685,8 @@ theorem all_examples_main_adequate :
    DagBorrows.main_id_second_outlives_adequate,
    DagBorrows.main_f_mut2_adequate,
    DagBorrows.main_rebor_multi_inner_adequate,
+   DagBorrows.main_overwritten_outlives_adequate,
+   DagBorrows.main_noop_nested_inner_adequate,
    SplitProj.main_split_proj_true_adequate,
    SplitProj.main_split_proj_false_adequate,
    SplitProj.main_split_proj_adequate,

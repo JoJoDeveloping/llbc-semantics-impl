@@ -128,6 +128,18 @@ theorem memSwapBorrowRemSlotTys_ref (b : LLBC.RegionVar) (τ_in : LLBC.Ty)
   rw [memSwapBorrowInnerRegs_ref b τ_in hb0 hb1 hall]
   simp [LLBCSharp.toSymbolicTy, LLBCSharp.giveBackDataTy?]
 
+theorem memSwapBorrowInferRemSlotTys_ref_expanded (b : LLBC.RegionVar) (τ_in : LLBC.Ty)
+    (name : String) :
+    LLBCSharp.inferRemSlotTysFunSig
+      { name := name, regions := [0, 1] ++ [b],
+        params := [("a", .refMut 0 (.ref b τ_in)), ("b", .refMut 1 (.ref b τ_in))],
+        retTy := .unit } = [] := by
+  dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
+    List.map, Function.comp_def, LLBCSharp.toSymbolicTy]
+  refine List.filterMap_eq_nil_iff.mpr fun ρ _ => ?_
+  simp [LLBCSharp.Ty.nestedMutInnerDataTysAtDag, LLBCSharp.giveBackDataTyDag?,
+    LLBCSharp.giveBackDataTy?, LLBCSharp.subtractSlotDataTys, LLBCSharp.eraseAllExact?]
+
 theorem memSwapBorrowExternOf_funDeclDagSigWF_ref
     {Eff : LeanDev.ITree.Effect}
     (b : LLBC.RegionVar) (τ_in : LLBC.Ty) (name : String := "mem_swap")
@@ -138,7 +150,7 @@ theorem memSwapBorrowExternOf_funDeclDagSigWF_ref
         (memSwapBorrowExternOf (Eff := Eff) (.ref b τ_in) name).toSymbolicStub =
       Bool.true := by
   have hinner := memSwapBorrowInnerRegs_ref b τ_in hb0 hb1 hall
-  have hrem := memSwapBorrowRemSlotTys_ref b τ_in hb0 hb1 hall
+  have hrem := memSwapBorrowInferRemSlotTys_ref_expanded b τ_in name
   have hnb_sym : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
     rw [hasBorrows_toSymbolicTy_shr τ_in]; exact hnb
   have href_sym : (LLBCSharp.toSymbolicTy τ_in).hasRef = Bool.false :=
@@ -298,7 +310,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
       (memSwapBorrowExternOf (Eff := Eff) (.ref b τ_in) name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := _root_.LeanDev.lpNestedGS lp
   have hinner := memSwapBorrowInnerRegs_ref b τ_in hb0 hb1 hall
-  have hrem := memSwapBorrowRemSlotTys_ref b τ_in hb0 hb1 hall
+  have hrem := memSwapBorrowInferRemSlotTys_ref_expanded b τ_in name
   have hnb_sym : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
     rw [hasBorrows_toSymbolicTy_shr τ_in]; exact hnb
   have href_sym : (LLBCSharp.toSymbolicTy τ_in).hasRef = Bool.false :=

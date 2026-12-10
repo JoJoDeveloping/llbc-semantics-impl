@@ -1,6 +1,7 @@
 import LeanDev.Examples.Lib.GhostKit
 import LeanDev.LLBC.Extern
 import LeanDev.LLBCSharp.Extern
+import LeanDev.Translation.InferRemSlots
 import LeanDev.LLBC.Iris.WeakestPre
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNested
 
@@ -531,9 +532,6 @@ theorem evalAdtSpecSem_vecMutRef {hlc : HasLC} {GF : BundledGFunctors}
 
 /-! ## 2. Signatures, `PL` Implementations, `ITree` Models, & Well-Formedness -/
 
-@[reducible] def vecMutRefRemSlotTys : List (LLBCSharp.RegionVar × List LLBC.Ty) :=
-  [(0, [.adt (vecMutRefSpec 0)])]
-
 @[reducible] def withRemSlotTys (sig : LLBC.FunSig)
     (rem : List (LLBCSharp.RegionVar × List LLBC.Ty)) : LLBCSharp.FunDecl :=
   { sig.toSymbolicStub with
@@ -671,8 +669,10 @@ def vecMutRefFreePLDecl : PL.FunDecl :=
 /-! ### Pure `EmptyE` `FnLeanNested` & `FnSem` Models -/
 
 @[reducible] def vecMutRefNewStub : LLBCSharp.FunDecl := vecMutRefNewSig.toSymbolicStub
-@[reducible] def vecMutRefPushStub : LLBCSharp.FunDecl := withRemSlotTys vecMutRefPushSig vecMutRefRemSlotTys
-@[reducible] def vecMutRefGetMutStub : LLBCSharp.FunDecl := withRemSlotTys vecMutRefGetMutSig vecMutRefRemSlotTys
+@[reducible] def vecMutRefPushStub : LLBCSharp.FunDecl :=
+  withRemSlotTys vecMutRefPushSig (LLBCSharp.inferRemSlotTysFunSig vecMutRefPushSig)
+@[reducible] def vecMutRefGetMutStub : LLBCSharp.FunDecl :=
+  withRemSlotTys vecMutRefGetMutSig (LLBCSharp.inferRemSlotTysFunSig vecMutRefGetMutSig)
 @[reducible] def vecMutRefFreeStub : LLBCSharp.FunDecl := vecMutRefFreeSig.toSymbolicStub
 
 def vecMutRefNewCore :

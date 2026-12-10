@@ -69,13 +69,16 @@ semantically, classifying each by whether it is a limitation of:
     (`DagBorrows`), and flat-mut split projectors (`EitherMut`, `Pair2Mut` in
     `SplitProj`), with
     `paramKeyPreserving`/`AbsProj.keyPres`/`InternalLink.pendingMut`/`Stmt.noEmitBackCalls`
-    removed, `remSlotTys` moved out of TCB `LLBC/*`, real `mv`-dependent
-    `adtForgetBackVal`, and all hypothesis-bundling structs removed. Stages 3,
-    3b (`3b-1`/`3b-2`/`3b-3`), and 4 add polymorphic generic borrow-checking
-    (`LLBCSharp/Generic/*`), `&'a Int` instantiation (`noShrBorrows`/`hasTopRef`
-    lift + linear concrete `.borrowShr` in `splitPendingMutBorrow{,Multi}`), DAG
-    externs (`ExternFunNested.WellFormedDag` for borrow-generalized `mem::swap`
-    at `&'a mut Int` and `&'a Int`), direct `PL`-level `Mutex<&'b mut Int>`
+    removed, `remSlotTys` and `remEdgeSlotTys` moved out of TCB `LLBC/*` and
+    automatically inferred purely from function signatures
+    (`Translation/InferRemSlots.lean`, so `#compile_llbc_prog` compiles plain
+    `LLBC.Prog`s directly), real `mv`-dependent `adtForgetBackVal`, and all
+    hypothesis-bundling structs removed. Stages 3, 3b (`3b-1`/`3b-2`/`3b-3`),
+    and 4 add polymorphic generic borrow-checking (`LLBCSharp/Generic/*`),
+    `&'a Int` instantiation (`noShrBorrows`/`hasTopRef` lift + linear concrete
+    `.borrowShr` in `splitPendingMutBorrow{,Multi}`), DAG externs
+    (`ExternFunNested.WellFormedDag` for borrow-generalized `mem::swap` at
+    `&'a mut Int` and `&'a Int`), direct `PL`-level `Mutex<&'b mut Int>`
     adequacy (`MutexBorrowAdequacy.mutex_borrow_swap_adequate`; safe `LLBC`
     `LinkedProgNested` extern integration of `Mutex<&'b mut Int>` remains open),
     multi-lifetime fan-out (`(&'2 mut Int, &'3 mut Int)` plus repeated lifetimes
@@ -602,16 +605,27 @@ tracked below:
     [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean)
     and
     [`SemanticsDagBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean).
--   **`FinalSym.mkNested` / `FinalSymDag.mk` link-ordering & `remSlotTys` /
-    `remEdgeSlotTys`** — *Stage 2b + Stage 3b-1*: `mutBeforeSymProj` /
-    `houtlInLinksOrder` / `hnoMutRemEmpty` enforce residual link ordering
-    matching declared `remSlotTysFor` / `remEdgeSlotTysFor`; Stage 3b-1 dropped
-    `!hasShrBorrows` from `mutBeforeSymProj{Gen,Dag}` and weakened
-    `FinalSymDag.mk.hlinksValid` to
-    `fd.hasMutSignature = true ∨ (l.dataTy ρ).isSome = true` (allowing
-    zero-`DataVal` shared-borrow `.symProj` links such as
-    `choose<'0, &'2 Int>`). Lives in
-    [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean)
+-   **`FinalSym.mkNested` / `FinalSymDag.mk` link-ordering & signature-inferred
+    `remSlotTys` / `remEdgeSlotTys`** — ***Signature-Only Inference Implemented
+    ([`Translation/InferRemSlots.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/InferRemSlots.lean))***:
+    `#compile_llbc_prog` and `#compile_llbc` now infer both `remSlotTys` and
+    `remEdgeSlotTys` deterministically from `(regions, params, retTy, outlives)`
+    alone (`inferRemSlotTysSig` whole-slot-first + `.pair` leaf fallback, and
+    `inferRemEdgeSlotTysSig` Kahn topological peeling over `outlivesChildrenFor`
+    with `immediateActiveShorts`), compiling plain `LLBC.Prog`s (`DagBorrows`,
+    `NestedMutSwap`, `SplitProj`) with zero manual residual-slot inputs and
+    uniform backward-closure signatures across functions sharing an `outlives`
+    clause (`choose_outlives` and `id_second_outlives`). Two structural
+    boundaries remain in the underlying `FinalSymDag` / `EraseBackRegion*`
+    representation: (1) bodies that internally overwrite/reborrow a returned
+    nested borrow when `paramNest = retNest` (`dup_rebor` / `rebor_id_nested`),
+    which would require fusing `(back_pipe_ρ, back_main_ρ)` into a single
+    per-region backward closure across `EraseBackRegion*` and `IrisWP`; and (2)
+    branching multi-target outlives (`'0 : '1, '0 : '2` where one `'0` loan
+    dynamically flows to `'1` on one branch and `'2` on another), which would
+    require `Option`/tagged dynamic edge payloads in `FinalSymDag`. Lives in
+    [`InferRemSlots.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/InferRemSlots.lean),
+    [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean),
     and
     [`Generic/BorrowCheck.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean).
 -   **Extern & entry-point signature restrictions

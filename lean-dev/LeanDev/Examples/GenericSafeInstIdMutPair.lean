@@ -587,7 +587,7 @@ private theorem mainIdMutPair_adequate (f_sem_id : FnSem EmptyE)
       simp only [List.mem_singleton] at hmem
       subst hmem
       simp only [lp, mainIdMutPairLinkedProg, LinkedProgNested.fnEnv, List.find?_nil,
-        idMutPairSafeDecl, beq_self_eq_true, ↓reduceIte, baseEnv]
+        idMutPairSafeDecl, SafeFunDecl.inferOfDecl, beq_self_eq_true, ↓reduceIte, baseEnv]
   refine pl_adequate_lit_of_linkedProgNested_wp (GF := LLBC.Iris.LLBCS) (lp := lp)
     hnodup (fun _ h => nomatch h) hsafe_wf hbc (.int 0)
     (sig := mainIdMutPairDecl.sig)

@@ -6,6 +6,7 @@ import LeanDev.ITree.Iris.Tactics
 import LeanDev.LLBCSharp.SpecE
 import LeanDev.LLBCSharp.Extern
 import LeanDev.LinkedProgNested
+import LeanDev.AdequacyNested
 
 /-!
 # Stage 2b Region-DAG & Depth-≥-3 Nested Mutable Borrows (`DagBorrows`)
@@ -43,22 +44,20 @@ def X_CO   : TypedVar := Var.of "x" (.refMut r0 .int)
 def Y_CO   : TypedVar := Var.of "y" (.refMut r1 .int)
 def RET_CO : TypedVar := Var.of "ret" (.refMut r1 .int)
 
-def chooseOutlivesDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "choose_outlives"
-        regions := [r0, r1]
-        params := [B_CO.decl, X_CO.decl, Y_CO.decl]
-        locals := []
-        retVar := RET_CO
-        retTy := .refMut r1 .int
-        outlives := [(r0, r1)]
-        body := seq [
-          ifthen B_CO.copied
-            (RET_CO.assign_to (X_CO.deref.borrowed Mut))
-            (RET_CO.assign_to Y_CO.moved),
-          ret
-        ] }
-    remEdgeSlotTys := [((r1, r0), [.int])] }
+def chooseOutlivesDecl : LLBC.FunDecl :=
+  { name := "choose_outlives"
+    regions := [r0, r1]
+    params := [B_CO.decl, X_CO.decl, Y_CO.decl]
+    locals := []
+    retVar := RET_CO
+    retTy := .refMut r1 .int
+    outlives := [(r0, r1)]
+    body := seq [
+      ifthen B_CO.copied
+        (RET_CO.assign_to (X_CO.deref.borrowed Mut))
+        (RET_CO.assign_to Y_CO.moved),
+      ret
+    ] }
 
 def A_MCO   : TypedVar := Var.of "a" .int
 def B_MCO   : TypedVar := Var.of "b" .int
@@ -103,10 +102,10 @@ def mainChooseOutlivesFalseDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def chooseOutlivesProg : LLBCSharp.SafeProg :=
+def chooseOutlivesProg : LLBC.Prog :=
   [ chooseOutlivesDecl,
-    LLBCSharp.SafeFunDecl.ofDecl mainChooseOutlivesTrueDecl,
-    LLBCSharp.SafeFunDecl.ofDecl mainChooseOutlivesFalseDecl ]
+    mainChooseOutlivesTrueDecl,
+    mainChooseOutlivesFalseDecl ]
 
 #compile_llbc_prog chooseOutlivesProg
 
@@ -184,20 +183,19 @@ theorem wp_main_choose_outlives_false {hlc : HasLC} {GF : BundledGFunctors} [Inv
 
 end ChooseOutlivesWP
 
-def idSecondOutlivesDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "id_second_outlives"
-        regions := [r0, r1]
-        params := [X_CO.decl, Y_CO.decl]
-        locals := []
-        retVar := RET_CO
-        retTy := .refMut r1 .int
-        outlives := [(r0, r1)]
-        body := seq [
-          X_CO.deref.assign_to (X_CO.deref.copied.add (i 1)),
-          RET_CO.assign_to Y_CO.moved,
-          ret
-        ] } }
+def idSecondOutlivesDecl : LLBC.FunDecl :=
+  { name := "id_second_outlives"
+    regions := [r0, r1]
+    params := [X_CO.decl, Y_CO.decl]
+    locals := []
+    retVar := RET_CO
+    retTy := .refMut r1 .int
+    outlives := [(r0, r1)]
+    body := seq [
+      X_CO.deref.assign_to (X_CO.deref.copied.add (i 1)),
+      RET_CO.assign_to Y_CO.moved,
+      ret
+    ] }
 
 def mainOutlivesDecl : LLBC.FunDecl :=
   { name := "main_id_second_outlives"
@@ -217,8 +215,8 @@ def mainOutlivesDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def outlivesOkProg : LLBCSharp.SafeProg :=
-  [idSecondOutlivesDecl, LLBCSharp.SafeFunDecl.ofDecl mainOutlivesDecl]
+def outlivesOkProg : LLBC.Prog :=
+  [idSecondOutlivesDecl, mainOutlivesDecl]
 
 #compile_llbc_prog outlivesOkProg
 
@@ -227,14 +225,13 @@ section OutlivesWP
 theorem wp_id_second_outlives {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : Int) :
     ⊢@{IProp GF} wpPure ⊤ (id_second_outlives (x, y))
       (fun res => iprop(⌜res.1 = y⌝ ∗
-        wpPure ⊤ (res.2.1 ()) (fun x' => iprop(⌜x' = x + 1⌝)) ∗
-        □ (∀ z, wpPure ⊤ (res.2.2 z) (fun y' => iprop(⌜y' = z⌝))))) := by
+        □ (∀ z, wpPure ⊤ (res.2.1 z) (fun x' => iprop(⌜x' = z⌝))) ∗
+        □ (∀ z, wpPure ⊤ (res.2.2 z) (fun p => iprop(⌜p = (z, x + 1)⌝))))) := by
   dsimp only [id_second_outlives]
   erw [wpPure_ret]
   imodintro
   isplitr; · ipureintro; rfl
-  isplitr; · (erw [wpPure_ret]; ipureintro; rfl)
-  imodintro; iintro %z; erw [wpPure_ret]; ipureintro; rfl
+  isplitr <;> (imodintro; iintro %z; erw [wpPure_ret]; ipureintro; rfl)
 
 theorem wp_main_id_second_outlives {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     ⊢@{IProp GF} wpPure ⊤ (main_id_second_outlives ()) (fun r => iprop(⌜r = 110⌝)) := by
@@ -243,14 +240,17 @@ theorem wp_main_id_second_outlives {hlc : HasLC} {GF : BundledGFunctors} [InvGS_
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
     (Φ₁ := fun res => iprop(⌜res.1 = 20⌝ ∗
-      wpPure ⊤ (res.2.1 ()) (fun x' => iprop(⌜x' = 10 + 1⌝)) ∗
-      □ (∀ z, wpPure ⊤ (res.2.2 z) (fun y' => iprop(⌜y' = z⌝))))))
-  · iintro %res ⟨%_, Hback, #Hback₁⟩
+      □ (∀ z, wpPure ⊤ (res.2.1 z) (fun x' => iprop(⌜x' = z⌝))) ∗
+      □ (∀ z, wpPure ⊤ (res.2.2 z) (fun p => iprop(⌜p = (z, 10 + 1)⌝))))))
+  · iintro %res ⟨%_, #Hback, #Hback₁⟩
     rcases res with ⟨_, back, back_1⟩
     ispecialize Hback₁ $$ %99
     wp_bind
-    iapply wpWith_wand $$ [Hback] Hback₁
-    iintro %x %hx; subst hx
+    iapply wpWith_wand $$ [] Hback₁
+    iintro %p %hp
+    have hp' : p = (99, 10 + 1) := hp
+    subst hp'
+    ispecialize Hback $$ %(10 + 1)
     wp_bind
     iapply wpWith_wand $$ [] Hback
     iintro %x₁ %hx₁; subst hx₁
@@ -273,21 +273,19 @@ def X_FM2   : TypedVar := Var.of "x" (.refMut rA2 (.refMut rC2 .int))
 def Y_FM2   : TypedVar := Var.of "y" (.refMut rB2 (.refMut rC2 .int))
 def RET_FM2 : TypedVar := Var.of "ret" .unit
 
-def fMut2Decl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "f_mut2"
-        regions := [rA2, rB2, rC2]
-        params := [X_FM2.decl, Y_FM2.decl]
-        locals := []
-        retVar := RET_FM2
-        retTy := .unit
-        body := seq [
-          (Place.deref X_FM2.deref).assign_to ((Place.deref X_FM2.deref).copied.add (i 1)),
-          (Place.deref Y_FM2.deref).assign_to ((Place.deref Y_FM2.deref).copied.add (i 2)),
-          RET_FM2.assign_to u,
-          ret
-        ] }
-    remSlotTys := [(rC2, [.int, .int])] }
+def fMut2Decl : LLBC.FunDecl :=
+  { name := "f_mut2"
+    regions := [rA2, rB2, rC2]
+    params := [X_FM2.decl, Y_FM2.decl]
+    locals := []
+    retVar := RET_FM2
+    retTy := .unit
+    body := seq [
+      (Place.deref X_FM2.deref).assign_to ((Place.deref X_FM2.deref).copied.add (i 1)),
+      (Place.deref Y_FM2.deref).assign_to ((Place.deref Y_FM2.deref).copied.add (i 2)),
+      RET_FM2.assign_to u,
+      ret
+    ] }
 
 def A_MFM2   : TypedVar := Var.of "a" .int
 def B_MFM2   : TypedVar := Var.of "b" .int
@@ -318,8 +316,8 @@ def mainFMut2Decl : LLBC.FunDecl :=
       ret
     ] }
 
-def fMut2Prog : LLBCSharp.SafeProg :=
-  [fMut2Decl, LLBCSharp.SafeFunDecl.ofDecl mainFMut2Decl]
+def fMut2Prog : LLBC.Prog :=
+  [fMut2Decl, mainFMut2Decl]
 
 #compile_llbc_prog fMut2Prog
 
@@ -392,18 +390,17 @@ def PairMutTy : Ty := .pair (.refMut rC3 .int) (.refMut rD3 .int)
 def P_IPM   : TypedVar := Var.of "p" (.refMut rB3 PairMutTy)
 def RET_IPM : TypedVar := Var.of "ret" (.refMut rB3 PairMutTy)
 
-def idPairMutDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "id_pair_mut"
-        regions := [rB3, rC3, rD3]
-        params := [P_IPM.decl]
-        locals := []
-        retVar := RET_IPM
-        retTy := .refMut rB3 PairMutTy
-        body := seq [
-          RET_IPM.assign_to P_IPM.moved,
-          ret
-        ] } }
+def idPairMutDecl : LLBC.FunDecl :=
+  { name := "id_pair_mut"
+    regions := [rB3, rC3, rD3]
+    params := [P_IPM.decl]
+    locals := []
+    retVar := RET_IPM
+    retTy := .refMut rB3 PairMutTy
+    body := seq [
+      RET_IPM.assign_to P_IPM.moved,
+      ret
+    ] }
 
 def A_RMI   : TypedVar := Var.of "a" .int
 def B_RMI   : TypedVar := Var.of "b" .int
@@ -436,8 +433,8 @@ def mainReborMultiInnerDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def idPairMutProg : LLBCSharp.SafeProg :=
-  [idPairMutDecl, LLBCSharp.SafeFunDecl.ofDecl mainReborMultiInnerDecl]
+def idPairMutProg : LLBC.Prog :=
+  [idPairMutDecl, mainReborMultiInnerDecl]
 
 #compile_llbc_prog idPairMutProg
 
@@ -525,36 +522,33 @@ def P_SM3   : TypedVar := Var.of "p" Mut3Ty
 def V_SM3   : TypedVar := Var.of "v" .int
 def RET_SM3 : TypedVar := Var.of "ret" .unit
 
-def setMut3Decl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "set_mut3"
-        regions := [rC4, rB4, rA4]
-        params := [P_SM3.decl, V_SM3.decl]
-        locals := []
-        retVar := RET_SM3
-        retTy := .unit
-        body := seq [
-          (Place.deref (Place.deref P_SM3.deref)).assign_to V_SM3.copied,
-          RET_SM3.assign_to u,
-          ret
-        ] }
-    remSlotTys := [(rB4, [.refMut rA4 .int]), (rA4, [.int])] }
+def setMut3Decl : LLBC.FunDecl :=
+  { name := "set_mut3"
+    regions := [rC4, rB4, rA4]
+    params := [P_SM3.decl, V_SM3.decl]
+    locals := []
+    retVar := RET_SM3
+    retTy := .unit
+    body := seq [
+      (Place.deref (Place.deref P_SM3.deref)).assign_to V_SM3.copied,
+      RET_SM3.assign_to u,
+      ret
+    ] }
 
 def P_IM3   : TypedVar := Var.of "p" Mut3Ty
 def RET_IM3 : TypedVar := Var.of "ret" Mut3Ty
 
-def idMut3Decl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "id_mut3"
-        regions := [rC4, rB4, rA4]
-        params := [P_IM3.decl]
-        locals := []
-        retVar := RET_IM3
-        retTy := Mut3Ty
-        body := seq [
-          RET_IM3.assign_to P_IM3.moved,
-          ret
-        ] } }
+def idMut3Decl : LLBC.FunDecl :=
+  { name := "id_mut3"
+    regions := [rC4, rB4, rA4]
+    params := [P_IM3.decl]
+    locals := []
+    retVar := RET_IM3
+    retTy := Mut3Ty
+    body := seq [
+      RET_IM3.assign_to P_IM3.moved,
+      ret
+    ] }
 
 def A1_MM3   : TypedVar := Var.of "a1" .int
 def A2_MM3   : TypedVar := Var.of "a2" .int
@@ -589,8 +583,8 @@ def mainMut3AdversarialDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def mut3Prog : LLBCSharp.SafeProg :=
-  [setMut3Decl, idMut3Decl, LLBCSharp.SafeFunDecl.ofDecl mainMut3AdversarialDecl]
+def mut3Prog : LLBC.Prog :=
+  [setMut3Decl, idMut3Decl, mainMut3AdversarialDecl]
 
 def mainMut3IdOnlyDecl : LLBC.FunDecl :=
   { name := "main_mut3_id_only"
@@ -613,8 +607,8 @@ def mainMut3IdOnlyDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def idMut3Prog : LLBCSharp.SafeProg :=
-  [idMut3Decl, LLBCSharp.SafeFunDecl.ofDecl mainMut3IdOnlyDecl]
+def idMut3Prog : LLBC.Prog :=
+  [idMut3Decl, mainMut3IdOnlyDecl]
 
 /- Note: concrete local-root ending of depth-≥-3 borrows (`main_mut3_adversarial` /
    `main_mut3_id_only`) currently stops after `expandSymRefMutNested` at `endMut 6`,
@@ -624,7 +618,7 @@ def idMut3Prog : LLBCSharp.SafeProg :=
    `wrap_id_mut3`) require dropping transitive `waitsOn` edges when `mergeAbsWaits` merges
    isomorphic depth-3 caller/callee DAG stacks (`A2.waitsOn = [4, 1]` vs `[4]`).
    Both depth-3 callees (`set_mut3` and `id_mut3`) compile and certify cleanly here. -/
-def idMut3OnlyProg : LLBCSharp.SafeProg :=
+def idMut3OnlyProg : LLBC.Prog :=
   [setMut3Decl, idMut3Decl]
 
 #compile_llbc_prog idMut3OnlyProg
@@ -671,60 +665,221 @@ end Depth3WP
 
 end Depth3
 
-/-! ## Section 5: End-to-End `PL.Iris` `.NotStuck` Adequacy & Depth-3 `ProgFnSpecsNested` -/
+/-! ## Section 5: Overwritten Outlives Parameter (`overwritten_outlives`) -/
+
+section OverwrittenOutlives
+
+def overwrittenOutlivesDecl : LLBC.FunDecl :=
+  { name := "overwritten_outlives"
+    regions := [r0, r1]
+    params := [X_CO.decl, Y_CO.decl]
+    locals := []
+    retVar := RET_CO
+    retTy := .refMut r1 .int
+    outlives := [(r0, r1)]
+    body := seq [
+      X_CO.deref.assign_to (X_CO.deref.copied.add (i 5)),
+      X_CO.assign_to (Y_CO.deref.borrowed Mut),
+      RET_CO.assign_to X_CO.moved,
+      ret
+    ] }
+
+def CHK1_OO : TypedVar := Var.of "chk1" .bool
+def CHK2_OO : TypedVar := Var.of "chk2" .bool
+
+def mainOverwrittenOutlivesDecl : LLBC.FunDecl :=
+  { name := "main_overwritten_outlives"
+    regions := [r0, r1]
+    params := []
+    locals := [A_MCO.decl, B_MCO.decl, RA_MCO.decl, RB_MCO.decl, R_MCO.decl,
+      CHK1_OO.decl, CHK2_OO.decl]
+    retVar := RET_MCO
+    retTy := .int
+    body := seq [
+      A_MCO.assign_to (i 10),
+      B_MCO.assign_to (i 20),
+      RA_MCO.assign_to (A_MCO.borrowed Mut),
+      RB_MCO.assign_to (B_MCO.borrowed Mut),
+      call R_MCO "overwritten_outlives" [RA_MCO.moved, RB_MCO.moved],
+      R_MCO.deref.assign_to (i 99),
+      CHK1_OO.assign_to (A_MCO.copied.eq (i 15)),
+      assert_ CHK1_OO.copied,
+      CHK2_OO.assign_to (B_MCO.copied.eq (i 99)),
+      assert_ CHK2_OO.copied,
+      RET_MCO.assign_to (A_MCO.copied.add B_MCO.copied),
+      ret
+    ] }
+
+def overwrittenOutlivesProg : LLBC.Prog :=
+  [overwrittenOutlivesDecl, mainOverwrittenOutlivesDecl]
+
+#compile_llbc_prog overwrittenOutlivesProg
+
+section OverwrittenOutlivesWP
+
+theorem wp_overwritten_outlives {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (x y : Int) :
+    ⊢@{IProp GF} wpPure ⊤ (overwritten_outlives (x, y))
+      (fun res => iprop(⌜res.1 = y⌝ ∗
+        □ (∀ z, wpPure ⊤ (res.2.1 z) (fun x' => iprop(⌜x' = z⌝))) ∗
+        □ (∀ z, wpPure ⊤ (res.2.2 z) (fun p => iprop(⌜p = (z, x + 5)⌝))))) := by
+  dsimp only [overwritten_outlives]
+  erw [wpPure_ret]
+  imodintro
+  isplitr; · ipureintro; rfl
+  isplitr <;> (imodintro; iintro %z; erw [wpPure_ret]; ipureintro; rfl)
+
+theorem wp_main_overwritten_outlives {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} wpPure ⊤ (main_overwritten_outlives ()) (fun r => iprop(⌜r = 114⌝)) := by
+  dsimp only [main_overwritten_outlives]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+    (Φ₁ := fun res => iprop(⌜res.1 = 20⌝ ∗
+      □ (∀ z, wpPure ⊤ (res.2.1 z) (fun x' => iprop(⌜x' = z⌝))) ∗
+      □ (∀ z, wpPure ⊤ (res.2.2 z) (fun p => iprop(⌜p = (z, 10 + 5)⌝))))))
+  · iintro %res ⟨%_, #Hback, #Hback₁⟩
+    rcases res with ⟨_, back, back_1⟩
+    ispecialize Hback₁ $$ %99
+    wp_bind
+    iapply wpWith_wand $$ [] Hback₁
+    iintro %p %hp
+    have hp' : p = (99, 10 + 5) := hp
+    subst hp'
+    ispecialize Hback $$ %(10 + 5)
+    wp_bind
+    iapply wpWith_wand $$ [] Hback
+    iintro %x₁ %hx₁; subst hx₁
+    simp only [Int.reduceAdd, ↓reduceIte]
+    erw [wpPure_ret]; ipureintro; rfl
+  · iapply (wp_overwritten_outlives 10 20)
+
+end OverwrittenOutlivesWP
+
+end OverwrittenOutlives
+
+/-! ## Section 6: Untouched Nested Inner Parameter (`noop_inner`) -/
+
+section NoopInner
+
+def X_NI   : TypedVar := Var.of "x" (.refMut r0 (.refMut r1 .int))
+def Y_NI   : TypedVar := Var.of "y" (.refMut r1 .int)
+def RET_NI : TypedVar := Var.of "ret" .unit
+
+def noopInnerDecl : LLBC.FunDecl :=
+  { name := "noop_inner"
+    regions := [r0, r1]
+    params := [X_NI.decl, Y_NI.decl]
+    locals := []
+    retVar := RET_NI
+    retTy := .unit
+    body := seq [
+      Y_NI.deref.assign_to (Y_NI.deref.copied.add (i 1)),
+      RET_NI.assign_to u,
+      ret
+    ] }
+
+def A_MNI   : TypedVar := Var.of "a" .int
+def B_MNI   : TypedVar := Var.of "b" .int
+def RA_MNI  : TypedVar := Var.of "ra" (.refMut r1 .int)
+def RRA_MNI : TypedVar := Var.of "rra" (.refMut r0 (.refMut r1 .int))
+def RB_MNI  : TypedVar := Var.of "rb" (.refMut r1 .int)
+def U_MNI   : TypedVar := Var.of "_u" .unit
+def CHK1_NI : TypedVar := Var.of "chk1" .bool
+def CHK2_NI : TypedVar := Var.of "chk2" .bool
+def RET_MNI : TypedVar := Var.of "ret" .int
+
+def mainNoopNestedInnerDecl : LLBC.FunDecl :=
+  { name := "main_noop_nested_inner"
+    regions := [r0, r1]
+    params := []
+    locals := [A_MNI.decl, B_MNI.decl, RA_MNI.decl, RRA_MNI.decl, RB_MNI.decl,
+      U_MNI.decl, CHK1_NI.decl, CHK2_NI.decl]
+    retVar := RET_MNI
+    retTy := .int
+    body := seq [
+      A_MNI.assign_to (i 10),
+      B_MNI.assign_to (i 20),
+      RA_MNI.assign_to (A_MNI.borrowed Mut),
+      RRA_MNI.assign_to (RA_MNI.borrowed Mut),
+      RB_MNI.assign_to (B_MNI.borrowed Mut),
+      call U_MNI "noop_inner" [RRA_MNI.moved, RB_MNI.moved],
+      CHK1_NI.assign_to (A_MNI.copied.eq (i 10)),
+      assert_ CHK1_NI.copied,
+      CHK2_NI.assign_to (B_MNI.copied.eq (i 21)),
+      assert_ CHK2_NI.copied,
+      RET_MNI.assign_to (A_MNI.copied.add B_MNI.copied),
+      ret
+    ] }
+
+def noopInnerProg : LLBC.Prog :=
+  [noopInnerDecl, mainNoopNestedInnerDecl]
+
+#compile_llbc_prog noopInnerProg
+
+section NoopInnerWP
+
+theorem wp_noop_inner {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (x y : Int) :
+    ⊢@{IProp GF} wpPure ⊤ (noop_inner (x, y))
+      (fun res => iprop(⌜res.1 = ()⌝ ∗
+        wpPure ⊤ (res.2.1 ()) (fun x' => iprop(⌜x' = x⌝)) ∗
+        □ (∀ z, wpPure ⊤ (res.2.2.1 z) (fun z' => iprop(⌜z' = z⌝))) ∗
+        □ (∀ z, wpPure ⊤ (res.2.2.2 z) (fun q => iprop(⌜q = (y + 1, z)⌝))))) := by
+  dsimp only [noop_inner]
+  erw [wpPure_ret]
+  imodintro
+  isplitr; · ipureintro; rfl
+  isplitr; · (erw [wpPure_ret]; ipureintro; rfl)
+  isplitr <;> (imodintro; iintro %z; erw [wpPure_ret]; ipureintro; rfl)
+
+theorem wp_main_noop_nested_inner {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} wpPure ⊤ (main_noop_nested_inner ()) (fun r => iprop(⌜r = 31⌝)) := by
+  dsimp only [main_noop_nested_inner]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+    (Φ₁ := fun res => iprop(⌜res.1 = ()⌝ ∗
+      wpPure ⊤ (res.2.1 ()) (fun x' => iprop(⌜x' = 10⌝)) ∗
+      □ (∀ z, wpPure ⊤ (res.2.2.1 z) (fun z' => iprop(⌜z' = z⌝))) ∗
+      □ (∀ z, wpPure ⊤ (res.2.2.2 z) (fun q => iprop(⌜q = (20 + 1, z)⌝))))))
+  · iintro %res ⟨%_, Hback0, #Hpipe, #Hmain⟩
+    rcases res with ⟨_, back0, backPipe, backMain⟩
+    wp_bind
+    iapply wpWith_wand $$ [] Hback0
+    iintro %x %hx; subst hx
+    ispecialize Hpipe $$ %10
+    wp_bind
+    iapply wpWith_wand $$ [] Hpipe
+    iintro %z %hz; subst hz
+    ispecialize Hmain $$ %10
+    wp_bind
+    iapply wpWith_wand $$ [] Hmain
+    iintro %q %hq
+    have hq' : q = (20 + 1, 10) := hq
+    subst hq'
+    simp only [Int.reduceAdd, ↓reduceIte]
+    erw [wpPure_ret]; ipureintro; rfl
+  · iapply (wp_noop_inner 10 20)
+
+end NoopInnerWP
+
+end NoopInner
+
+/-! ## Section 7: End-to-End `PL.Iris` `.NotStuck` Adequacy & Depth-3 `ProgFnSpecsNested` -/
 
 section Adequacy
-
-private theorem borrowChecksSafeNested_of_dag_prog {Eff : Effect} {prog : LLBCSharp.SafeProg}
-    {fnEnv : FnEnv Eff}
-    (hnot1b : ∀ d ∈ prog, d.toSymbolicFunDecl.isStage1bNested2Sig = Bool.false := by decide)
-    (h : ∀ d ∈ prog.toSymbolicProg, ∃ f_sem, fnEnv d.name = some f_sem ∧
-      (BorrowChecksSem prog.toSymbolicProg fnEnv d f_sem ∨
-       BorrowChecksSemNested prog.toSymbolicProg fnEnv d f_sem ∨
-       BorrowChecksSemDag prog.toSymbolicProg fnEnv d f_sem)) :
-    ∀ d ∈ prog, ∃ f_sem, fnEnv d.decl.name = some f_sem ∧
-      BorrowChecksSafeNested prog.toSymbolicProg fnEnv d.toSymbolicFunDecl f_sem := by
-  intro d hd
-  obtain ⟨f_sem, hfind, hbc | hbc | hbc⟩ := h d.toSymbolicFunDecl (List.mem_map_of_mem hd)
-  · exact ⟨f_sem, hfind, borrowChecksSafeNested_of_flat_compiled hbc⟩
-  · exact ⟨f_sem, hfind, borrowChecksSafeNested_of_nested_compiled hbc⟩
-  · exact ⟨f_sem, hfind, borrowChecksSafeNested_of_dag_compiled (hnot1b d hd) hbc⟩
-
-private theorem safeFnBodySoundNestedProp_of_dag_prog
-    {prog : LLBCSharp.SafeProg} {fnEnv : FnEnv EmptyE}
-    (hsig : ∀ d ∈ prog, funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
-    (hnot1b : ∀ d ∈ prog, d.toSymbolicFunDecl.isStage1bNested2Sig = Bool.false := by decide)
-    (h : ∀ d ∈ prog.toSymbolicProg, ∃ f_sem, fnEnv d.name = some f_sem ∧
-      (BorrowChecksSem prog.toSymbolicProg fnEnv d f_sem ∨
-       BorrowChecksSemNested prog.toSymbolicProg fnEnv d f_sem ∨
-       BorrowChecksSemDag prog.toSymbolicProg fnEnv d f_sem)) :
-    let lp : LinkedProgNested EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv }
-    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
-      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
-  intro _inst
-  refine safeFnBodySoundNestedProp_of_dag _
-    (fun _ hmem => nomatch hmem)
-    hsig
-    (fun d hd => by
-      have hsym : (({ externFuns := [], safeFuns := prog, safeFnEnv := fnEnv } :
-          LinkedProgNested EmptyE).toSymbolicProg) = prog.toSymbolicProg := by
-        simp [LinkedProgNested.toSymbolicProg]
-      rw [hsym]
-      exact borrowChecksSafeNested_of_dag_prog hnot1b h d hd)
 
 /-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_choose_outlives_true` (`119`). -/
 theorem main_choose_outlives_true_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_outlives_true" [])
-      (initPLProgRtState (PL.compileProg chooseOutlivesProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg chooseOutlivesProg))
       (fun v _ => v = .val [.lit (.int 119)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := SafeFunDecl.ofDecl mainChooseOutlivesTrueDecl) 119 main_choose_outlives_true
-    (by decide)
-    (borrowChecksSafeNested_of_dag_prog (by decide) chooseOutlivesProg_borrow_checks)
-    (safeFnBodySoundNestedProp_of_dag_prog (by decide) (by decide) chooseOutlivesProg_borrow_checks)
-    (by simp [chooseOutlivesProg]) rfl rfl
+  pl_adequate_int_of_llbc_dag_itree_wp
+    (fd := mainChooseOutlivesTrueDecl) 119 main_choose_outlives_true
+    chooseOutlivesProg_borrow_checks
+    (by simp [chooseOutlivesProg])
     chooseOutlivesProg_fnEnv_main_choose_outlives_true rfl
     (fun [_] => wp_main_choose_outlives_true)
 
@@ -732,14 +887,12 @@ theorem main_choose_outlives_true_adequate :
 theorem main_choose_outlives_false_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_outlives_false" [])
-      (initPLProgRtState (PL.compileProg chooseOutlivesProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg chooseOutlivesProg))
       (fun v _ => v = .val [.lit (.int 109)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := SafeFunDecl.ofDecl mainChooseOutlivesFalseDecl) 109 main_choose_outlives_false
-    (by decide)
-    (borrowChecksSafeNested_of_dag_prog (by decide) chooseOutlivesProg_borrow_checks)
-    (safeFnBodySoundNestedProp_of_dag_prog (by decide) (by decide) chooseOutlivesProg_borrow_checks)
-    (by simp [chooseOutlivesProg]) rfl rfl
+  pl_adequate_int_of_llbc_dag_itree_wp
+    (fd := mainChooseOutlivesFalseDecl) 109 main_choose_outlives_false
+    chooseOutlivesProg_borrow_checks
+    (by simp [chooseOutlivesProg])
     chooseOutlivesProg_fnEnv_main_choose_outlives_false rfl
     (fun [_] => wp_main_choose_outlives_false)
 
@@ -747,14 +900,12 @@ theorem main_choose_outlives_false_adequate :
 theorem main_id_second_outlives_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_second_outlives" [])
-      (initPLProgRtState (PL.compileProg outlivesOkProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg outlivesOkProg))
       (fun v _ => v = .val [.lit (.int 110)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := SafeFunDecl.ofDecl mainOutlivesDecl) 110 main_id_second_outlives
-    (by decide)
-    (borrowChecksSafeNested_of_dag_prog (by decide) outlivesOkProg_borrow_checks)
-    (safeFnBodySoundNestedProp_of_dag_prog (by decide) (by decide) outlivesOkProg_borrow_checks)
-    (by simp [outlivesOkProg]) rfl rfl
+  pl_adequate_int_of_llbc_dag_itree_wp
+    (fd := mainOutlivesDecl) 110 main_id_second_outlives
+    outlivesOkProg_borrow_checks
+    (by simp [outlivesOkProg])
     outlivesOkProg_fnEnv_main_id_second_outlives rfl
     (fun [_] => wp_main_id_second_outlives)
 
@@ -762,14 +913,12 @@ theorem main_id_second_outlives_adequate :
 theorem main_f_mut2_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2" [])
-      (initPLProgRtState (PL.compileProg fMut2Prog.toLLBCProg))
+      (initPLProgRtState (PL.compileProg fMut2Prog))
       (fun v _ => v = .val [.lit (.int 33)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := SafeFunDecl.ofDecl mainFMut2Decl) 33 main_f_mut2
-    (by decide)
-    (borrowChecksSafeNested_of_dag_prog (by decide) fMut2Prog_borrow_checks)
-    (safeFnBodySoundNestedProp_of_dag_prog (by decide) (by decide) fMut2Prog_borrow_checks)
-    (by simp [fMut2Prog]) rfl rfl
+  pl_adequate_int_of_llbc_dag_itree_wp
+    (fd := mainFMut2Decl) 33 main_f_mut2
+    fMut2Prog_borrow_checks
+    (by simp [fMut2Prog])
     fMut2Prog_fnEnv_main_f_mut2 rfl
     (fun [_] => wp_main_f_mut2)
 
@@ -777,19 +926,44 @@ theorem main_f_mut2_adequate :
 theorem main_rebor_multi_inner_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_rebor_multi_inner" [])
-      (initPLProgRtState (PL.compileProg idPairMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg idPairMutProg))
       (fun v _ => v = .val [.lit (.int 30)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := SafeFunDecl.ofDecl mainReborMultiInnerDecl) 30 main_rebor_multi_inner
-    (by decide)
-    (borrowChecksSafeNested_of_dag_prog (by decide) idPairMutProg_borrow_checks)
-    (safeFnBodySoundNestedProp_of_dag_prog (by decide) (by decide) idPairMutProg_borrow_checks)
-    (by simp [idPairMutProg]) rfl rfl
+  pl_adequate_int_of_llbc_dag_itree_wp
+    (fd := mainReborMultiInnerDecl) 30 main_rebor_multi_inner
+    idPairMutProg_borrow_checks
+    (by simp [idPairMutProg])
     idPairMutProg_fnEnv_main_rebor_multi_inner rfl
     (fun [_] => wp_main_rebor_multi_inner)
 
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_overwritten_outlives` (`114`). -/
+theorem main_overwritten_outlives_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_overwritten_outlives" [])
+      (initPLProgRtState (PL.compileProg overwrittenOutlivesProg))
+      (fun v _ => v = .val [.lit (.int 114)]) :=
+  pl_adequate_int_of_llbc_dag_itree_wp
+    (fd := mainOverwrittenOutlivesDecl) 114 main_overwritten_outlives
+    overwrittenOutlivesProg_borrow_checks
+    (by simp [overwrittenOutlivesProg])
+    overwrittenOutlivesProg_fnEnv_main_overwritten_outlives rfl
+    (fun [_] => wp_main_overwritten_outlives)
+
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_noop_nested_inner` (`31`). -/
+theorem main_noop_nested_inner_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_noop_nested_inner" [])
+      (initPLProgRtState (PL.compileProg noopInnerProg))
+      (fun v _ => v = .val [.lit (.int 31)]) :=
+  pl_adequate_int_of_llbc_nested_itree_wp
+    (fd := mainNoopNestedInnerDecl) 31 main_noop_nested_inner
+    noopInnerProg_borrow_checks
+    (by simp [noopInnerProg])
+    noopInnerProg_fnEnv_main_noop_nested_inner rfl
+    (fun [_] => wp_main_noop_nested_inner)
+
 def idMut3OnlyLinkedProg : LinkedProgNested EmptyE :=
-  { externFuns := [], safeFuns := idMut3OnlyProg, safeFnEnv := idMut3OnlyProg_fnEnv }
+  { externFuns := [], safeFuns := LLBCSharp.SafeProg.inferOfProg idMut3OnlyProg,
+    safeFnEnv := idMut3OnlyProg_fnEnv }
 
 /-- Soundness of `ProgFnSpecsNested` for both depth-3 callees `set_mut3` and `id_mut3`
     in `idMut3OnlyProg`. -/
@@ -802,24 +976,8 @@ theorem idMut3OnlyProg_fnSpecs_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st : _
       LLBC.Iris.ownPLProg idMut3OnlyLinkedProg.toPLProg -∗
       □ @LLBCSharp.IrisWP.ProgFnSpecsNested hlc GF _ EmptyE
           { mspecs := instM.mspecs, pureShr := instM.pureShr } γt st E
-          idMut3OnlyLinkedProg.toSymbolicProg idMut3OnlyLinkedProg.fnEnv := by
-  have hnodup : (idMut3OnlyLinkedProg.allSigs.map (·.name)).Nodup := by
-    simp [idMut3OnlyLinkedProg, LinkedProgNested.allSigs, idMut3OnlyProg, setMut3Decl, idMut3Decl,
-      LLBC.FunDecl.sig]
-  have hbc : ∀ fd ∈ idMut3OnlyLinkedProg.safeFuns, ∃ f_sem,
-      idMut3OnlyLinkedProg.fnEnv fd.decl.name = some f_sem ∧
-      BorrowChecksSafeNested idMut3OnlyLinkedProg.toSymbolicProg idMut3OnlyLinkedProg.fnEnv
-        fd.toSymbolicFunDecl f_sem := by
-    intro fd hfd
-    have hsym : idMut3OnlyLinkedProg.toSymbolicProg = idMut3OnlyProg.toSymbolicProg := by
-      simp [idMut3OnlyLinkedProg, LinkedProgNested.toSymbolicProg]
-    rw [hsym]
-    exact borrowChecksSafeNested_of_dag_prog (by decide) idMut3OnlyProg_borrow_checks fd hfd
-  have hsafe : SafeFnBodySoundNestedProp st GF idMut3OnlyLinkedProg (fun _ => instM.mspecs) :=
-    safeFnBodySoundNestedProp_of_dag (fun _ => instM.mspecs)
-      (fun _ h => nomatch h) (by decide) hbc
-  exact linkedProgNested_fnSpecs_sound hsub hnodup (fun _ h => nomatch h) hbc hsafe
-    (fun _ h => nomatch h)
+          idMut3OnlyLinkedProg.toSymbolicProg idMut3OnlyLinkedProg.fnEnv :=
+  progFnSpecsNested_sound_of_llbc_dag idMut3OnlyProg_borrow_checks hsub
 
 end Adequacy
 

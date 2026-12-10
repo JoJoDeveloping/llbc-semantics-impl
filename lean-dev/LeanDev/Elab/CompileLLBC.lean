@@ -3,6 +3,7 @@ import LeanDev.ITree.Delab
 import LeanDev.Elab.TranslateITree
 import LeanDev.Elab.TranslateITreeDag
 import LeanDev.Translation.Syntax
+import LeanDev.Translation.InferRemSlots
 import LeanDev.LLBCSharp.Basic.CongrFnEnv
 
 namespace LeanDev.LLBCSharp
@@ -5706,6 +5707,50 @@ private def elabCommonOpts (p : ParsedCompileOpts) :
   return (← instantiateMVars eff, ← instantiateMVars fuel, ← instantiateMVars policy,
     ← instantiateMVars baseFnEnv, ← recTerm?.mapM instantiateMVars, ← reorgTerm?.mapM instantiateMVars)
 
+private def resolveSymProgWithMode (progStx : Syntax) : TermElabM (Expr × Bool) := do
+  let progRaw ← Term.elabTerm progStx none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let progRaw ← instantiateMVars progRaw
+  let progTy ← whnf (← inferType progRaw)
+  if ← isDefEq progTy (mkConst ``LeanDev.LLBC.Prog) then
+    let needsE ← stage1Whnf {}
+      (← mkAppM ``LeanDev.LLBCSharp.progNeedsRemSlotInference #[progRaw])
+    if needsE.isConstOf ``Bool.true then
+      let sp ← mkAppM ``LeanDev.LLBCSharp.SafeProg.inferOfProg #[progRaw]
+      return (← mkAppM ``LeanDev.LLBCSharp.SafeProg.toSymbolicProg #[sp], true)
+    else
+      return (← mkAppM ``LeanDev.LLBCSharp.toSymbolicProg #[progRaw], false)
+  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.SafeProg) then
+    return (← mkAppM ``LeanDev.LLBCSharp.SafeProg.toSymbolicProg #[progRaw], true)
+  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.Prog) then
+    return (progRaw, false)
+  else
+    throwError "compile_llbc_prog: expected `LLBC.Prog`, `LLBCSharp.SafeProg`, or `LLBCSharp.Prog`, got {progTy}"
+
+private def resolveSymProg (progStx : Syntax) : TermElabM Expr := do
+  return (← resolveSymProgWithMode progStx).1
+
+private def resolveSymFunDecl (fdStx : Syntax) (progUsesInfer : Bool) : TermElabM Expr := do
+  let fdRaw ← Term.elabTerm fdStx none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let fdRaw ← instantiateMVars fdRaw
+  let fdTy ← whnf (← inferType fdRaw)
+  if ← isDefEq fdTy (mkConst ``LeanDev.LLBC.FunDecl) then
+    let singleList ← mkListLit (mkConst ``LeanDev.LLBC.FunDecl) [fdRaw]
+    let fdNeedsE ← stage1Whnf {}
+      (← mkAppM ``LeanDev.LLBCSharp.progNeedsRemSlotInference #[singleList])
+    if progUsesInfer || fdNeedsE.isConstOf ``Bool.true then
+      let sfd ← mkAppM ``LeanDev.LLBCSharp.SafeFunDecl.inferOfDecl #[fdRaw]
+      mkAppM ``LeanDev.LLBCSharp.SafeFunDecl.toSymbolicFunDecl #[sfd]
+    else
+      mkAppM ``LeanDev.LLBCSharp.toSymbolicFunDecl #[fdRaw]
+  else if ← isDefEq fdTy (mkConst ``LeanDev.LLBCSharp.SafeFunDecl) then
+    mkAppM ``LeanDev.LLBCSharp.SafeFunDecl.toSymbolicFunDecl #[fdRaw]
+  else if ← isDefEq fdTy (mkConst ``LeanDev.LLBCSharp.FunDecl) then
+    return fdRaw
+  else
+    throwError "compile_llbc: expected `LLBC.FunDecl`, `LLBCSharp.SafeFunDecl`, or `LLBCSharp.FunDecl`, got {fdTy}"
+
 @[command_elab compileLLBCCmd]
 def elabCompileLLBC : CommandElab := fun stx => do
   let `(command| #compile_llbc $opts:compileLLBCOpt* $progStx:term $fdStx:term) := stx
@@ -5713,9 +5758,8 @@ def elabCompileLLBC : CommandElab := fun stx => do
   let parsed ← liftMacroM <| parseCompileOpts opts
   liftTermElabM do
     let (eff, fuel, policy, baseFnEnv, recTerm?, reorgTerm?) ← elabCommonOpts parsed
-    let prog ← instantiateMVars (← Term.elabTermEnsuringType progStx (mkConst ``LeanDev.LLBCSharp.Prog))
-    let fd ← instantiateMVars (← Term.elabTermEnsuringType fdStx (mkConst ``LeanDev.LLBCSharp.FunDecl))
-    Term.synthesizeSyntheticMVarsNoPostponing
+    let (prog, progUsesInfer) ← resolveSymProgWithMode progStx
+    let fd ← resolveSymFunDecl fdStx progUsesInfer
     let _ ← compileOneFun parsed.nameOpt eff policy prog baseFnEnv fd fuel recTerm? reorgTerm?
 
 private partial def topoSortFunIndices (names : Array String) (called : Array (List String)) :
@@ -5765,20 +5809,6 @@ private def resolveProgName (nameOpt : Option Name) (progStx : Syntax) : CoreM N
       let nm := progStx.getId.eraseMacroScopes
       return match nm with | .str _ s => Name.mkSimple s | _ => nm
     throwError "compile_llbc_prog: pass `(name := <id>)` for non-identifier program terms"
-
-private def resolveSymProg (progStx : Syntax) : TermElabM Expr := do
-  let progRaw ← Term.elabTerm progStx none
-  Term.synthesizeSyntheticMVarsNoPostponing
-  let progRaw ← instantiateMVars progRaw
-  let progTy ← whnf (← inferType progRaw)
-  if ← isDefEq progTy (mkConst ``LeanDev.LLBC.Prog) then
-    mkAppM ``LeanDev.LLBCSharp.toSymbolicProg #[progRaw]
-  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.SafeProg) then
-    mkAppM ``LeanDev.LLBCSharp.SafeProg.toSymbolicProg #[progRaw]
-  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.Prog) then
-    return progRaw
-  else
-    throwError "compile_llbc_prog: expected `LLBC.Prog`, `LLBCSharp.SafeProg`, or `LLBCSharp.Prog`, got {progTy}"
 
 @[command_elab compileLLBCProgCmd]
 def elabCompileLLBCProg : CommandElab := fun stx => do

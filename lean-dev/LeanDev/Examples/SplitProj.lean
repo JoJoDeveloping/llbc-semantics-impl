@@ -9,6 +9,7 @@ import LeanDev.LLBC.Iris.GhostState
 import LeanDev.PL.Iris.WeakestPre
 import LeanDev.PL.Iris.SemanticFacts
 import LeanDev.LinkedProgNested
+import LeanDev.AdequacyNested
 
 /-!
 # Split-Projector `EitherMut` & `Pair2Mut` Examples (`Examples/SplitProj.lean`)
@@ -43,72 +44,68 @@ def r2 : RegionVar := 2
 def X_ID : TypedVar := Var.of "x" (EitherMut rA rA)
 def RET_ID : TypedVar := Var.of "ret" (EitherMut rA rA)
 
-def idEitherUnifiedDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "id_either_unified"
-        regions := [rA]
-        params := [X_ID.decl]
-        locals := []
-        retVar := RET_ID
-        retTy := EitherMut rA rA
-        body := seq [RET_ID.assign_to X_ID.moved, ret] } }
+def idEitherUnifiedDecl : LLBC.FunDecl :=
+  { name := "id_either_unified"
+    regions := [rA]
+    params := [X_ID.decl]
+    locals := []
+    retVar := RET_ID
+    retTy := EitherMut rA rA
+    body := seq [RET_ID.assign_to X_ID.moved, ret] }
 
 def X_IDS : TypedVar := Var.of "x" (EitherMut r1 r2)
 def RET_IDS : TypedVar := Var.of "ret" (EitherMut r1 r2)
 
-def idEitherSplitDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "id_either_split"
-        regions := [r1, r2]
-        params := [X_IDS.decl]
-        locals := []
-        retVar := RET_IDS
-        retTy := EitherMut r1 r2
-        body := seq [RET_IDS.assign_to X_IDS.moved, ret] } }
+def idEitherSplitDecl : LLBC.FunDecl :=
+  { name := "id_either_split"
+    regions := [r1, r2]
+    params := [X_IDS.decl]
+    locals := []
+    retVar := RET_IDS
+    retTy := EitherMut r1 r2
+    body := seq [RET_IDS.assign_to X_IDS.moved, ret] }
 
 def E_WE : TypedVar := Var.of "e" (EitherMut r1 r2)
 def P_WE : TypedVar := Var.of "p" (.refMut r1 .int)
 def Q_WE : TypedVar := Var.of "q" (.refMut r2 .int)
 def RET_WE : TypedVar := Var.of "ret" .unit
 
-def writeEitherSplitDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "write_either_split"
-        regions := [r1, r2]
-        params := [E_WE.decl]
-        locals := [P_WE.decl, Q_WE.decl]
-        retVar := RET_WE
-        retTy := .unit
-        body := matchon E_WE.toPlace
-          (seq [
-            P_WE.assign_to (E_WE.field Left).moved,
-            P_WE.deref.assign_to (i 100),
-            RET_WE.assign_to u,
-            ret
-          ])
-          (seq [
-            Q_WE.assign_to (E_WE.field Right).moved,
-            Q_WE.deref.assign_to (i 200),
-            RET_WE.assign_to u,
-            ret
-          ]) } }
+def writeEitherSplitDecl : LLBC.FunDecl :=
+  { name := "write_either_split"
+    regions := [r1, r2]
+    params := [E_WE.decl]
+    locals := [P_WE.decl, Q_WE.decl]
+    retVar := RET_WE
+    retTy := .unit
+    body := matchon E_WE.toPlace
+      (seq [
+        P_WE.assign_to (E_WE.field Left).moved,
+        P_WE.deref.assign_to (i 100),
+        RET_WE.assign_to u,
+        ret
+      ])
+      (seq [
+        Q_WE.assign_to (E_WE.field Right).moved,
+        Q_WE.deref.assign_to (i 200),
+        RET_WE.assign_to u,
+        ret
+      ]) }
 
 def C_ME   : TypedVar := Var.of "c" .bool
 def PA_ME  : TypedVar := Var.of "pa" (.refMut rA .int)
 def PB_ME  : TypedVar := Var.of "pb" (.refMut rA .int)
 def RET_ME : TypedVar := Var.of "ret" (EitherMut rA rA)
 
-def mkEitherUnifiedDecl : LLBCSharp.SafeFunDecl :=
-  { decl :=
-      { name := "mk_either_unified"
-        regions := [rA]
-        params := [C_ME.decl, PA_ME.decl, PB_ME.decl]
-        locals := []
-        retVar := RET_ME
-        retTy := EitherMut rA rA
-        body := ifthen C_ME.copied
-          (seq [RET_ME.assign_to (l PA_ME.moved (.refMut rA .int)), ret])
-          (seq [RET_ME.assign_to (r PB_ME.moved (.refMut rA .int)), ret]) } }
+def mkEitherUnifiedDecl : LLBC.FunDecl :=
+  { name := "mk_either_unified"
+    regions := [rA]
+    params := [C_ME.decl, PA_ME.decl, PB_ME.decl]
+    locals := []
+    retVar := RET_ME
+    retTy := EitherMut rA rA
+    body := ifthen C_ME.copied
+      (seq [RET_ME.assign_to (l PA_ME.moved (.refMut rA .int)), ret])
+      (seq [RET_ME.assign_to (r PB_ME.moved (.refMut rA .int)), ret]) }
 
 def C_MAIN  : TypedVar := Var.of "c" .bool
 def A_MAIN  : TypedVar := Var.of "a" .int
@@ -165,14 +162,14 @@ def mainSplitProjDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def eitherMutProg : LLBCSharp.SafeProg :=
+def eitherMutProg : LLBC.Prog :=
   [ mkEitherUnifiedDecl,
     idEitherSplitDecl,
     idEitherUnifiedDecl,
     writeEitherSplitDecl,
-    LLBCSharp.SafeFunDecl.ofDecl mainSplitProjDecl,
-    LLBCSharp.SafeFunDecl.ofDecl mainSplitProjTrueDecl,
-    LLBCSharp.SafeFunDecl.ofDecl mainSplitProjFalseDecl ]
+    mainSplitProjDecl,
+    mainSplitProjTrueDecl,
+    mainSplitProjFalseDecl ]
 
 #compile_llbc_prog eitherMutProg
 
@@ -360,219 +357,16 @@ end EitherMutWP
 
 section EitherMutAdequacy
 
-open LLBCSharp.IrisWP
-
-private theorem findSafe_of_mem_nodup {prog : LLBCSharp.SafeProg}
-    (hnodup : (prog.map fun s => s.decl.name).Nodup) {fd : LLBCSharp.SafeFunDecl} (hmem : fd ∈ prog) :
-    prog.find? (fun s => s.decl.name == fd.decl.name) = some fd := by
-  induction prog with
-  | nil => cases hmem
-  | cons d ds ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnodup
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · simp
-    · have hne : d.decl.name ≠ fd.decl.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
-      simp only [List.find?_cons, beq_false_of_ne hne]
-      exact ih hnodup.2 htl
-
-private theorem pl_adequate_int_boolArg_flat_of_borrowChecksNested_itree_wp
-    {prog : LLBCSharp.SafeProg} {fnEnv : FnEnv EmptyE} {fd : LLBCSharp.SafeFunDecl} (c : Bool) (n : Int)
-    (f_main : Bool → ITree (BaseE ⊕ₑ EmptyE) Int)
-    (hnodup : (prog.map fun s => s.decl.name).Nodup)
-    (hbc : ∀ d ∈ prog, ∃ f_sem, fnEnv d.decl.name = some f_sem ∧
-      BorrowChecksSafeNested prog.toSymbolicProg fnEnv d.toSymbolicFunDecl f_sem)
-    (hsafe_sound :
-      let lp : LinkedProgNested EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv };
-      ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
-        SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
-          (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)))
-    (hmem : fd ∈ prog)
-    (hflat : fd.toSymbolicFunDecl.isStage1aFlatSig = Bool.true := by decide)
-    (hnoMut : fd.toSymbolicFunDecl.hasMutSignature = Bool.false := by decide)
-    (hparams : fd.decl.params = [("c", .bool)] := by rfl)
-    (hret : fd.decl.retTy = .int := by rfl)
-    {f_sem : FnSem EmptyE} (hfind_sem : fnEnv fd.decl.name = some f_sem)
-    (hsem_eq : f_sem [.lit (.bool c)] =
-      ITree.bind (f_main c) (fun m => .ret (.lit (.int m), [])))
-    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
-      ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝))) :
-    _root_.Iris.ProgramLogic.adequate .NotStuck
-      (PL.Iris.Expr.call fd.decl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-      (initPLProgRtState (PL.compileProg prog.toLLBCProg))
-      (fun v _ => v = .val [.lit (.int n)]) := by
-  let lp : LinkedProgNested EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv }
-  have hnodup_lp : (lp.allSigs.map (·.name)).Nodup := by
-    simpa [lp, LinkedProgNested.allSigs, List.map_map, Function.comp_def] using hnodup
-  have hnd_pl : (lp.toPLProg.map PL.FunDecl.name).Nodup := by
-    have hmap : (PL.compileProg prog.toLLBCProg).map PL.FunDecl.name = prog.map fun s => s.decl.name := by
-      simp [PL.compileProg, LLBCSharp.SafeProg.toLLBCProg, List.map_map, Function.comp_def, PL.compileFunDecl]
-    simpa [lp, LinkedProgNested.toPLProg, hmap] using hnodup
-  have hpl_eq : lp.toPLProg = PL.compileProg prog.toLLBCProg := by simp [lp, LinkedProgNested.toPLProg]
-  rw [← hpl_eq]
-  refine _root_.Iris.ProgramLogic.wp_adequacy (GF := LLBC.Iris.LLBCS) .NotStuck
-    (PL.Iris.Expr.call fd.decl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-    (initPLProgRtState lp.toPLProg) (fun v => v = .val [.lit (.int n)]) ?_
-  intro inst κs
-  imod PL.Iris.plGhost_init_empty_names (GF := LLBC.Iris.LLBCS) (PL.Iris.Prog.toFnEnv lp.toPLProg)
-    with ⟨%γfn, %γsz, %γcell, Hσ, Hfns⟩
-  let instBase : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS :=
-    { toLLBCBaseGpreS := inferInstance
-      invGS := inst
-      fnName := γfn
-      sizeName := γsz
-      cellName := γcell }
-  letI instLLBC : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpNestedGS lp
-  letI instM : HasMagicSpecs LLBC.Iris.LLBCS EmptyE :=
-    { mspecs := MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) }
-  imod LLBC.Iris.llbcThread_alloc_empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) with ⟨%γt, Hth⟩
-  ihave #Hprog : LLBC.Iris.ownPLProg lp.toPLProg $$ [Hfns]
-  · iapply (LLBC.Iris.ownPLProg_of_toFnEnv lp.toPLProg hnd_pl); iexact Hfns
-  have hbc_lp : ∀ d ∈ lp.safeFuns, ∃ f_s, lp.fnEnv d.decl.name = some f_s ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv d.toSymbolicFunDecl f_s := by
-    have hfn_eq : lp.fnEnv = fnEnv := rfl
-    have hsym_eq : lp.toSymbolicProg = prog.toSymbolicProg := by
-      simp [lp, LinkedProgNested.toSymbolicProg]
-    rw [hfn_eq, hsym_eq]; exact hbc
-  ihave #Hall := linkedProgNested_fnSpecs_sound (γt := γt) (st := .NotStuck)
-    (E := ⊤) (GF := LLBC.Iris.LLBCS) (instM := instM) CoPset.subseteq_top
-    hnodup_lp (fun _ h => nomatch h) hbc_lp (@hsafe_sound instBase) (fun _ h => nomatch h) $$ Hprog
-  have hfd_sym : lp.toSymbolicProg.findFun? fd.decl.name = some fd.toSymbolicFunDecl := by
-    have hfind_raw : prog.find? (fun s => s.decl.name == fd.decl.name) = some fd :=
-      findSafe_of_mem_nodup hnodup hmem
-    have hs : prog.toSymbolicProg.findFun? fd.decl.name = some fd.toSymbolicFunDecl := by
-      rw [LLBCSharp.SafeProg.toSymbolicProg_findFun?, hfind_raw]; rfl
-    simp only [lp, LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?] at hs ⊢
-    rw [List.find?_append, hs]; rfl
-  let idx : FunSpecIdxNested (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) (Eff := EmptyE)
-      lp.toSymbolicProg :=
-    { fnName := fd.decl.name
-      fd := fd.toSymbolicFunDecl
-      hfd := hfd_sym
-      arg_pls := [[PL.Cell.lit (PL.compileLit (.bool c))]]
-      arg_llbcs := [.lit (.bool c)]
-      arg_hvs := [.lit (.bool c)]
-      shrArgs := []
-      hlen_pls := by simp [SafeFunDecl.toSymbolicFunDecl, hparams]
-      Φ_panic := iprop(False)
-      Ψ_itree := fun r => iprop(⌜r.1 = .lit (.int n)⌝) }
-  have hparam_sym : idx.fd.params = [("c", .bool)] := by
-    simp [idx, SafeFunDecl.toSymbolicFunDecl, hparams, toSymbolicTy]
-  have hret_sym : idx.fd.retTy = .int := by simp [idx, SafeFunDecl.toSymbolicFunDecl, hret, toSymbolicTy]
-  have hflat_sym : idx.fd.isStage1aFlatSig = Bool.true := hflat
-  have hnoMut_sym : idx.fd.hasMutSignature = Bool.false := hnoMut
-  ihave Hpre : @funSpecPreNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤
-      lp.toSymbolicProg lp.fnEnv idx $$ []
-  · unfold funSpecPreNested
-    rw [hflat_sym]
-    simp only [↓reduceIte]
-    iexists f_sem
-    isplitl []
-    · ipureintro
-      rw [hparam_sym]
-      refine ⟨hfind_sem, rfl, rfl, trivial, ?_, .nil⟩
-      exact .cons (.plain rfl (.bool c)) .nil
-    isplitl []
-    · dsimp only [idx]; simp only [List.zip_cons_cons, List.zip_nil_left]
-      iapply _root_.Iris.BI.BigSepL.bigSepL_cons.mpr
-      isplitr
-      · isplit; · ipureintro; rfl
-        unfold LLBC.Iris.ownVal LLBC.Iris.ownValCellsNoAddr
-        isplit
-        · iapply (LLBC.Iris.hasValConcretizes_iff_plain (τ := LLBC.Ty.bool) (v := .lit (.bool c))
-            (vs := [PL.Cell.lit (PL.compileLit (.bool c))]) (.bool c)).mpr
-          ipureintro; rfl
-        · ipureintro; trivial
-      · iapply _root_.Iris.BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-    isplitl []
-    · dsimp only [idx, List.map, rawShrTokBag]; ipureintro; trivial
-    · dsimp only [idx, wpMWith]
-      iapply _root_.Iris.BI.later_intro
-      rw [hsem_eq, wpWith_bind_eq]; simp only [wpWith_ret]
-      ihave Hwp_f : wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝)) $$ []
-      · iapply (@hwp inst)
-      iapply (wpWith_wand (MSpecs := instM.mspecs) (M := ⊤)) $$ [] Hwp_f
-      iintro %m %hm; subst hm; imodintro; ipureintro; rfl
-  ihave Hwp_l : LLBC.Iris.LWP γt
-      (PL.Iris.Expr.call fd.decl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-      .NotStuck ⊤ (fun w => iprop(⌜w = .val [.lit (.int n)]⌝)) $$ [Hpre]
-  · iapply LLBC.Iris.lwp_fupd
-    iapply (LLBC.Iris.lwp_mono
-        (Φ := @funSpecPostNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤ lp.toSymbolicProg idx))
-    · intro w; cases w with
-      | val vs_ret =>
-        unfold funSpecPostNested
-        rw [hflat_sym, hnoMut_sym]
-        dsimp only [idx]
-        rw [hret_sym]
-        simp only [↓reduceIte]
-        iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %_, ⟨%_, %_, %_, %_, %htm, %_, %_⟩,
-          Hown, _, Hfupd, _⟩
-        unfold LLBC.Iris.ownVal; icases Hown with ⟨Hvc, _⟩
-        have hp : OwnPlainValTy .int v_ret_llbc hv_ret := htm.inv_plain rfl
-        icases (LLBC.Iris.hasValConcretizes_iff_plain (OwnPlainValTy.to_llbc.mp hp)).mp $$ Hvc with %hvc
-        imod Hfupd with %hret_eq
-        imodintro; ipureintro
-        have hpv := hp.to_ownPlainVal
-        rw [hret_eq] at hpv
-        cases hpv with
-        | lit _ => dsimp only [LLBC.PlainValConcretizes] at hvc; subst hvc; rfl
-      | eff eff =>
-        cases eff with
-        | panic =>
-          unfold funSpecPostNested; dsimp only [idx]
-          iintro Hfalse; imod Hfalse; iexfalso; iexact Hfalse
-        | ret | brk _ | cont _ =>
-          unfold funSpecPostNested; iintro Hfalse; icases Hfalse with ⟨⟩
-    · rw [show PL.Iris.Expr.call fd.decl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])] =
-          PL.Iris.Expr.call (funSpecFnNested idx)
-            (PL.Iris.EctxItem.valExprs (funSpecArgsNested idx)) from rfl]
-      irevert Hall; unfold ProgFnSpecsNested LLBC.Iris.LAllFnSpecs; iintro Hall
-      iapply Hall $$ %idx Hpre
-  ihave Hwp' : WP (PL.Iris.Expr.call fd.decl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-      @ Stuckness.NotStuck; ⊤ {{ w, LLBC.Iris.LLBCThread γt ∗ ⌜w = PL.Iris.RtVal.val [.lit (.int n)]⌝ }} $$ [Hwp_l Hth]
-  · irevert Hwp_l; unfold LLBC.Iris.LWP; iintro Hwp_l; iapply Hwp_l $$ Hth
-  imodintro
-  iexists (fun σ _ => PL.Iris.PLStateInterp σ), (fun _ => iprop(True))
-  simp only []; iframe Hσ
-  iapply _root_.Iris.wp_wand $$ Hwp'
-  iintro %v ⟨_, %hv⟩; ipureintro; exact hv
-
-private theorem eitherMutProg_borrowChecksSafe :
-    ∀ d ∈ eitherMutProg, ∃ f_sem, eitherMutProg_fnEnv d.decl.name = some f_sem ∧
-      BorrowChecksSafeNested eitherMutProg.toSymbolicProg eitherMutProg_fnEnv d.toSymbolicFunDecl f_sem := by
-  intro d hd
-  obtain ⟨f_sem, hfind, hbc⟩ := eitherMutProg_borrow_checks d.toSymbolicFunDecl (List.mem_map_of_mem hd)
-  exact ⟨f_sem, hfind, .inl hbc⟩
-
-private theorem eitherMutLinkedProg_safeFnBodySound :
-    let lp : LinkedProgNested EmptyE :=
-      { externFuns := [], safeFuns := eitherMutProg, safeFnEnv := eitherMutProg_fnEnv };
-    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
-      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
-  intro _inst
-  refine safeFnBodySoundNestedProp_of_stage1b _
-    (fun _ h => nomatch h)
-    (by decide)
-    (fun d hd => by
-      have hsym : ({ externFuns := [], safeFuns := eitherMutProg, safeFnEnv := eitherMutProg_fnEnv } :
-          LinkedProgNested EmptyE).toSymbolicProg = eitherMutProg.toSymbolicProg := by
-        simp [LinkedProgNested.toSymbolicProg]
-      rw [hsym]
-      exact eitherMutProg_borrowChecksSafe d hd)
-
 /-- End-to-end Stage 1b `PL.Iris` `.NotStuck` adequacy for `main_split_proj_true` (`120`). -/
 theorem main_split_proj_true_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_split_proj_true" [])
-      (initPLProgRtState (PL.compileProg eitherMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg eitherMutProg))
       (fun v _ => v = .val [.lit (.int 120)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := LLBCSharp.SafeFunDecl.ofDecl mainSplitProjTrueDecl) 120 main_split_proj_true
-    (by decide)
-    eitherMutProg_borrowChecksSafe
-    eitherMutLinkedProg_safeFnBodySound
-    (by simp [eitherMutProg]) rfl rfl
+  pl_adequate_int_of_llbc_flat_itree_wp
+    (fd := mainSplitProjTrueDecl) 120 main_split_proj_true
+    eitherMutProg_borrow_checks
+    (by simp [eitherMutProg])
     eitherMutProg_fnEnv_main_split_proj_true rfl
     (fun [_] => wp_main_split_proj_true)
 
@@ -580,14 +374,12 @@ theorem main_split_proj_true_adequate :
 theorem main_split_proj_false_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_split_proj_false" [])
-      (initPLProgRtState (PL.compileProg eitherMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg eitherMutProg))
       (fun v _ => v = .val [.lit (.int 210)]) :=
-  pl_adequate_int_of_borrowChecksNested_itree_wp
-    (fd := LLBCSharp.SafeFunDecl.ofDecl mainSplitProjFalseDecl) 210 main_split_proj_false
-    (by decide)
-    eitherMutProg_borrowChecksSafe
-    eitherMutLinkedProg_safeFnBodySound
-    (by simp [eitherMutProg]) rfl rfl
+  pl_adequate_int_of_llbc_flat_itree_wp
+    (fd := mainSplitProjFalseDecl) 210 main_split_proj_false
+    eitherMutProg_borrow_checks
+    (by simp [eitherMutProg])
     eitherMutProg_fnEnv_main_split_proj_false rfl
     (fun [_] => wp_main_split_proj_false)
 
@@ -595,14 +387,13 @@ theorem main_split_proj_false_adequate :
 theorem main_split_proj_adequate (c : Bool) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_split_proj" [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
-      (initPLProgRtState (PL.compileProg eitherMutProg.toLLBCProg))
+      (initPLProgRtState (PL.compileProg eitherMutProg))
       (fun v _ => v = .val [.lit (.int (if c then 120 else 210))]) :=
-  pl_adequate_int_boolArg_flat_of_borrowChecksNested_itree_wp
-    (fd := LLBCSharp.SafeFunDecl.ofDecl mainSplitProjDecl) c (if c then 120 else 210)
-    main_split_proj (by decide)
-    eitherMutProg_borrowChecksSafe
-    eitherMutLinkedProg_safeFnBodySound
-    (by simp [eitherMutProg]) (by decide) (by decide) rfl rfl
+  pl_adequate_int_boolArg_of_llbc_flat_itree_wp
+    (fd := mainSplitProjDecl) c (if c then 120 else 210)
+    main_split_proj
+    eitherMutProg_borrow_checks
+    (by simp [eitherMutProg])
     eitherMutProg_fnEnv_main_split_proj
     (by cases c <;> rfl) (fun [_] => wp_main_split_proj c)
 

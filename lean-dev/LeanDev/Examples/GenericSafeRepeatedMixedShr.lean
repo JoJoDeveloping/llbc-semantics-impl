@@ -1,5 +1,6 @@
 import LeanDev.LLBCSharp.Generic.SubstTopFanout
 import LeanDev.LLBCSharp.Generic.GenDerivs
+import LeanDev.LLBCSharp.Generic.InferRemSlots
 import LeanDev.Examples.GenericSafeInstMulti
 import LeanDev.Examples.NormITreeLhs
 import LeanDev.Examples.NormITreeMulti
@@ -41,10 +42,10 @@ def θ_mixedSameReg : TySubst := fun _ => mixedSameRegTy
 def θ_sameShrPair : TySubst := fun _ => sameShrPairTy
 
 def chooseMixedSameRegSafeDecl : LLBCSharp.SafeFunDecl :=
-  substGFunDecl θ_mixedSameReg Decls.chooseGenDecl [(2, [.int])] []
+  substGFunDeclAuto θ_mixedSameReg Decls.chooseGenDecl
 
 def chooseSameShrPairSafeDecl : LLBCSharp.SafeFunDecl :=
-  substGFunDecl θ_sameShrPair Decls.chooseGenDecl [] []
+  substGFunDeclAuto θ_sameShrPair Decls.chooseGenDecl
 
 private theorem mem_of_list_lookup {α β : Type _} [BEq α] [LawfulBEq α] :
     ∀ {xs : List (α × β)} {k : α} {v : β}, List.lookup k xs = some v → (k, v) ∈ xs
@@ -196,8 +197,10 @@ private theorem choose_dagSubstWF_common (θ : TySubst)
     decide
 
 private theorem chooseMixedSameReg_dagSubstWF :
-    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_mixedSameReg [(2, [.int])] [] := by
-  apply choose_dagSubstWF_common θ_mixedSameReg [(2, [.int])]
+    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_mixedSameReg
+      (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) [] := by
+  apply choose_dagSubstWF_common θ_mixedSameReg
+    (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl)
   · exact validTySubstMulti_choose_r2 θ_mixedSameReg (by decide) rfl rfl rfl rfl
   · intro p hp; simp only [Decls.chooseGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
@@ -208,8 +211,10 @@ private theorem chooseMixedSameReg_dagSubstWF :
   · decide
 
 private theorem chooseSameShrPair_dagSubstWF :
-    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_sameShrPair [] [] := by
-  apply choose_dagSubstWF_common θ_sameShrPair []
+    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_sameShrPair
+      (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) [] := by
+  apply choose_dagSubstWF_common θ_sameShrPair
+    (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl)
   · exact validTySubstMulti_choose_r2 θ_sameShrPair (by decide) rfl rfl rfl rfl
   · intro p hp; simp only [Decls.chooseGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
@@ -528,12 +533,14 @@ local macro "solve_choose_exit_valid" : tactic => `(tactic|
      exact of_decide_eq_true rfl))
 
 private theorem chooseMixedSameReg_exit_valid :
-    GenDerivDagExitValidFanout Decls.chooseFinalHint θ_mixedSameReg [(2, [.int])] []
+    GenDerivDagExitValidFanout Decls.chooseFinalHint θ_mixedSameReg
+      (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) []
       Decls.chooseGenDeriv.hinitOf Decls.chooseGenDeriv.hexitOf := by
   solve_choose_exit_valid
 
 private theorem chooseSameShrPair_exit_valid :
-    GenDerivDagExitValidFanout Decls.chooseFinalHint θ_sameShrPair [] []
+    GenDerivDagExitValidFanout Decls.chooseFinalHint θ_sameShrPair
+      (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) []
       Decls.chooseGenDeriv.hinitOf Decls.chooseGenDeriv.hexitOf := by
   solve_choose_exit_valid
 
@@ -636,9 +643,10 @@ private theorem choose_eval_taint_common :
 theorem chooseMixedSameReg_borrowChecksSafeNested
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseMixedSameRegSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout θ_mixedSameReg [(2, [.int])] prog fnEnv) :=
+      (chooseSemDagFanout θ_mixedSameReg
+        (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) prog fnEnv) :=
   borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) Decls.chooseRelHint
-    prog fnEnv θ_mixedSameReg [(2, [.int])] []
+    prog fnEnv θ_mixedSameReg (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) []
     chooseMixedSameReg_dagSubstWF Decls.chooseGenDeriv Decls.chooseFinalHint
     chooseMixedSameReg_eval_valid chooseMixedSameReg_exit_valid
     (by exact choose_eval_taint_common) (by solve_choose_exit_taint) (by solve_choose_split_taint)
@@ -646,9 +654,10 @@ theorem chooseMixedSameReg_borrowChecksSafeNested
 theorem chooseSameShrPair_borrowChecksSafeNested
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseSameShrPairSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout θ_sameShrPair [] prog fnEnv) :=
+      (chooseSemDagFanout θ_sameShrPair
+        (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) prog fnEnv) :=
   borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) Decls.chooseRelHint
-    prog fnEnv θ_sameShrPair [] []
+    prog fnEnv θ_sameShrPair (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) []
     chooseSameShrPair_dagSubstWF Decls.chooseGenDeriv Decls.chooseFinalHint
     chooseSameShrPair_eval_valid chooseSameShrPair_exit_valid
     (by exact choose_eval_taint_common) (by solve_choose_exit_taint) (by solve_choose_split_taint)
@@ -847,7 +856,8 @@ private theorem chooseSemDagFanout_indep (θ : TySubst) (rem : List (RegionVar �
     chooseSemDagFanout θ rem prog fnEnv = chooseSemDagFanout θ rem [] (fun _ => none) := rfl
 
 noncomputable def f_sem_choose_mixed_same_reg : FnSem EmptyE :=
-  chooseSemDagFanout θ_mixedSameReg [(2, [.int])] [] (fun _ => none)
+  chooseSemDagFanout θ_mixedSameReg (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) []
+    (fun _ => none)
 
 private abbrev chooseMixedSameRegSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (m₁ s₁ m₂ s₂ : Int) :
@@ -978,7 +988,8 @@ theorem choose_mixed_same_reg_adequate :
 /-! ## Section 3: `choose_same_shr_pair_adequate` (`choose<'0, (&'2 Int, &'2 Int)>`, `99`) -/
 
 noncomputable def f_sem_choose_same_shr_pair : FnSem EmptyE :=
-  chooseSemDagFanout θ_sameShrPair [] [] (fun _ => none)
+  chooseSemDagFanout θ_sameShrPair (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) []
+    (fun _ => none)
 
 private abbrev chooseSameShrPairSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (a b c d : Int) :
