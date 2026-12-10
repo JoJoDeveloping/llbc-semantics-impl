@@ -259,20 +259,31 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `.borrowMut ℓ (.ignored τ)` and `.loanMut ℓ_fresh τ` into `A_{r_short}`
         while leaving `.borrowMut ℓ_fresh w` at `h` so subsequent iterations of
         `satisfyOutlEdgesLoop` relay the slot across `'0 : '1, '1 : '2, ...`!
-    3.  **Nested-inner sink protection in `absorbReborrowChainStep?` &
-        `satisfyOneOutlSlot?`**: When an outlives parameter `x : &'0 mut τ` is
-        reborrowed into a nested-inner sink `w : &'2 mut (&'1 mut τ)`
-        (`*w = &mut *x` under `'0 : '1`), splitting `w` at `.ret` places
-        `.borrowMut ℓ₁ (.ignored τ)` in `pipe_1` while leaving
-        `x = .borrowMut ℓ₀ (.loanMut ℓ₁ τ)` in `Ω.env`. Skip cancelling
+    3.  **Nested-inner sink protection & multi-hop routing in
+        `absorbReborrowChainStep?` & `satisfyOneOutlSlot?`**: When an outlives
+        parameter `x : &'0 mut τ` is reborrowed into a nested-inner sink
+        (`*w = &mut *x`), splitting `w` at `.ret` places
+        `.borrowMut ℓ₁ (.ignored τ)` in `A_pipe` for some
+        `(pid, ρ_pipe) ∈ fd.pipeIdsDag.zip fd.nestedInnerRegionsDag` while
+        leaving `x = .borrowMut ℓ₀ (.loanMut ℓ₁ τ)` in `Ω.env`. Skip cancelling
         `.borrowMut ℓ₀ (.loanMut ℓ₁ τ)` into `A_long` in
         `absorbReborrowChainStep?` whenever `.borrowMut ℓ₁ (.ignored τ)` resides
         in a `pipe` abstraction (`pid ∈ fd.pipeIdsDag`), exclude
         `fd.pipeIdsDag.contains A_other.absId` in
-        `satisfyOneOutlSlot?.fromOtherAbs?`, and allow `satisfyOneOutlSlot?` to
-        move `.borrowMut ℓ₀ (.loanMut ℓ₁ τ)` via `anonMutBorMutLoanToAbs` +
-        `tryMergeAbsIntoShort?` into `A_{r_short}` (`main_1`), simultaneously
-        satisfying `pipe_1 → main_1` (`ℓ₁`) and `main_1 → main_0` (`ℓ₀`)!
+        `satisfyOneOutlSlot?.fromOtherAbs?`, and in `satisfyOneOutlSlot?` branch
+        on `ρ_pipe`:
+        -   When `ρ_pipe == r_short`, move `.borrowMut ℓ₀ (.loanMut ℓ₁ τ)` via
+            `anonMutBorMutLoanToAbs` + `tryMergeAbsIntoShort?` into
+            `A_{r_short}` (`main_{r_short}`), simultaneously satisfying
+            `pipe_{r_short} → main_{r_short}` (`ℓ₁`) and
+            `main_{r_short} → main_{r_long}` (`ℓ₀`).
+        -   When `ρ_pipe != r_short` and `ρ_pipe` is reachable from `r_short`
+            along `outlChildren`, apply
+            `StateRelStep.reborrowMutBorAbs h ℓ_fresh tmpId []` +
+            `tryMergeAbsIntoShort?` (placing
+            `[.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ_fresh τ]` into
+            `main_{r_short}` and leaving `.borrowMut ℓ_fresh (.loanMut ℓ₁ τ)` at
+            `h` so subsequent hops relay `.loanMut ℓ₁ τ` into `main_{ρ_pipe}`).
 
 ### 3.2 Automatic Inference in `#compile_llbc_prog` & `#compile_llbc` (`Elab/CompileLLBC.lean`)
 
