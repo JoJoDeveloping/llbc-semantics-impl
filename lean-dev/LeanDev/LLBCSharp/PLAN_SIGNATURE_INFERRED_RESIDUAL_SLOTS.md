@@ -1,0 +1,338 @@
+# Architectural & Implementation Plan: Signature-Only Inference of `remEdgeSlotTys` and `remSlotTys`
+
+## 1. Goal, Modular Compilation Principle, & Zero-TCB / Zero-`IrisWP` Invariants
+
+In modular functional translation of Rust/LLBC (as in Aeneas), the translated
+Lean type of every function — including the exact domain and codomain types of
+all of its backward closures — **must be determined solely by its function
+signature** (`regions`, `params`, `retTy`, `outlives`), **never** by manual
+residual-slot annotations on the input AST and **never** by inspecting the
+function body:
+
+-   Previously, `DagBorrows.lean` and `NestedMutSwap.lean` wrapped input
+    declarations in `LLBCSharp.SafeFunDecl` with hand-written
+    `remEdgeSlotTys := ...` / `remSlotTys := ...` annotations, and two functions
+    with the **same** borrow/outlives signature (`choose_outlives` vs.
+    `id_second_outlives` in
+    [`Examples/DagBorrows.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean#L46-L200),
+    both `(..., x: &'0 mut Int, y: &'1 mut Int) -> &'1 mut Int where '0 : '1`)
+    compiled to **different** backward-closure types because `choose_outlives`
+    annotated `remEdgeSlotTys := [((r1, r0), [.int])]` while
+    `id_second_outlives` defaulted to `remEdgeSlotTys := []`.
+-   **Goal of this plan**:
+    1.  Infer **both** `remEdgeSlotTys` (sibling `outlives` edges
+        `'long : 'short`) **and** `remSlotTys` (nested inner `pipe_ρ → main_ρ`
+        residual slots) **100% deterministically from the signature
+        `(regions, paramTys, retTy, outlives)` alone**.
+    2.  Teach `#compile_llbc_prog` (and `#compile_llbc`) to accept plain
+        **`LLBC.Prog` (`List LLBC.FunDecl`)** directly for Stage 1b Nested and
+        Stage 2b General-DAG programs (not just Stage 1a flat programs),
+        automatically populating signature-inferred residual slots without
+        `SafeFunDecl` / `SafeProg` boilerplate.
+    3.  Eliminate manual `remEdgeSlotTys` / `remSlotTys` annotations across
+        [`Examples/DagBorrows.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean)
+        (converting its declarations to plain `LLBC.FunDecl` / `LLBC.Prog` and
+        aligning `id_second_outlives`'s backward closures with
+        `choose_outlives`),
+        [`Examples/NestedMutSwap.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/NestedMutSwap.lean),
+        [`Examples/SplitProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SplitProj.lean),
+        generic `choose` instantiations
+        ([`GenericSafeCallersMulti.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeCallersMulti.lean),
+        [`GenericSafeRepeatedChooseMut.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeRepeatedChooseMut.lean),
+        [`GenericSafeRepeatedMixedShr.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeRepeatedMixedShr.lean)),
+        and extern helpers
+        ([`MemSwapBorrow.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/MemSwapBorrow.lean),
+        [`VecMutRef.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/VecMutRef.lean),
+        [`UnsafeVecMutRef.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/UnsafeVecMutRef.lean)).
+-   **Zero TCB / `Basic` / `IrisWP` / `Translation/Syntax` Churn**:
+    -   `LeanDev/LLBC/*`, `LeanDev/PL/*`, `LeanDev/ITree/*`,
+        `LeanDev/LLBCSharp/Basic/*`, `LeanDev/LLBCSharp/StateWF/*`,
+        `LeanDev/LLBCSharp/IrisWP/*`, and `LeanDev/Translation/Syntax.lean`
+        remain **`0`-byte modified** (`150,000+` lines stay `.olean`-cached on
+        disk).
+    -   Every new `.lean` file is kept `≤ 1,500` lines, with zero `sorry`,
+        `admit`, `bv_decide`, `native_decide`, `Lean.ofReduceBool`,
+        `Lean.trustCompiler`, custom `axiom`, or `maxHeartbeats` /
+        `maxRecDepth`.
+
+--------------------------------------------------------------------------------
+
+## 2. Exact Signature-Only Formulas (`LeanDev/Translation/InferRemSlots.lean`)
+
+We introduce a lightweight (`~300–450` LOC) pure companion module
+`LeanDev/Translation/InferRemSlots.lean` importing `LeanDev.Translation.Syntax`
+and `LeanDev.LLBCSharp.Basic.SemanticsITree`.
+
+### 2.1 Canonical `DataTy → LLBC.Ty` Representative & Multiset Slot Subtraction
+
+1.  **`dataTyToDummyLLBCTy : LLBC.DataTy → LLBC.Ty`**:
+    -   Maps `.bool ↦ .bool`, `.int ↦ .int`, `.unit ↦ .unit`,
+        `.pair a b ↦ .pair ...`, `.sum a b ↦ .sum ...`, `.ptr ↦ .rawPtr .unit`,
+        `.cellId ↦ .unsafeCell .unit`, and `.adt nm model ↦ .adt (.mk nm .nil 0
+        model { isFreeze := true, isSend := true, isSync := true } [] [])`.
+    -   Satisfies the exact round-trip theorem: `∀ dt, LLBCSharp.eraseTyData
+        (LLBCSharp.toSymbolicTy (dataTyToDummyLLBCTy dt)) = dt` (so
+        `FunDecl.remSlotTysFor` and `FunDecl.remEdgeSlotTysFor` in
+        [`Basic/DataVal.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/DataVal.lean#L450-L471)
+        recover the exact inferred `List DataTy`).
+2.  **`subtractSlotDataTys (paramSlots retSlots : List LLBC.DataTy) : List
+    LLBC.DataTy`**:
+    -   **Step 1 (Whole-slot-first exact multiset subtraction)**: Try removing
+        each `d ∈ retSlots` left-to-right from `paramSlots` via `eraseFirstOpt`
+        (`eraseAllExact? paramSlots retSlots : Option (List LLBC.DataTy)`). If
+        every `d ∈ retSlots` matches a whole slot in `paramSlots`, return the
+        remaining `paramSlots` in order.
+        -   *Why whole-slot-first is essential*: On generic product
+            instantiations such as `choose<'0, (&'2 mut Int, &'2 mut Int)>`
+            (`paramSlots = [.pair .int .int, .pair .int .int]`,
+            `retSlots = [.pair .int .int]`), whole-slot subtraction preserves
+            the unsplit `[.pair .int .int]` slot required by `chooseGenDeriv`'s
+            `.symProj 7 (.tvar 0)` link!
+    -   **Step 2 (Fallback `.pair` leaf decomposition for sub-pair reborrows)**:
+        Only when `eraseAllExact? paramSlots retSlots = none` (e.g.,
+        `rebor_pair_swap` where `s : &'b mut (&'a mut Int, &'a mut Int)` gives
+        `paramSlots = [.pair .int .int]` and `retTy = &'b mut (&'a mut Int)`
+        gives `retSlots = [.int]`), decompose `.pair` nodes into leaf `DataTy`s
+        (`flattenPairDataTy`, keeping `.adt` and `.sum` atomic) on both lists
+        and remove `retLeaves` from `paramLeaves` via `eraseFirst`
+        (`[.int, .int] \ [.int] = [.int]`).
+
+### 2.2 Signature-Only `inferRemSlotTysSig` (Nested Inner `pipe_ρ → main_ρ` Slots)
+
+Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`, and
+`(retTy : LLBCSharp.Ty)`:
+
+-   Let
+    `nestedInner := LLBCSharp.nestedInnerRegionsDagOf regions paramTys retTy`.
+-   For each `ρ ∈ nestedInner`:
+    -   `paramNest := paramTys.flatMap (LLBCSharp.Ty.nestedMutInnerDataTysAtDag
+        ρ)`
+    -   `retNest := retTy.nestedMutInnerDataTysAtDag ρ`
+    -   `rem := subtractSlotDataTys paramNest retNest`
+    -   Emit `(ρ, rem.map dataTyToDummyLLBCTy)` whenever `!rem.isEmpty`.
+-   **Exact agreement across 100% of existing nested/DAG/generic/extern
+    signatures**:
+    -   Flat Stage 1a & sibling-only outlives (`nestedInner = []`): `[]`
+        (definitionally).
+    -   `DagBorrows`: `f_mut2` → `[(2, [.int, .int])]`; `id_pair_mut` → `[]`;
+        `set_mut3` → `[(1, [.int]), (2, [.int])]` (same erased `DataTy` as
+        `[.refMut 2 .int]`); `id_mut3` → `[]`.
+    -   `NestedMutSwap`: `swap_inner`, `rebor_pair_set`, `rebor_pair_swap`,
+        `get`, `rebor_pair_swap_tuple` → `[(rA, [.int])]`; `id_nested`,
+        `join_nested_mut_*` → `[]`.
+    -   `MemSwapBorrow` (`(&'0 mut τ, &'1 mut τ) -> ()`): `[(c, [t, t])]` for
+        each inner mutable region `c` in `τ`, `[]` for shared-only `τ`.
+    -   `VecMutRef` (`vec_mut_ref_push`, `vec_mut_ref_get_mut`):
+        `[(0, [dummyAdt "VecMutRef" ...])]`.
+    -   `Generic`: `id`, `swap`, `f_mut2`, `pair_swap` → `[]`;
+        `choose<'0, &'2 mut Int>` → `[(2, [.int])]`;
+        `choose<'0, (&'2 mut Int, &'3 mut Int)>` → `[(2, [.int]), (3, [.int])]`;
+        `choose<'0, (&'2 mut Int, &'2 mut Int)>` → `[(2, [.pair .int .int])]`;
+        `choose<'0, (&'2 mut Int, &'2 Int)>` → `[(2, [.int])]`;
+        `choose<'0, (&'2 Int, &'2 Int)>` → `[]`.
+
+### 2.3 Signature-Only `inferRemEdgeSlotTysSig` (Sibling `outlives` Edges `'long : 'short`)
+
+Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
+`(retTy : LLBCSharp.Ty)`, and
+`(outlives : List (LLBC.RegionVar × LLBC.RegionVar))`:
+
+1.  If `outlives.isEmpty`, return `[]` definitionally.
+2.  Otherwise, let:
+    -   `nestedInner := LLBCSharp.nestedInnerRegionsDagOf regions paramTys
+        retTy`
+    -   `outerOf := LLBCSharp.outerRegionsOfInnerDagTys paramTys retTy`
+    -   `outlChildren := LLBCSharp.outlivesChildrenFor regions nestedInner
+        outerOf outlives` (note: `outlivesChildrenFor` in
+        [`SemanticsDagBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean#L406-L413)
+        already excludes structural nesting edges `r_in : r_out` where
+        `r_out ∈ outerOf r_in`, so generic `choose`/`swap`/`f_mut2` have
+        `outlChildren r = []` and `inferRemEdgeSlotTysSig = []`!).
+3.  Define flat/moveable direct mutable input slots on `r_long`
+    (`Ty.flatDirectMutDataTysAt r_long`):
+    -   For `.pair τ₀ τ₁`: recurse on both components.
+    -   For `.refMut ρ' τ_in`: if
+        `ρ' == r_long && !(τ_in.hasBorrows && τ_in.nestedMutShapeOk)` then
+        `[LLBCSharp.eraseTyData τ_in]` else `[]` (outer borrows of nested
+        `&^{r_long} mut (&^ρ_in mut _)` carry `pendingProjBorrows` in
+        `pipe_{ρ_in}` and end via `splitPendingMutBorrow`, never as sibling
+        outlives links).
+    -   Let `inLong := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long) ++
+        paramTys.flatMap (LLBCSharp.Ty.projMutDataTysAt r_long)`.
+    -   Let `unretLong := subtractSlotDataTys inLong (retTy.mutBorrowDataTysAt
+        r_long)`.
+4.  Determine active mutable sink children `activeShorts` among
+    `outlChildren r_long`:
+    -   A child `r_short ∈ outlChildren r_long` has mutable sink capacity iff
+        `!(retTy.mutBorrowDataTysAt r_short).isEmpty || !(paramTys.flatMap
+        (LLBCSharp.Ty.nestedMutInnerDataTysAtDag r_short)).isEmpty` (ruling out
+        purely shared-borrow outlives like
+        `(&'0 Int, &'1 Int) -> &'1 Int where '0 : '1` where `unretLong` is
+        already `[]`, as well as `retTy = ()` when `'1` has no mutable sink).
+    -   When `activeShorts = [r_target]` (unique active shorter sink, covering
+        `choose_outlives`, `id_second_outlives`, multi-param
+        `(&'0 mut Int, &'0 mut Int, &'1 mut Int) -> &'1 mut Int where '0 : '1`,
+        and compound `&'0 mut (Int, Int)`), assign
+        `edgeSlots (r_target, r_long) := unretLong` (and `[]` to any inactive
+        children).
+5.  **Explicit Guard Against `FunDecl.remEdgeSlotTysFor`'s Fallback
+    (`Basic/DataVal.lean:470`)**:
+    -   In
+        [`Basic/DataVal.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/DataVal.lean#L466-L471),
+        when `(ρ_child, ρ_parent)` is absent from `fd.remEdgeSlotTys`,
+        `fd.remEdgeSlotTysFor ρ_child ρ_parent` falls back to `if
+        (fd.outerRegionsOfInner ρ_child).length ≤ 1 then fd.remSlotTysFor
+        ρ_child else []`.
+    -   Therefore, for every `r_long ∈ regions` and every
+        `r_short ∈ outlChildren r_long`, `inferRemEdgeSlotTysSig` emits
+        `((r_short, r_long), slots.map dataTyToDummyLLBCTy)` whenever
+        `!slots.isEmpty` **OR** `r_short` has a non-empty entry in
+        `inferRemSlotTysSig regions paramTys retTy` (preventing an empty
+        outlives edge onto a nested inner region `r_short` from accidentally
+        inheriting `r_short`'s `pipe → main` `remSlotTys`!).
+
+--------------------------------------------------------------------------------
+
+## 3. Body-Checker Hardening & `#compile_llbc_prog` Integration
+
+### 3.1 Hardening `prepOutlivesDagSteps` for Unused / Overwritten Outlives Parameters (`Elab/TranslateITreeDag.lean`)
+
+-   **Already working**: `id_second_outlives`
+    (`*x = *x + 1; ret = move y; return`) with
+    `remEdgeSlotTys = [((1, 0), [.int])]` **already succeeds** in
+    `checkBranchDagITree?` via `satisfyOneOutlSlot?.fromNonRetVar?`
+    ([`TranslateITreeDag.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/TranslateITreeDag.lean#L124-L154)),
+    and untouched nested parameters (`noop_inner`) already split automatically
+    at `.ret` via `pendingSplitStep?`
+    ([`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean#L2980-L2986)).
+-   **Gap to close in `Elab/TranslateITreeDag.lean` (`~40` LOC)**:
+    -   Currently `absorbReborrowChainStep?` (`#L98`) and
+        `satisfyOneOutlSlot?.fromNonRetVar?` (`#L154`) ignore `.unnamed u`
+        entries in `Ω.env` (`| .unnamed _ => none`). Because `stepAssignITree?`
+        stores overwritten values in `.unnamed u` and `prepOutlivesDagSteps`
+        runs before `clearVarsToTargetBotSteps`, overwriting an `&'0 mut` local
+        before `return` leaves `.borrowMut ℓ` inside `.unnamed u` where
+        `prepOutlivesDagSteps` misses it.
+    -   Extend both helpers to handle `.unnamed u` entries as well: when
+        `h == .id (.unnamed u)`, apply `StateRelStep.anonMutBorMutLoanToAbs u` /
+        `StateRelStep.anonMutBorToAbs u` directly; when `h` projects inside a
+        pair/sum stored at `.unnamed u`, apply
+        `StateRelStep.moveHoleToAnon h v_hole.ty u_fresh` followed by
+        `anonMutBor*ToAbs u_fresh`.
+
+### 3.2 Automatic Inference in `#compile_llbc_prog` & `#compile_llbc` (`Elab/CompileLLBC.lean`)
+
+1.  In `LeanDev/Translation/InferRemSlots.lean`, export:
+    -   `SafeFunDecl.inferOfDecl (decl : LLBC.FunDecl) : SafeFunDecl`
+    -   `SafeProg.inferOfProg (prog : LLBC.Prog) : SafeProg := prog.map
+        SafeFunDecl.inferOfDecl`
+    -   `@[simp] theorem SafeProg.toLLBCProg_inferOfProg (prog : LLBC.Prog) :
+        (SafeProg.inferOfProg prog).toLLBCProg = prog`
+    -   `progNeedsRemSlotInference (prog : LLBC.Prog) : Bool` (`true` iff any
+        `fd ∈ prog` has non-empty `nestedInnerRegionsDag` or non-empty
+        `outlives`).
+    -   Stage 1b and Stage 2b whole-program `LLBC.Prog` adequacy wrappers
+        (`pl_adequate_int_of_llbc_dag_itree_wp`,
+        `pl_adequate_int_of_llbc_nested_itree_wp`, and 1-`Bool`-arg variant) so
+        callers prove adequacy directly on
+        `initPLProgRtState (PL.compileProg prog)` / `initPLRtState prog` without
+        mentioning `SafeFunDecl` or `SafeProg`!
+2.  In
+    [`Elab/CompileLLBC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/CompileLLBC.lean#L5769-L5781)
+    (`resolveSymProg` and `#compile_llbc`):
+    -   When `progStx` elaborates to `LLBC.Prog`:
+        -   If `progNeedsRemSlotInference` reduces to `false` (all 59 existing
+            Stage 1a flat programs), keep
+            `LeanDev.LLBCSharp.toSymbolicProg progRaw` so every existing Stage
+            1a proof using `Adequacy.lean` stays 100% unchanged.
+        -   If `progNeedsRemSlotInference` reduces to `true` (any Stage 1b
+            Nested or Stage 2b DAG `LLBC.Prog`), elaborate `symProg` to
+            `LeanDev.LLBCSharp.SafeProg.toSymbolicProg
+            (LeanDev.LLBCSharp.SafeProg.inferOfProg progRaw)`!
+    -   Keep `LLBCSharp.SafeProg` and `LLBCSharp.Prog` accepted for backward
+        compatibility with `LinkedProgNested` / `GenericSafe*` harnesses.
+
+--------------------------------------------------------------------------------
+
+## 4. Migration of Examples, Externs, Generics, & Documentation
+
+1.  **[`Examples/DagBorrows.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/DagBorrows.lean)**:
+    -   Convert `chooseOutlivesDecl`, `idSecondOutlivesDecl`, `fMut2Decl`,
+        `idPairMutDecl`, `setMut3Decl`, and `idMut3Decl` from
+        `LLBCSharp.SafeFunDecl` (deleting all `remEdgeSlotTys := ...` and
+        `remSlotTys := ...` lines!) to plain **`LLBC.FunDecl`**s, and convert
+        `chooseOutlivesProg`, `outlivesOkProg`, `fMut2Prog`, `idPairMutProg`,
+        and `idMut3OnlyProg` to plain **`LLBC.Prog`**s.
+    -   Update `wp_id_second_outlives` and `wp_main_id_second_outlives` to match
+        the unified `'0 : '1` backward-closure signature
+        `(Int → ITree _ Int) × (Int → ITree _ (Int × Int))` shared with
+        `choose_outlives` (`main_id_second_outlives_adequate` still returns
+        `110`).
+    -   Add **2 new closed `.NotStuck` adequacy theorems** (wired into
+        [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean),
+        bringing total closed `.NotStuck` adequacy theorems from `137 → 139`):
+        -   `main_overwritten_outlives_adequate`: tests an `'0 : '1` function
+            that mutates `*x`, overwrites local `x` (exercising the new
+            `.unnamed u` harvesting in `prepOutlivesDagSteps`), and returns `y`
+            under signature-inferred `remEdgeSlotTys`.
+        -   `main_noop_nested_inner_adequate`: tests
+            `noop_inner<'0, '1>(x: &'0 mut (&'1 mut Int), y: &'1 mut Int) -> ()`
+            where `x` is untouched in the body under signature-inferred
+            `remSlotTys`.
+2.  **[`Examples/NestedMutSwap.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/NestedMutSwap.lean),
+    [`Examples/NestedMutSwapAdequacy.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/NestedMutSwapAdequacy.lean),
+    &
+    [`Examples/SplitProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SplitProj.lean)**:
+    -   Convert `swapInnerDecl`, `reborPairSetDecl`, `reborPairSwapDecl`,
+        `getDecl`, `idNestedDecl`, `reborPairSwapTupleDecl` (and all 7 programs
+        in `NestedMutSwap.lean`, plus `eitherMutProg` in `SplitProj.lean`) from
+        `SafeFunDecl` / `SafeProg` with manual `remSlotTys` to plain
+        **`LLBC.FunDecl`** / **`LLBC.Prog`**.
+3.  **Generic & Extern Helpers**:
+    -   Provide `substGFunDeclAuto (θ : TySubst) (gfd : GFunDecl) :
+        SafeFunDecl := SafeFunDecl.inferOfDecl (substGFunDecl θ gfd).decl` and
+        `inferRemSlotTysFunSig (sig : LLBC.FunSig)`, removing manual
+        `remSlotTys` lists in `GenericSafeCallersMulti.lean`,
+        `GenericSafeRepeatedChooseMut.lean`, `GenericSafeRepeatedMixedShr.lean`,
+        `MemSwapBorrow.lean`, `VecMutRef.lean`, and `UnsafeVecMutRef.lean`.
+4.  **Documentation
+    ([`Examples/LIMITATIONS.md`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/LIMITATIONS.md))**:
+    -   Document signature-only `remSlotTys` & `remEdgeSlotTys` inference and
+        plain-`LLBC.Prog` `#compile_llbc_prog` support, along with the two
+        remaining theoretical boundaries of the current `FinalSymDag` /
+        `EraseBackRegion*` representation:
+        1.  Bodies that internally overwrite/reborrow a returned nested borrow
+            when `paramNest = retNest` (`dup_rebor` / `rebor_id_nested`, which
+            would require fusing `(back_pipe_ρ, back_main_ρ)` into a single
+            per-region backward closure in `EraseBackRegion*` / `IrisWP`), and
+        2.  Branching multi-target outlives (`'0 : '1, '0 : '2` where a single
+            `'0` loan dynamically flows to `'1` on one branch and `'2` on
+            another, requiring `Option`/tagged edge payloads in `FinalSymDag`).
+
+--------------------------------------------------------------------------------
+
+## 5. Parallel Execution & Verification Gates
+
+1.  **Stage 1 (Plan Review Loop)**: Format this plan with `mdformat`, commit,
+    and iterate `review-agent` (`review_timeout_seconds=3600`) until `0`
+    comments.
+2.  **Stage 2 (Core Inference & Elaborator)**: Implement
+    `LeanDev/Translation/InferRemSlots.lean`, `.unnamed u` hardening in
+    `LeanDev/Elab/TranslateITreeDag.lean`, and `LLBC.Prog` inference dispatch in
+    `LeanDev/Elab/CompileLLBC.lean`; lock `.olean`s with
+    `timeout 300 lake build`.
+3.  **Stage 3 (Parallel Example/Generic/Extern Migration via `hydrogen-lean-lsp`
+    Subagents)**:
+    -   **Lane 1**: `Examples/DagBorrows.lean` (+ 2 new adequacy theorems) &
+        `Examples/SplitProj.lean`.
+    -   **Lane 2**: `Examples/NestedMutSwap.lean` &
+        `Examples/NestedMutSwapAdequacy.lean`.
+    -   **Lane 3**: `GenericSafeCallersMulti.lean`,
+        `GenericSafeRepeatedChooseMut.lean`, `GenericSafeRepeatedMixedShr.lean`,
+        `MemSwapBorrow.lean`, `VecMutRef.lean`, & `UnsafeVecMutRef.lean`.
+4.  **Stage 4 (Wiring, Full Build, Executable, & Axiom-Closure Gate)**: Wire the
+    2 new `DagBorrows` adequacy theorems into `Examples.lean` (`137 → 139`),
+    update `LIMITATIONS.md` (`mdformat`-idempotent), and verify
+    `lake build LeanDev LeanDev.Examples lean-dev` + `lake exe lean-dev` (`0`
+    warnings, `exit 0`, `[propext, Classical.choice, Quot.sound]`, `0`
+    TCB/`IrisWP` edits).
