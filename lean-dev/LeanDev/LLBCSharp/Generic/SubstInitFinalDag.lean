@@ -1943,7 +1943,8 @@ private theorem outlivesChildrenFor_substGFunDecl_eq_nil
     List.mem_flatMap] at hrs_mem
   rcases hrs_mem with ⟨tp, htp, hpair⟩
   rw [List.mem_flatMap] at hpair
-  rcases hpair with ⟨c, hc, hrs_tp⟩
+  rcases hpair with ⟨c, hc_er, hrs_tp⟩
+  have hc : c ∈ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions := List.mem_eraseDups.mp hc_er
   rw [List.mem_map] at hrs_tp
   rcases hrs_tp with ⟨rs', hrs', heq⟩
   cases heq

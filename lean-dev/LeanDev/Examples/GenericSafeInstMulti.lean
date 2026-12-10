@@ -502,8 +502,9 @@ private theorem choose_split_pairwise_aux (Ω : GState) (tgt : GSplitPendingTarg
     simp [GRegionAbs.isErased, hreg, himp, hmap]
   have hf2 : A_pipe.isFannedOut = true := by
     simp [GRegionAbs.isFannedOut, hreg, himp]
+  have hmap10 : mapRegion chooseGenDecl.tyParams (θ_mutPair 2 3) 10 = [2, 3] := rfl
   have hfr : A_pipe.fanoutRegions chooseGenDecl.tyParams (θ_mutPair 2 3) = [2, 3] := by
-    simp [GRegionAbs.fanoutRegions, hreg, hmap]
+    simp [GRegionAbs.fanoutRegions, mapRegionDedup, hreg, hmap10]; decide
   simp only [hf1, hf2, hfr, Bool.false_eq_true, ↓reduceIte, hmap, hty,
     LLBCSharp.Ty.containsRegion, List.contains, List.elem]
   simp [List.pairwise_cons]
@@ -637,6 +638,19 @@ theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
       rw [chooseFinalHint_exit]
       dsimp only [finalSymRelOf, chooseFinal]
       solve_taint_ok)
+    (hsplit_taint := by
+      dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, chooseGenDeriv,
+        SymEvalStmtGenSplitTaintOk_fan, SymEvalContGenSplitTaintOk_fan]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro h; (conv at h => lhs; whnf); cases h; done)
+        | (intro _; constructor
+           · intro _ t ht
+             try simp only [List.mem_singleton] at ht; try subst ht
+             decide
+           · intro hf
+             (conv at hf => lhs; whnf); cases hf))
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, chooseGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp
@@ -655,7 +669,7 @@ theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
       (by decide : ∀ x ∈ (LLBCSharp.toSymbolicTy (θ_mutPair 2 3 0)).allRegions, x = 2 ∨ x = 3) c hc
     rw [hqe] at hl; change l ∈ [GInternalLink.symProj 7 (.tvar 0)] at hl
     simp only [List.mem_singleton] at hl; subst hl
-    rcases hcc with rfl | rfl <;> decide
+    rcases hcc with rfl | rfl <;> exact ⟨by decide, by decide⟩
   · intro q hq _ l hl
     have hqe : q.snd = 10 :=
       (by decide : ∀ x ∈ chooseGenDecl.implicitRegions, x.snd = 10) q hq

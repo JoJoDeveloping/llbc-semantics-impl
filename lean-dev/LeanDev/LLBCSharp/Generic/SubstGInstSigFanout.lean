@@ -253,7 +253,7 @@ theorem substGTySym_allRegions_eq_nil_multi {tps : List TyParamDecl}
       simp only [Bool.not_eq_false'] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hf
       subst heq
-      have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 h
+      have hb := (hval tp hmem).2.2.2.2.2.2.2.2.1 h
       have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ hb
       simp [substGTySym, substGTy, GTy.allRegionsGen, hf, h, hnil]
 end
@@ -313,7 +313,7 @@ theorem flatMutGen_allRegions_subst_multi {tps : List TyParamDecl} {fnRegs : Lis
       · obtain ⟨r_tp, hr_tp⟩ := himp tp hmem hnb
         simp [GTy.allRegionsGen, hf, hnb, hr_tp, mapRegion_of_tvar himp_uniq hmem hr_tp]
       · simp [GTy.allRegionsGen, hf, hnb]
-        exact symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb)
+        exact symTy_allRegions_eq_nil_of_hasBorrows_false _ ((hval tp hmem).2.2.2.2.2.2.2.2.1 hnb)
 
 theorem flatMutGen_imp_flatMutOf {tps : List TyParamDecl} :
     ∀ (τ : GTy), τ.flatMutGen tps = true → τ.flatMutOf tps = true := by
@@ -458,7 +458,7 @@ theorem substGTySym_allRegions_eq_flatMap_multi {tps : List TyParamDecl}
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hf
       subst heq
       by_cases hnb : tp.noBorrows = true
-      · have hb := (hval tp hmem).2.2.2.2.2.2.2.2.2.1 hnb
+      · have hb := (hval tp hmem).2.2.2.2.2.2.2.2.1 hnb
         have hnil := symTy_allRegions_eq_nil_of_hasBorrows_false _ hb
         simp [substGTySym, substGTy, GTy.allRegionsGen, hf, hnb, hnil]
       · have hnb_f : tp.noBorrows = false := Bool.eq_false_iff.mpr hnb
@@ -617,13 +617,9 @@ theorem scopedReg_of_mem_allRegs {tps : List TyParamDecl} {θ : TySubst}
   · exact Or.inl (hreg_disj r hs)
   · exact Or.inr (mem_implicitRegsGen_iff.mp hi)
 
-theorem mapRegion_nodup_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
-    {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
-    {r : LLBC.RegionVar} : (mapRegion tps θ r).Nodup := by
-  dsimp only [mapRegion]
-  cases hf : tps.find? (fun tp => tp.implicitRegion == some r) with
-  | none => simp
-  | some tp => exact (hval tp (List.mem_of_find?_eq_some hf)).2.2.2.2.1
+theorem mapRegionDedup_nodup_multi {tps : List TyParamDecl} {θ : TySubst}
+    {r : LLBC.RegionVar} : (mapRegionDedup tps θ r).Nodup :=
+  mapRegionDedup_nodup tps θ r
 
 theorem mapRegion_inj_of_scoped_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -650,7 +646,7 @@ theorem mapRegion_inj_of_scoped_multi {tps : List TyParamDecl} {fnRegs : List LL
         have hne_id : tp₂.id ≠ tp₁.id := fun heq => hne (by
           have h := htp_uniq tp₂ htp₂ tp₁ htp₁ heq
           rw [himp₁, himp₂] at h; exact (Option.some.inj h).symm)
-        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
+        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
 
 theorem flatMap_mapRegion_contains_iff_multi {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -716,26 +712,27 @@ theorem allRegs_nodup_of_scoped {tps : List TyParamDecl}
   obtain ⟨tp, htp, _, himp_r⟩ := mem_implicitRegsGen_iff.mp hr'
   exact (hreg_disj r hr).1 tp htp himp_r
 
-theorem flatMap_mapRegion_nodup_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem flatMap_mapRegionDedup_nodup_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
     (htp_uniq : ∀ tp₁ ∈ tps, ∀ tp₂ ∈ tps, tp₁.id = tp₂.id → tp₁.implicitRegion = tp₂.implicitRegion)
     {allRegs : List LLBC.RegionVar} (hall_nd : allRegs.Nodup)
     (hall_sc : ∀ r ∈ allRegs, ScopedReg tps θ r) :
-    (allRegs.flatMap (mapRegion tps θ)).Nodup := by
+    (allRegs.flatMap (mapRegionDedup tps θ)).Nodup := by
   induction allRegs with
   | nil => exact List.nodup_nil
   | cons x xs ih =>
     simp only [List.nodup_cons] at hall_nd
     rw [List.flatMap_cons, List.nodup_append]
-    refine ⟨mapRegion_nodup_multi hval,
+    refine ⟨mapRegionDedup_nodup_multi,
       ih hall_nd.2 (fun r hr => hall_sc r (List.mem_cons_of_mem _ hr)), ?_⟩
     intro c hc₁ c' hc₂ heq; subst heq
     rw [List.mem_flatMap] at hc₂
     obtain ⟨y, hy, hcy⟩ := hc₂
     have heq := mapRegion_inj_of_scoped_multi hval himp_uniq htp_uniq
-      (hall_sc x List.mem_cons_self) (hall_sc y (List.mem_cons_of_mem _ hy)) hc₁ hcy
+      (hall_sc x List.mem_cons_self) (hall_sc y (List.mem_cons_of_mem _ hy))
+      (mem_mapRegionDedup_iff.mp hc₁) (mem_mapRegionDedup_iff.mp hcy)
     subst heq
     exact hall_nd.1 hy
 
@@ -1922,6 +1919,13 @@ theorem perm_flatMap_congr {α β : Type} (f g : α → List β) :
     (h x List.mem_cons_self).append
       (perm_flatMap_congr f g xs (fun y hy => h y (List.mem_cons_of_mem _ hy)))
 
+private theorem projPosMask_eq_of_mem_iff (τ : LLBCSharp.Ty)
+    {R₁ R₂ : List LLBC.RegionVar} (hmem : ∀ c, c ∈ R₁ ↔ c ∈ R₂) :
+    LLBCSharp.projPosMask τ R₁ = LLBCSharp.projPosMask τ R₂ := by
+  dsimp only [LLBCSharp.projPosMask]
+  congr 1; funext ρ
+  exact Bool.eq_iff_iff.mpr (by simp only [List.contains_iff_mem]; exact hmem ρ)
+
 theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp : ∀ tp ∈ tps, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp)
@@ -1934,7 +1938,7 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
       (∀ ρ ∈ τ.allExplicitRegions, ExplicitRegScoped tps θ ρ) ∧
       (∀ r' ∈ R, r' = r) ∧ τ.containsRegion tps r = true)
     (inProjs_c : LLBC.RegionVar → List LLBCSharp.AbsProj)
-    (hinc : ∀ r ∈ allRegs, ∀ c ∈ mapRegion tps θ r,
+    (hinc : ∀ r ∈ allRegs, ∀ c ∈ mapRegionDedup tps θ r,
       inProjs_c c = (inProjs_g r).filterMap (substGAbsProjAt? tps θ c))
     (σ₀ : LLBCSharp.SymId) (n : Nat)
     (hlen : ∀ r ∈ allRegs, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ inProjs_g r →
@@ -1947,14 +1951,14 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
       let R' := p.2.flatMap (mapRegion tps θ)
       if R'.isEmpty then none else some (substGTySym θ p.1, R')
     let bs_unf := ((allRegs.flatMap inProjs_g).filterMap pickB).filterMap conv
-    let bs_c := ((allRegs.flatMap (mapRegion tps θ)).flatMap inProjs_c).filterMap pickBC
+    let bs_c := ((allRegs.flatMap (mapRegionDedup tps θ)).flatMap inProjs_c).filterMap pickBC
     (bs_c.isEmpty = bs_unf.isEmpty) ∧
     (∀ b ∈ bs_c, ∃ b' ∈ bs_unf, b.1 = b'.1) ∧
     LLBCSharp.maskCounts n (bs_c.map (fun p => LLBCSharp.projPosMask p.1 p.2)) =
       LLBCSharp.maskCounts n (bs_unf.map (fun p => LLBCSharp.projPosMask p.1 p.2)) := by
   intro pickB pickBC conv bs_unf bs_c
   let g_c : LLBC.RegionVar → List (LLBCSharp.Ty × List LLBC.RegionVar) := fun r =>
-    (inProjs_g r).flatMap fun q => (mapRegion tps θ r).filterMap fun c =>
+    (inProjs_g r).flatMap fun q => (mapRegionDedup tps θ r).filterMap fun c =>
       (substGAbsProjAt? tps θ c q).bind pickBC
   let g_u : LLBC.RegionVar → List (LLBCSharp.Ty × List LLBC.RegionVar) := fun r =>
     (inProjs_g r).flatMap fun q => ((pickB q).bind conv).toList
@@ -1963,8 +1967,8 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
     rw [flatMap_flatMap_eq, filterMap_eq_flatMap_toList, flatMap_flatMap_eq]
     apply perm_flatMap_congr _ _ allRegs
     intro r hr
-    have hstep1 : ((mapRegion tps θ r).flatMap inProjs_c).flatMap (fun p => (pickBC p).toList) =
-        (mapRegion tps θ r).flatMap (fun c => (inProjs_g r).flatMap (fun q =>
+    have hstep1 : ((mapRegionDedup tps θ r).flatMap inProjs_c).flatMap (fun p => (pickBC p).toList) =
+        (mapRegionDedup tps θ r).flatMap (fun c => (inProjs_g r).flatMap (fun q =>
           ((substGAbsProjAt? tps θ c q).bind pickBC).toList)) := by
       rw [flatMap_flatMap_eq]
       apply flatMap_congr_mem
@@ -1975,7 +1979,7 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
       cases substGAbsProjAt? tps θ c q <;> simp
     rw [hstep1]
     have hsw := flatMap_swap_perm (fun c q => ((substGAbsProjAt? tps θ c q).bind pickBC).toList)
-      (mapRegion tps θ r) (inProjs_g r)
+      (mapRegionDedup tps θ r) (inProjs_g r)
     refine hsw.trans (perm_flatMap_congr _ _ (inProjs_g r) (fun q _ => ?_))
     rw [← filterMap_eq_flatMap_toList]
   have hu_eq : bs_unf = allRegs.flatMap g_u := by
@@ -1990,17 +1994,17 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
     intro q hq
     cases q with
     | projLoans σ₁ τ₁ R₁ =>
-      have hl0 : ((mapRegion tps θ r).filterMap fun c =>
+      have hl0 : ((mapRegionDedup tps θ r).filterMap fun c =>
           (substGAbsProjAt? tps θ c (.projLoans σ₁ τ₁ R₁)).bind pickBC) = [] := by
         rw [List.filterMap_eq_nil_iff]; intro c _; dsimp only [substGAbsProjAt?, pickBC]; split <;> rfl
       rw [hl0]; exact ⟨rfl, rfl⟩
     | pendingProjLoans ℓ₁ τ₁ R₁ =>
-      have hl0 : ((mapRegion tps θ r).filterMap fun c =>
+      have hl0 : ((mapRegionDedup tps θ r).filterMap fun c =>
           (substGAbsProjAt? tps θ c (.pendingProjLoans ℓ₁ τ₁ R₁)).bind pickBC) = [] := by
         rw [List.filterMap_eq_nil_iff]; intro c _; dsimp only [substGAbsProjAt?, pickBC]; split <;> rfl
       rw [hl0]; exact ⟨rfl, rfl⟩
     | pendingProjBorrows ℓ₁ τ₁ R₁ =>
-      have hl0 : ((mapRegion tps θ r).filterMap fun c =>
+      have hl0 : ((mapRegionDedup tps θ r).filterMap fun c =>
           (substGAbsProjAt? tps θ c (.pendingProjBorrows ℓ₁ τ₁ R₁)).bind pickBC) = [] := by
         rw [List.filterMap_eq_nil_iff]; intro c _; dsimp only [substGAbsProjAt?, pickBC]; split <;> rfl
       rw [hl0]; exact ⟨rfl, rfl⟩
@@ -2010,19 +2014,20 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
         obtain ⟨hsh, hexp, hRr, hτr⟩ := hin_sc r hr σ' τ' R' hq
         have hlen' : (substGTySym θ τ').allRegions.length = n := hlen r hr σ' τ' R' hq rfl
         have hsub : ∀ c ∈ R'.flatMap (mapRegion tps θ),
-            c ∈ mapRegion tps θ r ∧ (substGTySym θ τ').containsRegion c = true := by
+            c ∈ mapRegionDedup tps θ r ∧ (substGTySym θ τ').containsRegion c = true := by
           intro c hc
           rw [List.mem_flatMap] at hc
           rcases hc with ⟨r', hr'R, hcr'⟩
           have heq := hRr r' hr'R
           subst heq
-          refine ⟨hcr', (substGTySym_containsRegion_iff_multi hval himp himp_none himp_uniq hsh
-            (fun ρ hρ => (hexp ρ hρ).1) c).mpr ⟨r', hτr, hcr'⟩⟩
+          refine ⟨mem_mapRegionDedup_iff.mpr hcr',
+            (substGTySym_containsRegion_iff_multi hval himp himp_none himp_uniq hsh
+              (fun ρ hρ => (hexp ρ hρ).1) c).mpr ⟨r', hτr, hcr'⟩⟩
         have hsp := split_proj_parts_congr n (R' := R'.flatMap (mapRegion tps θ))
-          (mapRegion_nodup_multi hval) (substGTySym θ τ') hlen' hsub
-        have hl_eq : ((mapRegion tps θ r).filterMap fun c =>
+          mapRegionDedup_nodup_multi (substGTySym θ τ') hlen' hsub
+        have hl_eq : ((mapRegionDedup tps θ r).filterMap fun c =>
             (substGAbsProjAt? tps θ c (.projBorrows σ' τ' R')).bind pickBC) =
-            (mapRegion tps θ r).filterMap (fun c =>
+            (mapRegionDedup tps θ r).filterMap (fun c =>
               if (R'.flatMap (mapRegion tps θ)).contains c && (substGTySym θ τ').containsRegion c then
                 some (substGTySym θ τ', [c]) else none) := by
           congr 1; funext c
@@ -2036,7 +2041,7 @@ theorem projPartition_bs_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
         rw [hl_eq, hr_eq]
         exact hsp
       · have hbf : (σ' == σ₀) = false := beq_false_of_ne hσ
-        have hl0 : ((mapRegion tps θ r).filterMap fun c =>
+        have hl0 : ((mapRegionDedup tps θ r).filterMap fun c =>
             (substGAbsProjAt? tps θ c (.projBorrows σ' τ' R')).bind pickBC) = [] := by
           rw [List.filterMap_eq_nil_iff]
           intro c _
@@ -2178,15 +2183,7 @@ theorem projPartition_ls_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
       simp [substGRegionAbsFanout?, her, hgu]
     · have hner : A.isErased tps θ = false := Bool.eq_false_iff.mpr her
       by_cases hfan : A.isFannedOut = true
-      · have hfan_nd : (A.fanoutRegions tps θ).Nodup := by
-          dsimp only [GRegionAbs.isFannedOut] at hfan
-          have hlen1 : A.regions.length = 1 := beq_iff_eq.mp (Bool.and_eq_true _ _ |>.mp hfan).2
-          cases hregs : A.regions with
-          | nil => rw [hregs] at hlen1; cases hlen1
-          | cons r_A tl =>
-            have htl : tl = [] := List.eq_nil_of_length_eq_zero (by rw [hregs, List.length_cons] at hlen1; omega)
-            subst htl
-            simpa [GRegionAbs.fanoutRegions, hregs] using mapRegion_nodup_multi hval (r := r_A)
+      · have hfan_nd : (A.fanoutRegions tps θ).Nodup := A.fanoutRegions_nodup tps θ
         have hstep_c : ((substGRegionAbsFanout? false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A).flatMap
             (fun B => B.projs.filterMap pickLC)).Perm
             (A.projs.flatMap fun q => (A.fanoutRegions tps θ).filterMap fun c =>
@@ -2258,7 +2255,7 @@ theorem projPartition_ls_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
                   c ∈ A.fanoutRegions tps θ ∧ (substGTySym θ τ').containsRegion c = true := by
                 intro c hc
                 rw [List.mem_flatMap] at hc; rcases hc with ⟨r', hr'R, hcr'⟩
-                refine ⟨List.mem_flatMap.mpr ⟨r', himp_sub himpA r' hr'R, hcr'⟩, ?_⟩
+                refine ⟨A.mem_fanoutRegions_iff.mpr (List.mem_flatMap.mpr ⟨r', himp_sub himpA r' hr'R, hcr'⟩), ?_⟩
                 exact (substGTySym_containsRegion_iff_multi hval himp himp_none himp_uniq hsh
                   (fun ρ hρ => (hexp ρ hρ).1) c).mpr ⟨r', hτR r' hr'R, hcr'⟩
               have hsp := split_proj_parts_congr n (R' := R'.flatMap (mapRegion tps θ))
@@ -2305,27 +2302,45 @@ theorem projPartition_ls_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
             [{ absId := fanoutAbsId A.absId 0
                regions := A.fanoutRegions tps θ
                vals := A.vals.map (substGValWith false (fun _ => 0) θ) ++ []
-               projs := A.projs.filterMap (substGAbsProj? tps θ)
+               projs := A.projs.filterMap (substGAbsProjDedup? tps θ)
                waitsOn := A.waitsOn.flatMap (mapFanoutTargetIds (mkFanoutMeta tps θ Ω.abs) A.isFannedOut A.regions 0)
                edgeOutTys := (A.edgeOutIds.flatMap (mapFanoutTargetIds (mkFanoutMeta tps θ Ω.abs) A.isFannedOut A.regions 0)).map (·, [])
                noPureShr := A.noPureShr }] := by
           dsimp only [substGRegionAbsFanout?, substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs]
           simp only [hner, hnf, Bool.false_eq_true, beq_self_eq_true, ↓reduceIte]
-        have heq_unf : (substGRegionAbsFanout? false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A).flatMap
-            (fun B => B.projs.filterMap pickLC) =
-            A.projs.flatMap (fun q => ((pickL q).bind conv).toList) := by
-          rw [hnf_eq, List.flatMap_cons, List.flatMap_nil, List.append_nil]
-          rw [filterMap_filterMap_bind, filterMap_eq_flatMap_toList]
-          congr 1; funext q
-          cases q with
-          | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-            dsimp only [substGAbsProj?, pickL, pickLC]; split <;> rfl
-          | projLoans σ' τ' R' =>
-            dsimp only [substGAbsProj?, pickL, conv, pickLC]
-            cases he : (R'.flatMap (mapRegion tps θ)).isEmpty <;>
-            · cases hσ : (σ' == σ₀) <;> simp only [he, hσ, Bool.false_eq_true, ↓reduceIte,
-                Option.bind_some, Option.bind_none, Option.toList]
-        rw [heq_unf]; exact ⟨rfl, rfl⟩
+        rw [hnf_eq, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          filterMap_filterMap_bind, filterMap_eq_flatMap_toList]
+        apply maskCounts_flatMap_congr_eq n _ _ A.projs
+        intro q _
+        cases q with
+        | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+          dsimp only [substGAbsProjDedup?, pickL, pickLC]
+          split <;> simp
+        | projLoans σ' τ' R' =>
+          dsimp only [substGAbsProjDedup?, pickL, conv, pickLC]
+          have he_eq : ((R'.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty =
+              (R'.flatMap (mapRegion tps θ)).isEmpty :=
+            flatMap_mapRegionDedup_eraseDups_isEmpty tps θ R'
+          cases he : (R'.flatMap (mapRegion tps θ)).isEmpty
+          · have hed : ((R'.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = false := he_eq.trans he
+            cases hσ : (σ' == σ₀)
+            · simp only [hed, hσ, Bool.false_eq_true, ↓reduceIte, Option.bind_some,
+                Option.toList]; exact ⟨rfl, rfl⟩
+            · simp only [he, hed, hσ, Bool.false_eq_true, ↓reduceIte, Option.bind_some,
+                Option.toList, List.isEmpty_cons, List.map_singleton, true_and]
+              congr 2
+              exact projPosMask_eq_of_mem_iff (substGTySym θ τ') (fun c =>
+                List.mem_eraseDups.trans mem_flatMap_mapRegionDedup_iff)
+          · have hed : ((R'.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := he_eq.trans he
+            have h_conv : ((pickL (.projLoans σ' τ' R')).bind conv).toList = [] := by
+              dsimp only [pickL, conv]
+              cases hσ : (σ' == σ₀)
+              · simp only [Bool.false_eq_true, ↓reduceIte, Option.bind_none, Option.toList]
+              · simp only [↓reduceIte, Option.bind_some]
+                rw [he]
+                rfl
+            rw [h_conv]
+            simp only [hed, ↓reduceIte, Option.bind_none, Option.toList, and_self]
   have hall := maskCounts_flatMap_congr_eq n g_c g_u Ω.abs hgrp
   refine ⟨?_, ?_, ?_⟩
   · cases hc_e : ls_c.isEmpty
@@ -2389,25 +2404,27 @@ theorem projPartition_ls_congr {tps : List TyParamDecl} {fnRegs : List LLBC.Regi
             [{ absId := fanoutAbsId A.absId 0
                regions := A.fanoutRegions tps θ
                vals := A.vals.map (substGValWith false (fun _ => 0) θ) ++ []
-               projs := A.projs.filterMap (substGAbsProj? tps θ)
+               projs := A.projs.filterMap (substGAbsProjDedup? tps θ)
                waitsOn := A.waitsOn.flatMap (mapFanoutTargetIds (mkFanoutMeta tps θ Ω.abs) A.isFannedOut A.regions 0)
                edgeOutTys := (A.edgeOutIds.flatMap (mapFanoutTargetIds (mkFanoutMeta tps θ Ω.abs) A.isFannedOut A.regions 0)).map (·, [])
                noPureShr := A.noPureShr }] := by
           dsimp only [substGRegionAbsFanout?, substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs]
-          simp only [hner, hnf, Bool.false_eq_true, ↓reduceIte]; rfl
+          simp only [hner, hnf, Bool.false_eq_true, beq_self_eq_true, ↓reduceIte]
         rw [hnf_eq, List.mem_singleton] at hB
         subst hB
         rw [List.mem_filterMap] at hqc
         rcases hqc with ⟨q, hq, hqq⟩
         cases q with
         | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-          dsimp only [substGAbsProj?] at hqq; split at hqq <;> cases hqq; simp [pickLC] at hql
+          dsimp only [substGAbsProjDedup?] at hqq; split at hqq <;> cases hqq; simp [pickLC] at hql
         | projLoans σ' τ' R' =>
-          dsimp only [substGAbsProj?] at hqq; split at hqq <;> cases hqq
+          dsimp only [substGAbsProjDedup?] at hqq; split at hqq <;> cases hqq
           next hne_R =>
             dsimp only [pickLC] at hql; split at hql <;> cases hql
             rename_i hσ
-            have hef : (R'.flatMap (mapRegion tps θ)).isEmpty = false := Bool.eq_false_iff.mpr hne_R
+            have hef : (R'.flatMap (mapRegion tps θ)).isEmpty = false := by
+              rw [← flatMap_mapRegionDedup_eraseDups_isEmpty]
+              exact Bool.eq_false_iff.mpr hne_R
             refine ⟨(substGTySym θ τ', R'.flatMap (mapRegion tps θ)), ?_, rfl⟩
             rw [hu_eq, List.mem_flatMap]
             refine ⟨A, hA, List.mem_flatMap.mpr ⟨.projLoans σ' τ' R', hq, ?_⟩⟩
@@ -2438,11 +2455,11 @@ theorem projPartitionOkGen_substFanout {tps : List TyParamDecl} {fnRegs : List L
       (∀ r ∈ R, ScopedReg tps θ r) ∧ (∀ r ∈ R, τ.containsRegion tps r = true) ∧
       (A.isImplicit = true → ∀ r ∈ R, r ∈ A.regions))
     (inProjs_c : LLBC.RegionVar → List LLBCSharp.AbsProj)
-    (hinc : ∀ r ∈ allRegs, ∀ c ∈ mapRegion tps θ r,
+    (hinc : ∀ r ∈ allRegs, ∀ c ∈ mapRegionDedup tps θ r,
       inProjs_c c = (inProjs_g r).filterMap (substGAbsProjAt? tps θ c))
     (hpart : projPartitionOkGen tps Ω (allRegs.flatMap inProjs_g) = true) :
     LLBCSharp.InstSig.projPartitionOk (substGStateFanout tps θ Ω)
-      ((allRegs.flatMap (mapRegion tps θ)).flatMap inProjs_c) = true := by
+      ((allRegs.flatMap (mapRegionDedup tps θ)).flatMap inProjs_c) = true := by
   dsimp only [LLBCSharp.InstSig.projPartitionOk]
   rw [List.all_eq_true]
   intro σ hσ_mem
@@ -2516,7 +2533,7 @@ theorem projPartitionOkGen_substFanout {tps : List TyParamDecl} {fnRegs : List L
         hcov_g
       let bs_unf := bs_g.filterMap conv
       let ls_unf := ls_g.filterMap conv
-      let bs_c := ((allRegs.flatMap (mapRegion tps θ)).flatMap inProjs_c).filterMap pickBC
+      let bs_c := ((allRegs.flatMap (mapRegionDedup tps θ)).flatMap inProjs_c).filterMap pickBC
       let ls_c := (substGStateFanout tps θ Ω).abs.flatMap (fun A => A.projs.filterMap pickLC)
       have hτ₀_in : (τ₀_g, R₀_g) ∈ bs_g := List.mem_filterMap.mpr
         ⟨.projBorrows σ₀ τ₀_g R₀_g, List.mem_flatMap.mpr ⟨r₀, hr₀, hp₀⟩, by simp [pickB]⟩

@@ -965,7 +965,7 @@ def synthStateRelGenITreeFanout {E : Effect} {R : Type}
           | none => k) k_r
       else
         match Ω_c.findAbs? (fanoutAbsId A.absId 0) with
-        | some A_c => LLBCSharp.synthesizeAbsPermProjsITree A_c (projs'.filterMap (substGAbsProj? tps θ)) k_r
+        | some A_c => LLBCSharp.synthesizeAbsPermProjsITree A_c (projs'.filterMap (substGAbsProjDedup? tps θ)) k_r
         | none => k_r
   | _, _, .absClearValue .., k_r => k_r
   | _, _, .absTaintNoPureShr .., k_r => k_r
@@ -981,10 +981,10 @@ def StateRelGen.validFanout (tps : List TyParamDecl) (θ : TySubst) :
     (∀ A ∈ As, ∀ B ∈ Ω_l.abs, A.absId ∉ B.waitsOn ∧ A.absId ∉ B.edgeOutIds) ∧
     (∀ A ∈ As, A.isFannedOut = true → A.fanoutCount tps θ ≤ 1) ∧
     (∀ A ∈ As, A.isImplicit = true → A.isFannedOut = false →
-      ∀ r ∈ A.regions, (mapRegion tps θ r).length ≤ 1) ∧
+      ∀ r ∈ A.regions, (mapRegionDedup tps θ r).length ≤ 1) ∧
     (∀ A ∈ As, A.isImplicit = true → A.regions ≠ []) ∧
     (∀ A ∈ As, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
-      (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegion tps θ)) ∧
+      (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegionDedup tps θ)) ∧
     (∀ A ∈ As, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
       τ.noRawPtrRegionsStrictGen tps = true) ∧
     (∀ Ac ∈ substGAbsListFanout false (fun _ => 0) tps θ As,
@@ -995,9 +995,9 @@ def StateRelGen.validFanout (tps : List TyParamDecl) (θ : TySubst) :
         projs := regions.map (fun r => .projBorrows σ τ [r]) }
     (∀ B ∈ Ω_l.abs, absId ∉ B.waitsOn ∧ absId ∉ B.edgeOutIds) ∧
     (A.isFannedOut = true → A.fanoutCount tps θ ≤ 1) ∧
-    (regions.length ≠ 1 → ∀ r ∈ regions, (mapRegion tps θ r).length ≤ 1) ∧
+    (regions.length ≠ 1 → ∀ r ∈ regions, (mapRegionDedup tps θ r).length ≤ 1) ∧
     ((substGTySym θ τ).hasBorrows = true →
-      (substGTySym θ τ).distinctRegions = regions.flatMap (mapRegion tps θ)) ∧
+      (substGTySym θ τ).distinctRegions = regions.flatMap (mapRegionDedup tps θ)) ∧
     τ.noRawPtrRegionsStrictGen tps = true
   | _, _, .substSymBAt .. => True
   | Ω_l, _, .substLoan _ ℓ_old .. => (substGStateFanout tps θ Ω_l).ValidSubstLoan ℓ_old

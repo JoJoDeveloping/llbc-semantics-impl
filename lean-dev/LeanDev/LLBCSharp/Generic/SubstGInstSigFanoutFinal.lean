@@ -25,6 +25,59 @@ section TopLowering
 
 /-! ## Section 1: `gInstSig_erasedAbsEmptyVals_fanout` & List/Zip Infrastructure -/
 
+private theorem eraseDups_eq_self_of_nodup_final :
+    ∀ {xs : List LLBC.RegionVar}, xs.Nodup → xs.eraseDups = xs
+  | [], _ => rfl
+  | x :: xs, hnd => by
+    rw [List.nodup_cons] at hnd
+    rw [List.eraseDups_cons]
+    have hflt : xs.filter (fun b => !b == x) = xs := by
+      rw [List.filter_eq_self]
+      intro b hb
+      have hne : b ≠ x := fun h => hnd.1 (h ▸ hb)
+      simp [hne]
+    rw [hflt, eraseDups_eq_self_of_nodup_final hnd.2]
+
+private theorem wellTypedArgDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ : List LLBC.RegionVar}
+    (hsub : ∀ r ∈ R₁, r ∈ R₂) :
+    ∀ {allowAny : Bool} {v : LLBCSharp.Val} {τ : LLBCSharp.Ty},
+      LLBCSharp.WellTypedArgDag Ω R₁ allowAny v τ →
+      LLBCSharp.WellTypedArgDag Ω R₂ allowAny v τ
+  | _, _, _, .symbolic hnb hp hsz hty => .symbolic hnb hp hsz hty
+  | _, _, _, .pair h₀ h₁ =>
+    .pair (wellTypedArgDag_mono_regions hsub h₀) (wellTypedArgDag_mono_regions hsub h₁)
+  | _, _, _, .sumLeft hi heq => .sumLeft (wellTypedArgDag_mono_regions hsub hi) heq
+  | _, _, _, .sumRight hi heq => .sumRight (wellTypedArgDag_mono_regions hsub hi) heq
+  | _, _, _, .shared hm hnb hl hp hsz hty => .shared (hsub _ hm) hnb hl hp hsz hty
+  | _, _, _, .sharedOpaque hm hb hf hl heq₁ heq₂ hnr hnt =>
+    .sharedOpaque (hsub _ hm) hb hf hl heq₁ heq₂ hnr hnt
+  | _, _, _, .sharedNested hm hb hu hl hi heq =>
+    .sharedNested (hsub _ hm) hb hu hl (wellTypedArgDag_mono_regions hsub hi) heq
+  | _, _, _, .mut hm hnb hp hsz hty => .mut (hsub _ hm) hnb hp hsz hty
+  | _, _, _, .mutNested hm hb hs hns hi =>
+    .mutNested (hsub _ hm) hb hs hns (wellTypedArgDag_mono_regions hsub hi)
+  | _, _, _, .symProj hb hf hr heq hh hnr hnp =>
+    .symProj hb hf (fun r hcr => hsub r (hr r hcr)) heq hh hnr hnp
+  | _, _, _, .symProjInner hb hs hr heq hnr hnp =>
+    .symProjInner hb hs (fun r hcr => hsub r (hr r hcr)) heq hnr hnp
+
+private theorem wellTypedArgsDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ : List LLBC.RegionVar}
+    (hsub : ∀ r ∈ R₁, r ∈ R₂) :
+    ∀ {vs : List LLBCSharp.Val} {τs : List LLBCSharp.Ty},
+      LLBCSharp.WellTypedArgsDag Ω R₁ vs τs →
+      LLBCSharp.WellTypedArgsDag Ω R₂ vs τs
+  | _, _, .nil => .nil
+  | _, _, .cons hh ht =>
+    .cons (wellTypedArgDag_mono_regions hsub hh) (wellTypedArgsDag_mono_regions hsub ht)
+
+private theorem nestedArgMutOrderOkDag_mono_regions {R₁ R₂ : List LLBC.RegionVar}
+    (hsub : ∀ c ∈ R₂, c ∈ R₁) {vs : List LLBCSharp.Val} {τs : List LLBCSharp.Ty}
+    (h : LLBCSharp.nestedArgMutOrderOkDag R₁ vs τs = true) :
+    LLBCSharp.nestedArgMutOrderOkDag R₂ vs τs = true := by
+  dsimp only [LLBCSharp.nestedArgMutOrderOkDag] at h ⊢
+  rw [List.all_eq_true] at h ⊢
+  exact fun c hc => h c (hsub c hc)
+
 private theorem projInputGen_mapRegion_nil_empty {tps : List TyParamDecl} {θ : TySubst}
     {r : LLBC.RegionVar} (hnil : mapRegion tps θ r = []) :
     ∀ {v : GVal} {τ : GTy} {vs_out : List GVal} {ms ps : List GAbsProj},
@@ -546,8 +599,8 @@ private theorem projInputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs 
       ProjInputGen tps r v τ vs_out ms ps →
       τ.nestedMutShapeOkGen tps = true →
       (∀ ρ ∈ τ.allExplicitRegions, ExplicitRegScoped tps θ ρ) →
-      ms.filterMap (substGAbsProj? tps θ) = ms.filterMap (substGAbsProjAt? tps θ r) ∧
-      ps.filterMap (substGAbsProj? tps θ) = ps.filterMap (substGAbsProjAt? tps θ r)
+      ms.filterMap (substGAbsProjDedup? tps θ) = ms.filterMap (substGAbsProjAt? tps θ r) ∧
+      ps.filterMap (substGAbsProjDedup? tps θ) = ps.filterMap (substGAbsProjAt? tps θ r)
   | _, _, _, _, _, .ignore _, _, _ => ⟨rfl, rfl⟩
   | _, _, _, _, _, .pair h₀ h₁, hsh, hexp => by
     simp only [GTy.nestedMutShapeOkGen, Bool.and_eq_true] at hsh
@@ -584,10 +637,14 @@ private theorem projInputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs 
         obtain ⟨hmr, hcr⟩ := substGAbsProj?_eq_at_of_explicit hval himp himp_none himp_uniq
           hr_exp hsh (fun ρ hρ => hexp ρ (Or.inr hρ)) hcnd.2
         simp only [List.singleton_append, List.filterMap_cons]
-        have hhd : substGAbsProj? tps θ (.pendingProjLoans ℓ τ_in [r]) =
+        have hhd : substGAbsProjDedup? tps θ (.pendingProjLoans ℓ τ_in [r]) =
             substGAbsProjAt? tps θ r (.pendingProjLoans ℓ τ_in [r]) := by
-          dsimp only [substGAbsProj?, substGAbsProjAt?]
-          rw [hmr, hcr]; simp
+          have hmr' : mapRegion tps θ r = [r] := by simpa using hmr
+          have hmrd : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [r] := by
+            simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup, hmr']
+            exact eraseDups_eq_self_of_nodup_final (nodup_eraseDups _)
+          dsimp only [substGAbsProjDedup?, substGAbsProjAt?]
+          rw [hmrd, hmr, hcr]; simp
         rw [hhd, ih.2]
       · rfl
   | _, _, _, _, _, .symProj (σ := σ) (τ := τ) hreg _ _ _, hsh, hexp => by
@@ -595,10 +652,14 @@ private theorem projInputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs 
       hr_exp hsh hexp hreg
     refine ⟨?_, rfl⟩
     simp only [List.filterMap]
-    have hhd : substGAbsProj? tps θ (.projBorrows σ τ [r]) =
+    have hhd : substGAbsProjDedup? tps θ (.projBorrows σ τ [r]) =
         substGAbsProjAt? tps θ r (.projBorrows σ τ [r]) := by
-      dsimp only [substGAbsProj?, substGAbsProjAt?]
-      rw [hmr, hcr]; simp
+      have hmr' : mapRegion tps θ r = [r] := by simpa using hmr
+      have hmrd : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [r] := by
+        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup, hmr']
+        exact eraseDups_eq_self_of_nodup_final (nodup_eraseDups _)
+      dsimp only [substGAbsProjDedup?, substGAbsProjAt?]
+      rw [hmrd, hmr, hcr]; simp
     rw [hhd]
 
 private theorem projInputsGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -612,8 +673,8 @@ private theorem projInputsGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs
       ProjInputsGen tps r vs τs vs_out ms ps →
       (∀ τ ∈ τs, τ.nestedMutShapeOkGen tps = true) →
       (∀ τ ∈ τs, ∀ ρ ∈ τ.allExplicitRegions, ExplicitRegScoped tps θ ρ) →
-      ms.filterMap (substGAbsProj? tps θ) = ms.filterMap (substGAbsProjAt? tps θ r) ∧
-      ps.filterMap (substGAbsProj? tps θ) = ps.filterMap (substGAbsProjAt? tps θ r)
+      ms.filterMap (substGAbsProjDedup? tps θ) = ms.filterMap (substGAbsProjAt? tps θ r) ∧
+      ps.filterMap (substGAbsProjDedup? tps θ) = ps.filterMap (substGAbsProjAt? tps θ r)
   | [], [], _, _, _, .nil, _, _ => ⟨rfl, rfl⟩
   | _ :: _, τ :: _, _, _, _, .cons hh ht, hsh, hexp => by
     have rh := projInputGen_projs_subst_eq_at hval himp himp_none himp_uniq hr_exp hh
@@ -635,7 +696,7 @@ private theorem projOutputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs
       ProjOutputGen tps Ω τ v A P M →
       τ.nestedMutShapeOkGen tps = true →
       (∀ ρ ∈ τ.allExplicitRegions, ExplicitRegScoped tps θ ρ) →
-      (A r).2.filterMap (substGAbsProj? tps θ) = (A r).2.filterMap (substGAbsProjAt? tps θ r) ∧
+      (A r).2.filterMap (substGAbsProjDedup? tps θ) = (A r).2.filterMap (substGAbsProjAt? tps θ r) ∧
       P r = [] ∧ M r = []
   | _, _, _, _, _, .symbolic _ _, _, _ => ⟨rfl, rfl, rfl⟩
   | _, _, _, _, _, .pair h₀ h₁ _, hsh, hexp => by
@@ -663,10 +724,14 @@ private theorem projOutputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs
       obtain ⟨hmr, hcr⟩ := substGAbsProj?_eq_at_of_explicit hval himp himp_none himp_uniq
         hr_exp hsh hexp hcon
       simp only [GAdtSpec.regionArgs, hc, ↓reduceIte, List.filterMap]
-      have hhd : substGAbsProj? tps θ (.projLoans σ (.adt (GAdtSpec.mk nm args szm1 m fr se sy cp rs bms)) [r]) =
+      have hhd : substGAbsProjDedup? tps θ (.projLoans σ (.adt (GAdtSpec.mk nm args szm1 m fr se sy cp rs bms)) [r]) =
           substGAbsProjAt? tps θ r (.projLoans σ (.adt (GAdtSpec.mk nm args szm1 m fr se sy cp rs bms)) [r]) := by
-        dsimp only [substGAbsProj?, substGAbsProjAt?]
-        rw [hmr, hcr]; simp
+        have hmr' : mapRegion tps θ r = [r] := by simpa using hmr
+        have hmrd : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [r] := by
+          simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup, hmr']
+          exact eraseDups_eq_self_of_nodup_final (nodup_eraseDups _)
+        dsimp only [substGAbsProjDedup?, substGAbsProjAt?]
+        rw [hmrd, hmr, hcr]; simp
       rw [hhd]
     · have hnm : r ∉ rs := fun hm => hc (List.contains_iff_mem.mpr hm)
       simp [GAdtSpec.regionArgs, hnm]
@@ -1313,16 +1378,16 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       (A_in_c c).1 = (A_in_vals r).map (substGVal θ) ∧
       (A_in_c c).2 = (A_in_projs r).filterMap (substGAbsProjAt? tps θ c))
     (hA_in_exp : ∀ r ∈ regions,
-      (A_in_projs r).filterMap (substGAbsProj? tps θ) = (A_in_projs r).filterMap (substGAbsProjAt? tps θ r))
+      (A_in_projs r).filterMap (substGAbsProjDedup? tps θ) = (A_in_projs r).filterMap (substGAbsProjAt? tps θ r))
     (hP_in : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
       P_in_c c = (P_in r).filterMap (substGAbsProjAt? tps θ c))
     (hP_in_exp : ∀ r ∈ regions,
-      (P_in r).filterMap (substGAbsProj? tps θ) = (P_in r).filterMap (substGAbsProjAt? tps θ r))
+      (P_in r).filterMap (substGAbsProjDedup? tps θ) = (P_in r).filterMap (substGAbsProjAt? tps θ r))
     (hA_out : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
       (A_out_c c).1 = (A_out r).1.map (substGVal θ) ∧
       (A_out_c c).2 = (A_out r).2.filterMap (substGAbsProjAt? tps θ c) ++ (M_out r).filterMap (substGAbsProjAt? tps θ c))
     (hA_out_exp : ∀ r ∈ regions,
-      (A_out r).2.filterMap (substGAbsProj? tps θ) = (A_out r).2.filterMap (substGAbsProjAt? tps θ r))
+      (A_out r).2.filterMap (substGAbsProjDedup? tps θ) = (A_out r).2.filterMap (substGAbsProjAt? tps θ r))
     (hP_out : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
       P_out_c c = (P_out r).filterMap (substGAbsProjAt? tps θ c))
     (houter_eq : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
@@ -1343,15 +1408,15 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     let pipePairs := pipeIds.zip nestedRegs
     let mainIdOf := fun r => ((mainPairs.find? (fun p => p.2 == r)).map Prod.fst).getD 0
     let pipeIdOf := fun r => ((pipePairs.find? (fun p => p.2 == r)).map Prod.fst).getD 0
-    let regions_c := allRegs.flatMap (mapRegion tps θ)
+    let regions_c := allRegs.flatMap (mapRegionDedup tps θ)
     let paramTys_c := paramTys.map (substGTySym θ)
     let retTy_c := substGTySym θ retTy
     let nestedInner_c := LLBCSharp.nestedInnerRegionsDagOf regions_c paramTys_c retTy_c
-    let absIds_c := allRegs.flatMap (fun r => (List.range (mapRegion tps θ r).length).map (fanoutAbsId (mainIdOf r)))
-    let pipeIds_c := nestedRegs.flatMap (fun r => (List.range (mapRegion tps θ r).length).map (fanoutAbsId (pipeIdOf r)))
+    let absIds_c := allRegs.flatMap (fun r => (List.range (mapRegionDedup tps θ r).length).map (fanoutAbsId (mainIdOf r)))
+    let pipeIds_c := nestedRegs.flatMap (fun r => (List.range (mapRegionDedup tps θ r).length).map (fanoutAbsId (pipeIdOf r)))
     let newAbs := buildCallAbsList tps regions absIds pipeIds mainImpIds paramTys retTy
       A_in_vals A_in_projs P_in A_out P_out M_out noPureShr
-    nestedInner_c = nestedRegs.flatMap (mapRegion tps θ) ∧
+    nestedInner_c = nestedRegs.flatMap (mapRegionDedup tps θ) ∧
     absIds_c.length = regions_c.length ∧
     pipeIds_c.length = nestedInner_c.length ∧
     (absIds_c ++ pipeIds_c).Nodup ∧
@@ -1371,8 +1436,23 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       c ∈ mapRegion tps θ r₁ → c ∈ mapRegion tps θ r₂ → r₁ = r₂ :=
     fun r₁ hr₁ r₂ hr₂ _ hc₁ hc₂ =>
       mapRegion_inj_of_scoped_multi hval himp_uniq htp_uniq (hall_sc r₁ hr₁) (hall_sc r₂ hr₂) hc₁ hc₂
-  have hnd_mr : ∀ r ∈ allRegs, (mapRegion tps θ r).Nodup :=
-    fun r _ => mapRegion_nodup_multi hval
+  have hinj_mr_d : ∀ r₁ ∈ allRegs, ∀ r₂ ∈ allRegs, ∀ c,
+      c ∈ mapRegionDedup tps θ r₁ → c ∈ mapRegionDedup tps θ r₂ → r₁ = r₂ :=
+    fun r₁ hr₁ r₂ hr₂ _ hc₁ hc₂ =>
+      hinj_mr r₁ hr₁ r₂ hr₂ _ (mem_mapRegionDedup_iff.mp hc₁) (mem_mapRegionDedup_iff.mp hc₂)
+  have hnd_mr : ∀ r ∈ allRegs, (mapRegionDedup tps θ r).Nodup :=
+    fun r _ => mapRegionDedup_nodup_multi
+  have hmr_d_eq : ∀ {r : LLBC.RegionVar}, mapRegion tps θ r = [r] → mapRegionDedup tps θ r = [r] := fun {r} h => by
+    simp only [mapRegionDedup, h]
+    exact eraseDups_eq_self_of_nodup_final (by simp)
+  have hmr_d_emp : ∀ r, (mapRegionDedup tps θ r).isEmpty = (mapRegion tps θ r).isEmpty := fun r => by
+    have h1 := flatMap_mapRegionDedup_eraseDups_isEmpty tps θ [r]
+    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at h1
+    rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r)] at h1
+    exact h1
+  have hmr_d_fregs : ∀ r, ([r].flatMap (mapRegionDedup tps θ)).eraseDups = mapRegionDedup tps θ r := fun r => by
+    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    exact eraseDups_eq_self_of_nodup_final mapRegionDedup_nodup_multi
   have hnd_main : (absIds ++ mainImpIds).Nodup := by
     rw [List.nodup_append] at hnodupAbs ⊢
     have h1 := List.nodup_append.mp hnodupAbs.1
@@ -1422,7 +1502,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     rcases List.mem_append.mp hm1 with h1 | h1
     · exact h12 (mainIdOf r₁) h1 (pipeIdOf r₂) hp2 heq
     · exact hnodupAbs.2.2 (pipeIdOf r₂) (List.mem_append_right _ hp2) (mainIdOf r₁) h1 heq.symm
-  have hni_eq : nestedInner_c = nestedRegs.flatMap (mapRegion tps θ) := by
+  have hni_eq : nestedInner_c = nestedRegs.flatMap (mapRegionDedup tps θ) := by
     dsimp only [nestedInner_c, LLBCSharp.nestedInnerRegionsDagOf, regions_c, nestedRegs]
     have hff : ∀ {α β : Type} (p : α → Bool) (f : α → List β) (xs : List α),
         (xs.filter p).flatMap f = xs.flatMap (fun x => if p x then f x else []) := by
@@ -1433,16 +1513,16 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     rw [List.filter_flatMap, hff]
     apply flatMap_congr_mem
     intro r hr
-    by_cases he : (mapRegion tps θ r).isEmpty = true
-    · have hnil : mapRegion tps θ r = [] := by
-        cases hm : mapRegion tps θ r with | nil => rfl | cons _ _ => rw [hm] at he; cases he
+    by_cases he : (mapRegionDedup tps θ r).isEmpty = true
+    · have hnil : mapRegionDedup tps θ r = [] := by
+        cases hm : mapRegionDedup tps θ r with | nil => rfl | cons _ _ => rw [hm] at he; cases he
       rw [hnil]; simp
-    · have hef : (mapRegion tps θ r).isEmpty = false := Bool.eq_false_iff.mpr he
-      have hex_flat : ∀ c ∈ mapRegion tps θ r,
+    · have hef : (mapRegionDedup tps θ r).isEmpty = false := Bool.eq_false_iff.mpr he
+      have hex_flat : ∀ c ∈ mapRegionDedup tps θ r,
           LLBCSharp.isNestedInnerRegionDag (paramTys_c.map (fun τ => ("", τ))) retTy_c c =
             !(outerOf r).isEmpty := by
         intro c hc
-        have ho_eq := houter_eq r hr c hc
+        have ho_eq := houter_eq r hr c (mem_mapRegionDedup_iff.mp hc)
         dsimp only [LLBCSharp.isNestedInnerRegionDag, LLBCSharp.outerRegionsOfInnerDag,
           LLBCSharp.outerRegionsOfInnerDagTys, paramTys_c, retTy_c] at ho_eq ⊢
         rw [List.flatMap_map, List.flatMap_map] at ho_eq
@@ -1464,13 +1544,13 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
           cases !(outerOf r).isEmpty <;> simp
       exact aux _ hex_flat
   have hlen_a : absIds_c.length = regions_c.length :=
-    fanoutIdsList_length (mapRegion tps θ) mainIdOf allRegs
+    fanoutIdsList_length (mapRegionDedup tps θ) mainIdOf allRegs
   have hlen_p : pipeIds_c.length = nestedInner_c.length := by
-    rw [hni_eq]; exact fanoutIdsList_length (mapRegion tps θ) pipeIdOf nestedRegs
-  have hnd_a : absIds_c.Nodup := fanoutIdsList_nodup (mapRegion tps θ) mainIdOf hnd_all hm_inj
-  have hnd_p : pipeIds_c.Nodup := fanoutIdsList_nodup (mapRegion tps θ) pipeIdOf (hnd_all.filter _) hp_inj
+    rw [hni_eq]; exact fanoutIdsList_length (mapRegionDedup tps θ) pipeIdOf nestedRegs
+  have hnd_a : absIds_c.Nodup := fanoutIdsList_nodup (mapRegionDedup tps θ) mainIdOf hnd_all hm_inj
+  have hnd_p : pipeIds_c.Nodup := fanoutIdsList_nodup (mapRegionDedup tps θ) pipeIdOf (hnd_all.filter _) hp_inj
   have hnd_ap : (absIds_c ++ pipeIds_c).Nodup :=
-    List.nodup_append.mpr ⟨hnd_a, hnd_p, fanoutIdsList_disj (mapRegion tps θ) (mapRegion tps θ)
+    List.nodup_append.mpr ⟨hnd_a, hnd_p, fanoutIdsList_disj (mapRegionDedup tps θ) (mapRegionDedup tps θ)
       mainIdOf pipeIdOf hmp_disj⟩
   have hmem_ap : ∀ id ∈ absIds_c ++ pipeIds_c,
       ∃ aid ∈ absIds ++ pipeIds ++ mainImpIds, ∃ idx, id = fanoutAbsId aid idx := by
@@ -1486,17 +1566,17 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     · rw [List.mem_flatMap] at h
       rcases h with ⟨r, hr, hm⟩; rw [List.mem_map] at hm; rcases hm with ⟨idx, _, rfl⟩
       exact ⟨pipeIdOf r, List.mem_append_left _ (List.mem_append_right _ (hp_pair r hr).2), idx, rfl⟩
-  have hlook_main : ∀ r ∈ allRegs, ∀ idx (hi : idx < (mapRegion tps θ r).length),
-      LLBCSharp.lookupDagAbsId? (absIds_c.zip regions_c) (mapRegion tps θ r)[idx] =
+  have hlook_main : ∀ r ∈ allRegs, ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
+      LLBCSharp.lookupDagAbsId? (absIds_c.zip regions_c) (mapRegionDedup tps θ r)[idx] =
         some (fanoutAbsId (mainIdOf r) idx) :=
-    fun r hr idx hi => lookupDagAbsId?_fanout_zip (mapRegion tps θ) mainIdOf hinj_mr hnd_mr hr hi
-  have hlook_pipe : ∀ r ∈ nestedRegs, ∀ idx (hi : idx < (mapRegion tps θ r).length),
-      LLBCSharp.lookupDagAbsId? (pipeIds_c.zip nestedInner_c) (mapRegion tps θ r)[idx] =
+    fun r hr idx hi => lookupDagAbsId?_fanout_zip (mapRegionDedup tps θ) mainIdOf hinj_mr_d hnd_mr hr hi
+  have hlook_pipe : ∀ r ∈ nestedRegs, ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
+      LLBCSharp.lookupDagAbsId? (pipeIds_c.zip nestedInner_c) (mapRegionDedup tps θ r)[idx] =
         some (fanoutAbsId (pipeIdOf r) idx) := by
     intro r hr idx hi
     rw [hni_eq]
-    exact lookupDagAbsId?_fanout_zip (mapRegion tps θ) pipeIdOf
-      (fun a ha b hb => hinj_mr a (List.mem_filter.mp ha).1 b (List.mem_filter.mp hb).1)
+    exact lookupDagAbsId?_fanout_zip (mapRegionDedup tps θ) pipeIdOf
+      (fun a ha b hb => hinj_mr_d a (List.mem_filter.mp ha).1 b (List.mem_filter.mp hb).1)
       (fun a ha => hnd_mr a (List.mem_filter.mp ha).1) hr hi
   refine ⟨hni_eq, hlen_a, hlen_p, hnd_ap, hmem_ap, ?_⟩
   let A_pipe_fn : LLBC.RegionVar → GRegionAbs := fun r =>
@@ -1561,9 +1641,9 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     intro _ _ _ _ e; cases e <;> rfl
   have hmeta_main : ∀ r' ∈ allRegs,
       metaList.find? (fun e => e.1 == mainIdOf r') =
-        if !(regions.contains r') && (mapRegion tps θ r').isEmpty then none
+        if !(regions.contains r') && (mapRegionDedup tps θ r').isEmpty then none
         else some (mainIdOf r', !(regions.contains r'), [r'],
-          if !(regions.contains r') then (mapRegion tps θ r').length else 1) := by
+          if !(regions.contains r') then (mapRegionDedup tps θ r').length else 1) := by
     intro r' hr'
     by_cases ho' : (outerOf r').isEmpty = true
     · have hmem : A_main_fn r' ∈ newAbs := by
@@ -1576,6 +1656,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         GRegionAbs.fanoutCount, GRegionAbs.fanoutRegions] at hres
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.length_singleton, beq_self_eq_true, Bool.and_true] at hres
+      rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
       exact hres.trans (hmeta_clean _ _ _ _ _)
     · have hof' : (outerOf r').isEmpty = false := Bool.eq_false_iff.mpr ho'
       have hmem : A_main_wait_fn r' ∈ newAbs := by
@@ -1588,12 +1669,13 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         GRegionAbs.fanoutCount, GRegionAbs.fanoutRegions] at hres
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.length_singleton, beq_self_eq_true, Bool.and_true] at hres
+      rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
       exact hres.trans (hmeta_clean _ _ _ _ _)
   have hmeta_pipe : ∀ r' ∈ nestedRegs,
       metaList.find? (fun e => e.1 == pipeIdOf r') =
-        if !(regions.contains r') && (mapRegion tps θ r').isEmpty then none
+        if !(regions.contains r') && (mapRegionDedup tps θ r').isEmpty then none
         else some (pipeIdOf r', !(regions.contains r'), [r'],
-          if !(regions.contains r') then (mapRegion tps θ r').length else 1) := by
+          if !(regions.contains r') then (mapRegionDedup tps θ r').length else 1) := by
     intro r' hr'
     have hr'_all : r' ∈ allRegs := (List.mem_filter.mp hr').1
     have ho' : (outerOf r').isEmpty = false := by
@@ -1609,16 +1691,18 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       GRegionAbs.fanoutCount, GRegionAbs.fanoutRegions] at hres
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
       List.length_singleton, beq_self_eq_true, Bool.and_true] at hres
+    rw [eraseDups_eq_self_of_nodup_final (mapRegionDedup_nodup tps θ r'), ← hmr_d_emp r'] at hres
     exact hres.trans (hmeta_clean _ _ _ _ _)
-  have hvals_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
+  have hvals_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
       (if idx == 0 then ((A_in_vals r ++ (A_out r).1).map (substGValWith false (fun _ => 0) θ)) else []) =
-        (A_in_c (mapRegion tps θ r)[idx]).1 ++ (A_out_c (mapRegion tps θ r)[idx]).1 := by
+        (A_in_c (mapRegionDedup tps θ r)[idx]).1 ++ (A_out_c (mapRegionDedup tps θ r)[idx]).1 := by
     intro idx hi
-    have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
-    have hain := hA_in r hr (mapRegion tps θ r)[idx] hc
-    have haout := hA_out r hr (mapRegion tps θ r)[idx] hc
+    have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+    have hc' : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r := mem_mapRegionDedup_iff.mp hc
+    have hain := hA_in r hr (mapRegionDedup tps θ r)[idx] hc'
+    have haout := hA_out r hr (mapRegionDedup tps θ r)[idx] hc'
     have hmap_eq : (A_in_vals r ++ (A_out r).1).map (substGValWith false (fun _ => 0) θ) =
-        (A_in_c (mapRegion tps θ r)[idx]).1 ++ (A_out_c (mapRegion tps θ r)[idx]).1 := by
+        (A_in_c (mapRegionDedup tps θ r)[idx]).1 ++ (A_out_c (mapRegionDedup tps θ r)[idx]).1 := by
       have hs_eq : (substGValWith false (fun _ => 0) θ) = substGVal θ := rfl
       rw [List.map_append, hs_eq, ← hain.1, ← haout.1]
     cases hr_mem : regions.contains r
@@ -1626,24 +1710,24 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         rw [List.contains_iff_mem.mpr h] at hr_mem; cases hr_mem)
       rw [hain.1, haout.1, hA_in_imp r hr_imp, hA_out_imp r hr_imp]
       simp
-    · have hmr := (hreg_disj r (List.contains_iff_mem.mp hr_mem)).mapRegion_eq
+    · have hmr := hmr_d_eq (hreg_disj r (List.contains_iff_mem.mp hr_mem)).mapRegion_eq
       have hidx0 : idx = 0 := by rw [hmr] at hi; simp only [List.length_singleton] at hi; omega
       subst hidx0
       simp only [beq_self_eq_true, ↓reduceIte]; exact hmap_eq
-  have hni_contains : ∀ c ∈ mapRegion tps θ r,
+  have hni_contains : ∀ c ∈ mapRegionDedup tps θ r,
       nestedInner_c.contains c = !(outerOf r).isEmpty := by
     intro c hc
     rw [hni_eq]
     by_cases hr_nest : r ∈ nestedRegs
-    · have hc_in : c ∈ nestedRegs.flatMap (mapRegion tps θ) := List.mem_flatMap.mpr ⟨r, hr_nest, hc⟩
+    · have hc_in : c ∈ nestedRegs.flatMap (mapRegionDedup tps θ) := List.mem_flatMap.mpr ⟨r, hr_nest, hc⟩
       have ho_ne := (List.mem_filter.mp hr_nest).2
       rw [List.contains_iff_mem.mpr hc_in, ho_ne]
-    · have hnot : c ∉ nestedRegs.flatMap (mapRegion tps θ) := by
+    · have hnot : c ∉ nestedRegs.flatMap (mapRegionDedup tps θ) := by
         intro hm
         rw [List.mem_flatMap] at hm
         rcases hm with ⟨r', hr', hc'⟩
-        exact hr_nest ((hinj_mr r hr r' (List.mem_filter.mp hr').1 c hc hc') ▸ hr')
-      have hc_f : (nestedRegs.flatMap (mapRegion tps θ)).contains c = false :=
+        exact hr_nest ((hinj_mr_d r hr r' (List.mem_filter.mp hr').1 c hc hc') ▸ hr')
+      have hc_f : (nestedRegs.flatMap (mapRegionDedup tps θ)).contains c = false :=
         Bool.eq_false_iff.mpr (fun h => hnot (List.contains_iff_mem.mp h))
       have ho_emp : (!(outerOf r).isEmpty) = false := by
         cases hb : (outerOf r).isEmpty with
@@ -1652,34 +1736,36 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       rw [hc_f]; exact ho_emp.symm
   by_cases ho : (outerOf r).isEmpty = true
   · simp only [ho, ↓reduceIte]
-    have hmain_projs_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
-        fanoutMappedProjs false tps θ (if !(regions.contains r) then some (mapRegion tps θ r)[idx] else none)
+    have hmain_projs_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
+        fanoutMappedProjs false tps θ (if !(regions.contains r) then some (mapRegionDedup tps θ r)[idx] else none)
           (A_in_projs r ++ (A_out r).2 ++ M_out r) =
-          (A_in_c (mapRegion tps θ r)[idx]).2 ++ (A_out_c (mapRegion tps θ r)[idx]).2 := by
+          (A_in_c (mapRegionDedup tps θ r)[idx]).2 ++ (A_out_c (mapRegionDedup tps θ r)[idx]).2 := by
       intro idx hi
-      have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
-      have hain := hA_in r hr (mapRegion tps θ r)[idx] hc
-      have haout := hA_out r hr (mapRegion tps θ r)[idx] hc
+      have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+      have hc' : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r := mem_mapRegionDedup_iff.mp hc
+      have hain := hA_in r hr (mapRegionDedup tps θ r)[idx] hc'
+      have haout := hA_out r hr (mapRegionDedup tps θ r)[idx] hc'
       cases hr_mem : regions.contains r
       · simp only [Bool.not_false, ↓reduceIte, fanoutMappedProjs, Bool.false_eq_true]
         rw [List.filterMap_append, List.filterMap_append, hain.2, haout.2, List.append_assoc]
       · have hr_in : r ∈ regions := List.contains_iff_mem.mp hr_mem
-        have hmr := (hreg_disj r hr_in).mapRegion_eq
-        have hc_eq : (mapRegion tps θ r)[idx] = r := getElem_eq_of_eq_singleton hmr hi
+        have hmr := hmr_d_eq (hreg_disj r hr_in).mapRegion_eq
+        have hc_eq : (mapRegionDedup tps θ r)[idx] = r := getElem_eq_of_eq_singleton hmr hi
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, fanoutMappedProjs]
         rw [List.filterMap_append, List.filterMap_append, hA_in_exp r hr_in, hA_out_exp r hr_in,
           (hP_out_exp r hr_in).2, List.filterMap_nil, List.append_nil]
         rw [hc_eq] at hain haout ⊢
         rw [hain.2, haout.2, (hP_out_exp r hr_in).2, List.filterMap_nil, List.append_nil]
-    have hedge_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
+    have hedge_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
         ((A_main_fn r).edgeOutIds.flatMap
           (mapFanoutTargetIds metaList (A_main_fn r).isFannedOut (A_main_fn r).regions idx)).map (·, ([] : List LLBC.DataTy)) =
           (nestedInner_c.filter (fun c_in =>
-            (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegion tps θ r)[idx])).filterMap
+            (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegionDedup tps θ r)[idx])).filterMap
             (fun c_in => (LLBCSharp.lookupDagAbsId? (pipeIds_c.zip nestedInner_c) c_in).map
               (fun id_pipe => (id_pipe, ([] : List LLBC.DataTy)))) := by
       intro idx hi
-      have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
+      have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+      have hc' : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r := mem_mapRegionDedup_iff.mp hc
       have hlhs_step : ∀ {xs : List LLBC.RegionVar}, (∀ x ∈ xs, x ∈ nestedRegs) →
           (((xs.filter (fun r_in => (outerOf r_in).contains r)).filterMap
               (fun r_in => (pipePairs.find? (fun p => p.2 == r_in)).map Prod.fst)).flatMap
@@ -1687,14 +1773,14 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
             xs.flatMap (fun r_in =>
               if (outerOf r_in).contains r then
                 if !(regions.contains r) && [r] == [r_in] then
-                  if idx < (if !(regions.contains r_in) then (mapRegion tps θ r_in).length else 1) then
+                  if idx < (if !(regions.contains r_in) then (mapRegionDedup tps θ r_in).length else 1) then
                     [fanoutAbsId (pipeIdOf r_in) idx]
                   else []
                 else
                   if !(regions.contains r_in) then
-                    if (mapRegion tps θ r_in).isEmpty then []
-                    else (List.range (mapRegion tps θ r_in).length).map (fanoutAbsId (pipeIdOf r_in))
-                  else if (mapRegion tps θ r_in).isEmpty then [] else [fanoutAbsId (pipeIdOf r_in) 0]
+                    if (mapRegionDedup tps θ r_in).isEmpty then []
+                    else (List.range (mapRegionDedup tps θ r_in).length).map (fanoutAbsId (pipeIdOf r_in))
+                  else if (mapRegionDedup tps θ r_in).isEmpty then [] else [fanoutAbsId (pipeIdOf r_in) 0]
               else []) := by
         intro xs hxs
         induction xs with
@@ -1712,7 +1798,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
             refine congrArg (· ++ _) ?_
             dsimp only [mapFanoutTargetIds]
             rw [hmeta_pipe r_in hr_in]
-            by_cases herr : ((!regions.contains r_in && (mapRegion tps θ r_in).isEmpty) = true)
+            by_cases herr : ((!regions.contains r_in && (mapRegionDedup tps θ r_in).isEmpty) = true)
             · simp only [herr, ↓reduceIte]
               simp only [Bool.and_eq_true] at herr
               rcases herr with ⟨h1, h2⟩
@@ -1722,7 +1808,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
                 rw [ho] at ho_r; cases ho_r
               have hne_beq : ([r] == [r_in]) = false := beq_false_of_ne hne_rr
               simp only [hne_beq, Bool.and_false, Bool.false_eq_true, ↓reduceIte, h1, h2]
-            · have herr_f : (!(regions.contains r_in) && (mapRegion tps θ r_in).isEmpty) = false :=
+            · have herr_f : (!(regions.contains r_in) && (mapRegionDedup tps θ r_in).isEmpty) = false :=
                 Bool.eq_false_iff.mpr herr
               simp only [herr_f, Bool.false_eq_true, ↓reduceIte]
               have hne_rr : ([r] == [r_in]) = false := beq_false_of_ne (fun h => by
@@ -1732,11 +1818,11 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
               simp only [hne_rr, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
               cases hr_in_reg : regions.contains r_in
               · simp only [Bool.not_false, ↓reduceIte]
-                have hemp_f : (mapRegion tps θ r_in).isEmpty = false := by
+                have hemp_f : (mapRegionDedup tps θ r_in).isEmpty = false := by
                   rw [hr_in_reg, Bool.not_false, Bool.true_and] at herr
                   exact Bool.eq_false_iff.mpr herr
                 simp only [hemp_f, Bool.false_eq_true, ↓reduceIte]
-              · have hmr_in := (hreg_disj r_in (List.contains_iff_mem.mp hr_in_reg)).mapRegion_eq
+              · have hmr_in := hmr_d_eq (hreg_disj r_in (List.contains_iff_mem.mp hr_in_reg)).mapRegion_eq
                 have h01 : (0 : Nat) < 1 := Nat.zero_lt_one
                 simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
                   hmr_in, List.isEmpty_cons, h01]
@@ -1744,49 +1830,50 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
             simp only [hcf, Bool.false_eq_true, ↓reduceIte, List.nil_append]
             exact ih'
       have h_rhs_step :
-          ((nestedRegs.flatMap (mapRegion tps θ)).filter (fun c_in =>
-            (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegion tps θ r)[idx])).filterMap
-              (fun c_in => (LLBCSharp.lookupDagAbsId? (pipeIds_c.zip (nestedRegs.flatMap (mapRegion tps θ))) c_in).map
+          ((nestedRegs.flatMap (mapRegionDedup tps θ)).filter (fun c_in =>
+            (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegionDedup tps θ r)[idx])).filterMap
+              (fun c_in => (LLBCSharp.lookupDagAbsId? (pipeIds_c.zip (nestedRegs.flatMap (mapRegionDedup tps θ))) c_in).map
                 (fun id_pipe => (id_pipe, ([] : List LLBC.DataTy)))) =
           (nestedRegs.flatMap fun r_in =>
             if (outerOf r_in).contains r then
-              (List.range (mapRegion tps θ r_in).length).map (fun i => fanoutAbsId (pipeIdOf r_in) i)
+              (List.range (mapRegionDedup tps θ r_in).length).map (fun i => fanoutAbsId (pipeIdOf r_in) i)
             else []).map (·, ([] : List LLBC.DataTy)) := by
         rw [List.filter_flatMap, List.filterMap_flatMap, List.map_flatMap]
         apply flatMap_congr_mem
         intro r_in hr_in
         have hr_in_all := (List.mem_filter.mp hr_in).1
         have ho_ne_in : (!(outerOf r_in).isEmpty) = true := (List.mem_filter.mp hr_in).2
-        have hp_const : ∀ i (hi' : i < (mapRegion tps θ r_in).length),
-            (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c (mapRegion tps θ r_in)[i]).contains (mapRegion tps θ r)[idx] =
+        have hp_const : ∀ i (hi' : i < (mapRegionDedup tps θ r_in).length),
+            (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c (mapRegionDedup tps θ r_in)[i]).contains (mapRegionDedup tps θ r)[idx] =
               (outerOf r_in).contains r := by
           intro i hi'
-          have hc_in : (mapRegion tps θ r_in)[i] ∈ mapRegion tps θ r_in := List.getElem_mem hi'
-          rw [houter_eq r_in hr_in_all (mapRegion tps θ r_in)[i] hc_in]
+          have hc_in : (mapRegionDedup tps θ r_in)[i] ∈ mapRegion tps θ r_in :=
+            mem_mapRegionDedup_iff.mp (List.getElem_mem hi')
+          rw [houter_eq r_in hr_in_all (mapRegionDedup tps θ r_in)[i] hc_in]
           rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]
           constructor
           · intro hcm
-            have hcexp := (houter_regs r_in hr_in_all ho_ne_in (mapRegion tps θ r)[idx] hcm).2
-            have hreq := hinj_mr (mapRegion tps θ r)[idx]
-              (List.mem_append_left _ (houter_regs r_in hr_in_all ho_ne_in (mapRegion tps θ r)[idx] hcm).1) r hr
-              (mapRegion tps θ r)[idx] (by rw [hcexp.mapRegion_eq]; exact List.mem_cons_self) hc
+            have hcexp := (houter_regs r_in hr_in_all ho_ne_in (mapRegionDedup tps θ r)[idx] hcm).2
+            have hreq := hinj_mr (mapRegionDedup tps θ r)[idx]
+              (List.mem_append_left _ (houter_regs r_in hr_in_all ho_ne_in (mapRegionDedup tps θ r)[idx] hcm).1) r hr
+              (mapRegionDedup tps θ r)[idx] (by rw [hcexp.mapRegion_eq]; exact List.mem_cons_self) hc'
             rw [← hreq]; exact hcm
           · intro hrm
             have hrexp := (houter_regs r_in hr_in_all ho_ne_in r hrm).2
-            have hceq : (mapRegion tps θ r)[idx] = r := getElem_eq_of_eq_singleton hrexp.mapRegion_eq hi
+            have hceq : (mapRegionDedup tps θ r)[idx] = r := getElem_eq_of_eq_singleton (hmr_d_eq hrexp.mapRegion_eq) hi
             rw [hceq]; exact hrm
-        have hg_const : ∀ i (hi' : i < (mapRegion tps θ r_in).length),
-            ((LLBCSharp.lookupDagAbsId? (pipeIds_c.zip (nestedRegs.flatMap (mapRegion tps θ))) (mapRegion tps θ r_in)[i]).map
+        have hg_const : ∀ i (hi' : i < (mapRegionDedup tps θ r_in).length),
+            ((LLBCSharp.lookupDagAbsId? (pipeIds_c.zip (nestedRegs.flatMap (mapRegionDedup tps θ))) (mapRegionDedup tps θ r_in)[i]).map
               (fun id_pipe => (id_pipe, ([] : List LLBC.DataTy)))) =
               some (fanoutAbsId (pipeIdOf r_in) (0 + i), ([] : List LLBC.DataTy)) := by
           intro i hi'
           rw [← hni_eq, Nat.zero_add, hlook_pipe r_in hr_in i hi']
           rfl
         have hfm := filter_filterMap_const_eq_range
-          (fun c_in => (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegion tps θ r)[idx])
-          (fun c_in => (LLBCSharp.lookupDagAbsId? (pipeIds_c.zip (nestedRegs.flatMap (mapRegion tps θ))) c_in).map
+          (fun c_in => (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegionDedup tps θ r)[idx])
+          (fun c_in => (LLBCSharp.lookupDagAbsId? (pipeIds_c.zip (nestedRegs.flatMap (mapRegionDedup tps θ))) c_in).map
             (fun id_pipe => (id_pipe, ([] : List LLBC.DataTy))))
-          ((outerOf r_in).contains r) 0 (mapRegion tps θ r_in)
+          ((outerOf r_in).contains r) 0 (mapRegionDedup tps θ r_in)
           (fun i => (fanoutAbsId (pipeIdOf r_in) i, ([] : List LLBC.DataTy)))
           hp_const hg_const
         rw [hfm]
@@ -1811,27 +1898,27 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       · simp only [↓reduceIte]
         cases hr_in_reg : regions.contains r_in
         · simp only [Bool.not_false, ↓reduceIte]
-          cases hemp : (mapRegion tps θ r_in).isEmpty
+          cases hemp : (mapRegionDedup tps θ r_in).isEmpty
           · simp
-          · have hnil : mapRegion tps θ r_in = [] := by
-              cases hm : mapRegion tps θ r_in with | nil => rfl | cons _ _ => rw [hm] at hemp; cases hemp
+          · have hnil : mapRegionDedup tps θ r_in = [] := by
+              cases hm : mapRegionDedup tps θ r_in with | nil => rfl | cons _ _ => rw [hm] at hemp; cases hemp
             simp [hnil]
-        · have hmr_in := (hreg_disj r_in (List.contains_iff_mem.mp hr_in_reg)).mapRegion_eq
+        · have hmr_in := hmr_d_eq (hreg_disj r_in (List.contains_iff_mem.mp hr_in_reg)).mapRegion_eq
           simp [hmr_in]
     cases hr_mem : regions.contains r
     · have hr_imp : r ∈ imps := (List.mem_append.mp hr).resolve_left (fun h => by
         rw [List.contains_iff_mem.mpr h] at hr_mem; cases hr_mem)
-      cases hemp : (mapRegion tps θ r).isEmpty
+      cases hemp : (mapRegionDedup tps θ r).isEmpty
       · have h_er : (A_main_fn r).isErased tps θ = false := by
           dsimp only [A_main_fn, GRegionAbs.isErased]
-          simp only [hr_mem, hemp, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          simp only [hr_mem, List.flatMap_cons, List.flatMap_nil, List.append_nil,
             Bool.not_false, Bool.true_and]
+          rw [← hmr_d_emp r]; exact hemp
         have h_fan : (A_main_fn r).isFannedOut = true := by
           dsimp only [A_main_fn, GRegionAbs.isFannedOut]
           simp only [hr_mem, Bool.not_false, List.length_singleton, beq_self_eq_true, Bool.and_true]
-        have h_fregs : (A_main_fn r).fanoutRegions tps θ = mapRegion tps θ r := by
-          dsimp only [A_main_fn, GRegionAbs.fanoutRegions]
-          simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+        have h_fregs : (A_main_fn r).fanoutRegions tps θ = mapRegionDedup tps θ r :=
+          hmr_d_fregs r
         dsimp only [substGRegionAbsFanout?]
         rw [h_er, h_fan, h_fregs]
         simp only [Bool.false_eq_true, ↓reduceIte]
@@ -1883,11 +1970,11 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
                          (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c) [] r_long).contains ρ)).filterMap
                      (fun r_long => (LLBCSharp.lookupDagAbsId? (absIds_c.zip regions_c) r_long).map (·, [])))
                  noPureShr := noPureShr }])
-          0 (mapRegion tps θ r) (fun idx hi => ?_)
+          0 (mapRegionDedup tps θ r) (fun idx hi => ?_)
         rw [Nat.zero_add]
-        have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
-        have hcn : nestedInner_c.contains (mapRegion tps θ r)[idx] = false := by
-          rw [hni_contains (mapRegion tps θ r)[idx] hc, ho]; rfl
+        have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+        have hcn : nestedInner_c.contains (mapRegionDedup tps θ r)[idx] = false := by
+          rw [hni_contains (mapRegionDedup tps θ r)[idx] hc, ho]; rfl
         have hlm := hlook_main r hr idx hi
         have hed0 := hedge_r idx hi
         have hmp0 := hmain_projs_r idx hi
@@ -1898,30 +1985,32 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         simp only [hcn, Bool.false_eq_true, ↓reduceIte, LLBCSharp.outlivesChildrenFor,
           List.filterMap_nil, List.eraseDups_nil, fanoutExtraVals, List.append_nil,
           List.flatMap_nil]
-        have hf_empty : regions_c.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegion tps θ r)[idx]) = [] := by
+        have hf_empty : regions_c.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegionDedup tps θ r)[idx]) = [] := by
           have hl : ∀ xs : List LLBC.RegionVar,
-              xs.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegion tps θ r)[idx]) = [] := fun xs => by
+              xs.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegionDedup tps θ r)[idx]) = [] := fun xs => by
             induction xs with | nil => rfl | cons _ _ ihl => simp only [List.filter_cons, List.contains_nil, Bool.false_eq_true, ↓reduceIte]; exact ihl
           exact hl regions_c
         rw [hlm]; dsimp only [Option.getD]
         rw [hv0, hmp0, hed0, hf_empty, List.filterMap_nil, List.append_nil]
-      · have hnil : mapRegion tps θ r = [] := by
-          cases hm : mapRegion tps θ r with | nil => rfl | cons _ _ => rw [hm] at hemp; cases hemp
+      · have hnil : mapRegionDedup tps θ r = [] := by
+          cases hm : mapRegionDedup tps θ r with | nil => rfl | cons _ _ => rw [hm] at hemp; cases hemp
         have h_er : (A_main_fn r).isErased tps θ = true := by
           dsimp only [A_main_fn, GRegionAbs.isErased]
-          simp only [hr_mem, hnil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-            List.isEmpty_nil, Bool.not_false, Bool.and_self]
+          simp only [hr_mem, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+            Bool.not_false, Bool.true_and]
+          rw [← hmr_d_emp r, hnil]; rfl
         dsimp only [substGRegionAbsFanout?]
         rw [h_er, hnil]
         rfl
     · have hr_in : r ∈ regions := List.contains_iff_mem.mp hr_mem
-      have hmr := (hreg_disj r hr_in).mapRegion_eq
+      have hmr := hmr_d_eq (hreg_disj r hr_in).mapRegion_eq
       dsimp only [substGRegionAbsFanout?, A_main_fn]
       simp only [hr_mem, GRegionAbs.isErased, GRegionAbs.isFannedOut, GRegionAbs.fanoutRegions,
-        List.flatMap_cons, List.flatMap_nil, List.append_nil, hmr,
         Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-      have hhi : 0 < (mapRegion tps θ r).length := by rw [hmr]; exact Nat.zero_lt_one
-      have hc0 : (mapRegion tps θ r)[0]'hhi = r := getElem_eq_of_eq_singleton hmr hhi
+      rw [hmr_d_fregs r, hmr]
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      have hhi : 0 < (mapRegionDedup tps θ r).length := by rw [hmr]; exact Nat.zero_lt_one
+      have hc0 : (mapRegionDedup tps θ r)[0]'hhi = r := getElem_eq_of_eq_singleton hmr hhi
       have hcn : nestedInner_c.contains r = false := by
         rw [hni_contains r (hmr ▸ List.mem_cons_self), ho]; rfl
       have hlm := hlook_main r hr 0 hhi
@@ -1950,54 +2039,58 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
     have hr_nest : r ∈ nestedRegs := List.mem_filter.mpr ⟨hr, by simp [hof]⟩
     have ho_ne : (!(outerOf r).isEmpty) = true := by simp [hof]
     simp only [hof, Bool.false_eq_true, ↓reduceIte]
-    have hpipe_projs_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
-        fanoutMappedProjs false tps θ (if !(regions.contains r) then some (mapRegion tps θ r)[idx] else none)
+    have hpipe_projs_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
+        fanoutMappedProjs false tps θ (if !(regions.contains r) then some (mapRegionDedup tps θ r)[idx] else none)
           (P_in r ++ P_out r) =
-          P_in_c (mapRegion tps θ r)[idx] ++ P_out_c (mapRegion tps θ r)[idx] := by
+          P_in_c (mapRegionDedup tps θ r)[idx] ++ P_out_c (mapRegionDedup tps θ r)[idx] := by
       intro idx hi
-      have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
+      have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+      have hc' : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r := mem_mapRegionDedup_iff.mp hc
       cases hr_mem : regions.contains r
       · dsimp only [fanoutMappedProjs]
         simp only [Bool.not_false, ↓reduceIte, Bool.false_eq_true]
-        rw [List.filterMap_append, hP_in r hr (mapRegion tps θ r)[idx] hc, hP_out r hr (mapRegion tps θ r)[idx] hc]
+        rw [List.filterMap_append, hP_in r hr (mapRegionDedup tps θ r)[idx] hc', hP_out r hr (mapRegionDedup tps θ r)[idx] hc']
       · have hr_in : r ∈ regions := List.contains_iff_mem.mp hr_mem
-        have hmr := (hreg_disj r hr_in).mapRegion_eq
-        have hc_eq : (mapRegion tps θ r)[idx] = r := getElem_eq_of_eq_singleton hmr hi
+        have hmr_raw := (hreg_disj r hr_in).mapRegion_eq
+        have hmr := hmr_d_eq hmr_raw
+        have hc_eq : (mapRegionDedup tps θ r)[idx] = r := getElem_eq_of_eq_singleton hmr hi
         dsimp only [fanoutMappedProjs]
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
         rw [List.filterMap_append, hP_in_exp r hr_in, (hP_out_exp r hr_in).1, List.filterMap_nil,
-          List.append_nil, hc_eq, hP_in r hr r (hmr ▸ List.mem_cons_self),
-          hP_out r hr r (hmr ▸ List.mem_cons_self), (hP_out_exp r hr_in).1, List.filterMap_nil, List.append_nil]
-    have hmain_projs_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
-        fanoutMappedProjs false tps θ (if !(regions.contains r) then some (mapRegion tps θ r)[idx] else none)
+          List.append_nil, hc_eq, hP_in r hr r (hmr_raw ▸ List.mem_cons_self),
+          hP_out r hr r (hmr_raw ▸ List.mem_cons_self), (hP_out_exp r hr_in).1, List.filterMap_nil, List.append_nil]
+    have hmain_projs_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
+        fanoutMappedProjs false tps θ (if !(regions.contains r) then some (mapRegionDedup tps θ r)[idx] else none)
           (A_in_projs r ++ (A_out r).2 ++ M_out r) =
-          (A_in_c (mapRegion tps θ r)[idx]).2 ++ (A_out_c (mapRegion tps θ r)[idx]).2 := by
+          (A_in_c (mapRegionDedup tps θ r)[idx]).2 ++ (A_out_c (mapRegionDedup tps θ r)[idx]).2 := by
       intro idx hi
-      have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
-      have hain := hA_in r hr (mapRegion tps θ r)[idx] hc
-      have haout := hA_out r hr (mapRegion tps θ r)[idx] hc
+      have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+      have hc' : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r := mem_mapRegionDedup_iff.mp hc
+      have hain := hA_in r hr (mapRegionDedup tps θ r)[idx] hc'
+      have haout := hA_out r hr (mapRegionDedup tps θ r)[idx] hc'
       cases hr_mem : regions.contains r
       · dsimp only [fanoutMappedProjs]
         simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte]
         rw [List.filterMap_append, List.filterMap_append, hain.2, haout.2, List.append_assoc]
       · have hr_in : r ∈ regions := List.contains_iff_mem.mp hr_mem
-        have hmr := (hreg_disj r hr_in).mapRegion_eq
-        have hc_eq : (mapRegion tps θ r)[idx] = r := getElem_eq_of_eq_singleton hmr hi
+        have hmr := hmr_d_eq (hreg_disj r hr_in).mapRegion_eq
+        have hc_eq : (mapRegionDedup tps θ r)[idx] = r := getElem_eq_of_eq_singleton hmr hi
         dsimp only [fanoutMappedProjs]
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
         rw [List.filterMap_append, List.filterMap_append, hA_in_exp r hr_in, hA_out_exp r hr_in,
           (hP_out_exp r hr_in).2, List.filterMap_nil, List.append_nil]
         rw [hc_eq] at hain haout ⊢
         rw [hain.2, haout.2, (hP_out_exp r hr_in).2, List.filterMap_nil, List.append_nil]
-    have hpipe_waits_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
+    have hpipe_waits_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
         (A_pipe_fn r).waitsOn.flatMap
           (mapFanoutTargetIds metaList (A_pipe_fn r).isFannedOut (A_pipe_fn r).regions idx) =
-          ((LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c (mapRegion tps θ r)[idx]).filter
+          ((LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c (mapRegionDedup tps θ r)[idx]).filter
             (fun ρ' => regions_c.contains ρ')).filterMap
             (LLBCSharp.lookupDagAbsId? (absIds_c.zip regions_c)) := by
       intro idx hi
-      have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
-      rw [houter_eq r hr (mapRegion tps θ r)[idx] hc]
+      have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r :=
+        mem_mapRegionDedup_iff.mp (List.getElem_mem hi)
+      rw [houter_eq r hr (mapRegionDedup tps θ r)[idx] hc]
       have hstep_w : ∀ {xs : List LLBC.RegionVar}, (∀ ρ ∈ xs, ρ ∈ regions ∧ ExplicitRegScoped tps θ ρ) →
           ((xs.filterMap (fun ρ => (mainPairs.find? (fun p => p.2 == ρ)).map Prod.fst)).flatMap
             (mapFanoutTargetIds metaList (!(regions.contains r)) [r] idx)) =
@@ -2011,12 +2104,12 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
           have ih' := ihxs (fun x hx => hxs x (List.mem_cons_of_mem _ hx))
           have hρ_all : ρ ∈ allRegs := List.mem_append_left _ hρ.1
           obtain ⟨idm, hmap_m, _⟩ := find?_zip_main_some hlenAbs hlenImp hnd_all hρ_all
-          have hρ_mr := hρ.2.mapRegion_eq
+          have hρ_mr := hmr_d_eq hρ.2.mapRegion_eq
           have hρ_regc : regions_c.contains ρ = true := List.contains_iff_mem.mpr
             (List.mem_flatMap.mpr ⟨ρ, hρ_all, hρ_mr ▸ List.mem_cons_self⟩)
           have hlook_ρ : LLBCSharp.lookupDagAbsId? (absIds_c.zip regions_c) ρ =
               some (fanoutAbsId (mainIdOf ρ) 0) := by
-            have h0 : 0 < (mapRegion tps θ ρ).length := by rw [hρ_mr]; exact Nat.zero_lt_one
+            have h0 : 0 < (mapRegionDedup tps θ ρ).length := by rw [hρ_mr]; exact Nat.zero_lt_one
             have hl := hlook_main ρ hρ_all 0 h0
             simpa [hρ_mr] using hl
           simp only [List.filterMap_cons, List.filter_cons, hρ_regc, ↓reduceIte]
@@ -2032,13 +2125,14 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       dsimp only [A_pipe_fn, GRegionAbs.isFannedOut, List.length_singleton]
       simp only [beq_self_eq_true, Bool.and_true]
       exact hstep_w (houter_regs r hr ho_ne)
-    have hnest_empty_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
+    have hnest_empty_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
         (nestedInner_c.filter (fun c_in =>
-          (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegion tps θ r)[idx])).filterMap
+          (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c c_in).contains (mapRegionDedup tps θ r)[idx])).filterMap
             (fun c_in => (LLBCSharp.lookupDagAbsId? (pipeIds_c.zip nestedInner_c) c_in).map
               (fun id_pipe => (id_pipe, ([] : List LLBC.DataTy)))) = [] := by
       intro idx hi
-      have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
+      have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegion tps θ r :=
+        mem_mapRegionDedup_iff.mp (List.getElem_mem hi)
       rw [hni_eq, List.filterMap_eq_nil_iff]
       intro c_in hc_in_f
       exfalso
@@ -2048,16 +2142,16 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       rcases hc_in_mem with ⟨r_in, hr_in_nest, hc_in_mr⟩
       have hr_in_all := (List.mem_filter.mp hr_in_nest).1
       have ho_ne_in := (List.mem_filter.mp hr_in_nest).2
-      rw [houter_eq r_in hr_in_all c_in hc_in_mr, List.contains_iff_mem] at hcont
-      have hcexp := (houter_regs r_in hr_in_all ho_ne_in (mapRegion tps θ r)[idx] hcont).2
-      have hreq := hinj_mr (mapRegion tps θ r)[idx]
-        (List.mem_append_left _ (houter_regs r_in hr_in_all ho_ne_in (mapRegion tps θ r)[idx] hcont).1) r hr
-        (mapRegion tps θ r)[idx] (by rw [hcexp.mapRegion_eq]; exact List.mem_cons_self) hc
+      rw [houter_eq r_in hr_in_all c_in (mem_mapRegionDedup_iff.mp hc_in_mr), List.contains_iff_mem] at hcont
+      have hcexp := (houter_regs r_in hr_in_all ho_ne_in (mapRegionDedup tps θ r)[idx] hcont).2
+      have hreq := hinj_mr (mapRegionDedup tps θ r)[idx]
+        (List.mem_append_left _ (houter_regs r_in hr_in_all ho_ne_in (mapRegionDedup tps θ r)[idx] hcont).1) r hr
+        (mapRegionDedup tps θ r)[idx] (by rw [hcexp.mapRegion_eq]; exact List.mem_cons_self) hc
       dsimp only [outerOf] at ho_ne
       rw [← hreq] at ho_ne
-      have hemp := hno_chain r_in hr_in_all (mapRegion tps θ r)[idx] hcont
+      have hemp := hno_chain r_in hr_in_all (mapRegionDedup tps θ r)[idx] hcont
       rw [hemp] at ho_ne; cases ho_ne
-    have hpipe_edge_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
+    have hpipe_edge_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
         ((A_pipe_fn r).edgeOutIds.flatMap
           (mapFanoutTargetIds metaList (A_pipe_fn r).isFannedOut (A_pipe_fn r).regions idx)).map
             (fun x => (x, ([] : List LLBC.DataTy))) =
@@ -2070,21 +2164,21 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
           List.flatMap_nil, List.append_nil]
         simp only [mapFanoutTargetIds]
         rw [hmeta_main r hr]
-        have hemp_f : (mapRegion tps θ r).isEmpty = false := by
-          cases hm : mapRegion tps θ r with | nil => rw [hm] at hi; cases hi | cons _ _ => rfl
+        have hemp_f : (mapRegionDedup tps θ r).isEmpty = false := by
+          cases hm : mapRegionDedup tps θ r with | nil => rw [hm] at hi; cases hi | cons _ _ => rfl
         simp only [hr_mem, hemp_f, Bool.not_false, Bool.false_eq_true, beq_self_eq_true,
           ↓reduceIte, Bool.true_and, hi, List.map_cons, List.map_nil]
       · simp only [Bool.not_true, Bool.false_and, List.flatMap_cons, List.flatMap_nil,
           List.append_nil]
         simp only [mapFanoutTargetIds]
         rw [hmeta_main r hr]
-        have hmr := (hreg_disj r (List.contains_iff_mem.mp hr_mem)).mapRegion_eq
+        have hmr := hmr_d_eq (hreg_disj r (List.contains_iff_mem.mp hr_mem)).mapRegion_eq
         have hidx0 : idx = 0 := by rw [hmr] at hi; simp only [List.length_singleton] at hi; omega
         subst hidx0
         have h01 : (0 : Nat) < 1 := Nat.zero_lt_one
         simp only [hr_mem, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.false_and,
           h01, List.map_cons, List.map_nil]
-    have hmain_wait_r : ∀ idx (hi : idx < (mapRegion tps θ r).length),
+    have hmain_wait_r : ∀ idx (hi : idx < (mapRegionDedup tps θ r).length),
         (A_main_wait_fn r).waitsOn.flatMap
           (mapFanoutTargetIds metaList (A_main_wait_fn r).isFannedOut (A_main_wait_fn r).regions idx) =
           [fanoutAbsId (pipeIdOf r) idx] := by
@@ -2096,15 +2190,15 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
           List.flatMap_nil, List.append_nil]
         simp only [mapFanoutTargetIds]
         rw [hmeta_pipe r hr_nest]
-        have hemp_f : (mapRegion tps θ r).isEmpty = false := by
-          cases hm : mapRegion tps θ r with | nil => rw [hm] at hi; cases hi | cons _ _ => rfl
+        have hemp_f : (mapRegionDedup tps θ r).isEmpty = false := by
+          cases hm : mapRegionDedup tps θ r with | nil => rw [hm] at hi; cases hi | cons _ _ => rfl
         simp only [hr_mem, hemp_f, Bool.not_false, Bool.false_eq_true, beq_self_eq_true,
           ↓reduceIte, Bool.true_and, hi]
       · simp only [Bool.not_true, Bool.false_and, List.flatMap_cons, List.flatMap_nil,
           List.append_nil]
         simp only [mapFanoutTargetIds]
         rw [hmeta_pipe r hr_nest]
-        have hmr := (hreg_disj r (List.contains_iff_mem.mp hr_mem)).mapRegion_eq
+        have hmr := hmr_d_eq (hreg_disj r (List.contains_iff_mem.mp hr_mem)).mapRegion_eq
         have hidx0 : idx = 0 := by rw [hmr] at hi; simp only [List.length_singleton] at hi; omega
         subst hidx0
         have h01 : (0 : Nat) < 1 := Nat.zero_lt_one
@@ -2114,27 +2208,27 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         dsimp only [isFanoutPipeMainPair, GRegionAbs.isFannedOut, A_pipe_fn, A_main_wait_fn, A_main_fn]
         simp only [hr_mem, Bool.not_false, List.length_singleton, beq_self_eq_true, Bool.and_true,
           List.contains_cons, List.contains_nil, Bool.or_false]
-      cases hemp : (mapRegion tps θ r).isEmpty
+      cases hemp : (mapRegionDedup tps θ r).isEmpty
       · have h_er_p : (A_pipe_fn r).isErased tps θ = false := by
           dsimp only [A_pipe_fn, GRegionAbs.isErased]
-          simp only [hr_mem, hemp, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          simp only [hr_mem, List.flatMap_cons, List.flatMap_nil, List.append_nil,
             Bool.not_false, Bool.true_and]
+          rw [← hmr_d_emp r]; exact hemp
         have h_er_m : (A_main_wait_fn r).isErased tps θ = false := by
           dsimp only [A_main_wait_fn, A_main_fn, GRegionAbs.isErased]
-          simp only [hr_mem, hemp, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          simp only [hr_mem, List.flatMap_cons, List.flatMap_nil, List.append_nil,
             Bool.not_false, Bool.true_and]
+          rw [← hmr_d_emp r]; exact hemp
         have h_fan_p : (A_pipe_fn r).isFannedOut = true := by
           dsimp only [A_pipe_fn, GRegionAbs.isFannedOut]
           simp only [hr_mem, Bool.not_false, List.length_singleton, beq_self_eq_true, Bool.and_true]
         have h_fan_m : (A_main_wait_fn r).isFannedOut = true := by
           dsimp only [A_main_wait_fn, A_main_fn, GRegionAbs.isFannedOut]
           simp only [hr_mem, Bool.not_false, List.length_singleton, beq_self_eq_true, Bool.and_true]
-        have h_fregs_p : (A_pipe_fn r).fanoutRegions tps θ = mapRegion tps θ r := by
-          dsimp only [A_pipe_fn, GRegionAbs.fanoutRegions]
-          simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-        have h_fregs_m : (A_main_wait_fn r).fanoutRegions tps θ = mapRegion tps θ r := by
-          dsimp only [A_main_wait_fn, A_main_fn, GRegionAbs.fanoutRegions]
-          simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+        have h_fregs_p : (A_pipe_fn r).fanoutRegions tps θ = mapRegionDedup tps θ r :=
+          hmr_d_fregs r
+        have h_fregs_m : (A_main_wait_fn r).fanoutRegions tps θ = mapRegionDedup tps θ r :=
+          hmr_d_fregs r
         simp only [hfpair, ↓reduceIte, substGRegionAbsFanout?, h_er_p, h_er_m, h_fan_p, h_fan_m,
           h_fregs_p, h_fregs_m, Bool.false_eq_true]
         rw [interleavePairs_map_zipIdx]
@@ -2185,11 +2279,11 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
                          (LLBCSharp.outerRegionsOfInnerDagTys paramTys_c retTy_c) [] r_long).contains ρ)).filterMap
                      (fun r_long => (LLBCSharp.lookupDagAbsId? (absIds_c.zip regions_c) r_long).map (·, [])))
                  noPureShr := noPureShr }])
-          0 (mapRegion tps θ r) (fun idx hi => ?_)
+          0 (mapRegionDedup tps θ r) (fun idx hi => ?_)
         rw [Nat.zero_add]
-        have hc : (mapRegion tps θ r)[idx] ∈ mapRegion tps θ r := List.getElem_mem hi
-        have hcn : nestedInner_c.contains (mapRegion tps θ r)[idx] = true := by
-          rw [hni_contains (mapRegion tps θ r)[idx] hc, ho_ne]
+        have hc : (mapRegionDedup tps θ r)[idx] ∈ mapRegionDedup tps θ r := List.getElem_mem hi
+        have hcn : nestedInner_c.contains (mapRegionDedup tps θ r)[idx] = true := by
+          rw [hni_contains (mapRegionDedup tps θ r)[idx] hc, ho_ne]
         have hlm := hlook_main r hr idx hi
         have hlp := hlook_pipe r hr_nest idx hi
         have hpw := hpipe_waits_r idx hi
@@ -2204,28 +2298,30 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         simp only [hcn, ↓reduceIte, LLBCSharp.outlivesChildrenFor, List.filterMap_nil,
           List.eraseDups_nil, fanoutExtraVals, Bool.false_eq_true, List.map_nil, ite_self,
           List.nil_append, List.flatMap_nil]
-        have hf_empty : regions_c.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegion tps θ r)[idx]) = [] := by
+        have hf_empty : regions_c.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegionDedup tps θ r)[idx]) = [] := by
           have hl : ∀ xs : List LLBC.RegionVar,
-              xs.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegion tps θ r)[idx]) = [] := fun xs => by
+              xs.filter (fun _ => ([]: List LLBC.RegionVar).contains (mapRegionDedup tps θ r)[idx]) = [] := fun xs => by
             induction xs with | nil => rfl | cons _ _ ihl => simp only [List.filter_cons, List.contains_nil, Bool.false_eq_true, ↓reduceIte]; exact ihl
           exact hl regions_c
         rw [hlm, hlp]; dsimp only [Option.getD]
         rw [hpw, hpe, hmw, hne, hpp, hv0, hmp, hf_empty, List.filterMap_nil, List.append_nil]
         rfl
-      · have hnil : mapRegion tps θ r = [] := by
-          cases hm : mapRegion tps θ r with | nil => rfl | cons _ _ => rw [hm] at hemp; cases hemp
+      · have hnil : mapRegionDedup tps θ r = [] := by
+          cases hm : mapRegionDedup tps θ r with | nil => rfl | cons _ _ => rw [hm] at hemp; cases hemp
         have h_er_p : (A_pipe_fn r).isErased tps θ = true := by
           dsimp only [A_pipe_fn, GRegionAbs.isErased]
-          simp only [hr_mem, hnil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-            List.isEmpty_nil, Bool.not_false, Bool.and_self]
+          simp only [hr_mem, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+            Bool.not_false, Bool.true_and]
+          rw [← hmr_d_emp r, hnil]; rfl
         have h_er_m : (A_main_wait_fn r).isErased tps θ = true := by
           dsimp only [A_main_wait_fn, A_main_fn, GRegionAbs.isErased]
-          simp only [hr_mem, hnil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-            List.isEmpty_nil, Bool.not_false, Bool.and_self]
+          simp only [hr_mem, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+            Bool.not_false, Bool.true_and]
+          rw [← hmr_d_emp r, hnil]; rfl
         simp only [hfpair, ↓reduceIte, substGRegionAbsFanout?, h_er_p, h_er_m, hnil]
         rfl
     · have hr_in : r ∈ regions := List.contains_iff_mem.mp hr_mem
-      have hmr := (hreg_disj r hr_in).mapRegion_eq
+      have hmr := hmr_d_eq (hreg_disj r hr_in).mapRegion_eq
       have hfpair : isFanoutPipeMainPair (A_pipe_fn r) (A_main_wait_fn r) = false := by
         dsimp only [isFanoutPipeMainPair, GRegionAbs.isFannedOut, A_pipe_fn]
         simp only [hr_mem, Bool.not_true, Bool.false_and]
@@ -2241,17 +2337,15 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       have h_fan_m : (A_main_wait_fn r).isFannedOut = false := by
         dsimp only [A_main_wait_fn, A_main_fn, GRegionAbs.isFannedOut]
         simp only [hr_mem, Bool.not_true, Bool.false_and]
-      have h_fregs_p : (A_pipe_fn r).fanoutRegions tps θ = [r] := by
-        dsimp only [A_pipe_fn, GRegionAbs.fanoutRegions]
-        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hmr]
-      have h_fregs_m : (A_main_wait_fn r).fanoutRegions tps θ = [r] := by
-        dsimp only [A_main_wait_fn, A_main_fn, GRegionAbs.fanoutRegions]
-        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hmr]
+      have h_fregs_p : (A_pipe_fn r).fanoutRegions tps θ = [r] :=
+        (hmr_d_fregs r).trans hmr
+      have h_fregs_m : (A_main_wait_fn r).fanoutRegions tps θ = [r] :=
+        (hmr_d_fregs r).trans hmr
       simp only [hfpair, Bool.false_eq_true, ↓reduceIte, substGRegionAbsFanout?, h_er_p, h_er_m,
         h_fan_p, h_fan_m, h_fregs_p, h_fregs_m, List.singleton_append, hmr,
         List.flatMap_cons, List.flatMap_nil, List.append_nil]
-      have hhi : 0 < (mapRegion tps θ r).length := by rw [hmr]; exact Nat.zero_lt_one
-      have hc0 : (mapRegion tps θ r)[0]'hhi = r := getElem_eq_of_eq_singleton hmr hhi
+      have hhi : 0 < (mapRegionDedup tps θ r).length := by rw [hmr]; exact Nat.zero_lt_one
+      have hc0 : (mapRegionDedup tps θ r)[0]'hhi = r := getElem_eq_of_eq_singleton hmr hhi
       have hcn : nestedInner_c.contains r = true := by
         rw [hni_contains r (hmr ▸ List.mem_cons_self), ho_ne]
       have hlm := hlook_main r hr 0 hhi; rw [hc0] at hlm
@@ -2278,11 +2372,11 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
         Bool.and_true, Bool.not_true, ↓reduceIte, LLBCSharp.outlivesChildrenFor, List.filterMap_nil,
         List.eraseDups_nil, fanoutExtraVals, Bool.false_eq_true, List.map_nil,
         List.nil_append, List.flatMap_nil]
-      have hf_empty : (allRegs.flatMap (mapRegion tps θ)).filter (fun _ => ([]: List LLBC.RegionVar).contains r) = [] := by
+      have hf_empty : (allRegs.flatMap (mapRegionDedup tps θ)).filter (fun _ => ([]: List LLBC.RegionVar).contains r) = [] := by
         have hl : ∀ xs : List LLBC.RegionVar,
             xs.filter (fun _ => ([]: List LLBC.RegionVar).contains r) = [] := fun xs => by
           induction xs with | nil => rfl | cons _ _ ihl => simp only [List.filter_cons, List.contains_nil, Bool.false_eq_true, ↓reduceIte]; exact ihl
-        exact hl (allRegs.flatMap (mapRegion tps θ))
+        exact hl (allRegs.flatMap (mapRegionDedup tps θ))
       rw [hlm, hlp]; dsimp only [Option.getD]
       rw [hpw, hpe, hmw, hne, hpp, hv0, hmp, hf_empty, List.filterMap_nil, List.append_nil]
       rfl
@@ -2313,16 +2407,16 @@ private theorem buildCallAbsList_substGAbsListFanout_flat {tps : List TyParamDec
       (A_in_c c).1 = (A_in_vals r).map (substGVal θ) ∧
       (A_in_c c).2 = (A_in_projs r).filterMap (substGAbsProjAt? tps θ c))
     (hA_in_exp : ∀ r ∈ regions,
-      (A_in_projs r).filterMap (substGAbsProj? tps θ) = (A_in_projs r).filterMap (substGAbsProjAt? tps θ r))
+      (A_in_projs r).filterMap (substGAbsProjDedup? tps θ) = (A_in_projs r).filterMap (substGAbsProjAt? tps θ r))
     (hP_in : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
       P_in_c c = (P_in r).filterMap (substGAbsProjAt? tps θ c))
     (hP_in_exp : ∀ r ∈ regions,
-      (P_in r).filterMap (substGAbsProj? tps θ) = (P_in r).filterMap (substGAbsProjAt? tps θ r))
+      (P_in r).filterMap (substGAbsProjDedup? tps θ) = (P_in r).filterMap (substGAbsProjAt? tps θ r))
     (hA_out : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
       (A_out_c c).1 = (A_out r).1.map (substGVal θ) ∧
       (A_out_c c).2 = (A_out r).2.filterMap (substGAbsProjAt? tps θ c) ++ (M_out r).filterMap (substGAbsProjAt? tps θ c))
     (hA_out_exp : ∀ r ∈ regions,
-      (A_out r).2.filterMap (substGAbsProj? tps θ) = (A_out r).2.filterMap (substGAbsProjAt? tps θ r))
+      (A_out r).2.filterMap (substGAbsProjDedup? tps θ) = (A_out r).2.filterMap (substGAbsProjAt? tps θ r))
     (hP_out : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
       P_out_c c = (P_out r).filterMap (substGAbsProjAt? tps θ c))
     (houter_eq : ∀ r ∈ regions ++ implicitRegsGen tps, ∀ c ∈ mapRegion tps θ r,
@@ -2336,14 +2430,14 @@ private theorem buildCallAbsList_substGAbsListFanout_flat {tps : List TyParamDec
       ∀ ρ' ∈ ((paramTys.flatMap (GTy.collectOuterOf r tps)) ++ retTy.collectOuterOf r tps).eraseDups,
         ((paramTys.flatMap (GTy.collectOuterOf ρ' tps)) ++ retTy.collectOuterOf ρ' tps).eraseDups = [])
     (hni : LLBCSharp.nestedInnerRegionsDagOf
-        ((regions ++ implicitRegsGen tps).flatMap (mapRegion tps θ))
+        ((regions ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ))
         (paramTys.map (substGTySym θ)) (substGTySym θ retTy) = []) :
     let imps := implicitRegsGen tps
     let allRegs := regions ++ imps
     let mainPairs := absIds.zip regions ++ mainImpIds.zip imps
     let mainIdOf := fun r => ((mainPairs.find? (fun p => p.2 == r)).map Prod.fst).getD 0
-    let regions_c := allRegs.flatMap (mapRegion tps θ)
-    let absIds_c := allRegs.flatMap (fun r => (List.range (mapRegion tps θ r).length).map (fanoutAbsId (mainIdOf r)))
+    let regions_c := allRegs.flatMap (mapRegionDedup tps θ)
+    let absIds_c := allRegs.flatMap (fun r => (List.range (mapRegionDedup tps θ r).length).map (fanoutAbsId (mainIdOf r)))
     let newAbs := buildCallAbsList tps regions absIds pipeIds mainImpIds paramTys retTy
       A_in_vals A_in_projs P_in A_out P_out M_out noPureShr
     absIds_c.length = regions_c.length ∧
@@ -2361,7 +2455,7 @@ private theorem buildCallAbsList_substGAbsListFanout_flat {tps : List TyParamDec
     hlenAbs hlenImp paramTys retTy hlenPipe hnodupAbs noPureShr hA_in_imp hA_out_imp hP_out_exp
     hA_in hA_in_exp hP_in hP_in_exp hA_out hA_out_exp hP_out houter_eq houter_regs hno_chain
   have hnd_all := allRegs_nodup_of_scoped hnodupRegs htp_nodup himp_uniq hreg_disj
-  have hnd_reg_c := flatMap_mapRegion_nodup_multi hval himp_uniq htp_uniq hnd_all
+  have hnd_reg_c := flatMap_mapRegionDedup_nodup_multi hval himp_uniq htp_uniq hnd_all
     (fun r hr => scopedReg_of_mem_allRegs hreg_disj hr)
   have hnd_a : absIds_c.Nodup := (List.nodup_append.mp hdag.2.2.2.1).1
   refine ⟨hdag.2.1, hnd_a, fun id hid => hdag.2.2.2.2.1 id (List.mem_append_left _ hid), ?_⟩
@@ -2840,11 +2934,11 @@ private theorem gInstSig_substFanout_common {tps : List TyParamDecl} {fnRegs : L
       (∀ r ∈ R, ScopedReg tps θ r) ∧ (∀ r ∈ R, τ.containsRegion tps r = true) ∧
       (A.isImplicit = true → ∀ r ∈ R, r ∈ A.regions))
     (hnbd : ∀ c ∈ LLBCSharp.nestedInnerRegionsDagOf
-        ((regions ++ implicitRegsGen tps).flatMap (mapRegion tps θ))
+        ((regions ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ))
         (paramTys.map (substGTySym θ)) (substGTySym θ retTy),
       noNestBeforeDirDagList c (paramTys.map (substGTySym θ)) = true) :
     let allRegs := regions ++ implicitRegsGen tps
-    let regions_c := allRegs.flatMap (mapRegion tps θ)
+    let regions_c := allRegs.flatMap (mapRegionDedup tps θ)
     let paramTys_c := paramTys.map (substGTySym θ)
     let retTy_c := substGTySym θ retTy
     let argVals_c := argVals.map (substGValWith false (fun _ => 0) θ)
@@ -2931,7 +3025,7 @@ private theorem gInstSig_substFanout_common {tps : List TyParamDecl} {fnRegs : L
     have hpre := preimage_some_of_mem_multi hval himp_uniq htp_uniq hall_sc hr hc
     have hpre' : pre c = some r := hpre
     have hspec := (Classical.choose_spec (hex_of c)) r hpre
-    have hc_reg : c ∈ regions_c := List.mem_flatMap.mpr ⟨r, hr, hc⟩
+    have hc_reg : c ∈ regions_c := List.mem_flatMap.mpr ⟨r, hr, mem_mapRegionDedup_iff.mpr hc⟩
     have hvals := hspec.2 (hnbd_all c hc_reg)
     have hmatch_m : (match pre c with | some r => (A_in_projs r).filterMap (substGAbsProjAt? tps θ c) | none => []) =
         (A_in_projs r).filterMap (substGAbsProjAt? tps θ c) := by rw [hpre']
@@ -2948,7 +3042,7 @@ private theorem gInstSig_substFanout_common {tps : List TyParamDecl} {fnRegs : L
       LLBCSharp.ProjInputsDag Ωc c argVals_c paramTys_c (A_in_dir c) (A_in_nest c) (A_in_c c).2 (P_in_c c) := by
     intro c hc
     obtain ⟨r, hr, hcr⟩ := List.mem_flatMap.mp hc
-    have hpre := preimage_some_of_mem_multi hval himp_uniq htp_uniq hall_sc hr hcr
+    have hpre := preimage_some_of_mem_multi hval himp_uniq htp_uniq hall_sc hr (mem_mapRegionDedup_iff.mp hcr)
     have hpre' : pre c = some r := hpre
     have hspec := (Classical.choose_spec (hex_of c)) r hpre
     have hmatch_m : (match pre c with | some r => (A_in_projs r).filterMap (substGAbsProjAt? tps θ c) | none => []) =
@@ -2970,7 +3064,7 @@ private theorem gInstSig_substFanout_common {tps : List TyParamDecl} {fnRegs : L
     exact projInputsGen_projBorrows_scoped_multi (hall_sc r hr) hpi hp_sh hp_exp
       (fun τ' hτ' r' hr' => hall_sc r' (hp_regs τ' hτ' r' hr')) σ τ R hm
   have hpart_c := projPartitionOkGen_substFanout hval himp himp_none himp_uniq htp_uniq
-    hin_sc habs_sc (fun c => (A_in_c c).2) (fun r hr c hc => (hA_in r hr c hc).2) hprojPart
+    hin_sc habs_sc (fun c => (A_in_c c).2) (fun r hr c hc => (hA_in r hr c (mem_mapRegionDedup_iff.mp hc)).2) hprojPart
   refine ⟨A_in_c, A_out_c, A_in_dir, A_in_nest, P_in_c, P_out_c,
     hA_in, hP_in, hin_dag, (fun _ => rfl), hout_c, ?_, ?_,
     gInstSig_disjOut_substDagFanout hloan_out hdisjOut, hpart_c⟩
@@ -3039,12 +3133,12 @@ private theorem gInstSig_substFanout_inner {tps : List TyParamDecl} {fnRegs : Li
       (A.isImplicit = true → ∀ r ∈ R, r ∈ A.regions))
     (hfreshEdges : ∀ A ∈ Ω.abs, ∀ id ∈ A.waitsOn ++ A.edgeOutIds, ¬ Ω.FreshAbsId id)
     (hnbd : ∀ c ∈ LLBCSharp.nestedInnerRegionsDagOf
-        ((regions ++ implicitRegsGen tps).flatMap (mapRegion tps θ))
+        ((regions ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ))
         (paramTys.map (substGTySym θ)) (substGTySym θ retTy),
       noNestBeforeDirDagList c (paramTys.map (substGTySym θ)) = true)
     (noPureShr b : Bool) :
     let allRegs := regions ++ implicitRegsGen tps
-    let regions_c := allRegs.flatMap (mapRegion tps θ)
+    let regions_c := allRegs.flatMap (mapRegionDedup tps θ)
     let paramTys_c := paramTys.map (substGTySym θ)
     let retTy_c := substGTySym θ retTy
     let newAbs := buildCallAbsList tps regions absIds pipeIds mainImpIds paramTys retTy
@@ -3078,7 +3172,7 @@ private theorem gInstSig_substFanout_inner {tps : List TyParamDecl} {fnRegs : Li
   have hnd_all := allRegs_nodup_of_scoped hnodupRegs htp_nodup himp_uniq hreg_disj
   have hall_sc : ∀ r ∈ allRegs, ScopedReg tps θ r :=
     fun r hr => scopedReg_of_mem_allRegs hreg_disj hr
-  have hnd_reg_c := flatMap_mapRegion_nodup_multi hval himp_uniq htp_uniq hnd_all hall_sc
+  have hnd_reg_c := flatMap_mapRegionDedup_nodup_multi hval himp_uniq htp_uniq hnd_all hall_sc
   have hpush := gInstSig_substGStateFanout_pushAbsList (θ := θ) hfreshEdges paramTys retTy
     A_in_vals A_in_projs P_in A_out P_out M_out noPureShr hlenAbs hlenImp hnd_all hlenPipe hfreshAbs
     (fun r hr hne ρ hρ => List.mem_append_left _ (hws_outer.2.1 r hr hne ρ hρ).1)
@@ -3093,15 +3187,15 @@ private theorem gInstSig_substFanout_inner {tps : List TyParamDecl} {fnRegs : Li
     let ho := projOutputGen_projs_subst_eq_at hval himp himp_none himp_uniq (hreg_disj r hr) hout hr_sh hr_exp
     ⟨ho.2.1, ho.2.2⟩
   have hA_in_exp : ∀ r ∈ regions,
-      (A_in_projs r).filterMap (substGAbsProj? tps θ) = (A_in_projs r).filterMap (substGAbsProjAt? tps θ r) := by
+      (A_in_projs r).filterMap (substGAbsProjDedup? tps θ) = (A_in_projs r).filterMap (substGAbsProjAt? tps θ r) := by
     intro r hr; obtain ⟨hpi⟩ := hin r (List.mem_append_left _ hr)
     exact (projInputsGen_projs_subst_eq_at hval himp himp_none himp_uniq (hreg_disj r hr) hpi hp_sh hp_exp).1
   have hP_in_exp : ∀ r ∈ regions,
-      (P_in r).filterMap (substGAbsProj? tps θ) = (P_in r).filterMap (substGAbsProjAt? tps θ r) := by
+      (P_in r).filterMap (substGAbsProjDedup? tps θ) = (P_in r).filterMap (substGAbsProjAt? tps θ r) := by
     intro r hr; obtain ⟨hpi⟩ := hin r (List.mem_append_left _ hr)
     exact (projInputsGen_projs_subst_eq_at hval himp himp_none himp_uniq (hreg_disj r hr) hpi hp_sh hp_exp).2
   have hA_out_exp : ∀ r ∈ regions,
-      (A_out r).2.filterMap (substGAbsProj? tps θ) = (A_out r).2.filterMap (substGAbsProjAt? tps θ r) :=
+      (A_out r).2.filterMap (substGAbsProjDedup? tps θ) = (A_out r).2.filterMap (substGAbsProjAt? tps θ r) :=
     fun r hr => (projOutputGen_projs_subst_eq_at hval himp himp_none himp_uniq (hreg_disj r hr) hout hr_sh hr_exp).1
   have hnoPure_base := mem_substGAbsListFanout_noPureShr_childOutTys false (fun _ => 0) tps θ newAbs noPureShr
     (fun B hB => (buildCallAbsList_absIds_mem tps regions absIds pipeIds mainImpIds paramTys retTy
@@ -3118,8 +3212,10 @@ private theorem gInstSig_substFanout_inner {tps : List TyParamDecl} {fnRegs : Li
   have hopaque_c := opaqueSharedRetOkGen_substFanout hval himp himp_none himp_uniq htp_uniq htyped
     hp_sh hp_exp (fun τ hτ r hr => hall_sc r (hp_regs τ hτ r hr))
     hr_sh hr_exp (fun r hr => hall_sc r (hr_regs r hr)) hopaqueRet
-  have hwt_dag := wellTypedArgsGen_substDagFanout hval himp himp_none himp_uniq her huniq
-    htyped hp_sh hp_nt hp_exp hp_tv
+  have hwt_dag := wellTypedArgsDag_mono_regions
+    (fun _ h => mem_flatMap_mapRegionDedup_iff.mpr h)
+    (wellTypedArgsGen_substDagFanout hval himp himp_none himp_uniq her huniq
+      htyped hp_sh hp_nt hp_exp hp_tv)
   by_cases hni : LLBCSharp.nestedInnerRegionsDagOf regions_c paramTys_c retTy_c = []
   · simp only [hni, ↓reduceIte]
     have hflat_res := buildCallAbsList_substGAbsListFanout_flat hval himp_uniq htp_uniq hreg_disj
@@ -3131,13 +3227,13 @@ private theorem gInstSig_substFanout_inner {tps : List TyParamDecl} {fnRegs : Li
     rw [hflat_res.2.2.2]
     have hcol_nil := nestedInnerRegionsDagOf_nil_imp_collectOuter_nil hni
     have hp_regs_c : ∀ τ_c ∈ paramTys_c, ∀ c', τ_c.containsRegion c' = true → c' ∈ regions_c := by
-      intro τ_c hτ_c; obtain ⟨τ, hτ, rfl⟩ := List.mem_map.mp hτ_c
-      exact substGTySym_containsRegion_in_regions_c hval himp himp_none himp_uniq
-        (hp_sh τ hτ) (hp_exp τ hτ) (hp_regs τ hτ)
+      intro τ_c hτ_c c' hc'; obtain ⟨τ, hτ, rfl⟩ := List.mem_map.mp hτ_c
+      exact mem_flatMap_mapRegionDedup_iff.mpr (substGTySym_containsRegion_in_regions_c hval himp himp_none himp_uniq
+        (hp_sh τ hτ) (hp_exp τ hτ) (hp_regs τ hτ) c' hc')
     have hp_allregs_c : ∀ τ_c ∈ paramTys_c, ∀ c' ∈ τ_c.allRegions, c' ∈ regions_c := fun τ_c hτ_c c' hc' =>
       hp_regs_c τ_c hτ_c c' ((containsRegion_llbc_iff_mem_allRegions τ_c c').mpr hc')
-    have hr_regs_c : ∀ c', retTy_c.containsRegion c' = true → c' ∈ regions_c :=
-      substGTySym_containsRegion_in_regions_c hval himp himp_none himp_uniq hr_sh hr_exp hr_regs
+    have hr_regs_c : ∀ c', retTy_c.containsRegion c' = true → c' ∈ regions_c := fun c' hc' =>
+      mem_flatMap_mapRegionDedup_iff.mpr (substGTySym_containsRegion_in_regions_c hval himp himp_none himp_uniq hr_sh hr_exp hr_regs c' hc')
     have hout_flat := projOutputDag_to_projOutput hout_c hr_regs_c (fun c hc => (hcol_nil c hc).2)
     have hin_flat : ∀ c ∈ regions_c, LLBCSharp.ProjInputs (substGStateFanout tps θ Ω) c
         argVals_c paramTys_c (A_in_c c).1 (A_in_c c).2 := by
@@ -3172,8 +3268,9 @@ private theorem gInstSig_substFanout_inner {tps : List TyParamDecl} {fnRegs : Li
       hwt_dag hin_dag (fun c _ => hA_in_vals_eq c) hout_c hshr hdisj_c hpart_c hopaque_c
       (wellShapedDagSig_subst_multi hval himp himp_none himp_uniq htp_uniq htvar_ns htvar_deep
         hreg_disj hp_sh hp_deep hr_sh hp_exp hr_exp hp_regs hr_regs htvar_er hself hws2)
-      (nestedArgMutOrderOkDag_subst_multi hval himp himp_none himp_uniq htp_uniq hreg_disj
-        htyped hp_exp hp_regs hord)
+      (nestedArgMutOrderOkDag_mono_regions (fun _ h => mem_flatMap_mapRegionDedup_iff.mp h)
+        (nestedArgMutOrderOkDag_subst_multi hval himp himp_none himp_uniq htp_uniq hreg_disj
+          htyped hp_exp hp_regs hord))
       (fun _ => []) (fun _ _ => []) (fun _ _ => []) noPureShr)
 
 end TopLowering
@@ -3232,13 +3329,13 @@ theorem gInstSig_substFanout_liftNoPureShr {tps : List TyParamDecl} {fnRegs : Li
       (A.isImplicit = true → ∀ r ∈ R, r ∈ A.regions))
     (hfreshEdges : ∀ A ∈ Ω.abs, ∀ id ∈ A.waitsOn ++ A.edgeOutIds, ¬ Ω.FreshAbsId id)
     (hnbd : ∀ c ∈ LLBCSharp.nestedInnerRegionsDagOf
-        ((sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegion tps θ))
+        ((sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ))
         ((sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ))).map (substGTySym θ))
         (substGTySym θ (mapRegionsGTy regMap (substGTyGen tyInst sig.retTy))),
       noNestBeforeDirDagList c
         ((sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ))).map (substGTySym θ)) = true)
     (b : Bool) :
-    let regions_c := (sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegion tps θ)
+    let regions_c := (sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ)
     let paramTys_c := (sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ))).map (substGTySym θ)
     let retTy_c := substGTySym θ (mapRegionsGTy regMap (substGTyGen tyInst sig.retTy))
     let baseAbs_c := substGAbsListFanout false (fun _ => 0) tps θ newAbs
@@ -3316,12 +3413,12 @@ theorem gInstSig_substFanout {tps : List TyParamDecl} {fnRegs : List LLBC.Region
       (A.isImplicit = true → ∀ r ∈ R, r ∈ A.regions))
     (hfreshEdges : ∀ A ∈ Ω.abs, ∀ id ∈ A.waitsOn ++ A.edgeOutIds, ¬ Ω.FreshAbsId id)
     (hnbd : ∀ c ∈ LLBCSharp.nestedInnerRegionsDagOf
-        ((sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegion tps θ))
+        ((sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ))
         ((sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ))).map (substGTySym θ))
         (substGTySym θ (mapRegionsGTy regMap (substGTyGen tyInst sig.retTy))),
       noNestBeforeDirDagList c
         ((sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ))).map (substGTySym θ)) = true) :
-    let regions_c := (sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegion tps θ)
+    let regions_c := (sig.regions.map regMap ++ implicitRegsGen tps).flatMap (mapRegionDedup tps θ)
     let paramTys_c := (sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ))).map (substGTySym θ)
     let retTy_c := substGTySym θ (mapRegionsGTy regMap (substGTyGen tyInst sig.retTy))
     let newAbs_c := substGAbsListFanout false (fun _ => 0) tps θ newAbs

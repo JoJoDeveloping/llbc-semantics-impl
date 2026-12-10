@@ -33,6 +33,33 @@ theorem substGAbsProjAt?_isProjLoans {tps : List TyParamDecl} {θ : TySubst}
     dsimp only [substGAbsProjAt?] at hsub
     split at hsub <;> cases hsub <;> simp [LLBCSharp.AbsProj.isProjLoans] at hpl
 
+theorem substGAbsProjDedup?_isProjLoans {tps : List TyParamDecl} {θ : TySubst}
+    {pg : GAbsProj} {pc : LLBCSharp.AbsProj}
+    (hsub : substGAbsProjDedup? tps θ pg = some pc) (hpl : pc.isProjLoans = true) :
+    pg.isProjLoansGen = true ∧
+      ∃ σ τ R, pg = .projLoans σ τ R ∧
+        pc = .projLoans σ (substGTySym θ τ) ((R.flatMap (mapRegionDedup tps θ)).eraseDups) ∧
+        pg.containsSym σ = true := by
+  cases pg with
+  | projLoans σ τ R =>
+    dsimp only [substGAbsProjDedup?] at hsub
+    split at hsub <;> cases hsub
+    exact ⟨rfl, σ, τ, R, rfl, rfl, by simp [GAbsProj.containsSym]⟩
+  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+    dsimp only [substGAbsProjDedup?] at hsub
+    split at hsub <;> cases hsub <;> simp [LLBCSharp.AbsProj.isProjLoans] at hpl
+
+private theorem flatMap_mapRegionDedup_eraseDups_contains (tps : List TyParamDecl) (θ : TySubst)
+    (R : List LLBC.RegionVar) (c : LLBC.RegionVar) :
+    ((R.flatMap (mapRegionDedup tps θ)).eraseDups).contains c = (R.flatMap (mapRegion tps θ)).contains c := by
+  by_cases hc : c ∈ R.flatMap (mapRegion tps θ)
+  · have h1 : c ∈ (R.flatMap (mapRegionDedup tps θ)).eraseDups :=
+      List.mem_eraseDups.mpr (mem_flatMap_mapRegionDedup_iff.mpr hc)
+    rw [List.contains_iff_mem.mpr h1, List.contains_iff_mem.mpr hc]
+  · have h1 : c ∉ (R.flatMap (mapRegionDedup tps θ)).eraseDups := fun hm =>
+      hc (mem_flatMap_mapRegionDedup_iff.mp (List.mem_eraseDups.mp hm))
+    simp [hc, h1]
+
 theorem substGAbsProj?_isProjLoans {tps : List TyParamDecl} {θ : TySubst}
     {pg : GAbsProj} {pc : LLBCSharp.AbsProj}
     (hsub : substGAbsProj? tps θ pg = some pc) (hpl : pc.isProjLoans = true) :
@@ -179,7 +206,8 @@ theorem releaseAbsProjsGen_noChange_outside_regions {tps : List TyParamDecl} {θ
       rw [← hregs]
       by_cases hcon : (R.flatMap (mapRegion tps θ)).contains c = true
       · exfalso
-        exact hc_not (List.contains_iff_mem.mp (List.all_eq_true.mp hv.1 c (List.contains_iff_mem.mp hcon)))
+        exact hc_not (List.contains_iff_mem.mp (List.all_eq_true.mp hv.1 c
+          (List.mem_eraseDups.mpr (mem_flatMap_mapRegionDedup_iff.mpr (List.contains_iff_mem.mp hcon)))))
       · exact Bool.eq_false_iff.mpr hcon
     have hnone_at : substGAbsProjAt? tps θ c (.projLoans σ τ' R') = none := by
       simp only [substGAbsProjAt?, hc_not_R, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
@@ -542,7 +570,7 @@ private theorem mem_substGAbsListFanoutAux_regions_unpack
 private theorem fanoutMappedProjs_false_eq (tps : List TyParamDecl) (θ : TySubst)
     (cOpt : Option LLBC.RegionVar) (projs : List GAbsProj) :
     fanoutMappedProjs false tps θ cOpt projs =
-      projs.filterMap (match cOpt with | some c => substGAbsProjAt? tps θ c | none => substGAbsProj? tps θ) := by
+      projs.filterMap (match cOpt with | some c => substGAbsProjAt? tps θ c | none => substGAbsProjDedup? tps θ) := by
   dsimp only [fanoutMappedProjs]
   simp only [Bool.false_eq_true, ↓reduceIte]
   rfl
@@ -574,7 +602,7 @@ private theorem releaseProjs_step_core
     (hanc_c : Ω_c.findAbs? ancId_c = some Ac_anc)
     (hAc_projs : Ac_anc.projs = pre_c ++ [.projLoans σ (substGTySym θ τ) R_c] ++ suf_c)
     (hpre_suf_sub : ∀ p ∈ pre_c ++ suf_c, ∃ pg ∈ pre ++ suf,
-      (∃ c, substGAbsProjAt? tps θ c pg = some p) ∨ substGAbsProj? tps θ pg = some p)
+      (∃ c, substGAbsProjAt? tps θ c pg = some p) ∨ substGAbsProjDedup? tps θ pg = some p)
     {links : List LLBCSharp.ProjReleaseLink} {Ω_out : LLBCSharp.State}
     {ps_c : List LLBCSharp.AbsProj}
     (hrest_I : LLBCSharp.ReleaseAbsProjsI (Ω_c.updateAbsProjs ancId_c (pre_c ++ suf_c))
@@ -598,7 +626,7 @@ private theorem releaseProjs_step_core
     · obtain ⟨hgen, _, _, _, rfl, rfl, hcs⟩ := substGAbsProjAt?_isProjLoans hsub hpl
       simp only [LLBCSharp.AbsProj.symId] at hsym; subst hsym
       exact huniqSlot _ hpg ⟨hgen, hcs⟩
-    · obtain ⟨hgen, _, _, _, rfl, rfl, hcs⟩ := substGAbsProj?_isProjLoans hsub hpl
+    · obtain ⟨hgen, _, _, _, rfl, rfl, hcs⟩ := substGAbsProjDedup?_isProjLoans hsub hpl
       simp only [LLBCSharp.AbsProj.symId] at hsym; subst hsym
       exact huniqSlot _ hpg ⟨hgen, hcs⟩
   have huniqLender_c : ∀ B ∈ Ω_c.abs, B.absId ≠ ancId_c → ∀ p ∈ B.projs,
@@ -664,7 +692,7 @@ private theorem releaseProjs_step_core
             cases hBc_find
             rw [hBc_projs, fanoutMappedProjs_false_eq, List.mem_filterMap] at hp
             rcases hp with ⟨qg, hqg_mem, hqg_sub⟩
-            obtain ⟨_, σg, τg, Rg, rfl, hpc_eq, _⟩ := substGAbsProj?_isProjLoans hqg_sub hpl
+            obtain ⟨_, σg, τg, Rg, rfl, hpc_eq, _⟩ := substGAbsProjDedup?_isProjLoans hqg_sub hpl
             rw [hpc_eq] at hsym; simp only [LLBCSharp.AbsProj.symId] at hsym; subst hsym
             exact ⟨τg, Rg, hsub_mid B_mid (List.mem_of_find?_eq_some hB_mid) Bg hBg hB_mid_eq _ hqg_mem⟩
           · obtain ⟨Bc, hBc_find, hBc_projs⟩ := hf_s hbf (c', j) hzip
@@ -731,7 +759,7 @@ private theorem projsSliceRel_step_upd
       (A_anc.isFannedOut = true ∧ ∃ c_anc ∈ A_anc.fanoutRegions tps θ,
         ancId_c = fanoutAbsId ancId ((A_anc.fanoutRegions tps θ).idxOf c_anc) ∧
         (curOpt = none ∨ curOpt = some c_anc) ∧
-        (curOpt = none → R.flatMap (mapRegion tps θ) = [c_anc]) ∧
+        (curOpt = none → (R.flatMap (mapRegionDedup tps θ)).eraseDups = [c_anc]) ∧
         pre_c ++ suf_c = fanoutMappedProjs false tps θ (some c_anc) (pre ++ suf))) :
     ProjsSliceRel tps θ doneRegs curOpt remIds remWaitsIds Ω_mid
       (Ω_g.updateAbsProjs ancId (pre ++ suf)) Ω_p
@@ -824,9 +852,12 @@ private theorem projsSliceRel_step_upd
             rcases hc_cur with hnone | hsome
             · subst hnone
               have hnone_at : substGAbsProjAt? tps θ c' (.projLoans σ τ' R') = none := by
-                have hR : R'.flatMap (mapRegion tps θ) = [c_anc] := by rw [← hregs]; exact hR_eq rfl
+                have hR : (R'.flatMap (mapRegionDedup tps θ)).eraseDups = [c_anc] := by rw [← hregs]; exact hR_eq rfl
+                have hnot : (R'.flatMap (mapRegion tps θ)).contains c' = false := by
+                  rw [← flatMap_mapRegionDedup_eraseDups_contains, hR]
+                  exact Bool.eq_false_iff.mpr (fun h => hc_eq (List.mem_singleton.mp (List.contains_iff_mem.mp h)))
                 dsimp only [substGAbsProjAt?]
-                rw [hR]; simp [hc_eq]
+                rw [hnot]; simp
               simp only [true_or, ↓reduceIte, fanoutMappedProjs_false_eq]
               rw [hprojs, List.filterMap_append, List.filterMap_append, List.filterMap_cons,
                 List.filterMap_nil, hnone_at]
@@ -871,13 +902,13 @@ private theorem projsSliceRel_step_noop
     (hanc : Ω_g.lookupAbs? ancId = some A_anc)
     (hprojs : A_anc.projs = pre ++ [.projLoans σ τ' R'] ++ suf)
     (hty : τ = τ') (hregs : R = R')
-    (hv1 : (R.flatMap (mapRegion tps θ)).all (fun c => A_fanoutRegs.contains c) = true)
+    (hv1 : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).all (fun c => A_fanoutRegs.contains c) = true)
     (hv2221 : A_isFannedOut = true → A_anc.isFannedOut = true ∨ A_fanoutRegs.length ≤ 1)
     (hv22221 : A_isFannedOut ≠ A_anc.isFannedOut →
-      ∀ c ∈ R.flatMap (mapRegion tps θ), (substGTySym θ τ).containsRegion c = true)
+      ∀ c ∈ (R.flatMap (mapRegionDedup tps θ)).eraseDups, (substGTySym θ τ).containsRegion c = true)
     (hno_hit : (match curOpt with
-      | none => !(R.flatMap (mapRegion tps θ)).isEmpty
-      | some c => (R.flatMap (mapRegion tps θ)).contains c && (substGTySym θ τ).containsRegion c) = false) :
+      | none => !((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty
+      | some c => ((R.flatMap (mapRegionDedup tps θ)).eraseDups).contains c && (substGTySym θ τ).containsRegion c) = false) :
     ProjsSliceRel tps θ doneRegs curOpt remIds remWaitsIds Ω_mid
       (Ω_g.updateAbsProjs ancId (pre ++ suf)) Ω_p Ω_c := by
   have hanc_eq : A_anc.absId = ancId :=
@@ -898,11 +929,11 @@ private theorem projsSliceRel_step_noop
         obtain ⟨Bc, hBc, hBc_projs⟩ := hnf_s hnf'
         refine ⟨Bc, hBc, ?_⟩
         rw [hBc_projs]
-        have hR_emp : (R'.flatMap (mapRegion tps θ)).isEmpty = true := by
+        have hR_emp : ((R'.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := by
           rw [← hregs]
           rcases hcur with ⟨_, rfl, _⟩ | ⟨rfl, c, hc_in, rfl, _⟩
           · simpa using hno_hit
-          · by_cases hne : (R.flatMap (mapRegion tps θ)).isEmpty = true
+          · by_cases hne : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true
             · exact hne
             · exfalso
               have hle1 : A_fanoutRegs.length ≤ 1 := by
@@ -917,17 +948,17 @@ private theorem projsSliceRel_step_noop
                 subst hrest_nil
                 have hc_eq : c = c₀ := List.mem_singleton.mp (hregs_case ▸ hc_in)
                 subst hc_eq
-                have hne_nil : R.flatMap (mapRegion tps θ) ≠ [] := fun he => by simp [he] at hne
+                have hne_nil : (R.flatMap (mapRegionDedup tps θ)).eraseDups ≠ [] := fun he => by simp [he] at hne
                 obtain ⟨r₀, hr₀⟩ := List.exists_mem_of_ne_nil _ hne_nil
                 have hr₀_in := List.contains_iff_mem.mp (List.all_eq_true.mp hv1 r₀ hr₀)
                 have hr₀_eq : r₀ = c := List.mem_singleton.mp (hregs_case ▸ hr₀_in)
                 subst hr₀_eq
                 have hcont := hv22221 (by simp [hnf']) r₀ hr₀
-                have hmem_c : (R.flatMap (mapRegion tps θ)).contains r₀ = true := List.contains_iff_mem.mpr hr₀
+                have hmem_c : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).contains r₀ = true := List.contains_iff_mem.mpr hr₀
                 simp only [hmem_c, hcont, Bool.and_self] at hno_hit
                 cases hno_hit
-        have hnone_sub : substGAbsProj? tps θ (.projLoans σ τ' R') = none := by
-          simp [substGAbsProj?, hR_emp]
+        have hnone_sub : substGAbsProjDedup? tps θ (.projLoans σ τ' R') = none := by
+          simp [substGAbsProjDedup?, hR_emp]
         simp only [fanoutMappedProjs_false_eq]
         rw [hprojs, List.filterMap_append, List.filterMap_append, List.filterMap_cons,
           List.filterMap_nil, hnone_sub]
@@ -943,13 +974,17 @@ private theorem projsSliceRel_step_noop
           have hnone_at : substGAbsProjAt? tps θ c' (.projLoans σ τ' R') = none := by
             rw [← hregs, ← hty]
             rcases hc1 with rfl | rfl
-            · have hR_nil : R.flatMap (mapRegion tps θ) = [] := by
+            · have hR_nil : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := by
+                simpa using hno_hit
+              have hR_raw : (R.flatMap (mapRegion tps θ)).isEmpty = true := by
+                rw [← flatMap_mapRegionDedup_eraseDups_isEmpty]; exact hR_nil
+              have hR_nil' : R.flatMap (mapRegion tps θ) = [] := by
                 cases h : R.flatMap (mapRegion tps θ) with
                 | nil => rfl
-                | cons _ _ => simp [h] at hno_hit
-              simp only [substGAbsProjAt?, hR_nil, List.contains_nil, Bool.false_and,
+                | cons _ _ => rw [h] at hR_raw; cases hR_raw
+              simp only [substGAbsProjAt?, hR_nil', List.contains_nil, Bool.false_and,
                 Bool.false_eq_true, ↓reduceIte]
-            · simp only [Bool.and_eq_false_iff] at hno_hit
+            · simp only [Bool.and_eq_false_iff, flatMap_mapRegionDedup_eraseDups_contains] at hno_hit
               rcases hno_hit with h1 | h2
               · simp only [substGAbsProjAt?, h1, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
               · simp only [substGAbsProjAt?, h2, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
@@ -1013,12 +1048,12 @@ theorem lowerReleaseProjsAtAux_sound
         exact hsub_mid B hB Bg hBg heq p hp
     have hno_cur := hno_mid.1
     have hno_next := hno_mid.2
-    let R_all := R.flatMap (mapRegion tps θ)
+    let R_all := (R.flatMap (mapRegionDedup tps θ)).eraseDups
     let τ_c := substGTySym θ τ
     cases curOpt with
     | some c =>
       by_cases hhit : (R_all.contains c && τ_c.containsRegion c) = true
-      · have hhit_raw : ((R.flatMap (mapRegion tps θ)).contains c &&
+      · have hhit_raw : (((R.flatMap (mapRegionDedup tps θ)).eraseDups).contains c &&
             (substGTySym θ τ).containsRegion c) = true := hhit
         simp only [hhit_raw, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
         rw [Bool.and_eq_true] at hhit
@@ -1030,10 +1065,12 @@ theorem lowerReleaseProjsAtAux_sound
         have ⟨hanc_ner, hanc_regs⟩ := hv.2.1 hR_ne
         obtain ⟨B_mid, B_p, hB_mid, hB_p, hnf_s, hf_s⟩ :=
           hrel.2.2.2.2.2 ancId A_anc hanc hanc_ner
+        have hc_raw_c : (R.flatMap (mapRegion tps θ)).contains c = true := by
+          rw [← flatMap_mapRegionDedup_eraseDups_contains]; exact hhit.1
         have hhead_c : substGAbsProjAt? tps θ c (.projBorrows σ τ R) =
             some (.projBorrows σ (substGTySym θ τ) [c]) := by
           dsimp only [substGAbsProjAt?]
-          have h1 : (R.flatMap (mapRegion tps θ)).contains c = true := hhit.1
+          have h1 : (R.flatMap (mapRegion tps θ)).contains c = true := hc_raw_c
           have h2 : (substGTySym θ τ).containsRegion c = true := hhit.2
           simp only [h1, h2, Bool.and_self, ↓reduceIte]
         rw [List.filterMap_cons, hhead_c]
@@ -1049,7 +1086,7 @@ theorem lowerReleaseProjsAtAux_sound
               some (.projLoans σ (substGTySym θ τ) [c]) := by
             rw [← hty, ← hregs]
             dsimp only [substGAbsProjAt?]
-            have h1 : (R.flatMap (mapRegion tps θ)).contains c = true := hhit.1
+            have h1 : (R.flatMap (mapRegion tps θ)).contains c = true := hc_raw_c
             have h2 : (substGTySym θ τ).containsRegion c = true := hhit.2
             simp only [h1, h2, Bool.and_self, ↓reduceIte]
           have hBc_projs' : Bc.projs = pre.filterMap (substGAbsProjAt? tps θ c) ++
@@ -1101,21 +1138,21 @@ theorem lowerReleaseProjsAtAux_sound
               subst this; rfl
           obtain ⟨Bc, hBc_find, hBc_projs⟩ := hnf_s hanc_nf
           rw [hanc_eq] at hBc_find
-          have hloan_sub : substGAbsProj? tps θ (.projLoans σ τ' R') =
+          have hloan_sub : substGAbsProjDedup? tps θ (.projLoans σ τ' R') =
               some (.projLoans σ (substGTySym θ τ) [c]) := by
             rw [← hty, ← hregs]
-            dsimp only [substGAbsProj?]
-            have hR' : R.flatMap (mapRegion tps θ) = [c] := hR_eq_c
+            dsimp only [substGAbsProjDedup?]
+            have hR' : (R.flatMap (mapRegionDedup tps θ)).eraseDups = [c] := hR_eq_c
             rw [hR']; rfl
-          have hBc_projs' : Bc.projs = pre.filterMap (substGAbsProj? tps θ) ++
-              [.projLoans σ (substGTySym θ τ) [c]] ++ suf.filterMap (substGAbsProj? tps θ) := by
+          have hBc_projs' : Bc.projs = pre.filterMap (substGAbsProjDedup? tps θ) ++
+              [.projLoans σ (substGTySym θ τ) [c]] ++ suf.filterMap (substGAbsProjDedup? tps θ) := by
             rw [hBc_projs, fanoutMappedProjs_false_eq]
             dsimp only
             rw [hprojs, List.filterMap_append, List.filterMap_append, List.filterMap_cons,
               List.filterMap_nil, hloan_sub]
           have hrel_next := projsSliceRel_step_upd hval hrem_sub hA_g hrel hanc hprojs hty hregs hBc_find
-            (pre_c := pre.filterMap (substGAbsProj? tps θ))
-            (suf_c := suf.filterMap (substGAbsProj? tps θ))
+            (pre_c := pre.filterMap (substGAbsProjDedup? tps θ))
+            (suf_c := suf.filterMap (substGAbsProjDedup? tps θ))
             (Or.inl ⟨hanc_nf, rfl, by simp only [fanoutMappedProjs_false_eq, List.filterMap_append]⟩)
           have ⟨ih1, ih2⟩ := ih hv.2.2.2.2.2 hA_next hsub_next hno_next hrel_next
           simp only [hanc_nf, Bool.false_eq_true, ↓reduceIte]
@@ -1132,35 +1169,36 @@ theorem lowerReleaseProjsAtAux_sound
           · simp only [hgb] at hstep ⊢
             exact ⟨hstep, ih2⟩
       · have hno_hit : (R_all.contains c && τ_c.containsRegion c) = false := Bool.eq_false_iff.mpr hhit
-        have hno_hit_raw : ((R.flatMap (mapRegion tps θ)).contains c &&
+        have hno_hit_raw : (((R.flatMap (mapRegionDedup tps θ)).eraseDups).contains c &&
             (substGTySym θ τ).containsRegion c) = false := hno_hit
         have hhead_none : substGAbsProjAt? tps θ c (.projBorrows σ τ R) = none := by
           rw [Bool.and_eq_false_iff] at hno_hit_raw
           rcases hno_hit_raw with h1 | h2
-          · simp only [substGAbsProjAt?, h1, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+          · have h1' : (R.flatMap (mapRegion tps θ)).contains c = false := by
+              rw [← flatMap_mapRegionDedup_eraseDups_contains]; exact h1
+            simp only [substGAbsProjAt?, h1', Bool.false_and, Bool.false_eq_true, ↓reduceIte]
           · simp only [substGAbsProjAt?, h2, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
-        simp only [hno_hit_raw, Bool.not_false, ↓reduceIte, List.filterMap_cons, hhead_none]
-        exact ih hv.2.2.2.2.2 hA_next hsub_next hno_next
-          (projsSliceRel_step_noop hcur hrel hanc hprojs hty hregs hv.1 hv.2.2.2.1 hv.2.2.2.2.1 hno_hit)
+        simp only [hno_hit_raw, Bool.not_false, ↓reduceIte, Bool.false_eq_true, List.filterMap_cons, hhead_none]
+        simpa only [fanoutMappedProjs_false_eq] using
+          ih hv.2.2.2.2.2 hA_next hsub_next hno_next
+            (projsSliceRel_step_noop hcur hrel hanc hprojs hty hregs hv.1 hv.2.2.2.1 hv.2.2.2.2.1 hno_hit)
     | none =>
       by_cases hhit : (!R_all.isEmpty) = true
-      · have hhit_raw : (!(R.flatMap (mapRegion tps θ)).isEmpty) = true := hhit
+      · have hhit_raw : (!((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty) = true := hhit
         simp only [hhit_raw, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
         have hR_ne : ¬ R_all.isEmpty := by
           intro hEmp; rw [hEmp] at hhit; cases hhit
         have ⟨hanc_ner, hanc_regs⟩ := hv.2.1 hR_ne
         obtain ⟨B_mid, B_p, hB_mid, hB_p, hnf_s, hf_s⟩ :=
           hrel.2.2.2.2.2 ancId A_anc hanc hanc_ner
-        have hhead_none : substGAbsProj? tps θ (.projBorrows σ τ R) =
+        have hhead_none : substGAbsProjDedup? tps θ (.projBorrows σ τ R) =
             some (.projBorrows σ (substGTySym θ τ) R_all) := by
-          dsimp only [substGAbsProj?]
-          have hR_emp_f : (R.flatMap (mapRegion tps θ)).isEmpty = false :=
-            Bool.eq_false_iff.mpr (fun he => by
-              rw [show (!R_all.isEmpty) = !(R.flatMap (mapRegion tps θ)).isEmpty from rfl, he] at hhit
-              cases hhit)
+          dsimp only [substGAbsProjDedup?]
+          have hR_emp_f : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = false :=
+            Bool.eq_false_iff.mpr hR_ne
           simp only [hR_emp_f, Bool.false_eq_true, ↓reduceIte]; rfl
         rw [List.filterMap_cons, hhead_none]
-        dsimp only
+        dsimp only [Bool.false_eq_true]
         by_cases hfan : A_anc.isFannedOut = true
         · have hA_nf : A_isFannedOut = false := by
             rcases hcur with ⟨hnf, _⟩ | ⟨_, _, _, hs, _⟩
@@ -1177,13 +1215,13 @@ theorem lowerReleaseProjsAtAux_sound
               have hrs : rs = [] := by
                 rw [hR, List.length_cons] at hR_le; cases rs <;> simp_all
               subst hrs; exact ⟨r₀, rfl⟩
-          have hc_R_raw : c ∈ R.flatMap (mapRegion tps θ) := by
-            have : R.flatMap (mapRegion tps θ) = [c] := hR_eq_c
-            rw [this]; exact List.mem_singleton.mpr rfl
+          have hc_R_all : c ∈ R_all := by rw [hR_eq_c]; exact List.mem_singleton.mpr rfl
+          have hc_R_raw : c ∈ R.flatMap (mapRegion tps θ) :=
+            mem_flatMap_mapRegionDedup_iff.mp (List.mem_eraseDups.mp hc_R_all)
           have hc_anc : c ∈ A_anc.fanoutRegions tps θ :=
-            List.contains_iff_mem.mp (List.all_eq_true.mp (hanc_regs hfan) c hc_R_raw)
+            List.contains_iff_mem.mp (List.all_eq_true.mp (hanc_regs hfan) c hc_R_all)
           have hcont_c : τ_c.containsRegion c = true :=
-            hv.2.2.2.2.1 (by simp [hA_nf, hfan]) c hc_R_raw
+            hv.2.2.2.2.1 (by simp [hA_nf, hfan]) c hc_R_all
           have hzip_anc : (c, (A_anc.fanoutRegions tps θ).idxOf c) ∈ (A_anc.fanoutRegions tps θ).zipIdx := by
             simpa using idxOf_zipIdx_mem (A_anc.fanoutRegions tps θ) 0 hc_anc
           obtain ⟨Bc, hBc_find, hBc_projs⟩ := hf_s hfan _ hzip_anc
@@ -1211,8 +1249,8 @@ theorem lowerReleaseProjsAtAux_sound
             (Or.inr ⟨hfan, c, hc_anc, rfl, Or.inl rfl, (fun _ => hR_eq_c),
               by simp only [fanoutMappedProjs_false_eq, List.filterMap_append]⟩)
           have ⟨ih1, ih2⟩ := ih hv.2.2.2.2.2 hA_next hsub_next hno_next hrel_next
-          have hR_raw : R.flatMap (mapRegion tps θ) = [c] := hR_eq_c
-          simp only [hfan, ↓reduceIte, hR_eq_c, hR_raw]
+          have hR_eq_c_raw : (R.flatMap (mapRegionDedup tps θ)).eraseDups = [c] := hR_eq_c
+          simp only [hfan, ↓reduceIte, hR_eq_c_raw, hR_eq_c]
           have hstep := releaseProjs_step_core hval hrel hsub_mid hno_cur hanc hprojs huniqSlot
             hty hregs hnr hrest (Or.inr ⟨hfan, c, hc_anc, rfl, rfl⟩) hBc_find hBc_projs'
             (fun p hp => by
@@ -1229,24 +1267,22 @@ theorem lowerReleaseProjsAtAux_sound
         · have hanc_nf : A_anc.isFannedOut = false := Bool.eq_false_iff.mpr hfan
           obtain ⟨Bc, hBc_find, hBc_projs⟩ := hnf_s hanc_nf
           rw [hanc_eq] at hBc_find
-          have hloan_sub : substGAbsProj? tps θ (.projLoans σ τ' R') =
+          have hloan_sub : substGAbsProjDedup? tps θ (.projLoans σ τ' R') =
               some (.projLoans σ (substGTySym θ τ) R_all) := by
             rw [← hty, ← hregs]
-            dsimp only [substGAbsProj?]
-            have hR_emp_f : (R.flatMap (mapRegion tps θ)).isEmpty = false :=
-              Bool.eq_false_iff.mpr (fun he => by
-                rw [show (!R_all.isEmpty) = !(R.flatMap (mapRegion tps θ)).isEmpty from rfl, he] at hhit
-                cases hhit)
+            dsimp only [substGAbsProjDedup?]
+            have hR_emp_f : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = false :=
+              Bool.eq_false_iff.mpr hR_ne
             simp only [hR_emp_f, Bool.false_eq_true, ↓reduceIte]; rfl
-          have hBc_projs' : Bc.projs = pre.filterMap (substGAbsProj? tps θ) ++
-              [.projLoans σ (substGTySym θ τ) R_all] ++ suf.filterMap (substGAbsProj? tps θ) := by
+          have hBc_projs' : Bc.projs = pre.filterMap (substGAbsProjDedup? tps θ) ++
+              [.projLoans σ (substGTySym θ τ) R_all] ++ suf.filterMap (substGAbsProjDedup? tps θ) := by
             rw [hBc_projs, fanoutMappedProjs_false_eq]
             dsimp only
             rw [hprojs, List.filterMap_append, List.filterMap_append, List.filterMap_cons,
               List.filterMap_nil, hloan_sub]
           have hrel_next := projsSliceRel_step_upd hval hrem_sub hA_g hrel hanc hprojs hty hregs hBc_find
-            (pre_c := pre.filterMap (substGAbsProj? tps θ))
-            (suf_c := suf.filterMap (substGAbsProj? tps θ))
+            (pre_c := pre.filterMap (substGAbsProjDedup? tps θ))
+            (suf_c := suf.filterMap (substGAbsProjDedup? tps θ))
             (Or.inl ⟨hanc_nf, rfl, by simp only [fanoutMappedProjs_false_eq, List.filterMap_append]⟩)
           have ⟨ih1, ih2⟩ := ih hv.2.2.2.2.2 hA_next hsub_next hno_next hrel_next
           simp only [hanc_nf, Bool.false_eq_true, ↓reduceIte]
@@ -1263,14 +1299,15 @@ theorem lowerReleaseProjsAtAux_sound
           · simp only [hgb] at hstep ⊢
             exact ⟨hstep, ih2⟩
       · have hno_hit : (!R_all.isEmpty) = false := Bool.eq_false_iff.mpr hhit
-        have hno_hit_raw : (!(R.flatMap (mapRegion tps θ)).isEmpty) = false := hno_hit
-        have hhead_none : substGAbsProj? tps θ (.projBorrows σ τ R) = none := by
-          have hR_emp : (R.flatMap (mapRegion tps θ)).isEmpty = true := by
+        have hno_hit_raw : (!((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty) = false := hno_hit
+        have hhead_none : substGAbsProjDedup? tps θ (.projBorrows σ τ R) = none := by
+          have hR_emp : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := by
             simpa using hno_hit_raw
-          simp only [substGAbsProj?, hR_emp, ↓reduceIte]
-        simp only [hno_hit_raw, Bool.not_false, ↓reduceIte, List.filterMap_cons, hhead_none]
-        exact ih hv.2.2.2.2.2 hA_next hsub_next hno_next
-          (projsSliceRel_step_noop hcur hrel hanc hprojs hty hregs hv.1 hv.2.2.2.1 hv.2.2.2.2.1 hno_hit)
+          simp only [substGAbsProjDedup?, hR_emp, ↓reduceIte]
+        simp only [hno_hit_raw, Bool.not_false, ↓reduceIte, Bool.false_eq_true, List.filterMap_cons, hhead_none]
+        simpa only [fanoutMappedProjs_false_eq] using
+          ih hv.2.2.2.2.2 hA_next hsub_next hno_next
+            (projsSliceRel_step_noop hcur hrel hanc hprojs hty hregs hv.1 hv.2.2.2.1 hv.2.2.2.2.1 hno_hit)
 
 /-! ## Section 3: `lowerEndAbsNestedTailCont_sound` & `reorgGen_endAbstractionNested_fanout_sound` -/
 
@@ -1348,7 +1385,7 @@ private theorem lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh
           rw [lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh idx hrest hA_next]
         · cases A_anc.isFannedOut
           · exact state_findAbs?_updateAbsProjs_ne (hne_c 0)
-          · cases R.flatMap (mapRegion tps θ) with
+          · cases (R.flatMap (mapRegionDedup tps θ)).eraseDups with
             | nil => exact state_findAbs?_updateAbsProjs_ne (hne_c 0)
             | cons _ rs =>
               cases rs with
@@ -1356,7 +1393,7 @@ private theorem lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh
               | cons _ _ => exact state_findAbs?_updateAbsProjs_ne (hne_c 0)
         · cases A_anc.isFannedOut
           · exact state_findAbs?_updateAbsProjs_ne (hne_c 0)
-          · cases R.flatMap (mapRegion tps θ) with
+          · cases (R.flatMap (mapRegionDedup tps θ)).eraseDups with
             | nil => exact state_findAbs?_updateAbsProjs_ne (hne_c 0)
             | cons _ rs =>
               cases rs with
@@ -1370,7 +1407,7 @@ private theorem lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh
               ([c], fanoutAbsId ancId ((A_anc.fanoutRegions tps θ).idxOf c),
                 pre.filterMap (substGAbsProjAt? tps θ c), suf.filterMap (substGAbsProjAt? tps θ c))
             else ([c], fanoutAbsId ancId 0,
-                pre.filterMap (substGAbsProj? tps θ), suf.filterMap (substGAbsProj? tps θ))).2.1 =
+                pre.filterMap (substGAbsProjDedup? tps θ), suf.filterMap (substGAbsProjDedup? tps θ))).2.1 =
               fanoutAbsId ancId j := by
           split <;> exact ⟨_, rfl⟩
         rcases hupd_id with ⟨j0, hj0⟩
@@ -1844,7 +1881,7 @@ private theorem fanoutMappedProjs_symId_imp_containsSym {tps : List TyParamDecl}
   rcases hall pg hpg_mem with ⟨σg, τg, Rg, rfl⟩
   cases cOpt with
   | none =>
-    dsimp only [substGAbsProj?] at hsub
+    dsimp only [substGAbsProjDedup?] at hsub
     split at hsub <;> cases hsub
     simp only [LLBCSharp.AbsProj.symId, beq_iff_eq] at hpc_sym; subst hpc_sym
     have hcs : (GAbsProj.projBorrows σg τg Rg).containsSym σg = true := by
@@ -2418,8 +2455,8 @@ theorem reorgGen_splitPendingMutBorrow_fanout_sound {E : Effect} {R : Type}
         (ReorgGen.splitPendingMutBorrow htargets_ne htargets_nd htargets_disj hloan hloanAbs
           hbor hnotInBor hnotInAbs hborTy hsize hty_gb hupd₁ hupd₂ hpipes huniqLoan) k) := by
   dsimp only [lowerReorgGenContFanout]
-  obtain ⟨hne_t, hnd_t, hdisj_t, hty_t, hval_t, hsplit_eq, hupd_eq, _,
-    hpipes_c, hok_c, hnoOther_c, hnoOv_c, hnoNest_c⟩ := hv
+  obtain ⟨⟨hne_t, hnd_t, hdisj_t, hty_t, hval_t, hsplit_eq, hupd_eq, _,
+    hpipes_c, hok_c, hnoOther_c, hnoOv_c, hnoNest_c⟩, htaint⟩ := hv
   have hnot_emp : (expandGSplitTargets tps θ Ω₂ τ_in targets).isEmpty = false := by
     cases h : expandGSplitTargets tps θ Ω₂ τ_in targets with
     | nil => exact False.elim (hne_t h)
@@ -2456,8 +2493,24 @@ theorem reorgGen_splitPendingMutBorrow_fanout_sound {E : Effect} {R : Type}
     (substGStateFanoutWith_uniqueAbsIn false (fun _ => 0) tps θ hclean_loan huniqLoan)
     hok_c hnoOther_c hnoOv_c hnoNest_c
   have hlifted := reorgITreeM_taintFloorState taintFloor hstep
+  dsimp only [ReorgGen.splitPendingTaintOkFanout, substGStateFanout] at htaint
   dsimp only [substGStateFanout] at hupd_eq ⊢
-  rw [← hupd_eq] at hlifted
+  have htaint_comm : taintFloorState taintFloor
+      (LLBCSharp.updateAbsListMulti (substGStateFanoutWith false (fun _ => 0) tps θ Ω₂)
+        (expandGSplitTargets tps θ Ω₂ τ_in targets) (substGVal θ v_gb) (substGTySym θ τ_in)) =
+      LLBCSharp.updateAbsListMulti (taintFloorState taintFloor (substGStateFanoutWith false (fun _ => 0) tps θ Ω₂))
+        (expandGSplitTargets tps θ Ω₂ τ_in targets) (substGVal θ v_gb) (substGTySym θ τ_in) := by
+    cases taintFloor
+    · rfl
+    · exact taintFloorState_updateAbsListMulti (substGStateFanoutWith false (fun _ => 0) tps θ Ω₂)
+        (expandGSplitTargets tps θ Ω₂ τ_in targets) (substGVal θ v_gb) (substGTySym θ τ_in)
+  rw [htaint_comm,
+    ← updateAbsListMultiKeepNoPureShr_eq_updateAbsListMulti _ _ _ _ htaint,
+    ← taintFloorState_updateAbsListMultiKeepNoPureShr taintFloor
+      (substGStateFanoutWith false (fun _ => 0) tps θ Ω₂)
+      (expandGSplitTargets tps θ Ω₂ τ_in targets) (substGVal θ v_gb) (substGTySym θ τ_in),
+    ← hupd_eq]
+    at hlifted
   exact hlifted
 
 /-- Top-level fan-out lowering theorem for `ReorgGen` into `LLBCSharp.ReorgITree`,

@@ -238,6 +238,21 @@ theorem taintFloorState_updateAbsListMulti (S : LLBCSharp.State)
   rw [hid]
   cases targets.find? (fun t => t.pipeId == B.absId) <;> simp [taintAbs]
 
+theorem taintFloorState_updateAbsListMultiKeepNoPureShr (b : Bool) (S : LLBCSharp.State)
+    (targets : List LLBCSharp.SplitPendingTarget) (v_gb : LLBCSharp.Val) (τ_in : LLBCSharp.Ty) :
+    taintFloorState b (updateAbsListMultiKeepNoPureShr S targets v_gb τ_in) =
+      updateAbsListMultiKeepNoPureShr (taintFloorState b S) targets v_gb τ_in := by
+  cases b
+  · rfl
+  · rcases S with ⟨env, abs⟩
+    dsimp only [taintFloorState_true, updateAbsListMultiKeepNoPureShr]
+    simp only [LLBCSharp.State.mk.injEq, true_and, List.map_map, Function.comp_def]
+    apply List.map_congr_left
+    intro B _
+    have hid : (taintAbs B).absId = B.absId := rfl
+    rw [hid]
+    cases targets.find? (fun t => t.pipeId == B.absId) <;> simp [taintAbs]
+
 private theorem taintFloorState_translateValITree {E : Effect} {Ω : LLBCSharp.State}
     {v : LLBCSharp.Val} {f : LLBCSharp.SemEnv E → ITree (BaseE ⊕ₑ E) LLBCSharp.DataVal}
     (h : LLBCSharp.TranslateValITree Ω v f) :
@@ -1062,30 +1077,15 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
 
 /-! ## Section 1: Generic Type/Value/Hole/Fanout-Region Preservation Lemmas -/
 
-theorem mapRegion_nodup {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
-    {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ) (r : LLBC.RegionVar) :
-    (mapRegion tps θ r).Nodup := by
-  dsimp only [mapRegion]
-  cases hfind : tps.find? (fun tp => tp.implicitRegion == some r) with
-  | none => simp
-  | some tp =>
-    have hmem := List.mem_of_find?_eq_some hfind
-    exact (hval tp hmem).2.2.2.2.1
+theorem mapRegionDedup_nodup_reorg (tps : List TyParamDecl) (θ : TySubst) (r : LLBC.RegionVar) :
+    (mapRegionDedup tps θ r).Nodup :=
+  mapRegionDedup_nodup tps θ r
 
 theorem fanoutRegions_nodup_of_isFannedOut {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
-    {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
-    {A : GRegionAbs} (hf : A.isFannedOut = true) :
-    (A.fanoutRegions tps θ).Nodup := by
-  dsimp only [GRegionAbs.isFannedOut, Bool.and_eq_true, beq_iff_eq] at hf
-  dsimp only [GRegionAbs.fanoutRegions]
-  cases hreg : A.regions with
-  | nil => rw [hreg] at hf; simp at hf
-  | cons r rs =>
-    rw [hreg] at hf
-    have hrs : rs = [] := by simp [List.length_cons] at hf; exact hf.2
-    subst hrs
-    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    exact mapRegion_nodup hval r
+    {θ : TySubst} (_hval : ValidTySubstMulti tps fnRegs θ)
+    {A : GRegionAbs} (_hf : A.isFannedOut = true) :
+    (A.fanoutRegions tps θ).Nodup :=
+  A.fanoutRegions_nodup tps θ
 
 theorem substGValWith_hasNoLoans_fanout (expandRefMut : Bool)
     (loanOf : LLBCSharp.SymId → LLBC.Loan) (θ : TySubst) :
@@ -1208,6 +1208,31 @@ theorem substGTySym_noRawPtrRegions_of_strictGen_multi {tps : List TyParamDecl}
   rw [noRawPtrRegionsStrictGen_eq_of] at hg
   exact substGTySym_noRawPtrRegions_multi hval τ hg
 
+theorem substGAbsProjDedup?_noPendingProjBorrows {tps : List TyParamDecl} {θ : TySubst}
+    {p : GAbsProj} {pc : LLBCSharp.AbsProj} {ℓ : LLBC.Loan}
+    (hsub : substGAbsProjDedup? tps θ p = some pc)
+    (hp : pc.isPendingProjBorrows = true) (hl : pc.containsLoan ℓ = true) :
+    p = .pendingProjBorrows ℓ p.ty p.regions := by
+  cases p with
+  | projLoans _ _ R | projBorrows _ _ R | pendingProjLoans _ _ R =>
+    dsimp only [substGAbsProjDedup?] at hsub
+    split at hsub
+    · cases hsub
+    · cases hsub; cases hp
+  | pendingProjBorrows ℓ' τ R =>
+    dsimp only [substGAbsProjDedup?] at hsub
+    split at hsub
+    · cases hsub
+    · cases hsub
+      simp only [LLBCSharp.AbsProj.containsLoan, beq_iff_eq] at hl
+      subst hl; rfl
+
+theorem substGAbsProj?_eq_none_iff_dedup {tps : List TyParamDecl} {θ : TySubst} (p : GAbsProj) :
+    substGAbsProjDedup? tps θ p = none ↔ substGAbsProj? tps θ p = none := by
+  cases p <;> dsimp only [substGAbsProjDedup?, substGAbsProj?] <;>
+    rw [← flatMap_mapRegionDedup_eraseDups_isEmpty] <;>
+    split <;> simp_all
+
 theorem substGAbsProj?_noPendingProjBorrows {tps : List TyParamDecl} {θ : TySubst}
     {p : GAbsProj} {pc : LLBCSharp.AbsProj} {ℓ : LLBC.Loan}
     (hsub : substGAbsProj? tps θ p = some pc)
@@ -1268,7 +1293,7 @@ theorem substGStateFanoutWith_noPendingProjBorrows (expandRefMut : Bool)
     | none =>
       simp only [Bool.false_eq_true, ↓reduceIte, List.mem_filterMap] at hpc
       rcases hpc with ⟨p, hpB, hsubp⟩
-      exact hno B hB p hpB (substGAbsProj?_noPendingProjBorrows hsubp hp hl)
+      exact hno B hB p hpB (substGAbsProjDedup?_noPendingProjBorrows hsubp hp hl)
     | some c =>
       simp only [Bool.false_eq_true, ↓reduceIte, List.mem_filterMap] at hpc
       rcases hpc with ⟨p, hpB, hsubp⟩
@@ -1284,10 +1309,10 @@ theorem substGStateFanoutWith_noPendingProjBorrows (expandRefMut : Bool)
         split at hsubp
         · split at hsubp
           · cases hsubp
-          · exact hno B hB _ hpB (substGAbsProj?_noPendingProjBorrows hsubp hp hl)
-        · exact hno B hB _ hpB (substGAbsProj?_noPendingProjBorrows hsubp hp hl)
+          · exact hno B hB _ hpB (substGAbsProjDedup?_noPendingProjBorrows hsubp hp hl)
+        · exact hno B hB _ hpB (substGAbsProjDedup?_noPendingProjBorrows hsubp hp hl)
       | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-        exact hno B hB _ hpB (substGAbsProj?_noPendingProjBorrows hsubp hp hl)
+        exact hno B hB _ hpB (substGAbsProjDedup?_noPendingProjBorrows hsubp hp hl)
     | some c =>
       simp only [↓reduceIte, List.mem_filterMap] at hpc
       rcases hpc with ⟨p, hpB, hsubp⟩
@@ -2289,7 +2314,7 @@ def lowerReleaseProjsAtAux (tps : List TyParamDecl) (θ : TySubst)
   | _, _, _, .nil _ => ([], Ω_c)
   | _, _, _, .projBorrows (σ := σ) (τ := τ) (R := R) (ancId := ancId) (A_anc := A_anc)
       (pre := pre) (suf := suf) _ _ _ _ _ _ _ _ _ hrest =>
-    let R_all := R.flatMap (mapRegion tps θ)
+    let R_all := (R.flatMap (mapRegionDedup tps θ)).eraseDups
     let τ_c := substGTySym θ τ
     let hit : Bool := match cOpt with
       | none => !R_all.isEmpty
@@ -2310,11 +2335,11 @@ def lowerReleaseProjsAtAux (tps : List TyParamDecl) (θ : TySubst)
                 pre.filterMap (substGAbsProjAt? tps θ c), suf.filterMap (substGAbsProjAt? tps θ c))
             | _ =>
               (R_all, fanoutAbsId ancId 0,
-                pre.filterMap (substGAbsProj? tps θ), suf.filterMap (substGAbsProj? tps θ))
+                pre.filterMap (substGAbsProjDedup? tps θ), suf.filterMap (substGAbsProjDedup? tps θ))
         else
           let R_use := match cOpt with | some c => [c] | none => R_all
           (R_use, fanoutAbsId ancId 0,
-            pre.filterMap (substGAbsProj? tps θ), suf.filterMap (substGAbsProj? tps θ))
+            pre.filterMap (substGAbsProjDedup? tps θ), suf.filterMap (substGAbsProjDedup? tps θ))
       let Ω_c' := Ω_c.updateAbsProjs ancId_c (pre_c ++ suf_c)
       let (links, Ω_p) := lowerReleaseProjsAtAux tps θ cOpt Ω_c' hrest
       match LLBCSharp.giveBackDataTy? R_c τ_c, Ω_c.findAbs? ancId_c with
@@ -2380,12 +2405,12 @@ def expandGSplitTargets (tps : List TyParamDecl) (θ : TySubst) (Ω₂ : GState)
                    suf_p := t.suf_p.filterMap (substGAbsProjAt? tps θ c) }
           else none
       else
-        let R_c := t.R_reg.flatMap (mapRegion tps θ)
+        let R_c := (t.R_reg.flatMap (mapRegionDedup tps θ)).eraseDups
         if R_c.isEmpty then []
         else [{ pipeId := fanoutAbsId t.pipeId 0
                 R_reg := R_c
-                pre_p := t.pre_p.filterMap (substGAbsProj? tps θ)
-                suf_p := t.suf_p.filterMap (substGAbsProj? tps θ) }]
+                pre_p := t.pre_p.filterMap (substGAbsProjDedup? tps θ)
+                suf_p := t.suf_p.filterMap (substGAbsProjDedup? tps θ) }]
 
 /-- Computable `ContITree` transformer lowering `ReorgGen` under fan-out `substGStateFanout`. -/
 def lowerReorgGenContFanout {E : Effect.{0}} {R : Type} (tps : List TyParamDecl) (θ : TySubst) :
@@ -2491,7 +2516,7 @@ def ReleaseAbsProjsGen.validFanout (A_isFannedOut : Bool) (A_fanoutRegs : List L
       ReleaseAbsProjsGen tps Ω ps Ω' → Prop
   | _, _, _, .nil _ => True
   | _, _, _, .projBorrows (τ := τ) (R := R) (A_anc := A_anc) _ _ _ _ _ _ _ _ _ hrest =>
-    let R_all := R.flatMap (mapRegion tps θ)
+    let R_all := (R.flatMap (mapRegionDedup tps θ)).eraseDups
     R_all.all (fun c => A_fanoutRegs.contains c) = true ∧
     (¬ R_all.isEmpty → A_anc.isErased tps θ = false ∧
       (A_anc.isFannedOut = true → R_all.all (fun c => (A_anc.fanoutRegions tps θ).contains c) = true)) ∧
@@ -2501,7 +2526,18 @@ def ReleaseAbsProjsGen.validFanout (A_isFannedOut : Bool) (A_fanoutRegs : List L
       ∀ c ∈ R_all, (substGTySym θ τ).containsRegion c = true) ∧
     hrest.validFanout A_isFannedOut A_fanoutRegs tps θ
 
-/-- Fan-out validity guard for `ReorgGen.splitPendingMutBorrow` targeting `splitPendingMutBorrowMulti`. -/
+/-- `noPureShr`-compatibility guard allowing `updateAbsListMultiKeepNoPureShr` to coincide with
+    `LLBCSharp.updateAbsListMulti` under fan-out lowering and `taintFloor`. -/
+def ReorgGen.splitPendingTaintOkFanout (taintFloor : Bool) (tps : List TyParamDecl) (θ : TySubst)
+    (Ω₂ : GState) (τ_in : GTy) (v_gb : GVal) (targets : List GSplitPendingTarget) : Prop :=
+  let targets_c := expandGSplitTargets tps θ Ω₂ τ_in targets
+  let Ω₂_c := taintFloorState taintFloor (substGStateFanout tps θ Ω₂)
+  let v_gb_c := substGVal θ v_gb
+  ∀ A ∈ Ω₂_c.abs, ∀ t, targets_c.find? (fun t => t.pipeId == A.absId) = some t →
+    A.noPureShr = true ∨ LLBCSharp.noShrPipeSymB t.R_reg v_gb_c = true
+
+/-- Fan-out validity guard for `ReorgGen.splitPendingMutBorrow` targeting `splitPendingMutBorrowMulti`
+    (modulo `noPureShr` tainting, which is guarded by `ReorgGen.splitPendingTaintOkFanout`). -/
 def ReorgGen.splitPendingValidFanout (taintFloor : Bool) (tps : List TyParamDecl) (θ : TySubst)
     (Ω₂ : GState) (h_loan : GHole) (ℓ : LLBC.Loan) (τ_in : GTy) (v_gb : GVal)
     (targets : List GSplitPendingTarget) : Prop :=
@@ -2519,7 +2555,7 @@ def ReorgGen.splitPendingValidFanout (taintFloor : Bool) (tps : List TyParamDecl
   substGVal θ (splitPendingByTyGen tps R_all_g v_gb τ_in).1 =
     (LLBCSharp.splitPendingByTyDag R_all_c v_gb_c τ_in_c).1 ∧
   taintFloorState taintFloor (substGStateFanout tps θ (updateGAbsListMulti tps Ω₂ targets v_gb τ_in)) =
-    taintFloorState taintFloor (LLBCSharp.updateAbsListMulti Ω₂_c targets_c v_gb_c τ_in_c) ∧
+    taintFloorState taintFloor (updateAbsListMultiKeepNoPureShr Ω₂_c targets_c v_gb_c τ_in_c) ∧
   (∀ t ∈ targets, ∃ A_pipe, Ω₂.lookupAbs? t.pipeId = some A_pipe ∧ A_pipe.isErased tps θ = false) ∧
   (∀ t ∈ targets_c, ∃ A_pipe,
     Ω₂_c.findAbs? t.pipeId = some A_pipe ∧
@@ -2567,7 +2603,8 @@ def ReorgGen.validFanout (taintFloor : Bool) (tps : List TyParamDecl) (θ : TySu
   | _, _, .splitPendingMutBorrow (Ω₂ := Ω₂) (h_loan := h_loan)
       (ℓ := ℓ) (τ_in := τ_in) (v_gb := v_gb) (targets := targets)
       _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
-    ReorgGen.splitPendingValidFanout taintFloor tps θ Ω₂ h_loan ℓ τ_in v_gb targets
+    ReorgGen.splitPendingValidFanout taintFloor tps θ Ω₂ h_loan ℓ τ_in v_gb targets ∧
+    ReorgGen.splitPendingTaintOkFanout taintFloor tps θ Ω₂ τ_in v_gb targets
 
 theorem uniqueAbsIn_of_all_reorg {Ω : GState} (h : ∀ aid, Ω.UniqueAbsAt aid)
     (h₀ : GHole) : h₀.UniqueAbsIn Ω := by
@@ -2628,7 +2665,7 @@ theorem erasedAbsEmptyVals_reorgGen {taintFloor : Bool} (tps : List TyParamDecl)
     have her₁ := erasedAbsEmptyVals_updateHole? tps θ her (GHole.uniqueAbsIn_of_insideAbs_false _ hnotInAbs) hupd₁
     have huniq_loan₁ := uniqueAbsIn_of_all_reorg (fun aid => uniqueAbsAt_updateHole? (huniqAll aid) hupd₁) h_loan
     have her₂ := erasedAbsEmptyVals_updateHole? tps θ her₁ huniq_loan₁ hupd₂
-    have hnonEr := hv.2.2.2.2.2.2.2.1
+    have hnonEr := hv.1.2.2.2.2.2.2.2.1
     refine erasedAbsEmptyVals_updateGAbsListMulti tps θ her₂ _ _ _ (fun t ht B hB hBeq => ?_)
     obtain ⟨A_pipe, hAp, hner⟩ := hnonEr t ht
     obtain ⟨_, _, huniqP, _⟩ := hpipes t ht
@@ -2902,7 +2939,7 @@ theorem substGStateFanout_updateAbsProjs_noop (tps : List TyParamDecl) (θ : TyS
               simp [fanoutMappedProjs, hprojs, substGAbsProj?_none_imp_at_none hn]
             · simp only [List.map_cons, List.map_nil, substGRegionAbsOne, List.cons.injEq, and_true, id_eq]
               congr 1
-              simp [fanoutMappedProjs, hprojs, hn]
+              simp [fanoutMappedProjs, hprojs, (substGAbsProj?_eq_none_iff_dedup p₀).mpr hn]
         · have hne : (B.absId == ancId) = false := beq_false_of_ne hBeq
           simp [hne])
       (fun B C _ _ => by
@@ -3138,7 +3175,7 @@ theorem hasNoActiveLoans_of_substGRegionAbsOne {tps : List TyParamDecl} {θ : Ty
       have hna : p.isActiveProj = false := Bool.eq_false_iff.mpr (hno.2 p hp)
       cases p with
       | projBorrows _ _ _ =>
-        dsimp only [substGAbsProj?] at hfp
+        dsimp only [substGAbsProjDedup?] at hfp
         split at hfp <;> cases hfp; rfl
       | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         simp [GAbsProj.isActiveProj] at hna

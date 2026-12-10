@@ -633,9 +633,9 @@ private theorem substGAbsListFanout_explicit_eq_map (tps : List TyParamDecl) (θ
     substGAbsListFanout false (fun _ => 0) tps θ As =
       As.map fun A =>
         { absId := fanoutAbsId A.absId 0
-          regions := A.regions.flatMap (mapRegion tps θ)
+          regions := (A.regions.flatMap (mapRegionDedup tps θ)).eraseDups
           vals := A.vals.map (substGValWith false (fun _ => 0) θ)
-          projs := A.projs.filterMap (substGAbsProj? tps θ)
+          projs := A.projs.filterMap (substGAbsProjDedup? tps θ)
           waitsOn := []
           edgeOutTys := []
           noPureShr := A.noPureShr } := by
@@ -648,9 +648,9 @@ private theorem substGAbsListFanout_explicit_eq_map (tps : List TyParamDecl) (θ
     have ih' := ih (fun B hB => hexp B (List.mem_cons_of_mem A hB))
     have hsingle : substGRegionAbsFanout? false (fun _ => 0) tps θ metaList A =
         [{ absId := fanoutAbsId A.absId 0
-           regions := A.regions.flatMap (mapRegion tps θ)
+           regions := (A.regions.flatMap (mapRegionDedup tps θ)).eraseDups
            vals := A.vals.map (substGValWith false (fun _ => 0) θ)
-           projs := A.projs.filterMap (substGAbsProj? tps θ)
+           projs := A.projs.filterMap (substGAbsProjDedup? tps θ)
            waitsOn := []
            edgeOutTys := []
            noPureShr := A.noPureShr }] := by
@@ -692,7 +692,7 @@ theorem toAbsGen_subst_fanout_explicit {tps : List TyParamDecl} {θ : TySubst} :
   | _, _, .plain absId regions hplain, hex => by
     have hwe := toAbsGen_explicit_waits_edge_nil tps (.plain absId regions hplain) hex
     rw [substGAbsListFanout_explicit_eq_map tps θ _ (fun A hA => ⟨hex A hA, (hwe A hA).1, (hwe A hA).2⟩)]
-    exact .plain (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ))
+    exact .plain (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups)
       (substGValWith_isPlainVal_of_isPlain false (fun _ => 0) θ hplain)
   | _, _, .sumLeft h, hex => .sumLeft (toAbsGen_subst_fanout_explicit h hex)
   | _, _, .sumRight h, hex => .sumRight (toAbsGen_subst_fanout_explicit h hex)
@@ -719,16 +719,16 @@ theorem toAbsGen_subst_fanout_explicit {tps : List TyParamDecl} {θ : TySubst} :
   | _, _, .sharedBorrow absId regions ℓ τ, hex => by
     have hwe := toAbsGen_explicit_waits_edge_nil tps (.sharedBorrow absId regions ℓ τ) hex
     rw [substGAbsListFanout_explicit_eq_map tps θ _ (fun A hA => ⟨hex A hA, (hwe A hA).1, (hwe A hA).2⟩)]
-    exact .sharedBorrow (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
+    exact .sharedBorrow (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ (substGTySym θ τ)
   | _, _, .sharedLoan absId regions ℓ v, hex => by
     have hwe := toAbsGen_explicit_waits_edge_nil tps (.sharedLoan absId regions ℓ v) hex
     rw [substGAbsListFanout_explicit_eq_map tps θ _ (fun A hA => ⟨hex A hA, (hwe A hA).1, (hwe A hA).2⟩)]
-    exact .sharedLoan (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) ℓ
+    exact .sharedLoan (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ
       (substGValWith false (fun _ => 0) θ v)
   | _, _, .mutLoan absId regions ℓ τ, hex => by
     have hwe := toAbsGen_explicit_waits_edge_nil tps (.mutLoan absId regions ℓ τ) hex
     rw [substGAbsListFanout_explicit_eq_map tps θ _ (fun A hA => ⟨hex A hA, (hwe A hA).1, (hwe A hA).2⟩)]
-    exact .mutLoan (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
+    exact .mutLoan (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ (substGTySym θ τ)
   | _, _, .mutBorrow (ℓ := ℓ) (v := v) (As := As) absId regions (τ := τ) hnoBorBot hinner hnotMem hsize hty, hex => by
     let A_outer : GRegionAbs :=
       { absId := absId, regions := regions,
@@ -772,7 +772,8 @@ theorem toAbsGen_subst_fanout_explicit {tps : List TyParamDecl} {θ : TySubst} :
       subst hty; exact substGValWith_false_ty_eq_fanout (fun _ => 0) θ v
     rw [substGAbsListFanout_explicit_eq_map tps θ _ hwe]
     simp only [List.map_cons, List.map_nil, substGValWith]
-    have hcon := LLBCSharp.ToAbs.mutBorrow (ℓ := ℓ) (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ))
+    have hcon := LLBCSharp.ToAbs.mutBorrow (ℓ := ℓ) (fanoutAbsId absId 0)
+      ((regions.flatMap (mapRegionDedup tps θ)).eraseDups)
       hnb_c hinner_c hnotMem_c hsz_c hty_c
     simpa [A_outer, substGValWith, hvals_eq, hprojs_nil_g, hprojs_nil_c] using hcon
   | _, _, .symB .., hex => by
@@ -1136,6 +1137,15 @@ private theorem postSplit_free_targets_r_nil_fan {tps : List TyParamDecl} {θ : 
       · exact ⟨rfl, fun _ h => by cases h⟩
     | _ => simp [GVal.isSymBGen] at hsb
 
+private theorem substGAbsProjDedup?_eq_none_of_substGAbsProj?_eq_none {tps : List TyParamDecl}
+    {θ : TySubst} {p : GAbsProj}
+    (h : substGAbsProj? tps θ p = none) : substGAbsProjDedup? tps θ p = none := by
+  cases p with
+  | projLoans _ _ R | projBorrows _ _ R | pendingProjLoans _ _ R | pendingProjBorrows _ _ R =>
+    dsimp only [substGAbsProj?, substGAbsProjDedup?] at h ⊢
+    rw [flatMap_mapRegionDedup_eraseDups_isEmpty]
+    cases he : (R.flatMap (mapRegion tps θ)).isEmpty <;> simp [he] at h ⊢
+
 private theorem substGAbsProjAt?_eq_none_of_substGAbsProj?_eq_none {tps : List TyParamDecl}
     {θ : TySubst} (c : LLBC.RegionVar) {p : GAbsProj}
     (h : substGAbsProj? tps θ p = none) : substGAbsProjAt? tps θ c p = none := by
@@ -1236,11 +1246,17 @@ private theorem postSplit_updateGAbsListMulti_substFanout_eq {tps : List TyParam
             simp [substGAbsProj?, hregs_nil t ht]
           have hdrop_pipe : (splitPendingByTyGen tps t.R_reg v_gb τ_in).2.2.filterMap (substGAbsProj? tps θ) = [] := by
             rw [List.filterMap_eq_nil_iff]; exact hpprojs
+          have hdrop_pend_dedup : substGAbsProjDedup? tps θ (.pendingProjBorrows ℓ τ_in t.R_reg) = none :=
+            substGAbsProjDedup?_eq_none_of_substGAbsProj?_eq_none hdrop_pend
+          have hdrop_pipe_dedup :
+              (splitPendingByTyGen tps t.R_reg v_gb τ_in).2.2.filterMap (substGAbsProjDedup? tps θ) = [] := by
+            rw [List.filterMap_eq_nil_iff]
+            intro p hp; exact substGAbsProjDedup?_eq_none_of_substGAbsProj?_eq_none (hpprojs p hp)
           have hprojs_sub_none :
               fanoutMappedProjs false tps θ none (t.pre_p ++ t.suf_p ++ (splitPendingByTyGen tps t.R_reg v_gb τ_in).2.2) =
                 fanoutMappedProjs false tps θ none B.projs := by
             rw [hB_projs]
-            simp [fanoutMappedProjs, List.filterMap_append, hdrop_pend, hdrop_pipe]
+            simp [fanoutMappedProjs, List.filterMap_append, hdrop_pend_dedup, hdrop_pipe_dedup]
           have hprojs_sub_some : ∀ c,
               fanoutMappedProjs false tps θ (some c) (t.pre_p ++ t.suf_p ++ (splitPendingByTyGen tps t.R_reg v_gb τ_in).2.2) =
                 fanoutMappedProjs false tps θ (some c) B.projs := by
@@ -1352,14 +1368,14 @@ theorem postSplitPendingAndClear_fanoutInv {tps : List TyParamDecl} {θ : TySubs
     {Ω Ω₁ Ω₂ : GState} {aid : LLBCSharp.AbsId} {A : GRegionAbs} {pre suf : List GVal}
     {h_borrow : GHole} {ℓ : LLBC.Loan} {τ_in : GTy} {v_gb : GVal}
     {targets : List GSplitPendingTarget}
-    (htargets_ne : targets ≠ [])
-    (htargets_nd : (targets.map GSplitPendingTarget.pipeId).Nodup)
-    (htargets_disj : targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg))
+    (_htargets_ne : targets ≠ [])
+    (_htargets_nd : (targets.map GSplitPendingTarget.pipeId).Nodup)
+    (_htargets_disj : targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg))
     (hA : Ω.lookupAbs? aid = some A) (hA_vals : A.vals = pre ++ [.loanMut ℓ τ_in] ++ suf)
-    (huniqA : Ω.UniqueAbsAt aid) (hbor : Ω.lookupHole? h_borrow = some (.borrowMut ℓ v_gb))
-    (hnotInBor : h_borrow.insideBorrowedValue = false) (hnotInAbs : h_borrow.insideAbs = false)
-    (hborTy : τ_in.hasBorrowsOf tps = true)
-    (hsize : sizeEqBool v_gb.ty τ_in = true) (hty_gb : v_gb.ty.eqUpToRegions τ_in = true)
+    (_huniqA : Ω.UniqueAbsAt aid) (_hbor : Ω.lookupHole? h_borrow = some (.borrowMut ℓ v_gb))
+    (_hnotInBor : h_borrow.insideBorrowedValue = false) (hnotInAbs : h_borrow.insideAbs = false)
+    (_hborTy : τ_in.hasBorrowsOf tps = true)
+    (_hsize : sizeEqBool v_gb.ty τ_in = true) (_hty_gb : v_gb.ty.eqUpToRegions τ_in = true)
     (hupd₁ : Ω.updateHole? h_borrow (.bot (.refMut 0 v_gb.ty)) = some Ω₁)
     (hupd₂ : Ω₁.updateHole? (.inAbs aid pre.length .hole) (.ignored τ_in) = some Ω₂)
     (hpipes : ∀ t ∈ targets, ∃ A_pipe,
@@ -1375,7 +1391,7 @@ theorem postSplitPendingAndClear_fanoutInv {tps : List TyParamDecl} {θ : TySubs
          A_pipe.isImplicit = true ∧
          ∀ r ∈ t.R_reg, r ∈ A_pipe.regions ∧
            ∃ tp ∈ tps, tp.noBorrows = false ∧ tp.implicitRegion = some r ∧ τ_in = .tvar tp.id))
-    (hsplit_ign : (splitPendingByTyGen tps (targets.flatMap GSplitPendingTarget.R_reg) v_gb τ_in).1 = .ignored τ_in)
+    (_hsplit_ign : (splitPendingByTyGen tps (targets.flatMap GSplitPendingTarget.R_reg) v_gb τ_in).1 = .ignored τ_in)
     (hinv : FanoutStmtInv tps θ Ω) :
     FanoutStmtInv tps θ ((updateGAbsListMulti tps Ω₂ targets v_gb τ_in).updateAbsVals aid (pre ++ suf)) := by
   obtain ⟨her, hadj, huniqAll⟩ := hinv
@@ -1420,11 +1436,11 @@ theorem postSplitPendingAndClear_fanoutInv {tps : List TyParamDecl} {θ : TySubs
           · exact List.mem_append_left _ (List.mem_append_left _ hp_pre)
           · exact List.mem_append_right _ hp_suf
         · exact hpp p hp2
-    · exact erasedAbsEmptyVals_reorgGen (taintFloor := false) tps θ
-        (ReorgGen.splitPendingMutBorrow htargets_ne htargets_nd htargets_disj
-          (lookupHole?_inAbs_mid_fan hA hA_vals) rfl hbor hnotInBor hnotInAbs hborTy
-          hsize hty_gb hupd₁ (hsplit_ign ▸ hupd₂) hpipes huniqA)
-        her huniqAll (hvalid hb)
+    · have hnonEr := (hvalid hb).2.2.2.2.2.2.2.1
+      refine erasedAbsEmptyVals_updateGAbsListMulti tps θ her₂ _ _ _ (fun t ht B hB hBeq => ?_)
+      obtain ⟨A_pipe, hAp, _⟩ := hnonEr t ht
+      obtain ⟨_, _, huniqP, _⟩ := hpipes t ht
+      rwa [uniqueAbsAt_all_eq_fan hAp huniqP B hB hBeq]
   have hadj_mid := pipePairsAdjacent_updateGAbsListMulti tps hadj₂ targets v_gb τ_in
   have huniqAll_mid : ∀ id, (updateGAbsListMulti tps Ω₂ targets v_gb τ_in).UniqueAbsAt id :=
     fun id => uniqueAbsAt_updateGAbsListMulti tps (huniqAll₂ id) targets v_gb τ_in
@@ -1493,6 +1509,13 @@ private theorem substGAbsProj?_pending_inv_top {tps : List TyParamDecl} {θ : Ty
   cases p <;> dsimp only [substGAbsProj?] at h <;> split at h <;> cases h
   simp [GAbsProj.isPendingProjBorrowsGen, GAbsProj.containsLoan]
 
+private theorem substGAbsProjDedup?_pending_inv_top {tps : List TyParamDecl} {θ : TySubst}
+    {p : GAbsProj} {ℓ' : LLBC.Loan} {τ' : LLBCSharp.Ty} {R' : List LLBC.RegionVar}
+    (h : substGAbsProjDedup? tps θ p = some (.pendingProjBorrows ℓ' τ' R')) :
+    p.isPendingProjBorrowsGen = true ∧ p.containsLoan ℓ' = true := by
+  cases p <;> dsimp only [substGAbsProjDedup?] at h <;> split at h <;> cases h
+  simp [GAbsProj.isPendingProjBorrowsGen, GAbsProj.containsLoan]
+
 private theorem substGAbsProjAt?_pending_inv_top {tps : List TyParamDecl} {θ : TySubst}
     {c : LLBC.RegionVar} {p : GAbsProj} {ℓ' : LLBC.Loan} {τ' : LLBCSharp.Ty} {R' : List LLBC.RegionVar}
     (h : substGAbsProjAt? tps θ c p = some (.pendingProjBorrows ℓ' τ' R')) :
@@ -1541,6 +1564,8 @@ theorem postSplitPendingAndClear_substFanout_itree {E : Effect} {R : Type}
            ∃ tp ∈ tps, tp.noBorrows = false ∧ tp.implicitRegion = some r ∧ τ_in = .tvar tp.id))
     (hsplit_valid : (substGTySym θ τ_in).hasBorrows = true →
       ReorgGen.splitPendingValidFanout false tps θ Ω₂ (.inAbs aid pre.length .hole) ℓ τ_in v_gb targets)
+    (hsplit_taint : (substGTySym θ τ_in).hasBorrows = true →
+      ReorgGen.splitPendingTaintOkFanout false tps θ Ω₂ τ_in v_gb targets)
     (k_r : ContITree E R) :
     let Ω_c := substGStateFanout tps θ Ω
     let Ω_mid_c := postSplitPendingClearMidStateFanout tps θ Ω₂ aid pre suf τ_in v_gb targets
@@ -1669,7 +1694,7 @@ theorem postSplitPendingAndClear_substFanout_itree {E : Effect} {R : Type}
         have hp_orig : p.isPendingProjBorrowsGen = true ∧ p.containsLoan ℓ = true := by
           split at hp_sub
           · exact substGAbsProjAt?_pending_inv_top hp_sub
-          · exact substGAbsProj?_pending_inv_top hp_sub
+          · exact substGAbsProjDedup?_pending_inv_top hp_sub
         have hB_in_Ω₂ : ∃ B₂ ∈ Ω₂.abs, B₂.absId = B.absId ∧ B₂.projs = B.projs := by
           have hB₁ : B ∈ Ω₁.abs := by rw [updateHole?_insideAbs_false_abs_top hupd₁ hnotInAbs]; exact hB
           have hB₂_mem : { B with vals := if B.absId == aid then pre ++ [.ignored (.tvar tp_id)] ++ suf else B.vals } ∈ Ω₂.abs := by
@@ -1700,7 +1725,7 @@ theorem postSplitPendingAndClear_substFanout_itree {E : Effect} {R : Type}
               · exact absurd (@substGAbsProjAt?_eq_none_of_substGAbsProj?_eq_none tps θ _
                   (.pendingProjBorrows ℓ (.tvar tp_id) t.R_reg)
                   (by simp [substGAbsProj?, hregs_nil t ht])) (fun h => by rw [hp_sub] at h; cases h)
-              · simp [substGAbsProj?, hregs_nil t ht] at hp_sub
+              · simp [substGAbsProjDedup?, flatMap_mapRegionDedup_eraseDups_isEmpty, hregs_nil t ht] at hp_sub
           · have hop := hother_pend B₂ hB₂ p
             simp only [hf] at hop
             exact hop (List.mem_append_right _ hp_suf) ⟨hp_orig.1, Or.inl hp_orig.2⟩
@@ -1792,7 +1817,8 @@ theorem postSplitPendingAndClear_substFanout_itree {E : Effect} {R : Type}
     rw [hmid_eq, hk_eq]
     have hreorg := reorgGen_splitPendingMutBorrow_fanout_sound false tps θ htargets_ne htargets_nd
       htargets_disj hloan rfl hbor hnotInBor hnotInAbs hborTy hsize hty_gb hupd₁
-      (hsplit_ign ▸ hupd₂) hpipes' huniqA her huniqAll (by dsimp only [ReorgGen.validFanout]; exact hv_split) k_r
+      (hsplit_ign ▸ hupd₂) hpipes' huniqA her huniqAll
+      (by dsimp only [ReorgGen.validFanout]; exact ⟨hv_split, hsplit_taint hb⟩) k_r
     refine ⟨hreorg, ?_⟩
     let S_mid := updateGAbsListMulti tps Ω₂ targets v_gb τ_in
     have hA_mid : S_mid.lookupAbs? aid = some { A with vals := pre ++ [.ignored τ_in] ++ suf } := by
@@ -1803,7 +1829,7 @@ theorem postSplitPendingAndClear_substFanout_itree {E : Effect} {R : Type}
       erasedAbsEmptyVals_reorgGen (taintFloor := false) tps θ
         (ReorgGen.splitPendingMutBorrow htargets_ne htargets_nd htargets_disj hloan rfl hbor
           hnotInBor hnotInAbs hborTy hsize hty_gb hupd₁ (hsplit_ign ▸ hupd₂) hpipes' huniqA)
-        her huniqAll hv_split
+        her huniqAll ⟨hv_split, hsplit_taint hb⟩
     have hclear_ign : (GVal.ignored τ_in).hasNoLoansOrBorrows tps = true := rfl
     have hA_mid_a : S_mid.lookupAbs? ({ A with vals := pre ++ [GVal.ignored τ_in] ++ suf }).absId =
         some { A with vals := pre ++ [GVal.ignored τ_in] ++ suf } := by
@@ -1924,6 +1950,22 @@ def expandFanoutAbsIds (tps : List TyParamDecl) (θ : TySubst) (g_ids : List LLB
     List LLBCSharp.AbsId :=
   g_ids.flatMap fun aid => (List.range (maxFanoutCount tps θ)).map (fanoutAbsId aid)
 
+private theorem eraseDups_length_le_top {α : Type} [BEq α] :
+    ∀ xs : List α, xs.eraseDups.length ≤ xs.length := by
+  have hloop : ∀ xs acc : List α,
+      (List.eraseDupsBy.loop (· == ·) xs acc).length ≤ acc.length + xs.length := by
+    intro xs
+    induction xs with
+    | nil => intro acc; simp [List.eraseDupsBy.loop]
+    | cons x xs ih =>
+      intro acc
+      dsimp only [List.eraseDupsBy.loop]
+      split
+      · exact Nat.le_trans (ih _) (by simp [List.length_cons])
+      · exact Nat.le_trans (ih _) (by simp [List.length_cons]; omega)
+  intro xs
+  simpa [List.eraseDups, List.eraseDupsBy] using hloop xs []
+
 theorem fanoutCount_le_maxFanoutCount (tps : List TyParamDecl) (θ : TySubst) (B : GRegionAbs) :
     B.fanoutCount tps θ ≤ maxFanoutCount tps θ := by
   dsimp only [GRegionAbs.fanoutCount, maxFanoutCount]
@@ -1937,17 +1979,20 @@ theorem fanoutCount_le_maxFanoutCount (tps : List TyParamDecl) (θ : TySubst) (B
         cases rs with
         | cons _ _ => simp [GRegionAbs.isFannedOut, hreg] at hBf
         | nil =>
-          simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+          simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, mapRegionDedup]
           dsimp only [mapRegion]
           cases hf : tps.find? (fun tp => tp.implicitRegion == some r) with
-          | none => simp
+          | none =>
+            exact Nat.le_trans (Nat.le_trans (eraseDups_length_le_top _) (eraseDups_length_le_top _))
+              (by simp)
           | some tp =>
             have hmem : (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.length ∈
                 tps.map (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.length) :=
               List.mem_map.mpr ⟨tp, List.mem_of_find?_eq_some hf, rfl⟩
             have hle := (le_foldl_max_fan _ 0).2 _ hmem
             simp only [substGTySym, substGTy, Bool.false_eq_true, ↓reduceIte]
-            exact Nat.le_trans hle (Nat.le_add_left _ _)
+            exact Nat.le_trans (Nat.le_trans (eraseDups_length_le_top _) (eraseDups_length_le_top _))
+              (Nat.le_trans hle (Nat.le_add_left _ _))
   · simp
 
 theorem fanoutAbsId_mem_expand_iff (tps : List TyParamDecl) (θ : TySubst)
@@ -3120,6 +3165,43 @@ theorem symEvalContGen_invPreserved_fanout {tps : List TyParamDecl} {gprog : GPr
 end
 
 mutual
+def SymEvalStmtGenSplitTaintOk_fan {tps : List TyParamDecl} {gprog : GProg} {gexterns : List GFunSig}
+    (θ : TySubst) (g_ids : List LLBCSharp.AbsId) (b : Bool) :
+    {Ω : GState} → {s : GStmt} → {S : List (LLBCSharp.Outcome × GState)} →
+      SymEvalStmtGen tps gprog gexterns Ω s S → Prop
+  | _, _, _, .reorg _ he => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .skip _ => True
+  | _, _, _, .seq he₀ hc =>
+    SymEvalStmtGenSplitTaintOk_fan θ g_ids b he₀ ∧ SymEvalContGenSplitTaintOk_fan θ g_ids b hc
+  | _, _, _, .ifTrue _ he => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .ifFalse _ he => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .ifSymbolic _ _ he₀ he₁ =>
+    SymEvalStmtGenSplitTaintOk_fan θ g_ids b he₀ ∧ SymEvalStmtGenSplitTaintOk_fan θ g_ids b he₁
+  | _, _, _, .matchSumLeft _ _ he => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .matchSumRight _ _ he => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .output _ _ | _, _, _, .assign _ _ _
+  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .brk _ _ | _, _, _, .cont _ _
+  | _, _, _, .callSymbolic .. => True
+  | _, _, _, .postReorg he _ _ => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .join he _ _ => SymEvalStmtGenSplitTaintOk_fan θ g_ids b he
+  | _, _, _, .postSplitPendingAndClear (Ω₂ := Ω₂) (τ_in := τ_in) (v_gb := v_gb)
+      (targets := targets) he .. =>
+    SymEvalStmtGenSplitTaintOk_fan θ g_ids b he ∧
+    ((substGTySym θ τ_in).hasBorrows = true →
+      (b = true → ∀ t ∈ targets, t.pipeId ∈ g_ids) ∧
+      (b = false → ReorgGen.splitPendingTaintOkFanout false tps θ Ω₂ τ_in v_gb targets))
+
+def SymEvalContGenSplitTaintOk_fan {tps : List TyParamDecl} {gprog : GProg} {gexterns : List GFunSig}
+    (θ : TySubst) (g_ids : List LLBCSharp.AbsId) (b : Bool) :
+    {S₀ : List (LLBCSharp.Outcome × GState)} → {s : GStmt} → {S : List (LLBCSharp.Outcome × GState)} →
+      SymEvalContGen tps gprog gexterns S₀ s S → Prop
+  | _, _, _, .nil _ => True
+  | _, _, _, .consUnit he₁ hr =>
+    SymEvalStmtGenSplitTaintOk_fan θ g_ids b he₁ ∧ SymEvalContGenSplitTaintOk_fan θ g_ids b hr
+  | _, _, _, .consOther _ hr => SymEvalContGenSplitTaintOk_fan θ g_ids b hr
+end
+
+mutual
 
 theorem symEvalStmtGen_substFanout_itree {E : Effect} {R : Type}
     {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -3134,48 +3216,49 @@ theorem symEvalStmtGen_substFanout_itree {E : Effect} {R : Type}
       ks.length = S.length →
       FanoutStmtInv tps θ Ω →
       symEvalStmtGen_validFanout reorgHint relHint θ d →
+      SymEvalStmtGenSplitTaintOk_fan θ [] false d →
       LLBCSharp.SymEvalStmtITree prog fnEnv (substGStateFanout tps θ Ω) (substGStmtSym θ s)
         (S.map fun p => (p.1, substGStateFanout tps θ p.2)) ks
         (synthSymEvalStmtGenITreeFanout reorgHint relHint prog fnEnv θ d ks)
-  | _, _, _, .reorg hreorg heval, ks, hlen, ⟨her, hadj, huniq⟩, hv => by
+  | _, _, _, .reorg hreorg heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hst => by
     have hinv₁ : FanoutStmtInv tps θ _ :=
       ⟨erasedAbsEmptyVals_reorgGen tps θ hreorg her huniq hv.1,
        pipePairsAdjacent_reorgGen hreorg hadj,
        fun aid => uniqueAbsAt_reorgGen hreorg aid (huniq aid)⟩
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval ks hlen hinv₁ hv.2
+      heval ks hlen hinv₁ hv.2 hst
     exact .reorg (reorgGen_substFanout_itree_comp hval false hreorg her huniq hadj hv.1 _) heval_c
-  | Ω, _, _, .skip _, ks, hlen, _, _ => by
+  | Ω, _, _, .skip _, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_skip_fanout_lower tps θ Ω (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .seq heval₀ hcont, ks, hlen, hinv, hv => by
+  | _, _, _, .seq heval₀ hcont, ks, hlen, hinv, hv, hst => by
     have hinv₀ := symEvalStmtGen_inv_fanout θ heval₀ hinv
       (symEvalStmtGen_invPreserved_fanout reorgHint relHint θ himp_uniq heval₀ hv.1)
     have hcont_c := symEvalContGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      hcont ks hlen hinv₀ hv.2
+      hcont ks hlen hinv₀ hv.2 hst.2
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval₀ (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ hcont ks) hcont_c.1 hinv hv.1
+      heval₀ (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ hcont ks) hcont_c.1 hinv hv.1 hst.1
     exact symEvalStmtGen_seq_fanout_lower tps θ heval_c hcont_c.2
-  | Ω, _, _, .ifTrue hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv => by
+  | Ω, _, _, .ifTrue hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hst => by
     have htys := evalOpGen_envTypesPreserved_fanout tps θ hcond her huniq hv.1
     have hinv' : FanoutStmtInv tps θ _ :=
       ⟨evalOpGen_erasedAbsEmptyVals_fanout tps θ her hcond,
        evalOpGen_pipePairsAdjacent_fanout hadj hcond,
        evalOpGen_uniqueAbsAt_fanout huniq hcond⟩
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval ks hlen hinv' hv.2
+      heval ks hlen hinv' hv.2 hst
     exact symEvalStmtGen_ifTrue_fanout_lower hval her huniq hcond htys heval_c
-  | Ω, _, _, .ifFalse hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv => by
+  | Ω, _, _, .ifFalse hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hst => by
     have htys := evalOpGen_envTypesPreserved_fanout tps θ hcond her huniq hv.1
     have hinv' : FanoutStmtInv tps θ _ :=
       ⟨evalOpGen_erasedAbsEmptyVals_fanout tps θ her hcond,
        evalOpGen_pipePairsAdjacent_fanout hadj hcond,
        evalOpGen_uniqueAbsAt_fanout huniq hcond⟩
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval ks hlen hinv' hv.2
+      heval ks hlen hinv' hv.2 hst
     exact symEvalStmtGen_ifFalse_fanout_lower hval her huniq hcond htys heval_c
   | Ω, _, _, .ifSymbolic (Ω' := Ω') (σ := σ) (S₀ := S₀) (S₁ := S₁) hcond hsym heval₀ heval₁,
-      ks, hlen, ⟨her, hadj, huniq⟩, hv => by
+      ks, hlen, ⟨her, hadj, huniq⟩, hv, hst => by
     simp only [List.length_append] at hlen
     have hlen₀ : (ks.take S₀.length).length = S₀.length := List.length_take_of_le (by omega)
     have hlen₁ : (ks.drop S₀.length).length = S₁.length := by rw [List.length_drop]; omega
@@ -3192,48 +3275,48 @@ theorem symEvalStmtGen_substFanout_itree {E : Effect} {R : Type}
        pipePairsAdjacent_substSym_fanout hadj' _ _,
        uniqueAbsAt_substSym_fanout huniq' _ _⟩
     have heval₀_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval₀ (ks.take S₀.length) hlen₀ hinv₀ hv.2.2.2.2.1
+      heval₀ (ks.take S₀.length) hlen₀ hinv₀ hv.2.2.2.2.1 hst.1
     have heval₁_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval₁ (ks.drop S₀.length) hlen₁ hinv₁ hv.2.2.2.2.2
+      heval₁ (ks.drop S₀.length) hlen₁ hinv₁ hv.2.2.2.2.2 hst.2
     have hif := symEvalStmtGen_ifSymbolic_fanout_lower hval her huniq hcond hsym
       hv.2.1 hv.2.2.1 hv.2.2.2.1 htys heval₀_c heval₁_c
     rw [List.take_append_drop, ← List.map_append] at hif
     exact hif
-  | Ω, _, _, .matchSumLeft hread hleft heval, ks, hlen, hinv, hv =>
+  | Ω, _, _, .matchSumLeft hread hleft heval, ks, hlen, hinv, hv, hst =>
     symEvalStmtGen_matchSumLeft_fanout_lower tps θ hinv.1 hinv.2.2 hread hleft
       (symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-        heval ks hlen hinv hv)
-  | Ω, _, _, .matchSumRight hread hright heval, ks, hlen, hinv, hv =>
+        heval ks hlen hinv hv hst)
+  | Ω, _, _, .matchSumRight hread hright heval, ks, hlen, hinv, hv, hst =>
     symEvalStmtGen_matchSumRight_fanout_lower tps θ hinv.1 hinv.2.2 hread hright
       (symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-        heval ks hlen hinv hv)
-  | Ω, _, _, .output hread hcopy, ks, hlen, ⟨her, _, huniq⟩, _ => by
+        heval ks hlen hinv hv hst)
+  | Ω, _, _, .output hread hcopy, ks, hlen, ⟨her, _, huniq⟩, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_output_fanout_lower hval her huniq hread hcopy (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .assign hrv hupd hfresh, ks, hlen, ⟨her, _, huniq⟩, hv => by
+  | Ω, _, _, .assign hrv hupd hfresh, ks, hlen, ⟨her, _, huniq⟩, hv, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     have htys := evalRvalGen_envTypesPreserved_fanout tps θ hrv her huniq hv
     exact symEvalStmtGen_assign_fanout_lower hval her huniq hrv hupd hfresh htys (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .ret _, ks, hlen, _, _ => by
+  | Ω, _, _, .ret _, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_ret_fanout_lower tps θ Ω (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .panic _, ks, hlen, _, _ => by
+  | Ω, _, _, .panic _, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_panic_fanout_lower tps θ Ω (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .brk Ω i, ks, hlen, _, _ => by
+  | _, _, _, .brk Ω i, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_brk_fanout_lower tps θ Ω i (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .cont Ω i, ks, hlen, _, _ => by
+  | _, _, _, .cont Ω i, ks, hlen, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_cont_fanout_lower tps θ Ω i (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .callSymbolic .., _, _, _, hv => False.elim hv
-  | _, _, _, .postReorg (S₀ := S₀) (S := S) heval hreorg hback, ks, hlen, hinv, hv => by
+  | _, _, _, .callSymbolic .., _, _, _, hv, _ => False.elim hv
+  | _, _, _, .postReorg (S₀ := S₀) (S := S) heval hreorg hback, ks, hlen, hinv, hv, hst => by
     let K₀ : List (LLBCSharp.ContITree E R) := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
       lowerReorgGenContFanout tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
     have hlen₀ : S₀.length = K₀.length := by simp [K₀]
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval K₀ hlen₀.symm hinv hv.1
+      heval K₀ hlen₀.symm hinv hv.1 hst
     have hinv_S₀ := symEvalStmtGen_inv_fanout θ heval hinv
       (symEvalStmtGen_invPreserved_fanout reorgHint relHint θ himp_uniq heval hv.1)
     refine LLBCSharp.SymEvalStmtITree.postReorg heval_c (by simp [hlen₀]) (by simp [hlen]) ?_ ?_
@@ -3263,13 +3346,13 @@ theorem symEvalStmtGen_substFanout_itree {E : Effect} {R : Type}
         hinv_p.1 hinv_p.2.2 hinv_p.2.1 (hv.2.2 (r', Ω₁) hq_mem) (fun _ => ITree.panic)
       exact ⟨substGStateFanout tps θ w.1.2, _, _, List.mem_map.mpr ⟨(r', w.1.2), hp_mem, rfl⟩,
         by simpa [taintFloorState] using hre⟩
-  | _, _, _, .join (S₀ := S₀) (S := S) heval hjoin hback, ks, hlen, hinv, hv => by
+  | _, _, _, .join (S₀ := S₀) (S := S) heval hjoin hback, ks, hlen, hinv, hv, hst => by
     let K₀ : List (LLBCSharp.ContITree E R) := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
       synthStateRelGenITreeFanout tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
     have hlen₀ : S₀.length = K₀.length := by simp [K₀]
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval K₀ hlen₀.symm hinv hv.1
+      heval K₀ hlen₀.symm hinv hv.1 hst
     have hinv_S₀ := symEvalStmtGen_inv_fanout θ heval hinv
       (symEvalStmtGen_invPreserved_fanout reorgHint relHint θ himp_uniq heval hv.1)
     refine symEvalStmtGen_join_fanout_lower tps θ heval_c hlen₀ hlen.symm ?_ ?_
@@ -3298,16 +3381,17 @@ theorem symEvalStmtGen_substFanout_itree {E : Effect} {R : Type}
       (pre := pre) (suf := suf) (h_borrow := h_borrow) (ℓ := ℓ) (τ_in := τ_in) (v_gb := v_gb)
       (targets := targets) heval htargets_ne htargets_nd htargets_disj hpipe_ne hA hA_vals huniqA
       hbor hnotInBor hnotInAbs hborTy _ _ hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend
-      hfree_end, ks, hlen, hinv, hv => by
+      hfree_end, ks, hlen, hinv, hv, hst => by
     let k_r := ks.headD (fun _ => ITree.panic)
     let k_mid := synthPostSplitPendingClearITreeFanout tps θ Ω Ω₂ aid pre.length h_borrow ℓ τ_in targets k_r
     have heval_c := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval [k_mid] rfl hinv hv.1
+      heval [k_mid] rfl hinv hv.1 hst.1
     have hinv_mid := symEvalStmtGen_inv_fanout θ heval hinv
       (symEvalStmtGen_invPreserved_fanout reorgHint relHint θ himp_uniq heval hv.1) _ List.mem_cons_self
     have hpsp := postSplitPendingAndClear_substFanout_itree himp_uniq hinv_mid.1 hinv_mid.2.2
       htargets_ne htargets_nd htargets_disj hpipe_ne hA hA_vals huniqA hbor hnotInBor hnotInAbs
-      hborTy hsize hty_gb hsplit_ign hupd₁ (hsplit_ign ▸ hupd₂) hpipes hother_pend hfree_end hv.2 k_r
+      hborTy hsize hty_gb hsplit_ign hupd₁ (hsplit_ign ▸ hupd₂) hpipes hother_pend hfree_end hv.2
+      (fun hb => (hst.2 hb).2 rfl) k_r
     have heval_mid : LLBCSharp.SymEvalStmtITree prog fnEnv (substGStateFanout tps θ Ω₀)
         (substGStmtSym θ s)
         [(r, postSplitPendingClearMidStateFanout tps θ Ω₂ aid pre suf τ_in v_gb targets)] [k_r]
@@ -3348,6 +3432,7 @@ theorem symEvalContGen_substFanout_itree {E : Effect} {R : Type}
       ks.length = S.length →
       (∀ p ∈ S₀, FanoutStmtInv tps θ p.2) →
       symEvalContGen_validFanout reorgHint relHint θ c →
+      SymEvalContGenSplitTaintOk_fan θ [] false c →
       (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ c ks).length = S₀.length ∧
       LLBCSharp.SymEvalContITree prog fnEnv
         (S₀.map fun p => (p.1, substGStateFanout tps θ p.2))
@@ -3355,29 +3440,29 @@ theorem symEvalContGen_substFanout_itree {E : Effect} {R : Type}
         (S.map fun p => (p.1, substGStateFanout tps θ p.2))
         ks
         (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ c ks)
-  | _, _, _, .nil _, ks, hlen, _, _ => by
+  | _, _, _, .nil _, ks, hlen, _, _, _ => by
     cases ks with
     | nil => exact ⟨rfl, symEvalContGen_nil_fanout_lower tps θ _⟩
     | cons _ _ => simp at hlen
-  | _, _, _, .consUnit (S₁ := S₁) (S := S_rest) heval₁ hrest, ks, hlen, hinv₀, hv => by
+  | _, _, _, .consUnit (S₁ := S₁) (S := S_rest) heval₁ hrest, ks, hlen, hinv₀, hv, hst => by
     simp only [List.length_append] at hlen
     have hlen₁ : (ks.take S₁.length).length = S₁.length := List.length_take_of_le (by omega)
     have hlen₂ : (ks.drop S₁.length).length = S_rest.length := by rw [List.length_drop]; omega
     have h₁ := symEvalStmtGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      heval₁ (ks.take S₁.length) hlen₁ (hinv₀ _ List.mem_cons_self) hv.1
+      heval₁ (ks.take S₁.length) hlen₁ (hinv₀ _ List.mem_cons_self) hv.1 hst.1
     have h₂ := symEvalContGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-      hrest (ks.drop S₁.length) hlen₂ (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv.2
+      hrest (ks.drop S₁.length) hlen₂ (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv.2 hst.2
     refine ⟨by simp [synthSymEvalContGenITreeFanout, h₂.1], ?_⟩
     have hres := symEvalContGen_consUnit_fanout_lower tps θ h₁ h₂.2
     rw [List.take_append_drop] at hres
     exact hres
-  | _, _, _, .consOther hne hrest, ks, hlen, hinv₀, hv => by
+  | _, _, _, .consOther hne hrest, ks, hlen, hinv₀, hv, hst => by
     cases ks with
     | nil => simp at hlen
     | cons k ks' =>
       simp only [List.length_cons, Nat.succ.injEq] at hlen
       have h₂ := symEvalContGen_substFanout_itree reorgHint relHint prog fnEnv θ hval himp_uniq
-        hrest ks' hlen (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv
+        hrest ks' hlen (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv hst
       refine ⟨by simp [synthSymEvalContGenITreeFanout, h₂.1], ?_⟩
       exact symEvalContGen_consOther_fanout_lower tps θ hne h₂.2
 
@@ -3718,6 +3803,24 @@ private theorem taintAbsIds_updateAbsListMulti_fan (ids : List LLBCSharp.AbsId) 
     | some t =>
       by_cases hid : A.absId ∈ ids <;> simp [taintAbsOf, taintAbsNoPureShr, hid]
 
+private theorem taintAbsIds_updateAbsListMultiKeepNoPureShr_fan (ids : List LLBCSharp.AbsId) (b : Bool)
+    (Ω : LLBCSharp.State) (targets : List LLBCSharp.SplitPendingTarget) (v_gb : LLBCSharp.Val) (τ_in : LLBCSharp.Ty) :
+    taintAbsIds ids b (updateAbsListMultiKeepNoPureShr Ω targets v_gb τ_in) =
+      updateAbsListMultiKeepNoPureShr (taintAbsIds ids b Ω) targets v_gb τ_in := by
+  cases b
+  · rfl
+  · rcases Ω with ⟨env, abs⟩
+    dsimp only [taintAbsIds_true, updateAbsListMultiKeepNoPureShr]
+    congr 1
+    simp only [List.map_map, Function.comp_def]
+    refine List.map_congr_left fun A _ => ?_
+    simp only [taintAbsOf_absId]
+    cases targets.find? (fun t => t.pipeId == A.absId) with
+    | none => rfl
+    | some t =>
+      dsimp only [taintAbsOf, taintAbsNoPureShr]
+      split <;> rfl
+
 private theorem taintGStateAbsIds_updateGAbsListMulti_fan (ids : List LLBCSharp.AbsId) (b : Bool)
     (tps : List TyParamDecl) (Ω : GState) (targets : List GSplitPendingTarget) (v_gb : GVal) (τ_in : GTy) :
     taintGStateAbsIds ids b (updateGAbsListMulti tps Ω targets v_gb τ_in) =
@@ -3745,6 +3848,63 @@ private theorem expandGSplitTargets_taint_fan (ids : List LLBCSharp.AbsId) (b : 
   | none => rfl
   | some A_pipe => simp
 
+private theorem splitPendingTaintOkFanout_taint_fan (g_ids : List LLBCSharp.AbsId) (b : Bool)
+    (tps : List TyParamDecl) (θ : TySubst) (Ω₂ : GState)
+    (τ_in : GTy) (v_gb : GVal) (targets : List GSplitPendingTarget)
+    (h : (b = true → ∀ t ∈ targets, t.pipeId ∈ g_ids) ∧
+         (b = false → ReorgGen.splitPendingTaintOkFanout false tps θ Ω₂ τ_in v_gb targets)) :
+    ReorgGen.splitPendingTaintOkFanout false tps θ (taintGStateAbsIds g_ids b Ω₂) τ_in v_gb targets := by
+  cases b
+  · simpa [taintGStateAbsIds_false] using h.2 rfl
+  · dsimp only [ReorgGen.splitPendingTaintOkFanout, taintFloorState]
+    simp only [Bool.false_eq_true, ↓reduceIte, expandGSplitTargets_taint_fan]
+    intro A hA tc hfind
+    rw [substGStateFanout_taintGStateAbsIds_univ, taintAbsIds_abs, List.mem_map] at hA
+    rcases hA with ⟨A₀, _, rfl⟩
+    have hmem_c : tc ∈ expandGSplitTargets tps θ Ω₂ τ_in targets :=
+      List.mem_of_find?_eq_some hfind
+    have hid_eq : tc.pipeId = (taintAbsOf (expandFanoutAbsIds tps θ g_ids) true A₀).absId := by
+      simpa [beq_iff_eq] using List.find?_some hfind
+    dsimp only [expandGSplitTargets] at hmem_c
+    rw [List.mem_flatMap] at hmem_c
+    rcases hmem_c with ⟨t, ht, htc⟩
+    cases hAp : Ω₂.lookupAbs? t.pipeId with
+    | none => simp [hAp] at htc
+    | some A_pipe =>
+      simp only [hAp] at htc
+      cases hAer : A_pipe.isErased tps θ with
+      | true => simp [hAer] at htc
+      | false =>
+        simp only [hAer, Bool.false_eq_true, ↓reduceIte] at htc
+        have hmem_cids : tc.pipeId ∈ expandFanoutAbsIds tps θ g_ids := by
+          cases hAf : A_pipe.isFannedOut with
+          | true =>
+            simp only [hAf, ↓reduceIte, List.mem_filterMap] at htc
+            rcases htc with ⟨⟨c, idx⟩, hzip, hif⟩
+            split at hif <;> cases hif
+            have hidx_lt : idx < (A_pipe.fanoutRegions tps θ).length := by
+              simpa using (mem_zipIdx_reorg (A_pipe.fanoutRegions tps θ) 0 c idx hzip).2.1
+            have hcnt_lt : idx < maxFanoutCount tps θ := by
+              have hcnt : A_pipe.fanoutCount tps θ = (A_pipe.fanoutRegions tps θ).length := by
+                simp [GRegionAbs.fanoutCount, hAer, hAf]
+              exact Nat.lt_of_lt_of_le (hcnt ▸ hidx_lt) (fanoutCount_le_maxFanoutCount tps θ A_pipe)
+            exact (fanoutAbsId_mem_expand_iff tps θ g_ids t.pipeId hcnt_lt).mpr (h.1 rfl t ht)
+          | false =>
+            simp only [hAf, Bool.false_eq_true, ↓reduceIte] at htc
+            split at htc
+            · cases htc
+            · simp only [List.mem_singleton] at htc
+              have hpipe_eq : tc.pipeId = fanoutAbsId t.pipeId 0 := by rw [htc]
+              rw [hpipe_eq]
+              have hpos : 0 < maxFanoutCount tps θ := by dsimp only [maxFanoutCount]; omega
+              exact (fanoutAbsId_mem_expand_iff tps θ g_ids t.pipeId hpos).mpr (h.1 rfl t ht)
+        have hmem_A : A₀.absId ∈ expandFanoutAbsIds tps θ g_ids := by
+          have h1 : (taintAbsOf (expandFanoutAbsIds tps θ g_ids) true A₀).absId = A₀.absId :=
+            taintAbsOf_absId _ _ _
+          rw [← h1, ← hid_eq]; exact hmem_cids
+        left
+        simp [taintAbsOf_noPureShr, hmem_A]
+
 private theorem splitPendingValidFanout_taint_fan (g_ids : List LLBCSharp.AbsId) (b : Bool)
     (tps : List TyParamDecl) (θ : TySubst) (Ω₂ : GState)
     (h_loan : GHole) (ℓ : LLBC.Loan) (τ_in : GTy) (v_gb : GVal) (targets : List GSplitPendingTarget)
@@ -3754,7 +3914,7 @@ private theorem splitPendingValidFanout_taint_fan (g_ids : List LLBCSharp.AbsId)
   rcases h with ⟨hne, hnd, hdisj, hty, hval, hsp, hup, hner, hpipes, hok, hnoOv, hnoNest, hbm⟩
   have hup' :
       taintFloorState false (substGStateFanout tps θ (updateGAbsListMulti tps (taintGStateAbsIds g_ids b Ω₂) targets v_gb τ_in)) =
-        taintFloorState false (LLBCSharp.updateAbsListMulti
+        taintFloorState false (updateAbsListMultiKeepNoPureShr
           (substGStateFanout tps θ (taintGStateAbsIds g_ids b Ω₂))
           (expandGSplitTargets tps θ (taintGStateAbsIds g_ids b Ω₂) τ_in targets)
           (substGVal θ v_gb) (substGTySym θ τ_in)) := by
@@ -3762,7 +3922,7 @@ private theorem splitPendingValidFanout_taint_fan (g_ids : List LLBCSharp.AbsId)
       substGStateFanout_taintGStateAbsIds_univ, substGStateFanout_taintGStateAbsIds_univ]
     dsimp only [taintFloorState] at hup ⊢
     simp only [Bool.false_eq_true, ↓reduceIte] at hup ⊢
-    rw [hup, taintAbsIds_updateAbsListMulti_fan]
+    rw [hup, taintAbsIds_updateAbsListMultiKeepNoPureShr_fan]
   refine ⟨by rw [expandGSplitTargets_taint_fan]; exact hne,
     by rw [expandGSplitTargets_taint_fan]; exact hnd,
     by rw [expandGSplitTargets_taint_fan]; exact hdisj,
@@ -3950,6 +4110,9 @@ private theorem symEvalStmtGen_postSplit_fanout_tainted {E : Effect} {R : Type}
     (hvalid₁ : symEvalStmtGen_validFanout reorgHint relHint θ heval)
     (hvalid₂ : (substGTySym θ τ_in).hasBorrows = true →
       ReorgGen.splitPendingValidFanout false tps θ Ω₂ (.inAbs aid pre.length .hole) ℓ τ_in v_gb targets)
+    (hsplit_taint : (substGTySym θ τ_in).hasBorrows = true →
+      (b = true → ∀ t ∈ targets, t.pipeId ∈ g_ids) ∧
+      (b = false → ReorgGen.splitPendingTaintOkFanout false tps θ Ω₂ τ_in v_gb targets))
     (k_r : LLBCSharp.ContITree E R)
     (heval_c : LLBCSharp.SymEvalStmtITree prog fnEnv
       (taintAbsIds (expandFanoutAbsIds tps θ g_ids) b (substGStateFanout tps θ Ω₀))
@@ -3997,7 +4160,8 @@ private theorem symEvalStmtGen_postSplit_fanout_tainted {E : Effect} {R : Type}
         exact ⟨taintGRegionAbsOf g_ids b Ap, by simp [taintGStateAbsIds_lookupAbs?, hl],
           by simpa [taintGRegionAbsOf_isImplicit] using hi,
           by simpa [taintGRegionAbsOf_regions] using hr⟩)
-    (fun hb => splitPendingValidFanout_taint_fan g_ids b tps θ Ω₂ _ ℓ τ_in v_gb targets (hvalid₂ hb)) k_r
+    (fun hb => splitPendingValidFanout_taint_fan g_ids b tps θ Ω₂ _ ℓ τ_in v_gb targets (hvalid₂ hb))
+    (fun hb => splitPendingTaintOkFanout_taint_fan g_ids b tps θ Ω₂ τ_in v_gb targets (hsplit_taint hb)) k_r
   dsimp only at hpsp
   rw [postSplitPendingClearMidStateFanout_taint, synthPostSplitPendingClearITreeFanout_taint,
     ← taintGStateAbsIds_updateGAbsListMulti_fan, taintGStateAbsIds_updateAbsVals,
@@ -4231,35 +4395,36 @@ theorem symEvalStmtGen_substFanout_tainted {E : Effect} {R : Type}
       ks.length = S.length → FanoutStmtInv tps θ Ω →
       symEvalStmtGen_validFanout reorgHint relHint θ d →
       SymEvalStmtGenTaintOk_fan relHint g_ids b d →
+      SymEvalStmtGenSplitTaintOk_fan θ g_ids b d →
       LLBCSharp.SymEvalStmtITree prog fnEnv
         (taintAbsIds (expandFanoutAbsIds tps θ g_ids) b (substGStateFanout tps θ Ω))
         (substGStmtSym θ s)
         (S.map fun p => (p.1, taintAbsIds (expandFanoutAbsIds tps θ g_ids) b (substGStateFanout tps θ p.2))) ks
         (synthSymEvalStmtGenITreeFanout reorgHint relHint prog fnEnv θ d ks)
-  | _, _, _, .reorg hreorg heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hok => by
+  | _, _, _, .reorg hreorg heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hok, hst => by
     have hinv₁ : FanoutStmtInv tps θ _ :=
       ⟨erasedAbsEmptyVals_reorgGen tps θ hreorg her huniq hv.1,
        pipePairsAdjacent_reorgGen hreorg hadj,
        fun aid => uniqueAbsAt_reorgGen hreorg aid (huniq aid)⟩
     have heval_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval ks hlen hinv₁ hv.2 hok
+      hval himp_uniq heval ks hlen hinv₁ hv.2 hok hst
     exact LLBCSharp.SymEvalStmtITree.reorg
       (taintAbsIds_reorgITreeM (expandFanoutAbsIds tps θ g_ids) b
         (reorgGen_substFanout_itree_comp hval false hreorg her huniq hadj hv.1 _))
       heval_c
-  | Ω, _, _, .skip _, ks, hlen, _, _, _ => by
+  | Ω, _, _, .skip _, ks, hlen, _, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact LLBCSharp.SymEvalStmtITree.skip _ (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .seq heval₀ hcont, ks, hlen, hinv, hv, hok => by
+  | _, _, _, .seq heval₀ hcont, ks, hlen, hinv, hv, hok, hst => by
     have hinv₀ := symEvalStmtGen_inv_fanout θ heval₀ hinv
       (symEvalStmtGen_invPreserved_fanout reorgHint relHint θ himp_uniq heval₀ hv.1)
     have hcont_c := symEvalContGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq hcont ks hlen hinv₀ hv.2 hok.2
+      hval himp_uniq hcont ks hlen hinv₀ hv.2 hok.2 hst.2
     have heval_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
       hval himp_uniq heval₀ (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ hcont ks)
-      hcont_c.1 hinv hv.1 hok.1
+      hcont_c.1 hinv hv.1 hok.1 hst.1
     exact LLBCSharp.SymEvalStmtITree.seq heval_c hcont_c.2
-  | Ω, _, _, .ifTrue hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hok => by
+  | Ω, _, _, .ifTrue hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hok, hst => by
     have ht := taintGStateAbsIds_erasedAbsEmptyVals_fan g_ids b her
     have hu : ∀ aid, (taintGStateAbsIds g_ids b Ω).UniqueAbsAt aid :=
       fun aid => (taintGStateAbsIds_uniqueAbsAt g_ids b Ω aid).mpr (huniq aid)
@@ -4270,10 +4435,10 @@ theorem symEvalStmtGen_substFanout_tainted {E : Effect} {R : Type}
        evalOpGen_pipePairsAdjacent_fanout hadj hcond,
        evalOpGen_uniqueAbsAt_fanout huniq hcond⟩
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval ks hlen hinv' hv.2 hok
+      hval himp_uniq heval ks hlen hinv' hv.2 hok hst
     rw [← substGStateFanout_taintGStateAbsIds_univ, ← map_taint_substGStateFanout_eq] at he_c ⊢
     exact symEvalStmtGen_ifTrue_fanout_lower hval ht hu hc htys he_c
-  | Ω, _, _, .ifFalse hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hok => by
+  | Ω, _, _, .ifFalse hcond heval, ks, hlen, ⟨her, hadj, huniq⟩, hv, hok, hst => by
     have ht := taintGStateAbsIds_erasedAbsEmptyVals_fan g_ids b her
     have hu : ∀ aid, (taintGStateAbsIds g_ids b Ω).UniqueAbsAt aid :=
       fun aid => (taintGStateAbsIds_uniqueAbsAt g_ids b Ω aid).mpr (huniq aid)
@@ -4284,11 +4449,11 @@ theorem symEvalStmtGen_substFanout_tainted {E : Effect} {R : Type}
        evalOpGen_pipePairsAdjacent_fanout hadj hcond,
        evalOpGen_uniqueAbsAt_fanout huniq hcond⟩
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval ks hlen hinv' hv.2 hok
+      hval himp_uniq heval ks hlen hinv' hv.2 hok hst
     rw [← substGStateFanout_taintGStateAbsIds_univ, ← map_taint_substGStateFanout_eq] at he_c ⊢
     exact symEvalStmtGen_ifFalse_fanout_lower hval ht hu hc htys he_c
   | Ω, _, _, .ifSymbolic (Ω' := Ω') (σ := σ) (S₀ := S₀) (S₁ := S₁) hcond hsym he₀ he₁,
-      ks, hlen, ⟨her, hadj, huniq⟩, hv, hok => by
+      ks, hlen, ⟨her, hadj, huniq⟩, hv, hok, hst => by
     simp only [List.length_append] at hlen
     have her' := evalOpGen_erasedAbsEmptyVals_fanout tps θ her hcond
     have hadj' := evalOpGen_pipePairsAdjacent_fanout hadj hcond
@@ -4303,36 +4468,36 @@ theorem symEvalStmtGen_substFanout_tainted {E : Effect} {R : Type}
        uniqueAbsAt_substSym_fanout huniq' _ _⟩
     have h0 := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
       hval himp_uniq he₀ (ks.take S₀.length) (List.length_take_of_le (by omega))
-      hinv₀ hv.2.2.2.2.1 hok.1
+      hinv₀ hv.2.2.2.2.1 hok.1 hst.1
     have h1 := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
       hval himp_uniq he₁ (ks.drop S₀.length) (by rw [List.length_drop]; omega)
-      hinv₁ hv.2.2.2.2.2 hok.2
+      hinv₁ hv.2.2.2.2.2 hok.2 hst.2
     exact symEvalStmtGen_ifSym_fanout_tainted g_ids b prog fnEnv θ hval hcond hsym
       hv.1 hv.2.1 hv.2.2.1 hv.2.2.2.1 her huniq ks (by simpa using hlen) h0 h1
-  | Ω, _, _, .matchSumLeft hr hl he, ks, hlen, hinv, hv, hok => by
+  | Ω, _, _, .matchSumLeft hr hl he, ks, hlen, hinv, hv, hok, hst => by
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq he ks hlen hinv hv hok
+      hval himp_uniq he ks hlen hinv hv hok hst
     rw [← substGStateFanout_taintGStateAbsIds_univ, ← map_taint_substGStateFanout_eq] at he_c ⊢
     exact symEvalStmtGen_matchSumLeft_fanout_lower tps θ
       (taintGStateAbsIds_erasedAbsEmptyVals_fan g_ids b hinv.1)
       (fun aid => (taintGStateAbsIds_uniqueAbsAt g_ids b Ω aid).mpr (hinv.2.2 aid))
       (taintReadPlaceGen_fan g_ids b hr) hl he_c
-  | Ω, _, _, .matchSumRight hr hrg he, ks, hlen, hinv, hv, hok => by
+  | Ω, _, _, .matchSumRight hr hrg he, ks, hlen, hinv, hv, hok, hst => by
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq he ks hlen hinv hv hok
+      hval himp_uniq he ks hlen hinv hv hok hst
     rw [← substGStateFanout_taintGStateAbsIds_univ, ← map_taint_substGStateFanout_eq] at he_c ⊢
     exact symEvalStmtGen_matchSumRight_fanout_lower tps θ
       (taintGStateAbsIds_erasedAbsEmptyVals_fan g_ids b hinv.1)
       (fun aid => (taintGStateAbsIds_uniqueAbsAt g_ids b Ω aid).mpr (hinv.2.2 aid))
       (taintReadPlaceGen_fan g_ids b hr) hrg he_c
-  | Ω, _, _, .output hr hc, ks, hlen, ⟨her, _, huniq⟩, _, _ => by
+  | Ω, _, _, .output hr hc, ks, hlen, ⟨her, _, huniq⟩, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen, List.map_singleton,
       ← substGStateFanout_taintGStateAbsIds_univ]
     exact symEvalStmtGen_output_fanout_lower hval
       (taintGStateAbsIds_erasedAbsEmptyVals_fan g_ids b her)
       (fun aid => (taintGStateAbsIds_uniqueAbsAt g_ids b Ω aid).mpr (huniq aid))
       (taintReadPlaceGen_fan g_ids b hr) (taintCopyValGen_fan g_ids b hc) (ks.headD (fun _ => ITree.panic))
-  | Ω, _, _, .assign hrv hupd hfr, ks, hlen, ⟨her, _, huniq⟩, hv, _ => by
+  | Ω, _, _, .assign hrv hupd hfr, ks, hlen, ⟨her, _, huniq⟩, hv, _, _ => by
     have ht := taintGStateAbsIds_erasedAbsEmptyVals_fan g_ids b her
     have hu : ∀ aid, (taintGStateAbsIds g_ids b Ω).UniqueAbsAt aid :=
       fun aid => (taintGStateAbsIds_uniqueAbsAt g_ids b Ω aid).mpr (huniq aid)
@@ -4345,47 +4510,47 @@ theorem symEvalStmtGen_substFanout_tainted {E : Effect} {R : Type}
       ← taintGStateAbsIds_setIdent, substGStateFanout_taintGStateAbsIds_univ] at ha
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen, List.map_singleton]
     exact ha
-  | _, _, _, .ret _, ks, hlen, _, _, _ => by
+  | _, _, _, .ret _, ks, hlen, _, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact LLBCSharp.SymEvalStmtITree.ret _ (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .panic _, ks, hlen, _, _, _ => by
+  | _, _, _, .panic _, ks, hlen, _, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact LLBCSharp.SymEvalStmtITree.panic _ (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .brk _ i, ks, hlen, _, _, _ => by
+  | _, _, _, .brk _ i, ks, hlen, _, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact LLBCSharp.SymEvalStmtITree.brk _ i (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .cont _ i, ks, hlen, _, _, _ => by
+  | _, _, _, .cont _ i, ks, hlen, _, _, _, _ => by
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact LLBCSharp.SymEvalStmtITree.cont _ i (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .callSymbolic .., _, _, _, hv, _ => False.elim hv
-  | _, _, _, .postReorg (S₀ := S₀) heval hreorg hback, ks, hlen, hinv, hv, hok => by
+  | _, _, _, .callSymbolic .., _, _, _, hv, _, _ => False.elim hv
+  | _, _, _, .postReorg (S₀ := S₀) heval hreorg hback, ks, hlen, hinv, hv, hok, hst => by
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
       lowerReorgGenContFanout tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval K₀ (by simp [K₀]) hinv hv.1 hok
+      hval himp_uniq heval K₀ (by simp [K₀]) hinv hv.1 hok hst
     exact symEvalStmtGen_postReorg_fanout_tainted g_ids b reorgHint relHint prog fnEnv θ hval himp_uniq
       heval hreorg hback ks hlen hinv hv.1 hv.2.1 hv.2.2 K₀ rfl he_c
-  | _, _, _, .join (S₀ := S₀) heval hjoin hback, ks, hlen, hinv, hv, hok => by
+  | _, _, _, .join (S₀ := S₀) heval hjoin hback, ks, hlen, hinv, hv, hok, hst => by
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
       synthStateRelGenITreeFanout tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval K₀ (by simp [K₀]) hinv hv.1 hok.1
+      hval himp_uniq heval K₀ (by simp [K₀]) hinv hv.1 hok.1 hst
     exact symEvalStmtGen_join_fanout_tainted g_ids b reorgHint relHint prog fnEnv θ hval himp_uniq
       heval hjoin hback ks hlen hinv hv.1 hv.2.1 hv.2.2 hok.2.1 hok.2.2 K₀ rfl he_c
   | _, _, _, .postSplitPendingAndClear (Ω := Ω) (Ω₂ := Ω₂) (aid := aid) (pre := pre) (h_borrow := h_borrow)
       (ℓ := ℓ) (τ_in := τ_in) (v_gb := v_gb) (targets := targets) heval hne hnd hdisj hpipe_ne hA hA_vals huniqA
       hbor hnotInBor hnotInAbs hborTy _ _ hsize hty_gb hsplit_ign hupd₁ hupd₂ hpipes hother_pend
-      hfree_end, ks, hlen, hinv, hv, hok => by
+      hfree_end, ks, hlen, hinv, hv, hok, hst => by
     let k_r := ks.headD (fun _ => ITree.panic)
     let k_mid := synthPostSplitPendingClearITreeFanout tps θ Ω Ω₂ aid pre.length h_borrow ℓ τ_in targets k_r
     have he_c := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval [k_mid] rfl hinv hv.1 hok
+      hval himp_uniq heval [k_mid] rfl hinv hv.1 hok hst.1
     rw [← list_eq_singleton_headD_top ks (fun _ => ITree.panic) hlen]
     exact symEvalStmtGen_postSplit_fanout_tainted g_ids b reorgHint relHint prog fnEnv θ hval himp_uniq
       heval hne hnd hdisj hpipe_ne hA hA_vals huniqA hbor hnotInBor hnotInAbs hborTy hsize hty_gb hsplit_ign
-      hupd₁ (hsplit_ign ▸ hupd₂) hpipes hother_pend hfree_end hinv hv.1 hv.2 k_r he_c
+      hupd₁ (hsplit_ign ▸ hupd₂) hpipes hother_pend hfree_end hinv hv.1 hv.2 hst.2 k_r he_c
 
 theorem symEvalContGen_substFanout_tainted {E : Effect} {R : Type}
     {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -4401,6 +4566,7 @@ theorem symEvalContGen_substFanout_tainted {E : Effect} {R : Type}
       ks.length = S.length → (∀ p ∈ S₀, FanoutStmtInv tps θ p.2) →
       symEvalContGen_validFanout reorgHint relHint θ c →
       SymEvalContGenTaintOk_fan relHint g_ids b c →
+      SymEvalContGenSplitTaintOk_fan θ g_ids b c →
       (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ c ks).length = S₀.length ∧
       LLBCSharp.SymEvalContITree prog fnEnv
         (S₀.map fun p => (p.1, taintAbsIds (expandFanoutAbsIds tps θ g_ids) b (substGStateFanout tps θ p.2)))
@@ -4408,30 +4574,30 @@ theorem symEvalContGen_substFanout_tainted {E : Effect} {R : Type}
         (S.map fun p => (p.1, taintAbsIds (expandFanoutAbsIds tps θ g_ids) b (substGStateFanout tps θ p.2)))
         ks
         (synthSymEvalContGenITreeFanout reorgHint relHint prog fnEnv θ c ks)
-  | _, _, _, .nil _, ks, hlen, _, _, _ => by
+  | _, _, _, .nil _, ks, hlen, _, _, _, _ => by
     cases ks with
     | nil => exact ⟨rfl, .nil _⟩
     | cons _ _ => simp at hlen
-  | _, _, _, .consUnit (S₁ := S₁) (S := S_rest) heval₁ hrest, ks, hlen, hinv₀, hv, hok => by
+  | _, _, _, .consUnit (S₁ := S₁) (S := S_rest) heval₁ hrest, ks, hlen, hinv₀, hv, hok, hst => by
     simp only [List.length_append] at hlen
     have hlen₁ : (ks.take S₁.length).length = S₁.length := List.length_take_of_le (by omega)
     have hlen₂ : (ks.drop S₁.length).length = S_rest.length := by rw [List.length_drop]; omega
     have h₁ := symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval₁ (ks.take S₁.length) hlen₁ (hinv₀ _ List.mem_cons_self) hv.1 hok.1
+      hval himp_uniq heval₁ (ks.take S₁.length) hlen₁ (hinv₀ _ List.mem_cons_self) hv.1 hok.1 hst.1
     have h₂ := symEvalContGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
       hval himp_uniq hrest (ks.drop S₁.length) hlen₂
-      (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv.2 hok.2
+      (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv.2 hok.2 hst.2
     refine ⟨by simp [synthSymEvalContGenITreeFanout, h₂.1], ?_⟩
     have hres := LLBCSharp.SymEvalContITree.consUnit h₁ h₂.2
     rw [← List.map_append, List.take_append_drop] at hres
     exact hres
-  | _, _, _, .consOther hne hrest, ks, hlen, hinv₀, hv, hok => by
+  | _, _, _, .consOther hne hrest, ks, hlen, hinv₀, hv, hok, hst => by
     cases ks with
     | nil => simp at hlen
     | cons k ks' =>
       simp only [List.length_cons, Nat.succ.injEq] at hlen
       have h₂ := symEvalContGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-        hval himp_uniq hrest ks' hlen (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv hok
+        hval himp_uniq hrest ks' hlen (fun q hq => hinv₀ q (List.mem_cons_of_mem _ hq)) hv hok hst
       refine ⟨by simp [synthSymEvalContGenITreeFanout, h₂.1], ?_⟩
       exact LLBCSharp.SymEvalContITree.consNonUnit hne h₂.2
 end
@@ -4489,9 +4655,13 @@ def GenDerivDagExitValidFanout {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     (∀ q ∈ gfd.implicitRegions, ∀ c ∈ (LLBCSharp.toSymbolicTy (θ q.1.id)).allRegions,
       gfd.outerRegionsOfImplicit q.2 ≠ [] →
       ∀ l ∈ SubstInitFinalDagFanout.finalImpLinksOf w.2 q.2,
-        (SubstInitFinalDagFanout.gLinkLLBCTy? θ c l).isSome = true) ∧
+        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature = true ∨
+          (SubstInitFinalDagFanout.gLinkLLBCTy? θ c l).isSome = true) ∧
+        (match l with
+         | .symProj _ τ => (substGTySym θ τ).containsRegion c = true
+         | .mutLoan _ _ => True)) ∧
     (∀ q ∈ gfd.implicitRegions,
-      1 < (LLBCSharp.toSymbolicTy (θ q.1.id)).allRegions.length →
+      1 < (LLBCSharp.toSymbolicTy (θ q.1.id)).allRegions.eraseDups.length →
       ∀ l ∈ SubstInitFinalDagFanout.finalImpLinksOf w.2 q.2,
         match l with | .mutLoan _ _ => False | .symProj _ _ => True) ∧
     (∀ c ∈ (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.nestedInnerRegionsDag,
@@ -4584,7 +4754,25 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
       dsimp only [GenDeriv.SOf, GenDeriv.Ω₀Of, GenDeriv.hexitOf] at hp hret ⊢
       (conv at hp => arg 1; whnf)
       try simp only [List.mem_singleton] at hp; try subst hp
-      simp [pickFinalRet, pickFinal, finalSymRelOf, StateRelGenTaintOk_fan]) :
+      simp [pickFinalRet, pickFinal, finalSymRelOf, StateRelGenTaintOk_fan])
+    (hsplit_taint : SymEvalStmtGenSplitTaintOk_fan θ
+        (d.Ω₀Of.abs.map GRegionAbs.absId)
+        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        d.hevalOf := by
+      dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, SymEvalStmtGenSplitTaintOk_fan,
+        SymEvalContGenSplitTaintOk_fan]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro h; (conv at h => lhs; whnf); cases h)
+        | (intro _; constructor
+           · intro _ t ht
+             try simp only [List.mem_singleton] at ht; try subst ht
+             decide
+           · intro hf
+             first | cases hf | ((conv at hf => lhs; whnf); cases hf)
+                   | (intro A hA t hfind; first | (cases hfind; decide) | ((conv at hfind => lhs; whnf); cases hfind; decide) | decide))) :
     LLBCSharp.BorrowChecksSemDag prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
       (synthGenFnSemDagFanout reorgHint relHint prog fnEnv θ rem remE d finalHint) := by
   obtain ⟨hval, hnd_id, himp, himp_none, himp_fn, himp_uniq,
@@ -4599,7 +4787,7 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   dsimp only [GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf, GenDeriv.M_extOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf, GenDeriv.hinitOf,
-    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hvalid hexit_v heval_taint hexit_taint ⊢
+    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hvalid hexit_v heval_taint hexit_taint hsplit_taint ⊢
   have hlenAbs : absIds.length = gfd.regions.length := by
     have hinit_extract := hinit; cases hinit_extract with | mk h _ _ _ _ _ _ _ _ _ _ _ => exact h
   have hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup := by
@@ -4643,7 +4831,7 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
      initSymGen_uniqueAbsAt_fan hinit⟩
   have heval_c : LLBCSharp.SymEvalStmtITree prog fnEnv Ω₀_t fd.body S_t K_c e_body :=
     symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
-      hval himp_uniq heval K_c hlenK hinv₀ hvalid heval_taint
+      hval himp_uniq heval K_c hlenK hinv₀ hvalid heval_taint hsplit_taint
   have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
     mem_allRegions_params_substGFunDecl_fanout gfd θ rem remE
       (fun p hp ρ hρ => mem_explicitRegsIn_top _ (hparamExp p hp) ρ hρ) hparamTvars
@@ -4819,11 +5007,29 @@ theorem borrowChecksSafeNested_of_genDeriv_dag_fanout_with {E : Effect}
       dsimp only [GenDeriv.SOf, GenDeriv.Ω₀Of, GenDeriv.hexitOf] at hp hret ⊢
       (conv at hp => arg 1; whnf)
       try simp only [List.mem_singleton] at hp; try subst hp
-      simp [pickFinalRet, pickFinal, finalSymRelOf, StateRelGenTaintOk_fan]) :
+      simp [pickFinalRet, pickFinal, finalSymRelOf, StateRelGenTaintOk_fan])
+    (hsplit_taint : SymEvalStmtGenSplitTaintOk_fan θ
+        (d.Ω₀Of.abs.map GRegionAbs.absId)
+        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        d.hevalOf := by
+      dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, SymEvalStmtGenSplitTaintOk_fan,
+        SymEvalContGenSplitTaintOk_fan]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro h; (conv at h => lhs; whnf); cases h)
+        | (intro _; constructor
+           · intro _ t ht
+             try simp only [List.mem_singleton] at ht; try subst ht
+             decide
+           · intro hf
+             first | cases hf | ((conv at hf => lhs; whnf); cases hf)
+                   | (intro A hA t hfind; first | (cases hfind; decide) | ((conv at hfind => lhs; whnf); cases hfind; decide) | decide))) :
     BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
       (synthGenFnSemDagFanout reorgHint relHint prog fnEnv θ rem remE d finalHint) :=
   borrowChecksSafeNested_of_dag_compiled hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
     (borrowChecksSemDag_of_genDeriv_dag_fanout_with reorgHint relHint prog fnEnv θ rem remE
-      hwf d finalHint hvalid hexit_v heval_taint hexit_taint)
+      hwf d finalHint hvalid hexit_v heval_taint hexit_taint hsplit_taint)
 
 end LeanDev.LLBCSharp.Generic

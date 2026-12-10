@@ -25,8 +25,8 @@ open LeanDev.LLBCSharp
 
 /-- Multi-region admissibility condition on a ground type instantiation `θ : TySubst`
     for type parameters `tps` and base function regions `fnRegions`:
-    relaxes `ValidTySubst`'s `τs.allRegions.length ≤ 1` to `τs.allRegions.Nodup` while keeping
-    all borrow-shape, trait, freshness, and cross-parameter disjointness invariants. -/
+    drops `ValidTySubst`'s `τs.allRegions.length ≤ 1` (and does not require `τs.allRegions.Nodup`)
+    while keeping all borrow-shape, trait, freshness, and cross-parameter disjointness invariants. -/
 def ValidTySubstMulti (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
     (θ : TySubst) : Prop :=
   ∀ tp ∈ tps,
@@ -36,7 +36,6 @@ def ValidTySubstMulti (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
     τs.flatMut = true ∧
     τs.isFlatSymForget = true ∧
     τs.noRawPtrRegions = true ∧
-    τs.allRegions.Nodup ∧
     (tp.isCopy = true → τ.isCopy = true) ∧
     (tp.isFreeze = true → τ.isFreeze = true) ∧
     (tp.isSend = true → τ.isSend = true) ∧
@@ -46,19 +45,13 @@ def ValidTySubstMulti (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
     (∀ tp' ∈ tps, tp'.id ≠ tp.id →
       ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions)
 
-private theorem nodup_of_length_le_one {α : Type} :
-    ∀ {xs : List α}, xs.length ≤ 1 → xs.Nodup
-  | [], _ => List.nodup_nil
-  | [x], _ => by simp
-  | _ :: _ :: _, h => by simp at h
-
 theorem ValidTySubstMulti.of_validTySubst {tps : List TyParamDecl}
     {fnRegions : List LLBC.RegionVar} {θ : TySubst}
     (h : ValidTySubst tps fnRegions θ) :
     ValidTySubstMulti tps fnRegions θ := by
   intro tp htp
-  rcases h tp htp with ⟨h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
-  exact ⟨h3, h4, h5, h6, nodup_of_length_le_one h7, h8, h9, h10, h11, h12, h13, h14⟩
+  rcases h tp htp with ⟨h3, h4, h5, h6, _, h8, h9, h10, h11, h12, h13, h14⟩
+  exact ⟨h3, h4, h5, h6, h8, h9, h10, h11, h12, h13, h14⟩
 
 /-- Decidable checker for `ValidTySubstMulti` (for 1-line `by decide` instantiation proofs). -/
 def validTySubstMultiBool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
@@ -70,7 +63,6 @@ def validTySubstMultiBool (tps : List TyParamDecl) (fnRegions : List LLBC.Region
     τs.flatMut &&
     τs.isFlatSymForget &&
     τs.noRawPtrRegions &&
-    decide τs.allRegions.Nodup &&
     (!tp.isCopy || τ.isCopy) &&
     (!tp.isFreeze || τ.isFreeze) &&
     (!tp.isSend || τ.isSend) &&
@@ -86,10 +78,10 @@ theorem validTySubstMultiBool_sound {tps : List TyParamDecl} {fnRegions : List L
     ValidTySubstMulti tps fnRegions θ := by
   intro tp htp
   simp only [validTySubstMultiBool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
-    decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
+    Bool.or_eq_true, beq_iff_eq] at h
   have htp_ok := h tp htp
-  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
-  refine ⟨h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
+  refine ⟨h3, h4, h5, h6, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro hc; simp [hc] at h8; exact h8
   · intro hf; simp [hf] at h9; exact h9
   · intro hs; simp [hs] at h10; exact h10
@@ -178,7 +170,7 @@ theorem substGTySym_isCopy_of_isCopyOf_multi {tps : List TyParamDecl} {fnRegs : 
     | some tp =>
       rw [hfind] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
-      have hcopy := (hval tp hmem).2.2.2.2.2.1 h
+      have hcopy := (hval tp hmem).2.2.2.2.1 h
       rw [← heq]
       simpa [substGTySym, substGTy, toSymbolicTy_isCopy_eq_fanout] using hcopy
 
@@ -237,7 +229,7 @@ theorem substGTySym_hasBorrows_false_multi {tps : List TyParamDecl}
       simp only [Bool.not_eq_false'] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
       rw [← heq]
-      exact (hval tp hmem).2.2.2.2.2.2.2.2.2.1 h
+      exact (hval tp hmem).2.2.2.2.2.2.2.2.1 h
 end
 
 private theorem hasTopRef_false_of_hasBorrows_false_multi :
@@ -271,7 +263,7 @@ theorem substGTySym_hasTopRef_false_multi {tps : List TyParamDecl} {fnRegs : Lis
       simp only [Bool.not_eq_false'] at h
       obtain ⟨hmem, heq⟩ := find_tvar_mem_eq hfind
       rw [← heq]
-      exact hasTopRef_false_of_hasBorrows_false_multi ((hval tp hmem).2.2.2.2.2.2.2.2.2.1 h)
+      exact hasTopRef_false_of_hasBorrows_false_multi ((hval tp hmem).2.2.2.2.2.2.2.2.1 h)
 
 theorem substGTySym_noRefInRef_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ) :
@@ -524,6 +516,97 @@ theorem fanoutAbsId_ne_of_snd_ne {a₁ i₁ a₂ i₂ : Nat} (hne : i₁ ≠ i�
 
 /-! ## Section 3: Fan-Out Abstraction & State Lowering -/
 
+/-- Deduplicated region mapping for fan-out lowering (`mapRegion` followed by `eraseDups`). -/
+def mapRegionDedup (tps : List TyParamDecl) (θ : TySubst) (ρ : LLBC.RegionVar) :
+    List LLBC.RegionVar :=
+  (mapRegion tps θ ρ).eraseDups
+
+theorem mapRegionDedup_nodup (tps : List TyParamDecl) (θ : TySubst) (ρ : LLBC.RegionVar) :
+    (mapRegionDedup tps θ ρ).Nodup :=
+  nodup_eraseDups _
+
+theorem mem_mapRegionDedup_iff {tps : List TyParamDecl} {θ : TySubst} {ρ c : LLBC.RegionVar} :
+    c ∈ mapRegionDedup tps θ ρ ↔ c ∈ mapRegion tps θ ρ :=
+  List.mem_eraseDups
+
+theorem mem_flatMap_mapRegionDedup_iff {tps : List TyParamDecl} {θ : TySubst}
+    {R : List LLBC.RegionVar} {c : LLBC.RegionVar} :
+    c ∈ R.flatMap (mapRegionDedup tps θ) ↔ c ∈ R.flatMap (mapRegion tps θ) := by
+  simp only [List.mem_flatMap, mem_mapRegionDedup_iff]
+
+theorem flatMap_mapRegionDedup_eraseDups_isEmpty (tps : List TyParamDecl) (θ : TySubst)
+    (R : List LLBC.RegionVar) :
+    (R.flatMap (mapRegionDedup tps θ)).eraseDups.isEmpty =
+      (R.flatMap (mapRegion tps θ)).isEmpty := by
+  cases h₁ : (R.flatMap (mapRegionDedup tps θ)).eraseDups with
+  | nil =>
+    cases h₂ : R.flatMap (mapRegion tps θ) with
+    | nil => rfl
+    | cons x _ =>
+      have hx : x ∈ R.flatMap (mapRegion tps θ) := by rw [h₂]; exact List.mem_cons_self
+      have hx' : x ∈ (R.flatMap (mapRegionDedup tps θ)).eraseDups :=
+        List.mem_eraseDups.mpr (mem_flatMap_mapRegionDedup_iff.mpr hx)
+      rw [h₁] at hx'; cases hx'
+  | cons x _ =>
+    cases h₂ : R.flatMap (mapRegion tps θ) with
+    | nil =>
+      have hx : x ∈ (R.flatMap (mapRegionDedup tps θ)).eraseDups := by rw [h₁]; exact List.mem_cons_self
+      have hx' : x ∈ R.flatMap (mapRegion tps θ) := mem_flatMap_mapRegionDedup_iff.mp (List.mem_eraseDups.mp hx)
+      rw [h₂] at hx'; cases hx'
+    | cons _ _ => rfl
+
+/-- Deduplicated non-fanned-out lowering of `GAbsProj` under `(tps, θ)`: computes
+    `R' := (R.flatMap (mapRegionDedup tps θ)).eraseDups` so concrete projector region lists
+    are unconditionally `Nodup` even when `θ` repeats a lifetime. -/
+def substGAbsProjDedup? (tps : List TyParamDecl) (θ : TySubst) :
+    GAbsProj → Option LLBCSharp.AbsProj
+  | .projLoans σ τ R =>
+    let R' := (R.flatMap (mapRegionDedup tps θ)).eraseDups
+    if R'.isEmpty then none else some (.projLoans σ (substGTySym θ τ) R')
+  | .projBorrows σ τ R =>
+    let R' := (R.flatMap (mapRegionDedup tps θ)).eraseDups
+    if R'.isEmpty then none else some (.projBorrows σ (substGTySym θ τ) R')
+  | .pendingProjLoans ℓ τ R =>
+    let R' := (R.flatMap (mapRegionDedup tps θ)).eraseDups
+    if R'.isEmpty then none else some (.pendingProjLoans ℓ (substGTySym θ τ) R')
+  | .pendingProjBorrows ℓ τ R =>
+    let R' := (R.flatMap (mapRegionDedup tps θ)).eraseDups
+    if R'.isEmpty then none else some (.pendingProjBorrows ℓ (substGTySym θ τ) R')
+
+theorem substGAbsProjDedup?_substLoan (tps : List TyParamDecl) (θ : TySubst)
+    (ℓ_new ℓ_old : LLBC.Loan) (p : GAbsProj) :
+    substGAbsProjDedup? tps θ (p.substLoan ℓ_new ℓ_old) =
+      (substGAbsProjDedup? tps θ p).map (LLBCSharp.AbsProj.substLoan ℓ_new ℓ_old) := by
+  cases p <;> dsimp only [GAbsProj.substLoan, substGAbsProjDedup?] <;> split <;> rfl
+
+theorem substGAbsProjDedup?_substSymB (tps : List TyParamDecl) (θ : TySubst)
+    (σ_new σ_old : LLBCSharp.SymId) (p : GAbsProj) :
+    substGAbsProjDedup? tps θ (p.substSymB σ_new σ_old) =
+      (substGAbsProjDedup? tps θ p).map (LLBCSharp.AbsProj.substSymB σ_new σ_old) := by
+  cases p <;> dsimp only [GAbsProj.substSymB, substGAbsProjDedup?] <;> split <;>
+    simp [LLBCSharp.AbsProj.substSymB]
+
+theorem substGAbsProjDedup?_resolvePendingLoan (tps : List TyParamDecl) (θ : TySubst)
+    (ℓ : LLBC.Loan) (σ_new : LLBCSharp.SymId) (p : GAbsProj)
+    (hpend : ∀ τ R, p = .pendingProjLoans ℓ τ R → ¬ (R.flatMap (mapRegion tps θ)).isEmpty) :
+    substGAbsProjDedup? tps θ (p.resolvePendingLoan ℓ σ_new) =
+      (substGAbsProjDedup? tps θ p).map (LLBCSharp.AbsProj.resolvePendingLoan ℓ σ_new) := by
+  cases p with
+  | projLoans _ _ R | projBorrows _ _ R | pendingProjBorrows _ _ R =>
+    dsimp only [GAbsProj.resolvePendingLoan, substGAbsProjDedup?]
+    split <;> rfl
+  | pendingProjLoans ℓ' τ R =>
+    dsimp only [GAbsProj.resolvePendingLoan, substGAbsProjDedup?]
+    by_cases hℓ : ℓ' = ℓ
+    · subst hℓ
+      have hne : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = false := by
+        rw [flatMap_mapRegionDedup_eraseDups_isEmpty]
+        exact Bool.eq_false_iff.mpr (hpend τ R rfl)
+      simp [hne, LLBCSharp.AbsProj.resolvePendingLoan]
+    · have hℓf : (ℓ' == ℓ) = false := beq_false_of_ne hℓ
+      simp only [hℓf, Bool.false_eq_true, ↓reduceIte]
+      split <;> simp [LLBCSharp.AbsProj.resolvePendingLoan, hℓf]
+
 /-- Lower a `GAbsProj` specifically for concrete region `c` inside a fanned-out
     implicit `GRegionAbs`, projecting `R'` onto `[c]` when `c ∈ R'` and `τ'.containsRegion c`. -/
 def substGAbsProjAt? (tps : List TyParamDecl) (θ : TySubst) (c : LLBC.RegionVar) :
@@ -583,10 +666,19 @@ theorem substGAbsProjAt?_resolvePendingLoan (tps : List TyParamDecl) (θ : TySub
 def GRegionAbs.isFannedOut (A : GRegionAbs) : Bool :=
   A.isImplicit && (A.regions.length == 1)
 
-/-- Concrete region list obtained by expanding `A.regions` via `mapRegion tps θ`. -/
+/-- Concrete deduplicated region list obtained by expanding `A.regions` via `mapRegionDedup tps θ`. -/
 def GRegionAbs.fanoutRegions (tps : List TyParamDecl) (θ : TySubst) (A : GRegionAbs) :
     List LLBC.RegionVar :=
-  A.regions.flatMap (mapRegion tps θ)
+  (A.regions.flatMap (mapRegionDedup tps θ)).eraseDups
+
+theorem GRegionAbs.fanoutRegions_nodup (tps : List TyParamDecl) (θ : TySubst) (A : GRegionAbs) :
+    (A.fanoutRegions tps θ).Nodup :=
+  nodup_eraseDups _
+
+theorem GRegionAbs.mem_fanoutRegions_iff {tps : List TyParamDecl} {θ : TySubst} {A : GRegionAbs}
+    {c : LLBC.RegionVar} :
+    c ∈ A.fanoutRegions tps θ ↔ c ∈ A.regions.flatMap (mapRegion tps θ) :=
+  List.mem_eraseDups.trans mem_flatMap_mapRegionDedup_iff
 
 /-- Number of concrete `LLBCSharp.RegionAbs` copies produced by lowering `A`. -/
 def GRegionAbs.fanoutCount (tps : List TyParamDecl) (θ : TySubst) (A : GRegionAbs) : Nat :=
@@ -619,7 +711,9 @@ theorem GRegionAbs.fanoutCount_pos_of_not_erased {tps : List TyParamDecl} {θ : 
     cases hreg : A.fanoutRegions tps θ with
     | nil =>
       dsimp only [GRegionAbs.fanoutRegions] at hreg
-      rw [hreg] at hne
+      have hnil : (A.regions.flatMap (mapRegion tps θ)).isEmpty = true := by
+        rw [← flatMap_mapRegionDedup_eraseDups_isEmpty, hreg]; rfl
+      rw [hnil] at hne
       cases hne
     | cons _ _ => simp
 
@@ -678,7 +772,7 @@ def fanoutMappedProjs (expandRefMut : Bool) (tps : List TyParamDecl) (θ : TySub
     (cOpt : Option LLBC.RegionVar) (projs : List GAbsProj) : List LLBCSharp.AbsProj :=
   let sub := match cOpt with
     | some c => substGAbsProjAt? tps θ c
-    | none => substGAbsProj? tps θ
+    | none => substGAbsProjDedup? tps θ
   if expandRefMut then
     projs.filterMap fun p =>
       match p with
@@ -1127,7 +1221,7 @@ private theorem fanoutMappedProjs_mem_unpack (expandRefMut : Bool)
     ∃ pg ∈ projs,
       (match cOpt with
         | some c => substGAbsProjAt? tps θ c pg
-        | none => substGAbsProj? tps θ pg) = some pc := by
+        | none => substGAbsProjDedup? tps θ pg) = some pc := by
   revert hp
   cases cOpt with
   | some c =>
@@ -1186,12 +1280,12 @@ private theorem containsSym_substGAbsProjAt?_of_some {tps : List TyParamDecl} {�
   · cases h; simp [LLBCSharp.AbsProj.containsSym] at hsym
   · cases h
 
-private theorem containsSym_substGAbsProj?_of_some {tps : List TyParamDecl} {θ : TySubst}
+private theorem containsSym_substGAbsProjDedup?_of_some {tps : List TyParamDecl} {θ : TySubst}
     {pg : GAbsProj} {pc : LLBCSharp.AbsProj} {σ : LLBCSharp.SymId}
-    (h : substGAbsProj? tps θ pg = some pc)
+    (h : substGAbsProjDedup? tps θ pg = some pc)
     (hsym : pc.containsSym σ = true) :
     pg.containsSym σ = true := by
-  cases pg <;> dsimp only [substGAbsProj?] at h <;> split at h
+  cases pg <;> dsimp only [substGAbsProjDedup?] at h <;> split at h
   · cases h
   · cases h; simpa [LLBCSharp.AbsProj.containsSym, GAbsProj.containsSym] using hsym
   · cases h
@@ -1282,7 +1376,7 @@ private theorem fanoutMappedProjs_containsSym (expandRefMut : Bool)
   refine ⟨pg, hpg, ?_⟩
   cases cOpt with
   | some c => exact containsSym_substGAbsProjAt?_of_some hpm hsym
-  | none => exact containsSym_substGAbsProj?_of_some hpm hsym
+  | none => exact containsSym_substGAbsProjDedup?_of_some hpm hsym
 
 theorem substGStateFanoutWith_freshSym (expandRefMut : Bool)
     (loanOf : LLBCSharp.SymId → LLBC.Loan) (tps : List TyParamDecl) (θ : TySubst)
@@ -1342,12 +1436,12 @@ private theorem containsLoan_substGAbsProjAt?_of_some {tps : List TyParamDecl} {
   · cases h; simpa [LLBCSharp.AbsProj.containsLoan, GAbsProj.containsLoan] using hln
   · cases h
 
-private theorem containsLoan_substGAbsProj?_of_some {tps : List TyParamDecl} {θ : TySubst}
+private theorem containsLoan_substGAbsProjDedup?_of_some {tps : List TyParamDecl} {θ : TySubst}
     {pg : GAbsProj} {pc : LLBCSharp.AbsProj} {ℓ : LLBC.Loan}
-    (h : substGAbsProj? tps θ pg = some pc)
+    (h : substGAbsProjDedup? tps θ pg = some pc)
     (hln : pc.containsLoan ℓ = true) :
     pg.containsLoan ℓ = true := by
-  cases pg <;> dsimp only [substGAbsProj?] at h <;> split at h
+  cases pg <;> dsimp only [substGAbsProjDedup?] at h <;> split at h
   · cases h
   · cases h; simp [LLBCSharp.AbsProj.containsLoan] at hln
   · cases h
@@ -1407,7 +1501,7 @@ theorem substGStateFanoutWith_freshLoan (expandRefMut : Bool)
         refine Or.inr ⟨pg, hpg, ?_⟩
         cases cOpt with
         | some c => exact containsLoan_substGAbsProjAt?_of_some hpm hpc_ln
-        | none => exact containsLoan_substGAbsProj?_of_some hpm hpc_ln
+        | none => exact containsLoan_substGAbsProjDedup?_of_some hpm hpc_ln
   rw [hfresh] at h1
   cases h1
 
@@ -2067,7 +2161,11 @@ theorem fanoutCount_pos_of_not_erased (tps : List TyParamDecl) (θ : TySubst)
         rw [himp] at hner
         simpa using hner
       cases hreg : A.fanoutRegions tps θ with
-      | nil => dsimp only [GRegionAbs.fanoutRegions] at hreg; rw [hreg] at hne; cases hne
+      | nil =>
+        dsimp only [GRegionAbs.fanoutRegions] at hreg
+        have hnil : (A.regions.flatMap (mapRegion tps θ)).isEmpty = true := by
+          rw [← flatMap_mapRegionDedup_eraseDups_isEmpty, hreg]; rfl
+        rw [hnil] at hne; cases hne
       | cons _ _ => simp
     · simp
 
@@ -2882,38 +2980,19 @@ private theorem substGAbsProjAt?_resolvePendingLoan_fanout (tps : List TyParamDe
       simp only [hℓf, Bool.false_eq_true, ↓reduceIte]
       cases (R.flatMap (mapRegion tps θ)).contains c <;> simp [LLBCSharp.AbsProj.resolvePendingLoan, hℓf]
 
-private theorem substGAbsProj?_resolvePendingLoan_fanout (tps : List TyParamDecl) (θ : TySubst)
-    (ℓ : LLBC.Loan) (σ_new : LLBCSharp.SymId) (p : GAbsProj)
-    (hpend : ∀ τ R, p = .pendingProjLoans ℓ τ R → ¬ (R.flatMap (mapRegion tps θ)).isEmpty) :
-    substGAbsProj? tps θ (p.resolvePendingLoan ℓ σ_new) =
-      (substGAbsProj? tps θ p).map (LLBCSharp.AbsProj.resolvePendingLoan ℓ σ_new) := by
-  cases p with
-  | projLoans _ _ R | projBorrows _ _ R | pendingProjBorrows _ _ R =>
-    dsimp only [GAbsProj.resolvePendingLoan, substGAbsProj?]
-    cases (R.flatMap (mapRegion tps θ)).isEmpty <;> rfl
-  | pendingProjLoans ℓ' τ R =>
-    dsimp only [GAbsProj.resolvePendingLoan, substGAbsProj?]
-    by_cases hℓ : ℓ' = ℓ
-    · subst hℓ
-      have hne : (R.flatMap (mapRegion tps θ)).isEmpty = false := Bool.eq_false_iff.mpr (hpend τ R rfl)
-      simp [hne, LLBCSharp.AbsProj.resolvePendingLoan]
-    · have hℓf : (ℓ' == ℓ) = false := beq_false_of_ne hℓ
-      simp only [hℓf, Bool.false_eq_true, ↓reduceIte]
-      cases (R.flatMap (mapRegion tps θ)).isEmpty <;> simp [LLBCSharp.AbsProj.resolvePendingLoan, hℓf]
-
 private theorem filterMap_resolvePending_projs (tps : List TyParamDecl) (θ : TySubst)
     (ℓ : LLBC.Loan) (σ_new : LLBCSharp.SymId) :
     ∀ ps : List GAbsProj,
       (∀ p ∈ ps, ∀ τ R, p = .pendingProjLoans ℓ τ R → ¬ (R.flatMap (mapRegion tps θ)).isEmpty) →
-      (ps.map (GAbsProj.resolvePendingLoan ℓ σ_new)).filterMap (substGAbsProj? tps θ) =
-        (ps.filterMap (substGAbsProj? tps θ)).map (LLBCSharp.AbsProj.resolvePendingLoan ℓ σ_new)
+      (ps.map (GAbsProj.resolvePendingLoan ℓ σ_new)).filterMap (substGAbsProjDedup? tps θ) =
+        (ps.filterMap (substGAbsProjDedup? tps θ)).map (LLBCSharp.AbsProj.resolvePendingLoan ℓ σ_new)
   | [], _ => rfl
   | p :: ps, hpend => by
     have ih := filterMap_resolvePending_projs tps θ ℓ σ_new ps
       (fun q hq => hpend q (List.mem_cons_of_mem _ hq))
     simp only [List.map_cons, List.filterMap_cons, ih]
-    rw [substGAbsProj?_resolvePendingLoan_fanout tps θ ℓ σ_new p (hpend p List.mem_cons_self)]
-    cases substGAbsProj? tps θ p <;> simp
+    rw [substGAbsProjDedup?_resolvePendingLoan tps θ ℓ σ_new p (hpend p List.mem_cons_self)]
+    cases substGAbsProjDedup? tps θ p <;> simp
 
 private theorem filterMap_resolvePending_projsAt (tps : List TyParamDecl) (θ : TySubst)
     (c : LLBC.RegionVar) (ℓ : LLBC.Loan) (σ_new : LLBCSharp.SymId) :

@@ -1071,12 +1071,54 @@ theorem instRegions_nodup {tps : List TyParamDecl} {baseRegions : List LLBC.Regi
   refine List.nodup_append.mpr ⟨hnd, nodup_dedupRegionsAux baseRegions _, fun r₁ hr₁ r₂ hr₂ heq => ?_⟩
   exact (mem_dedupRegionsAux.mp hr₂).2 (heq ▸ hr₁)
 
+private theorem nodup_append_eraseDups_aux {α : Type _} :
+    ∀ {xs ys : List α}, xs.Nodup → ys.Nodup → (∀ a ∈ xs, a ∉ ys) → (xs ++ ys).Nodup
+  | [], _, _, hy, _ => hy
+  | x :: xs, ys, hx, hy, hdisj => by
+    rw [List.nodup_cons] at hx
+    rw [List.cons_append, List.nodup_cons]
+    exact ⟨fun hm => (List.mem_append.mp hm).elim hx.1 (hdisj x List.mem_cons_self),
+      nodup_append_eraseDups_aux hx.2 hy (fun a ha => hdisj a (List.mem_cons_of_mem _ ha))⟩
+
+private theorem nodup_reverse_eraseDups_aux {α : Type _} :
+    ∀ {xs : List α}, xs.Nodup → xs.reverse.Nodup
+  | [], _ => .nil
+  | x :: xs, h => by
+    rw [List.nodup_cons] at h
+    rw [List.reverse_cons]
+    exact nodup_append_eraseDups_aux (nodup_reverse_eraseDups_aux h.2)
+      (List.nodup_cons.mpr ⟨List.not_mem_nil, .nil⟩)
+      (fun a ha hax => h.1 (by simp only [List.mem_singleton] at hax; subst hax; simpa using ha))
+
+private theorem nodup_eraseDupsBy_loop_aux {α : Type _} [BEq α] (r : α → α → Bool) [LawfulBEq α]
+    (h_eq : ∀ x y, r x y = (x == y)) (xs acc : List α) (hacc : acc.Nodup) :
+    (List.eraseDupsBy.loop r xs acc).Nodup := by
+  induction xs generalizing acc with
+  | nil =>
+    dsimp only [List.eraseDupsBy.loop]
+    exact nodup_reverse_eraseDups_aux hacc
+  | cons x xs ih =>
+    simp only [List.eraseDupsBy.loop]
+    split
+    · exact ih acc hacc
+    · rename_i hnot
+      refine ih (x :: acc) (List.nodup_cons.mpr ⟨fun hmem => ?_, hacc⟩)
+      have htrue : (acc.any fun y => r x y) = true :=
+        List.any_eq_true.mpr ⟨x, hmem, by rw [h_eq]; exact beq_self_eq_true x⟩
+      rw [htrue] at hnot
+      exact Bool.noConfusion hnot
+
+/-- Shared `Nodup` preservation lemma for `List.eraseDups`. -/
+theorem nodup_eraseDups {α : Type _} [BEq α] [LawfulBEq α] (xs : List α) :
+    xs.eraseDups.Nodup :=
+  nodup_eraseDupsBy_loop_aux (· == ·) (fun _ _ => rfl) xs [] .nil
+
 /-- Instantiate outlives edges: combines `baseOutlives` with `(ρ_in, ρ_out)` for each
-    region `ρ_in` inside `θ tp.id` and declared `ρ_out ∈ tp.outlivesRegions`. -/
+    unique region `ρ_in` inside `θ tp.id` and declared `ρ_out ∈ tp.outlivesRegions`. -/
 def instOutlives (tps : List TyParamDecl) (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar))
     (θ : TySubst) : List (LLBC.RegionVar × LLBC.RegionVar) :=
   baseOutlives ++ tps.flatMap (fun tp =>
-    (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.flatMap fun ρ_in =>
+    (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap fun ρ_in =>
       tp.outlivesRegions.map fun ρ_out => (ρ_in, ρ_out))
 
 /-- Instantiate a `GFunSig` under `θ`. -/

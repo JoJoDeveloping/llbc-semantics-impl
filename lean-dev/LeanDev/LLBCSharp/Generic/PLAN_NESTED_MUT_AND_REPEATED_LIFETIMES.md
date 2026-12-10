@@ -33,7 +33,9 @@ inside a single type argument `T` **and** richer `&mut`-in-`T` instantiations
     -   Repeated-lifetime lowering is unified cleanly inside `ValidTySubstMulti`
         (`Subst*Fanout*` + a new companion `SubstTopExpandFanoutMerge.lean`),
         while new `&mut`-in-`T` capabilities live in dedicated companion modules
-        (`SubstTopExpandCall.lean` and `SubstNestedTvar{Core,Top}.lean`).
+        (`SubstTopExpandCall.lean` and
+        `SubstNestedTvar{Core,Regions,InitFinal,Invs,StateRel,Top}.lean`, each
+        `≤ 2,947` lines).
 3.  **Strict File-Size & Kernel Proof Hygiene**:
     -   Every new `.lean` module is kept `≤ 3,000` lines (`< 1–2 min` compile
         time). No large proof blocks are appended to existing `> 4,500`-line
@@ -405,7 +407,7 @@ any `GenDeriv`):
         `Decls.idGenDeriv` + `applyIdTwiceGenDeriv` at `θ_mutInt 2` to prove
         closed `.NotStuck` adequacy **`id_twice_mut_int_adequate`** (`= 42`).
 
-### 3.3 Sub-Wave B3 — Companion `Generic/SubstNestedTvar{Core,Top}.lean` (2-Tier Nested `&mut` Inside `T`: `T = &'2 mut (&'3 mut Int)`)
+### 3.3 Sub-Wave B3 — Companion `Generic/SubstNestedTvar{Core,Regions,InitFinal,Invs,StateRel,Top}.lean` (2-Tier Nested `&mut` Inside `T`: `T = &'2 mut (&'3 mut Int)`)
 
 -   **Goal**: Relax `τs.flatMut = true` for top-level type-parameter positions
     (`id<T>`, `pair_swap<T, U>`) so `T` itself can be a **2-tier nested mutable
@@ -442,8 +444,9 @@ any `GenDeriv`):
         bare-`T` / tuple-`T` generics (`outerRegionsOfImplicit r_tp = []`)
         unlocks genuine nested `&mut &mut` inside `T` with **full closed `main`
         `.NotStuck` adequacy** and **zero `IrisWP/*` monolith edits**.
--   **Companion Module Design (`Generic/SubstNestedTvarCore.lean` &
-    `Generic/SubstNestedTvarTop.lean`, `≤ 2,500` LOC each)**:
+-   **Companion Module Design
+    (`Generic/SubstNestedTvar{Core,Regions,InitFinal,Invs,StateRel,Top}.lean`,
+    `≤ 2,600` LOC each)**:
     1.  **`ValidTySubstNested2` & `FunDeclNested2SubstWF`**:
         -   `ValidTySubstNested2` enforces all five declared type-parameter
             bound obligations on every `tp ∈ tps`
@@ -551,7 +554,9 @@ re-borrow-checking on any generic callee!) in two new modular example files
 and
 [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean):
 
-1.  **`Examples/GenericSafeRepeatedLifetimes.lean` (Wave A — `7` new closed
+1.  **`Examples/GenericSafeRepeatedLifetimes.lean` (plus modular companions
+    `Examples/GenericSafeRepeatedChooseMut.lean` &
+    `Examples/GenericSafeRepeatedMixedShr.lean` — Wave A, `7` new closed
     `.NotStuck` adequacy theorems)**:
     -   `id_same_mut_pair_adequate` (`id<(&'2 mut Int, &'2 mut Int)>`, mutating
         both aliased-lifetime fields to `100, 200`, asserting & returning `300`)
@@ -574,7 +579,9 @@ and
     -   `choose_same_shr_pair_adequate` (`choose<'0, (&'2 Int, &'2 Int)>`,
         0-`DataVal` `.symProj` link on repeated shared lifetime `'2`, returning
         `99`)
-2.  **`Examples/GenericSafeMutInT.lean` (Wave B — `5` new closed `.NotStuck`
+2.  **`Examples/GenericSafeMutInT.lean` (plus modular companions
+    `Examples/GenericSafeMutPairSwap.lean` &
+    `Examples/GenericSafeComposeMut.lean` — Wave B, `5` new closed `.NotStuck`
     adequacy theorems)**:
     -   `pair_swap_mut_pair_adequate` (`pair_swap<&'2 mut Int, &'3 mut Int>`,
         multi-param mutable references, mutating both swapped references,

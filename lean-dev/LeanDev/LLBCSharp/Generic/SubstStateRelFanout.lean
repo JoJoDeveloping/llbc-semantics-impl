@@ -676,9 +676,8 @@ theorem substGStateFanout_substLoan (tps : List TyParamDecl) (θ : TySubst)
             · rfl
           · congr 1
             rw [List.filterMap_map, List.map_filterMap]
-            exact list_filterMap_congr_fan B.projs _ _ fun p _ => by
-              cases p <;> dsimp only [Function.comp_def, GAbsProj.substLoan, substGAbsProj?] <;>
-                split <;> rfl
+            exact list_filterMap_congr_fan B.projs _ _ fun p _ =>
+              substGAbsProjDedup?_substLoan tps θ ℓ_new ℓ_old p
         · simp only [↓reduceIte, List.map_map]
           apply List.map_congr_left
           rintro ⟨c, idx⟩ _
@@ -759,7 +758,7 @@ theorem substGStateFanout_updateAbsProjs_of_not_erased (tps : List TyParamDecl) 
           (substGStateFanout tps θ Ω))
       else
         (substGStateFanout tps θ Ω).updateAbsProjs (fanoutAbsId A.absId 0)
-          (projs'.filterMap (substGAbsProj? tps θ)) := by
+          (projs'.filterMap (substGAbsProjDedup? tps θ)) := by
   let f : GRegionAbs → GRegionAbs := fun B => if B.absId == A.absId then { B with projs := projs' } else B
   have hmeta : ∀ B : GRegionAbs, (f B).absId = B.absId ∧
       (f B).isFannedOut = B.isFannedOut ∧ (f B).regions = B.regions ∧
@@ -812,7 +811,7 @@ theorem substGStateFanout_updateAbsProjs_of_not_erased (tps : List TyParamDecl) 
   · simp only [Bool.false_eq_true, ↓reduceIte]
     let g : LLBCSharp.RegionAbs → LLBCSharp.RegionAbs := fun Bc =>
       if Bc.absId == fanoutAbsId A.absId 0 then
-        { Bc with projs := projs'.filterMap (substGAbsProj? tps θ) }
+        { Bc with projs := projs'.filterMap (substGAbsProjDedup? tps θ) }
       else Bc
     apply LLBCSharp.State.ext
     · intro _; rfl
@@ -1555,20 +1554,20 @@ theorem substGStateFanout_substSymB_regime1 {tps : List TyParamDecl} {fnRegs : L
             list_map_eq_self_rel fun v hv =>
               gVal_substSymB_of_noSymB_fan σ_new σ_old v
                 (gVal_noSymB_of_not_containsSym_fan σ_old v (habs_ns A hA v hv))
-          have hprojs_sub_eq : A.projs.filterMap (fun p => substGAbsProj? tps θ (p.substSymB σ_new σ_old)) =
-              A.projs.filterMap (substGAbsProj? tps θ) := by
+          have hprojs_sub_eq : A.projs.filterMap (fun p => substGAbsProjDedup? tps θ (p.substSymB σ_new σ_old)) =
+              A.projs.filterMap (substGAbsProjDedup? tps θ) := by
             exact list_filterMap_congr_fan A.projs _ _ fun p hp => by
               by_cases hc : p.containsSym σ_old
               · obtain ⟨_, _, hpregs⟩ := hprojsTy A hA p hp hc
                 have hmap_emp : ∀ r ∈ p.regions, mapRegion tps θ r = [] := fun r hr =>
                   allRegionsGen_mapRegion_empty_fan hval himp_uniq τ hnr hb r (hpregs r hr)
-                have hR_emp : (p.regions.flatMap (mapRegion tps θ)).isEmpty = true := by
-                  rw [List.isEmpty_iff, List.flatMap_eq_nil_iff]
+                have hR_emp : ((p.regions.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := by
+                  rw [flatMap_mapRegionDedup_eraseDups_isEmpty, List.isEmpty_iff, List.flatMap_eq_nil_iff]
                   exact hmap_emp
                 cases p with
                 | projBorrows _ _ R | projLoans _ _ R =>
                   dsimp only [GAbsProj.regions] at hR_emp
-                  simp [GAbsProj.substSymB, substGAbsProj?, hR_emp]
+                  simp [GAbsProj.substSymB, substGAbsProjDedup?, hR_emp]
                 | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
                   simp [GAbsProj.containsSym] at hc
               · rw [gAbsProj_substSymB_of_not_containsSym_fan σ_new σ_old p (Bool.eq_false_iff.mpr hc)]
@@ -1677,13 +1676,9 @@ theorem substGStateFanout_substSymB_regime3 (tps : List TyParamDecl) (θ : TySub
           substGValWith_substSymB false (fun _ => 0) θ σ_new σ_old
             (symBorrowsValidFor_of_noSymB_fan θ σ_old v (gVal_noSymB_of_not_containsSym_fan σ_old v (habs_ns A hA v hv)))
         have hprojs_sub_sb : ∀ p : GAbsProj,
-            substGAbsProj? tps θ (p.substSymB σ_new σ_old) =
-              (substGAbsProj? tps θ p).map (LLBCSharp.AbsProj.substSymB σ_new σ_old) := fun p => by
-          cases p <;> dsimp only [GAbsProj.substSymB, substGAbsProj?]
-          · split <;> simp [LLBCSharp.AbsProj.substSymB]
-          · split <;> simp [LLBCSharp.AbsProj.substSymB]
-          · split <;> rfl
-          · split <;> rfl
+            substGAbsProjDedup? tps θ (p.substSymB σ_new σ_old) =
+              (substGAbsProjDedup? tps θ p).map (LLBCSharp.AbsProj.substSymB σ_new σ_old) :=
+          substGAbsProjDedup?_substSymB tps θ σ_new σ_old
         cases A.isFannedOut
         · simp only [Bool.false_eq_true, ↓reduceIte, List.map_singleton, List.singleton_inj]
           dsimp only [substGRegionAbsOne, f, g, GRegionAbs.substSymB, LLBCSharp.RegionAbs.substSymB,
@@ -1956,7 +1951,7 @@ theorem stateRelGen_absPermProjs_substFanout {E : Effect} {R : Type}
           | none => k) k_r
       else
         match Ω_c.findAbs? (fanoutAbsId A.absId 0) with
-        | some A_c => LLBCSharp.synthesizeAbsPermProjsITree A_c (projs'.filterMap (substGAbsProj? tps θ)) k_r
+        | some A_c => LLBCSharp.synthesizeAbsPermProjsITree A_c (projs'.filterMap (substGAbsProjDedup? tps θ)) k_r
         | none => k_r
     LLBCSharp.StateRelITree Ω_c (substGStateFanout tps θ (Ω_l.updateAbsProjs A.absId projs')) k_r k_l := by
   intro Ω_c k_l
@@ -1965,7 +1960,7 @@ theorem stateRelGen_absPermProjs_substFanout {E : Effect} {R : Type}
     rw [hupd]
     cases hfan : A.isFannedOut
     · have hkl : k_l = match Ω_c.findAbs? (fanoutAbsId A.absId 0) with
-          | some A_c => LLBCSharp.synthesizeAbsPermProjsITree A_c (projs'.filterMap (substGAbsProj? tps θ)) k_r
+          | some A_c => LLBCSharp.synthesizeAbsPermProjsITree A_c (projs'.filterMap (substGAbsProjDedup? tps θ)) k_r
           | none => k_r := by simp [k_l, hAer, hfan]
       rw [hkl]
       have hfind := substGStateFanoutWith_findAbs?_of_not_erased false (fun _ => 0) tps θ hA huniq hAer
@@ -1980,9 +1975,9 @@ theorem stateRelGen_absPermProjs_substFanout {E : Effect} {R : Type}
       let A_c := substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω_l.abs) A 0
         (A.fanoutRegions tps θ) none
       have hfind_c : Ω_c.findAbs? (fanoutAbsId A.absId 0) = some A_c := hfind
-      have hAc_projs : A_c.projs = A.projs.filterMap (substGAbsProj? tps θ) := by
+      have hAc_projs : A_c.projs = A.projs.filterMap (substGAbsProjDedup? tps θ) := by
         simp [A_c, substGRegionAbsOne, fanoutMappedProjs, hfan]
-      have hperm_c : A_c.projs.Perm (projs'.filterMap (substGAbsProj? tps θ)) := by
+      have hperm_c : A_c.projs.Perm (projs'.filterMap (substGAbsProjDedup? tps θ)) := by
         rw [hAc_projs]; exact hperm.filterMap _
       have huniq_c := substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq (idx := 0)
       have hstep := LLBCSharp.StateRelITree.absPermProjs hfind_c hperm_c
@@ -2461,23 +2456,40 @@ private theorem containsRegion_of_mem_distinctRegions_fan (τ : LLBCSharp.Ty) (c
   rw [← toSymbolicTy_allRegions_eq_fan, hs]
   exact hm
 
+private theorem eraseDups_eq_self_of_nodup_fan {α : Type _} [BEq α] [LawfulBEq α] :
+    ∀ {xs : List α}, xs.Nodup → xs.eraseDups = xs
+  | [], _ => rfl
+  | x :: xs, hnd => by
+    rw [List.nodup_cons] at hnd
+    rw [List.eraseDups_cons]
+    have hflt : xs.filter (fun b => !b == x) = xs := by
+      rw [List.filter_eq_self]
+      intro b hb
+      have hne : b ≠ x := fun h => hnd.1 (h ▸ hb)
+      simp [hne]
+    rw [hflt, eraseDups_eq_self_of_nodup_fan hnd.2]
+
 private theorem filterMap_projBorrows_of_le_one_fan (tps : List TyParamDecl) (θ : TySubst)
     (σ : LLBCSharp.SymId) (τ : GTy) :
-    ∀ rs : List LLBC.RegionVar, (∀ r ∈ rs, (mapRegion tps θ r).length ≤ 1) →
-      (rs.map (fun r => GAbsProj.projBorrows σ τ [r])).filterMap (substGAbsProj? tps θ) =
-        (rs.flatMap (mapRegion tps θ)).map (fun r => LLBCSharp.AbsProj.projBorrows σ (substGTySym θ τ) [r])
+    ∀ rs : List LLBC.RegionVar, (∀ r ∈ rs, (mapRegionDedup tps θ r).length ≤ 1) →
+      (rs.map (fun r => GAbsProj.projBorrows σ τ [r])).filterMap (substGAbsProjDedup? tps θ) =
+        (rs.flatMap (mapRegionDedup tps θ)).map (fun r => LLBCSharp.AbsProj.projBorrows σ (substGTySym θ τ) [r])
   | [], _ => rfl
   | r :: rs, hlen => by
     rw [List.map_cons, List.filterMap_cons, List.flatMap_cons,
       filterMap_projBorrows_of_le_one_fan tps θ σ τ rs (fun x hx => hlen x (List.mem_cons_of_mem r hx))]
     have hr := hlen r List.mem_cons_self
-    cases hm : mapRegion tps θ r with
-    | nil => simp [substGAbsProj?, hm]
+    cases hm : mapRegionDedup tps θ r with
+    | nil => simp [substGAbsProjDedup?, hm]
     | cons c cs =>
       rw [hm] at hr
       have hcs : cs = [] := List.eq_nil_of_length_eq_zero (by simp only [List.length_cons] at hr; omega)
       subst hcs
-      simp [substGAbsProj?, hm]
+      have h1 : ([r].flatMap (mapRegionDedup tps θ)).eraseDups = [c] := by
+        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hm]; rfl
+      dsimp only [substGAbsProjDedup?]
+      rw [h1]
+      simp
 
 private theorem mem_distinctRegions_of_mem_allRegions_fan_aux
     (f : List LLBC.RegionVar → List LLBC.RegionVar → List LLBC.RegionVar)
@@ -2615,10 +2627,10 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
     {v : GVal} {As : List GRegionAbs} (h : ToAbsGen tps v As)
     (hcnt1 : ∀ A ∈ As, A.isFannedOut = true → A.fanoutCount tps θ ≤ 1)
     (hreg_le1 : ∀ A ∈ As, A.isImplicit = true → A.isFannedOut = false →
-      ∀ r ∈ A.regions, (mapRegion tps θ r).length ≤ 1)
+      ∀ r ∈ A.regions, (mapRegionDedup tps θ r).length ≤ 1)
     (hnonemp : ∀ A ∈ As, A.isImplicit = true → A.regions ≠ [])
     (hdist : ∀ A ∈ As, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
-      (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegion tps θ))
+      (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegionDedup tps θ))
     (hnr : ∀ A ∈ As, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
       τ.noRawPtrRegionsStrictGen tps = true)
     (k : LLBCSharp.ContITree E R) :
@@ -2634,14 +2646,14 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
   | @plain absId regions v_p hplain =>
     have hsub : substGAbsListFanout false (fun _ => 0) tps θ
         [{ absId := absId, regions := regions, vals := [v_p] }] =
-        [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regions.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [substGValWith false (fun _ => 0) θ v_p] }] := by
       simp [substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?,
         GRegionAbs.isErased, GRegionAbs.isFannedOut, GRegionAbs.fanoutRegions,
         substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs]
     rw [hsub]
     dsimp only [synthToAbsGenITreeFanout]
-    exact .plain (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ))
+    exact .plain (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups)
       (substGValWith_isPlainVal_of_isPlain_fan θ _ hplain)
   | sumLeft _ ih =>
     exact .sumLeft (ih _ hcnt1 hreg_le1 hnonemp hdist hnr k)
@@ -2653,20 +2665,20 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
     have hcnt1₁ : ∀ A ∈ As₁, A.isFannedOut = true → A.fanoutCount tps θ ≤ 1 :=
       fun A hA => hcnt1 A (List.mem_append.mpr (Or.inr hA))
     have hrl₀ : ∀ A ∈ As₀, A.isImplicit = true → A.isFannedOut = false →
-        ∀ r ∈ A.regions, (mapRegion tps θ r).length ≤ 1 :=
+        ∀ r ∈ A.regions, (mapRegionDedup tps θ r).length ≤ 1 :=
       fun A hA => hreg_le1 A (List.mem_append.mpr (Or.inl hA))
     have hrl₁ : ∀ A ∈ As₁, A.isImplicit = true → A.isFannedOut = false →
-        ∀ r ∈ A.regions, (mapRegion tps θ r).length ≤ 1 :=
+        ∀ r ∈ A.regions, (mapRegionDedup tps θ r).length ≤ 1 :=
       fun A hA => hreg_le1 A (List.mem_append.mpr (Or.inr hA))
     have hne₀ : ∀ A ∈ As₀, A.isImplicit = true → A.regions ≠ [] :=
       fun A hA => hnonemp A (List.mem_append.mpr (Or.inl hA))
     have hne₁ : ∀ A ∈ As₁, A.isImplicit = true → A.regions ≠ [] :=
       fun A hA => hnonemp A (List.mem_append.mpr (Or.inr hA))
     have hdist₀ : ∀ A ∈ As₀, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
-        (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegion tps θ) :=
+        (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegionDedup tps θ) :=
       fun A hA => hdist A (List.mem_append.mpr (Or.inl hA))
     have hdist₁ : ∀ A ∈ As₁, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
-        (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegion tps θ) :=
+        (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegionDedup tps θ) :=
       fun A hA => hdist A (List.mem_append.mpr (Or.inr hA))
     have hnr₀ : ∀ A ∈ As₀, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
         τ.noRawPtrRegionsStrictGen tps = true :=
@@ -2695,37 +2707,37 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
   | sharedBorrow absId regions ℓ τ =>
     have hsub : substGAbsListFanout false (fun _ => 0) tps θ
         [{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }] =
-        [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regions.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [.borrowShr ℓ (substGTySym θ τ)] }] := by
       simp [substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?,
         GRegionAbs.isErased, GRegionAbs.isFannedOut, GRegionAbs.fanoutRegions,
         substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, substGValWith]
     rw [hsub]
     dsimp only [synthToAbsGenITreeFanout]
-    exact .sharedBorrow (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
+    exact .sharedBorrow (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ (substGTySym θ τ)
   | sharedLoan absId regions ℓ v_s =>
     have hsub : substGAbsListFanout false (fun _ => 0) tps θ
         [{ absId := absId, regions := regions, vals := [.loanShr ℓ v_s] }] =
-        [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regions.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [.loanShr ℓ (substGValWith false (fun _ => 0) θ v_s)] }] := by
       simp [substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?,
         GRegionAbs.isErased, GRegionAbs.isFannedOut, GRegionAbs.fanoutRegions,
         substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, substGValWith]
     rw [hsub]
     dsimp only [synthToAbsGenITreeFanout]
-    exact .sharedLoan (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) ℓ
+    exact .sharedLoan (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ
       (substGValWith false (fun _ => 0) θ v_s)
   | mutLoan absId regions ℓ τ =>
     have hsub : substGAbsListFanout false (fun _ => 0) tps θ
         [{ absId := absId, regions := regions, vals := [.loanMut ℓ τ] }] =
-        [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regions.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [.loanMut ℓ (substGTySym θ τ)] }] := by
       simp [substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?,
         GRegionAbs.isErased, GRegionAbs.isFannedOut, GRegionAbs.fanoutRegions,
         substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, substGValWith]
     rw [hsub]
     dsimp only [synthToAbsGenITreeFanout]
-    exact .mutLoan (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
+    exact .mutLoan (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ (substGTySym θ τ)
   | @mutBorrow ℓ v_in As_in absId regions τ hnoBor hinner hnotMem hsize hty =>
     have hnil_projs := toAbsGen_mutBorrow_projs_nil_fan hnoBor hinner
     have hnoImp : ∀ A ∈ As_in, A.isImplicit = false := fun A hA => (hnil_projs A hA).2.1
@@ -2753,7 +2765,7 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
         have hBer : B.isErased tps θ = false := by simp [GRegionAbs.isErased, hB.2.1]
         have hsubB : substGRegionAbsFanout? false (fun _ => 0) tps θ (mkFanoutMeta tps θ As_in) B =
             [{ absId := fanoutAbsId B.absId 0,
-               regions := B.regions.flatMap (mapRegion tps θ),
+               regions := (B.regions.flatMap (mapRegionDedup tps θ)).eraseDups,
                vals := B.vals.map (substGValWith false (fun _ => 0) θ),
                projs := [],
                waitsOn := (B.waitsOn.flatMap (mapFanoutTargetIds (mkFanoutMeta tps θ As_in) false B.regions 0)),
@@ -2776,7 +2788,7 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
         [{ absId := absId, regions := regions,
            vals := .borrowMut ℓ (.ignored τ) :: As_in.flatMap GRegionAbs.vals,
            projs := As_in.flatMap GRegionAbs.projs }] =
-        [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regions.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := .borrowMut ℓ (.ignored (substGTySym θ τ)) ::
              (substGAbsListFanout false (fun _ => 0) tps θ As_in).flatMap LLBCSharp.RegionAbs.vals,
            projs := (substGAbsListFanout false (fun _ => 0) tps θ As_in).flatMap LLBCSharp.RegionAbs.projs }] := by
@@ -2803,7 +2815,7 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
       rw [← LLBCSharp.Val.sizeof_ty, hty_in]
     rw [hsub]
     dsimp only [synthToAbsGenITreeFanout, substGValWith]
-    exact .mutBorrow (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ))
+    exact .mutBorrow (fanoutAbsId absId 0) ((regions.flatMap (mapRegionDedup tps θ)).eraseDups)
       hnoBor_c hinner_c hnotMem_c hsize_c hty_in
   | @symB absId regions σ τ _ hflat hforget hregs =>
     let A : GRegionAbs :=
@@ -2847,7 +2859,6 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
       have hp₀ : GAbsProj.projBorrows σ τ [r₀] ∈ A.projs := List.mem_map.mpr ⟨r₀, hr₀, rfl⟩
       have hdist_eq := hdist A List.mem_cons_self σ τ [r₀] hp₀
       have hne_regs : regions.flatMap (mapRegion tps θ) ≠ [] := by
-        rw [← hdist_eq]
         intro heq
         cases hall : (substGTySym θ τ).allRegions with
         | nil =>
@@ -2857,10 +2868,18 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
         | cons x xs =>
           have hm : x ∈ (substGTySym θ τ).distinctRegions :=
             mem_distinctRegions_of_mem_allRegions_fan (substGTySym θ τ) x (hall ▸ List.mem_cons_self)
-          rw [heq] at hm; cases hm
+          rw [hdist_eq, List.mem_flatMap] at hm
+          obtain ⟨r, hr, hmx⟩ := hm
+          have hmx' : x ∈ regions.flatMap (mapRegion tps θ) :=
+            List.mem_flatMap.mpr ⟨r, hr, mem_mapRegionDedup_iff.mp hmx⟩
+          rw [heq] at hmx'; cases hmx'
       have hAer : A.isErased tps θ = false := by
         simp [GRegionAbs.isErased, A, hne_regs]
-      have hfr_eq : A.fanoutRegions tps θ = regions.flatMap (mapRegion tps θ) := rfl
+      have hnd_fr : (regions.flatMap (mapRegionDedup tps θ)).Nodup := by
+        rw [← hdist_eq]; exact ty_distinctRegions_nodup_fan _
+      have hfr_eq : A.fanoutRegions tps θ = regions.flatMap (mapRegionDedup tps θ) := by
+        dsimp only [GRegionAbs.fanoutRegions, A]
+        exact eraseDups_eq_self_of_nodup_fan hnd_fr
       have hval_sb : substGValWith false (fun _ => 0) θ (.symB σ τ) = .symB σ (substGTySym θ τ) := by
         simp [substGValWith, hbor_true]
       change LLBCSharp.ToAbsITree m_u _ (substGAbsListFanout false (fun _ => 0) tps θ [A]) _ _
@@ -2877,13 +2896,49 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
           rw [hfr, List.length_cons] at hlen1
           have hrest : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
           subst hrest
-          have hregs_flat : regions.flatMap (mapRegion tps θ) = [c] := hfr_eq.symm.trans hfr
-          have hdist_c : (substGTySym θ τ).distinctRegions = [c] := hdist_eq.trans hregs_flat
+          have hregs_dedup : regions.flatMap (mapRegionDedup tps θ) = [c] := hfr_eq.symm.trans hfr
+          have hdist_c : (substGTySym θ τ).distinctRegions = [c] := hdist_eq.trans hregs_dedup
           have hcx : (substGTySym θ τ).containsRegion c = true :=
             containsRegion_of_mem_distinctRegions_fan (substGTySym θ τ) c (hdist_c ▸ List.mem_cons_self)
+          have hregs_flat_mem : ∀ r ∈ regions, mapRegion tps θ r = [] ∨
+              (c ∈ mapRegion tps θ r ∧ ∀ x ∈ mapRegion tps θ r, x = c) := by
+            intro r hr
+            cases hm : mapRegion tps θ r with
+            | nil => exact Or.inl rfl
+            | cons y ys =>
+              right
+              have hy : y ∈ mapRegionDedup tps θ r :=
+                mem_mapRegionDedup_iff.mpr (by rw [hm]; exact List.mem_cons_self)
+              have hy_in : y ∈ regions.flatMap (mapRegionDedup tps θ) := List.mem_flatMap.mpr ⟨r, hr, hy⟩
+              rw [hregs_dedup, List.mem_singleton] at hy_in
+              subst hy_in
+              refine ⟨List.mem_cons_self, fun x hx => ?_⟩
+              have hx' : x ∈ regions.flatMap (mapRegionDedup tps θ) :=
+                List.mem_flatMap.mpr ⟨r, hr, mem_mapRegionDedup_iff.mpr (by rw [hm]; exact hx)⟩
+              rw [hregs_dedup, List.mem_singleton] at hx'; exact hx'
           have hprojs_at : A.projs.filterMap (substGAbsProjAt? tps θ c) =
-              [.projBorrows σ (substGTySym θ τ) [c]] :=
-            filterMap_projBorrows_singleton_of_eq_fan tps θ σ τ c hcx regions hregs_flat
+              [.projBorrows σ (substGTySym θ τ) [c]] := by
+            have hregs_nonemp : ∃ r ∈ regions, c ∈ mapRegion tps θ r := by
+              have hc' : c ∈ regions.flatMap (mapRegionDedup tps θ) := hregs_dedup ▸ List.mem_cons_self
+              obtain ⟨r, hr, hcr⟩ := List.mem_flatMap.mp hc'
+              exact ⟨r, hr, mem_mapRegionDedup_iff.mp hcr⟩
+            have hlen_rs : regions.length = 1 := by
+              have hfan' : A.isFannedOut = true := hfan
+              simpa [A, GRegionAbs.isFannedOut] using hfan'
+            clear hfr hlen1 hpos hcnt hAer hdist_eq hregs_dedup hdist_c
+            dsimp only [A]
+            cases regions with
+            | nil => obtain ⟨_, hr, _⟩ := hregs_nonemp; cases hr
+            | cons r rs =>
+              have hrs_nil : rs = [] := by simp at hlen_rs; exact hlen_rs
+              subst hrs_nil
+              simp only [List.map_cons, List.map_nil, List.filterMap_cons, List.filterMap_nil]
+              rcases hregs_flat_mem r List.mem_cons_self with hnil | ⟨hcr, _⟩
+              · obtain ⟨r', hr', hcr'⟩ := hregs_nonemp
+                simp only [List.mem_singleton] at hr'; subst hr'
+                rw [hnil] at hcr'; cases hcr'
+              · dsimp only [substGAbsProjAt?]
+                simp [hcx, hcr]
           have hsub : substGAbsListFanout false (fun _ => 0) tps θ [A] =
               [{ absId := fanoutAbsId absId 0, regions := [c], vals := [],
                  projs := (substGTySym θ τ).distinctRegions.map (fun r => .projBorrows σ (substGTySym θ τ) [r]) }] := by
@@ -2897,23 +2952,23 @@ theorem toAbsGen_toITreeFanout {E : Effect} {R : Type}
           simp only [hbor_true, ↓reduceIte]
           exact .symB (fanoutAbsId absId 0) [c] σ (substGTySym θ τ) hflat_c hforget_c
       · have hfan_f : A.isFannedOut = false := Bool.eq_false_iff.mpr hfan
-        have hlen_le1 : ∀ r ∈ regions, (mapRegion tps θ r).length ≤ 1 :=
+        have hlen_le1 : ∀ r ∈ regions, (mapRegionDedup tps θ r).length ≤ 1 :=
           hreg_le1 A List.mem_cons_self rfl hfan_f
-        have hprojs_nf : A.projs.filterMap (substGAbsProj? tps θ) =
+        have hprojs_nf : A.projs.filterMap (substGAbsProjDedup? tps θ) =
             (substGTySym θ τ).distinctRegions.map (fun r => .projBorrows σ (substGTySym θ τ) [r]) := by
           dsimp only [A]
           rw [filterMap_projBorrows_of_le_one_fan tps θ σ τ regions hlen_le1, ← hdist_eq]
         have hsub : substGAbsListFanout false (fun _ => 0) tps θ [A] =
-            [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ), vals := [],
+            [{ absId := fanoutAbsId absId 0, regions := A.fanoutRegions tps θ, vals := [],
                projs := (substGTySym θ τ).distinctRegions.map (fun r => .projBorrows σ (substGTySym θ τ) [r]) }] := by
           dsimp only [substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?]
           simp only [hAer, hfan_f, Bool.false_eq_true, ↓reduceIte, List.singleton_inj]
-          dsimp only [substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, GRegionAbs.fanoutRegions]
+          dsimp only [substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs]
           simp [hprojs_nf, A]
-        rw [hsub, hval_sb]
+        rw [hsub, hval_sb, hfr_eq]
         dsimp only [synthToAbsGenITreeFanout]
         simp only [hbor_true, ↓reduceIte]
-        exact .symB (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ)
+        exact .symB (fanoutAbsId absId 0) (regions.flatMap (mapRegionDedup tps θ)) σ (substGTySym θ τ)
           hflat_c hforget_c
 
 /-! ### Remaining Non-Merge `StateRelGen` Lowerings -/
@@ -3386,10 +3441,10 @@ theorem stateRelGen_toAbs_substFanout {E : Effect} {R : Type}
         (substGAbsListFanout false (fun _ => 0) tps θ As'))
     (hcnt1 : ∀ A ∈ As, A.isFannedOut = true → A.fanoutCount tps θ ≤ 1)
     (hreg_le1 : ∀ A ∈ As, A.isImplicit = true → A.isFannedOut = false →
-      ∀ r ∈ A.regions, (mapRegion tps θ r).length ≤ 1)
+      ∀ r ∈ A.regions, (mapRegionDedup tps θ r).length ≤ 1)
     (hnonemp : ∀ A ∈ As, A.isImplicit = true → A.regions ≠ [])
     (hdist : ∀ A ∈ As, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
-      (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegion tps θ))
+      (substGTySym θ τ).distinctRegions = A.regions.flatMap (mapRegionDedup tps θ))
     (hnr : ∀ A ∈ As, ∀ σ τ R, GAbsProj.projBorrows σ τ R ∈ A.projs →
       τ.noRawPtrRegionsStrictGen tps = true)
     (hnoNested : ∀ Ac ∈ substGAbsListFanout false (fun _ => 0) tps θ As,
@@ -3455,9 +3510,9 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
         { absId := absId, regions := regions, isImplicit := true,
           projs := regions.map (fun r => .projBorrows σ τ [r]) }
       A.isFannedOut = true → A.fanoutCount tps θ ≤ 1)
-    (hreg_le1 : regions.length ≠ 1 → ∀ r ∈ regions, (mapRegion tps θ r).length ≤ 1)
+    (hreg_le1 : regions.length ≠ 1 → ∀ r ∈ regions, (mapRegionDedup tps θ r).length ≤ 1)
     (hdist : (substGTySym θ τ).hasBorrows = true →
-      (substGTySym θ τ).distinctRegions = regions.flatMap (mapRegion tps θ))
+      (substGTySym θ τ).distinctRegions = regions.flatMap (mapRegionDedup tps θ))
     (hnr : τ.noRawPtrRegionsStrictGen tps = true)
     (k_r : ContITree E R) :
     let m_u : SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) DataVal := fun ρ =>
@@ -3527,7 +3582,6 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
   · have hbor_true : (substGTySym θ τ).hasBorrows = true := (Bool.not_eq_false _).mp hbor
     have hdist_eq := hdist hbor_true
     have hne_regs : regions.flatMap (mapRegion tps θ) ≠ [] := by
-      rw [← hdist_eq]
       intro heq
       cases hall : (substGTySym θ τ).allRegions with
       | nil =>
@@ -3536,9 +3590,17 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
         rw [hsym] at hbor_true; cases hbor_true
       | cons x xs =>
         have hm := mem_distinctRegions_of_mem_allRegions_fan (substGTySym θ τ) x (hall ▸ List.mem_cons_self)
-        rw [heq] at hm; cases hm
+        rw [hdist_eq, List.mem_flatMap] at hm
+        obtain ⟨r, hr, hmx⟩ := hm
+        have hmx' : x ∈ regions.flatMap (mapRegion tps θ) :=
+          List.mem_flatMap.mpr ⟨r, hr, mem_mapRegionDedup_iff.mp hmx⟩
+        rw [heq] at hmx'; cases hmx'
     have hAer : A.isErased tps θ = false := by simp [GRegionAbs.isErased, A, hne_regs]
-    have hfr_eq : A.fanoutRegions tps θ = regions.flatMap (mapRegion tps θ) := rfl
+    have hnd_fr : (regions.flatMap (mapRegionDedup tps θ)).Nodup := by
+      rw [← hdist_eq]; exact ty_distinctRegions_nodup_fan _
+    have hfr_eq : A.fanoutRegions tps θ = regions.flatMap (mapRegionDedup tps θ) := by
+      dsimp only [GRegionAbs.fanoutRegions, A]
+      exact eraseDups_eq_self_of_nodup_fan hnd_fr
     have hval_sb : substGValWith false (fun _ => 0) θ (.symB σ τ) = .symB σ (substGTySym θ τ) := by
       simp [substGValWith, hbor_true]
     have hlook_sb : (substGStateFanout tps θ Ω_l) (.unnamed u) = some (.symB σ (substGTySym θ τ)) := by
@@ -3558,13 +3620,49 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
         rw [hfr, List.length_cons] at hlen1
         have hrest : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
         subst hrest
-        have hregs_flat : regions.flatMap (mapRegion tps θ) = [c] := hfr_eq.symm.trans hfr
-        have hdist_c : (substGTySym θ τ).distinctRegions = [c] := hdist_eq.trans hregs_flat
+        have hregs_dedup : regions.flatMap (mapRegionDedup tps θ) = [c] := hfr_eq.symm.trans hfr
+        have hdist_c : (substGTySym θ τ).distinctRegions = [c] := hdist_eq.trans hregs_dedup
         have hcx : (substGTySym θ τ).containsRegion c = true :=
           containsRegion_of_mem_distinctRegions_fan (substGTySym θ τ) c (hdist_c ▸ List.mem_cons_self)
+        have hregs_flat_mem : ∀ r ∈ regions, mapRegion tps θ r = [] ∨
+            (c ∈ mapRegion tps θ r ∧ ∀ x ∈ mapRegion tps θ r, x = c) := by
+          intro r hr
+          cases hm : mapRegion tps θ r with
+          | nil => exact Or.inl rfl
+          | cons y ys =>
+            right
+            have hy : y ∈ mapRegionDedup tps θ r :=
+              mem_mapRegionDedup_iff.mpr (by rw [hm]; exact List.mem_cons_self)
+            have hy_in : y ∈ regions.flatMap (mapRegionDedup tps θ) := List.mem_flatMap.mpr ⟨r, hr, hy⟩
+            rw [hregs_dedup, List.mem_singleton] at hy_in
+            subst hy_in
+            refine ⟨List.mem_cons_self, fun x hx => ?_⟩
+            have hx' : x ∈ regions.flatMap (mapRegionDedup tps θ) :=
+              List.mem_flatMap.mpr ⟨r, hr, mem_mapRegionDedup_iff.mpr (by rw [hm]; exact hx)⟩
+            rw [hregs_dedup, List.mem_singleton] at hx'; exact hx'
         have hprojs_at : A.projs.filterMap (substGAbsProjAt? tps θ c) =
-            [.projBorrows σ (substGTySym θ τ) [c]] :=
-          filterMap_projBorrows_singleton_of_eq_fan tps θ σ τ c hcx regions hregs_flat
+            [.projBorrows σ (substGTySym θ τ) [c]] := by
+          have hregs_nonemp : ∃ r ∈ regions, c ∈ mapRegion tps θ r := by
+            have hc' : c ∈ regions.flatMap (mapRegionDedup tps θ) := hregs_dedup ▸ List.mem_cons_self
+            obtain ⟨r, hr, hcr⟩ := List.mem_flatMap.mp hc'
+            exact ⟨r, hr, mem_mapRegionDedup_iff.mp hcr⟩
+          have hlen_rs : regions.length = 1 := by
+            have hfan' : A.isFannedOut = true := hfan
+            simpa [A, GRegionAbs.isFannedOut] using hfan'
+          clear hfr hlen1 hpos hcnt hAer hdist_eq hregs_dedup hdist_c
+          dsimp only [A]
+          cases regions with
+          | nil => obtain ⟨_, hr, _⟩ := hregs_nonemp; cases hr
+          | cons r rs =>
+            have hrs_nil : rs = [] := by simp at hlen_rs; exact hlen_rs
+            subst hrs_nil
+            simp only [List.map_cons, List.map_nil, List.filterMap_cons, List.filterMap_nil]
+            rcases hregs_flat_mem r List.mem_cons_self with hnil | ⟨hcr, _⟩
+            · obtain ⟨r', hr', hcr'⟩ := hregs_nonemp
+              simp only [List.mem_singleton] at hr'; subst hr'
+              rw [hnil] at hcr'; cases hcr'
+            · dsimp only [substGAbsProjAt?]
+              simp [hcx, hcr]
         have hsub : substGAbsListFanout false (fun _ => 0) tps θ [A] =
             [{ absId := fanoutAbsId absId 0, regions := [c], vals := [],
                projs := (substGTySym θ τ).distinctRegions.map (fun r => .projBorrows σ (substGTySym θ τ) [r]) }] := by
@@ -3583,22 +3681,22 @@ theorem stateRelGen_toAbsSymB_substFanout {E : Effect} {R : Type}
     · have hfan_f : A.isFannedOut = false := Bool.eq_false_iff.mpr hfan
       have hne1 : regions.length ≠ 1 := by
         intro heq; simp [A, GRegionAbs.isFannedOut, heq] at hfan_f
-      have hprojs_nf : A.projs.filterMap (substGAbsProj? tps θ) =
+      have hprojs_nf : A.projs.filterMap (substGAbsProjDedup? tps θ) =
           (substGTySym θ τ).distinctRegions.map (fun r => .projBorrows σ (substGTySym θ τ) [r]) := by
         dsimp only [A]
         rw [filterMap_projBorrows_of_le_one_fan tps θ σ τ regions (hreg_le1 hne1), ← hdist_eq]
       have hsub : substGAbsListFanout false (fun _ => 0) tps θ [A] =
-          [{ absId := fanoutAbsId absId 0, regions := regions.flatMap (mapRegion tps θ), vals := [],
+          [{ absId := fanoutAbsId absId 0, regions := A.fanoutRegions tps θ, vals := [],
              projs := (substGTySym θ τ).distinctRegions.map (fun r => .projBorrows σ (substGTySym θ τ) [r]) }] := by
         dsimp only [substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?]
         simp only [hAer, hfan_f, Bool.false_eq_true, ↓reduceIte, List.singleton_inj]
-        dsimp only [substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, GRegionAbs.fanoutRegions]
+        dsimp only [substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs]
         simp [hprojs_nf, A]
       rw [hsub]
       dsimp only [hta, synthToAbsGenITreeFanout]
       simp only [hbor_true, ↓reduceIte]
       exact .toAbs hlook_sb
-        (.symB (fanoutAbsId absId 0) (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c)
+        (.symB (fanoutAbsId absId 0) (A.fanoutRegions tps θ) σ (substGTySym θ τ) hflat_c hforget_c)
         (by simp)
         (fun Bc hBc => by simp only [List.mem_singleton] at hBc; subst hBc; exact hfresh_c)
         (fun Bc hBc => by simp only [List.mem_singleton] at hBc; subst hBc; simp)

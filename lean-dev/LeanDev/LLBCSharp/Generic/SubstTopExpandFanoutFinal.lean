@@ -611,10 +611,12 @@ theorem projOutputGen_subst_flat_expand_fanout (loanOf : PathLoanFn) (symOf : Pa
           cases rs with
           | nil => cases hmem
           | cons hd tl =>
+            have h_er1 : ([r] : List LLBC.RegionVar).eraseDups = [r] := rfl
             simp [hm1, fanoutExtraValsExpandPath, fanoutMappedProjsExpandPath,
-              expandSymProjLoansVals, substGTySym, substGTy, LLBCSharp.toSymbolicTy,
-              flatTvarShapeOkExpandFanout, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq,
-              LLBC.AdtSpec.regionArgs, substGAdtSpec, substGAbsProj?]
+              List.filterMap_nil, expandSymProjLoansVals, substGTySym, substGTy,
+              LLBCSharp.toSymbolicTy, substGAdtSpec, substGAbsProjDedup?, mapRegionDedup,
+              h_er1, flatTvarShapeOkExpandFanout, LLBCSharp.Ty.hasBorrows,
+              LLBC.AdtSpec.hasBorrows_eq, LLBC.AdtSpec.regionArgs]
         · have hcon : rs.contains r = false := Bool.eq_false_iff.mpr (fun h => hmem (List.contains_iff_mem.mp h))
           simp only [hcon, Bool.false_eq_true, ↓reduceIte,
             fanoutExtraValsExpandPath, fanoutMappedProjsExpandPath, List.map_nil]
@@ -778,13 +780,100 @@ private theorem dedupRegionsAux_cons_id_ef {seen xs : List LLBC.RegionVar}
       · exact hnd.1 hr
       · exact hdisj r (List.mem_cons_of_mem _ hr) hs) hnd.2
 
+private theorem dedupRegionsAux_congr_ef :
+    ∀ {xs s₁ s₂ : List LLBC.RegionVar},
+      (∀ z ∈ xs, s₁.contains z = s₂.contains z) →
+      dedupRegionsAux s₁ xs = dedupRegionsAux s₂ xs
+  | [], _, _, _ => rfl
+  | x :: xs, s₁, s₂, h => by
+    dsimp only [dedupRegionsAux]
+    rw [h x List.mem_cons_self]
+    cases hs : s₂.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      congr 1
+      apply dedupRegionsAux_congr_ef
+      intro z hz
+      apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_cons]
+      have hz' := Bool.eq_iff_iff.mp (h z (List.mem_cons_of_mem _ hz))
+      simp only [List.contains_iff_mem] at hz'
+      exact or_congr Iff.rfl hz'
+    · simp only [↓reduceIte]
+      exact dedupRegionsAux_congr_ef (fun z hz => h z (List.mem_cons_of_mem _ hz))
+
+private theorem dedupRegionsAux_cons_not_mem_ef (a : LLBC.RegionVar) (seen ys : List LLBC.RegionVar)
+    (ha : a ∉ ys) :
+    dedupRegionsAux (a :: seen) ys = dedupRegionsAux seen ys :=
+  dedupRegionsAux_congr_ef (fun z hz => by
+    have hne : z ≠ a := fun h => ha (h ▸ hz)
+    apply Bool.eq_iff_iff.mpr
+    simp only [List.contains_iff_mem, List.mem_cons, hne, false_or])
+
+private theorem dedupRegionsAux_append_disj_ef (seen xs ys : List LLBC.RegionVar)
+    (hdisj : ∀ x ∈ xs, x ∉ ys) :
+    dedupRegionsAux seen (xs ++ ys) = dedupRegionsAux seen xs ++ dedupRegionsAux seen ys := by
+  induction xs generalizing seen with
+  | nil => rfl
+  | cons x xs ih =>
+    have hx : x ∉ ys := hdisj x List.mem_cons_self
+    have hdisj' : ∀ z ∈ xs, z ∉ ys := fun z hz => hdisj z (List.mem_cons_of_mem _ hz)
+    simp only [List.cons_append, dedupRegionsAux]
+    cases hcx : seen.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte, List.cons_append]
+      rw [ih (x :: seen) hdisj', dedupRegionsAux_cons_not_mem_ef x seen ys hx]
+    · simp only [↓reduceIte]
+      exact ih seen hdisj'
+
+private theorem dedupRegionsAux_disj_seen_ef (seen xs : List LLBC.RegionVar)
+    (hdisj : ∀ x ∈ xs, x ∉ seen) :
+    dedupRegionsAux seen xs = dedupRegionsAux [] xs :=
+  dedupRegionsAux_congr_ef (fun z hz => by
+    have hz' : z ∉ seen := hdisj z hz
+    apply Bool.eq_iff_iff.mpr
+    simp only [List.contains_iff_mem, List.not_mem_nil, iff_false]
+    exact hz')
+
+private theorem any_beq_eq_contains_ef (x : LLBC.RegionVar) :
+    ∀ (acc : List LLBC.RegionVar), (acc.any fun y => x == y) = acc.contains x
+  | [] => rfl
+  | a :: rest => by
+    have hcomm : (x == a) = (a == x) := by
+      rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+      exact @eq_comm _ x a
+    have hcont : (a :: rest).contains x = ((a == x) || rest.contains x) := by
+      rw [Bool.eq_iff_iff, List.contains_iff_mem, List.mem_cons, Bool.or_eq_true, beq_iff_eq,
+        List.contains_iff_mem]
+      exact or_congr (@eq_comm _ x a) Iff.rfl
+    dsimp only [List.any_cons]
+    rw [hcomm, any_beq_eq_contains_ef x rest, hcont]
+
+private theorem eraseDupsBy_loop_eq_dedupRegionsAux_ef :
+    ∀ (xs acc : List LLBC.RegionVar),
+      List.eraseDupsBy.loop (· == ·) xs acc = acc.reverse ++ dedupRegionsAux acc xs
+  | [], acc => by simp [List.eraseDupsBy.loop, dedupRegionsAux]
+  | x :: xs, acc => by
+    dsimp only [List.eraseDupsBy.loop, dedupRegionsAux]
+    rw [any_beq_eq_contains_ef x acc]
+    cases hc : acc.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [eraseDupsBy_loop_eq_dedupRegionsAux_ef xs (x :: acc), List.reverse_cons, List.append_assoc,
+        List.singleton_append]
+    · simp only [↓reduceIte]
+      exact eraseDupsBy_loop_eq_dedupRegionsAux_ef xs acc
+
+private theorem dedupRegionsAux_nil_eq_eraseDups_ef (xs : List LLBC.RegionVar) :
+    dedupRegionsAux [] xs = xs.eraseDups := by
+  have h := eraseDupsBy_loop_eq_dedupRegionsAux_ef xs []
+  simpa [List.eraseDups, List.eraseDupsBy] using h.symm
+
 theorem instRegions_eq_append_flat_ef {gfd : GFunDecl} {θ : TySubst}
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
     (_hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true) :
     instRegions gfd.tyParams gfd.regions θ =
-      gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions) := by
+      gfd.regions ++ gfd.implicitRegions.flatMap
+        (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups) := by
   have hflat_eq : ∀ tps : List TyParamDecl,
       (∀ tp ∈ tps, tp ∈ gfd.tyParams) →
       tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) =
@@ -803,37 +892,77 @@ theorem instRegions_eq_append_flat_ef {gfd : GFunDecl} {θ : TySubst}
         | some r_tp =>
           simp [hnb, hreg, ih']
       · have hno : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false :=
-          (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
+          (hval tp htp).2.2.2.2.2.2.2.2.1 hnb
         have hnil := hasBorrows_false_imp_allRegions_nil_top _ hno
         simp [hnb, hnil, ih']
-  have hdisj : ∀ r ∈ gfd.tyParams.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions),
-      r ∉ gfd.regions := by
-    intro r hr
-    rw [List.mem_flatMap] at hr
-    obtain ⟨tp, htp, hrm⟩ := hr
-    exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 r hrm
-  have hnd : (gfd.tyParams.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)).Nodup := by
-    let rec hloop : ∀ (tps : List TyParamDecl),
-        (tps.map TyParamDecl.id).Nodup →
-        (∀ tp ∈ tps, tp ∈ gfd.tyParams) →
-        (tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)).Nodup
-      | [], _, _ => List.nodup_nil
-      | tp :: rest, hndr, htps => by
-        simp only [List.map_cons, List.nodup_cons, List.mem_map] at hndr
-        have htp := htps tp List.mem_cons_self
-        have hr1 : (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.Nodup :=
-          (hval tp htp).2.2.2.2.1
-        have hr2 := hloop rest hndr.2 (fun q hq => htps q (List.mem_cons_of_mem _ hq))
-        rw [List.flatMap_cons, List.nodup_append]
-        refine ⟨hr1, hr2, fun r hr r' hrest heq => ?_⟩
-        subst heq
-        rw [List.mem_flatMap] at hrest
-        obtain ⟨tp', htp', hrm'⟩ := hrest
-        have hne : tp'.id ≠ tp.id := fun h => hndr.1 ⟨tp', htp', h⟩
-        exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.2 tp' (htps tp' (List.mem_cons_of_mem _ htp')) hne r hr hrm'
-    exact hloop gfd.tyParams hnd_id (fun _ h => h)
-  dsimp only [instRegions, GFunDecl.implicitRegions]
-  rw [dedupRegionsAux_cons_id_ef hdisj hnd, hflat_eq gfd.tyParams (fun _ h => h)]
+  have himp_mem : ∀ p ∈ gfd.implicitRegions, p.1 ∈ gfd.tyParams := by
+    intro p hp
+    simp only [GFunDecl.implicitRegions, List.mem_filterMap] at hp
+    rcases hp with ⟨tp', htp', hopt⟩
+    cases hnb : tp'.noBorrows
+    · simp only [hnb, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at hopt
+      rcases hopt with ⟨r', _, heq⟩; cases heq; exact htp'
+    · simp [hnb] at hopt
+  have hnd_imp : (gfd.implicitRegions.map (fun p => p.1.id)).Nodup := by
+    have hsub : ∀ xs : List TyParamDecl, (xs.map TyParamDecl.id).Nodup →
+        ((xs.filterMap fun tp => if tp.noBorrows then none else tp.implicitRegion.map (tp, ·)).map
+          (fun p => p.1.id)).Nodup := by
+      intro xs hxs
+      induction xs with
+      | nil => exact .nil
+      | cons x xs ih =>
+        simp only [List.map_cons, List.nodup_cons] at hxs
+        dsimp only [List.filterMap_cons]
+        cases hxb : x.noBorrows
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          cases x.implicitRegion with
+          | none => exact ih hxs.2
+          | some r =>
+            simp only [Option.map_some, List.map_cons, List.nodup_cons]
+            refine ⟨fun hm => hxs.1 (by
+              rw [List.mem_map] at hm
+              rcases hm with ⟨⟨tp', r'⟩, hmem', heq⟩
+              dsimp only at heq
+              rw [List.mem_filterMap] at hmem'
+              rcases hmem' with ⟨tp'', hmem'', hopt⟩
+              cases hnb'' : tp''.noBorrows <;> simp [hnb''] at hopt
+              cases hreg'' : tp''.implicitRegion <;> simp [hreg''] at hopt
+              rcases hopt with ⟨rfl, rfl⟩
+              exact heq ▸ List.mem_map_of_mem hmem''), ih hxs.2⟩
+        · simp only [↓reduceIte]
+          exact ih hxs.2
+    exact hsub gfd.tyParams hnd_id
+  have hdedup_imps : ∀ (seen : List LLBC.RegionVar) (ps : List (TyParamDecl × LLBC.RegionVar)),
+      (∀ p ∈ ps, p.1 ∈ gfd.tyParams) → (ps.map (fun p => p.1.id)).Nodup →
+      (∀ p ∈ ps, ∀ ρ ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions, ρ ∉ seen) →
+      dedupRegionsAux seen (ps.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)) =
+        ps.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups) := by
+    intro seen ps hsub hndp hdisj_s
+    induction ps with
+    | nil => rfl
+    | cons p ps ih =>
+      simp only [List.map_cons, List.nodup_cons] at hndp
+      simp only [List.flatMap_cons]
+      have hp_mem : p.1 ∈ gfd.tyParams := hsub p List.mem_cons_self
+      have hdisj_tail : ∀ ρ₁ ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions,
+          ρ₁ ∉ ps.flatMap (fun q => (LLBCSharp.toSymbolicTy (θ q.1.id)).allRegions) := by
+        intro ρ₁ hρ₁ hρ₂
+        rw [List.mem_flatMap] at hρ₂
+        rcases hρ₂ with ⟨q, hq, hρq⟩
+        have hq_mem : q.1 ∈ gfd.tyParams := hsub q (List.mem_cons_of_mem _ hq)
+        have hne_id : q.1.id ≠ p.1.id := fun heq => hndp.1 (heq ▸ List.mem_map_of_mem hq)
+        exact (hval p.1 hp_mem).2.2.2.2.2.2.2.2.2.2 q.1 hq_mem hne_id ρ₁ hρ₁ hρq
+      rw [dedupRegionsAux_append_disj_ef seen _ _ hdisj_tail,
+        dedupRegionsAux_disj_seen_ef seen _ (hdisj_s p List.mem_cons_self),
+        dedupRegionsAux_nil_eq_eraseDups_ef,
+        ih (fun q hq => hsub q (List.mem_cons_of_mem _ hq)) hndp.2
+          (fun q hq => hdisj_s q (List.mem_cons_of_mem _ hq))]
+  dsimp only [instRegions]
+  rw [hflat_eq gfd.tyParams (fun _ h => h)]
+  congr 1
+  exact hdedup_imps gfd.regions gfd.implicitRegions himp_mem hnd_imp
+    (fun ⟨tp, _⟩ hm ρ hρ_tp hρ_base =>
+      (hval tp (himp_mem _ hm)).2.2.2.2.2.2.2.2.2.1 ρ hρ_tp hρ_base)
 
 theorem flatExpandFanoutAbsIds_length {gfd : GFunDecl} {θ : TySubst}
     {absIds mainImpIds : List LLBCSharp.AbsId}
@@ -863,9 +992,9 @@ theorem flatExpandFanoutAbsIds_length {gfd : GFunDecl} {θ : TySubst}
       (∀ p ∈ imps, p ∈ gfd.implicitRegions) →
       ((mids.zip (imps.map Prod.snd)).flatMap fun (aid, r_tp) =>
         match gfd.tyParams.find? (fun tp => tp.implicitRegion == some r_tp) with
-        | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.length).map (fanoutAbsId aid)
+        | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.length).map (fanoutAbsId aid)
         | none => []).length =
-      (imps.flatMap fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions).length := by
+      (imps.flatMap fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups).length := by
     intro mids imps hl himps
     induction mids generalizing imps with
     | nil => cases imps <;> simp at hl ⊢
@@ -936,7 +1065,7 @@ theorem flatExpandFanoutAbsIds_nodup {gfd : GFunDecl} {θ : TySubst}
         (xs.map Prod.fst).Nodup →
         (xs.flatMap fun (aid, r_tp) =>
           match gfd.tyParams.find? (fun tp => tp.implicitRegion == some r_tp) with
-          | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.length).map (fanoutAbsId aid)
+          | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.length).map (fanoutAbsId aid)
           | none => []).Nodup := by
       intro xs hxs
       induction xs with
@@ -1004,7 +1133,7 @@ private theorem mem_allRegions_substGTyList_of_ef {tps : List TyParamDecl}
       ∀ r ∈ (substGTyList θ xs).allRegions,
         r ∈ fnRegs ++ (tps.filterMap fun tp =>
           if tp.noBorrows then none else tp.implicitRegion.map (fun r => (tp, r))).flatMap
-          (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)
+          (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups)
   | .nil, _, _, _, hr => by cases hr
   | .cons τ τs, htv, hexp, r, hr => by
     simp only [tvarInListEF, explicitRegsInListEF, Bool.and_eq_true] at htv hexp
@@ -1024,7 +1153,7 @@ private theorem mem_allRegions_substGTySym_of_ef {tps : List TyParamDecl}
       ∀ r ∈ (substGTySym θ τ).allRegions,
         r ∈ fnRegs ++ (tps.filterMap fun tp =>
           if tp.noBorrows then none else tp.implicitRegion.map (fun r => (tp, r))).flatMap
-          (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)
+          (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups)
   | .bool, _, _, _, hr | .int, _, _, _, hr | .unit, _, _, _, hr => by cases hr
   | .pair τ₀ τ₁, htv, hexp, r, hr | .sum τ₀ τ₁, htv, hexp, r, hr => by
     simp only [tvarInEF, explicitRegsInEF, Bool.and_eq_true] at htv hexp
@@ -1067,10 +1196,10 @@ private theorem mem_allRegions_substGTySym_of_ef {tps : List TyParamDecl}
       cases hreg : tp.implicitRegion with
       | none => simp [hreg] at his
       | some r_tp =>
-        refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨(tp, r_tp), ?_, hr⟩)
+        refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨(tp, r_tp), ?_, List.mem_eraseDups.mpr hr⟩)
         exact List.mem_filterMap.mpr ⟨tp, htp, by simp [hnb, hreg]⟩
     · have hno : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false :=
-        (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
+        (hval tp htp).2.2.2.2.2.2.2.2.1 hnb
       rw [hasBorrows_false_imp_allRegions_nil_top _ hno] at hr; cases hr
 termination_by τ => sizeOf τ
 decreasing_by all_goals (simp_wf; try omega)
@@ -1177,7 +1306,7 @@ theorem outlives_substGFunDecl_eq_nil_ef (gfd : GFunDecl) (θ : TySubst)
   · cases hb : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows
     · rw [hasBorrows_false_imp_allRegions_nil_top _ hb]; rfl
     · simp [htpOut tp htp hnb hb]
-  · have hno := (hval tp htp).2.2.2.2.2.2.2.2.2.1 hnb
+  · have hno := (hval tp htp).2.2.2.2.2.2.2.2.1 hnb
     rw [hasBorrows_false_imp_allRegions_nil_top _ hno]; rfl
 
 mutual
@@ -1864,8 +1993,10 @@ theorem buildGenAbsList_subst_flat_expand_fanout
           have her' : expR.isErased gfd.tyParams θ = false := her
           dsimp only [expR, mkExp] at her'
           dsimp only [substGRegionAbsExpandFanout?, mkExp, GRegionAbs.isFannedOut, GRegionAbs.fanoutRegions]
+          have hr_dedup : (mapRegionDedup gfd.tyParams θ ρ).eraseDups = [ρ] := by
+            simp only [mapRegionDedup, hm1]; rfl
           simp only [her', Bool.false_eq_true, ↓reduceIte, List.flatMap_cons, List.flatMap_nil,
-            List.append_nil, hm1, Bool.false_and]
+            List.append_nil, hr_dedup, Bool.false_and]
           dsimp only [mkExp] at hedge
           dsimp only [substGRegionAbsOneExpandPath]
           simp only [GRegionAbs.isFannedOut, Bool.false_and, List.flatMap_nil, hedge, List.map_nil,
@@ -1877,9 +2008,9 @@ theorem buildGenAbsList_subst_flat_expand_fanout
   have himp_eq : substGAbsListExpandFanoutAux loanOf symOf gfd.tyParams θ metaList implicitAbs =
       (((mainImpIds.zip (gfd.implicitRegions.map Prod.snd)).flatMap fun (aid, r_tp) =>
           match gfd.tyParams.find? (fun tp => tp.implicitRegion == some r_tp) with
-          | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.length).map (fanoutAbsId aid)
+          | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.length).map (fanoutAbsId aid)
           | none => []).zip (gfd.implicitRegions.flatMap fun p =>
-          (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)).map (fun (id, ρ) =>
+          (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups)).map (fun (id, ρ) =>
         { absId := id
           regions := [ρ]
           vals := (lowerFlatAbsMapExpandFanout loanOf symOf gfd.tyParams gfd.regions θ A_main M_imp ρ).1
@@ -1914,9 +2045,9 @@ theorem buildGenAbsList_subst_flat_expand_fanout
           ((imps.map Prod.snd).flatMap impBody) =
         (((mids.zip (imps.map Prod.snd)).flatMap fun (aid, r_tp) =>
             match gfd.tyParams.find? (fun tp => tp.implicitRegion == some r_tp) with
-            | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.length).map (fanoutAbsId aid)
+            | some tp => (List.range (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.length).map (fanoutAbsId aid)
             | none => []).zip (imps.flatMap fun p =>
-            (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)).map (fun (id, ρ) =>
+            (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups)).map (fun (id, ρ) =>
           { absId := id
             regions := [ρ]
             vals := (lowerFlatAbsMapExpandFanout loanOf symOf gfd.tyParams gfd.regions θ A_main M_imp ρ).1
@@ -1996,11 +2127,28 @@ theorem buildGenAbsList_subst_flat_expand_fanout
             rw [hhead_c, ih']
             clear hhead_c ih' ih
             dsimp only [substGRegionAbsExpandFanout?, GRegionAbs.isErased, GRegionAbs.fanoutRegions, A_c]
-            simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hmap_r, GRegionAbs.isFannedOut]
-            cases hall : (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions with
+            have hfan_eq : (mapRegionDedup gfd.tyParams θ p.2).eraseDups =
+                (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups := by
+              dsimp only [mapRegionDedup]
+              rw [hmap_r]
+              exact eraseDups_eq_self_of_nodup_ef (nodup_eraseDups _)
+            simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hmap_r, hfan_eq,
+              GRegionAbs.isFannedOut]
+            cases hall : (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups with
             | nil =>
-              simp
+              have hnil_raw : (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions = [] := by
+                cases hraw : (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions with
+                | nil => rfl
+                | cons a _ =>
+                  have ha : a ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups :=
+                    List.mem_eraseDups.mpr (by rw [hraw]; exact List.mem_cons_self)
+                  rw [hall] at ha; cases ha
+              simp [hnil_raw]
             | cons c cs =>
+              have hne_raw : (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.isEmpty = false := by
+                cases hraw : (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions with
+                | nil => simp [hraw, List.eraseDups_nil] at hall
+                | cons _ _ => rfl
               have hzip_len : ((List.range (c :: cs).length).map (fanoutAbsId aid_m)).length = (c :: cs).length := by
                 simp
               rw [List.zip_append hzip_len, List.map_append]
@@ -2008,14 +2156,16 @@ theorem buildGenAbsList_subst_flat_expand_fanout
               have hzr := zip_range_map_fanoutAbsId_ef aid_m (c :: cs) 0
               simp only [Nat.zero_add] at hzr
               rw [hzr, List.map_map]
-              have hne_c : (true && (c :: cs).isEmpty) = false := rfl
+              have hne_c : (true && (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.isEmpty) = false := by
+                simp [hne_raw]
               have hlen1 : (true && [p.2].length == 1) = true := rfl
               simp only [hne_c, Bool.false_eq_true, ↓reduceIte, hlen1, Function.comp_def]
               apply List.map_congr_left
               intro ⟨r_c, idx⟩ hr_c
               have hr_mem : r_c ∈ (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions := by
+                refine List.mem_eraseDups.mp ?_
                 rw [hall]; exact mem_fst_of_mem_zipIdx_ef hr_c
-              have hr_not_fn : r_c ∉ gfd.regions := (hval p.1 htp).2.2.2.2.2.2.2.2.2.2.1 r_c hr_mem
+              have hr_not_fn : r_c ∉ gfd.regions := (hval p.1 htp).2.2.2.2.2.2.2.2.2.1 r_c hr_mem
               have hcon_fn : gfd.regions.contains r_c = false :=
                 Bool.eq_false_iff.mpr (fun h => hr_not_fn (List.contains_iff_mem.mp h))
               have hfind_c : gfd.tyParams.find? (fun tp' => !tp'.noBorrows && (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains r_c) =
@@ -2030,7 +2180,7 @@ theorem buildGenAbsList_subst_flat_expand_fanout
                   simp only [Bool.and_eq_true, List.contains_iff_mem] at hsat'
                   by_cases hid' : tp'.id = p.1.id
                   · rw [nodup_find_eq_of_id_top hnd_id (List.mem_of_find?_eq_some hf') htp hid']
-                  · exfalso; exact (hval p.1 htp).2.2.2.2.2.2.2.2.2.2.2 tp'
+                  · exfalso; exact (hval p.1 htp).2.2.2.2.2.2.2.2.2.2 tp'
                       (List.mem_of_find?_eq_some hf') hid' r_c hr_mem hsat'.2
               simp only [substGRegionAbsOneExpandPath, lowerFlatAbsMapExpandFanout,
                 hcon_fn, Bool.false_eq_true, ↓reduceIte, hfind_c, hreg, List.flatMap_nil,
@@ -2040,7 +2190,8 @@ theorem buildGenAbsList_subst_flat_expand_fanout
               intro h0; simp [h0] at hout
             have hno := houter_erased p.1 htp p.2 hreg hout_ne
             have hallNil := hasBorrows_false_imp_allRegions_nil_top _ hno
-            simp only [hallNil, List.length_nil, List.range_zero, List.map_nil, List.nil_append]
+            simp only [hallNil, List.eraseDups_nil, List.length_nil, List.range_zero,
+              List.map_nil, List.nil_append]
             have hmap_nil : mapRegion gfd.tyParams θ p.2 = [] := by
               rw [hmap_r, hallNil]
             let outers := (gfd.outerRegionsOfImplicit p.2).filterMap (fun ρ =>
@@ -2093,7 +2244,7 @@ theorem buildGenAbsList_subst_flat_expand_fanout
       (absIds.map (fun aid => fanoutAbsId aid 0)).length := by
     simp [hlenAbs]
   have hfd_regs : (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions =
-      gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions) := by
+      gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups) := by
     rw [toSymbolicFunDecl_substGFunDecl_regions_ef]
     exact instRegions_eq_append_flat_ef hnd_id hval hnone himp_complete
   rw [hexp_eq, himp_eq, ← List.map_append]
@@ -2860,7 +3011,7 @@ private theorem flatRegions_nodup_ef {gfd : GFunDecl} {θ : TySubst}
     (_himp_uniq : ∀ tp ∈ gfd.tyParams, ∀ tp' ∈ gfd.tyParams, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup) :
-    (gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)).Nodup := by
+    (gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups)).Nodup := by
   have hnd_all := hnodupRegs
   rw [List.nodup_append] at hnd_all
   have himp_mem : ∀ p ∈ gfd.implicitRegions, p.1 ∈ gfd.tyParams ∧ p.1.noBorrows = false ∧ p.1.implicitRegion = some p.2 := by
@@ -2874,7 +3025,7 @@ private theorem flatRegions_nodup_ef {gfd : GFunDecl} {θ : TySubst}
   have hloop : ∀ imps : List (TyParamDecl × LLBC.RegionVar),
       (∀ p ∈ imps, p ∈ gfd.implicitRegions) →
       (imps.map Prod.snd).Nodup →
-      (imps.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)).Nodup := by
+      (imps.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups)).Nodup := by
     intro imps
     induction imps with
     | nil => intro _ _; exact List.nodup_nil
@@ -2884,7 +3035,7 @@ private theorem flatRegions_nodup_ef {gfd : GFunDecl} {θ : TySubst}
       have hp := himp_mem p (hsub p List.mem_cons_self)
       have ih' := ih (fun q hq => hsub q (List.mem_cons_of_mem _ hq)) hnd_s.2
       rw [List.flatMap_cons, List.nodup_append]
-      refine ⟨(hval p.1 hp.1).2.2.2.2.1, ih', ?_⟩
+      refine ⟨nodup_eraseDups _, ih', ?_⟩
       intro r hr r' hmem_tl heq; subst heq
       rw [List.mem_flatMap] at hmem_tl
       obtain ⟨q, hq, hr_q⟩ := hmem_tl
@@ -2892,14 +3043,15 @@ private theorem flatRegions_nodup_ef {gfd : GFunDecl} {θ : TySubst}
       have hne_reg : q.2 ≠ p.2 := fun he => hnd_s.1 (he ▸ List.mem_map.mpr ⟨q, hq, rfl⟩)
       have hne_id : q.1.id ≠ p.1.id := fun he =>
         hne_reg (Option.some.inj (by rw [← hq_imp.2.2, ← hp.2.2, nodup_find_eq_of_id_top hnd_id hq_imp.1 hp.1 he]))
-      exact (hval p.1 hp.1).2.2.2.2.2.2.2.2.2.2.2 q.1 hq_imp.1 hne_id r hr hr_q
+      exact (hval p.1 hp.1).2.2.2.2.2.2.2.2.2.2 q.1 hq_imp.1 hne_id r
+        (List.mem_eraseDups.mp hr) (List.mem_eraseDups.mp hr_q)
   rw [List.nodup_append]
   refine ⟨hnd_all.1, hloop gfd.implicitRegions (fun _ h => h) hnd_all.2.1, ?_⟩
   intro r hr r' hmem heq; subst heq
   rw [List.mem_flatMap] at hmem
   obtain ⟨p, hp, hr_p⟩ := hmem
   have hp_m := himp_mem p hp
-  exact (hval p.1 hp_m.1).2.2.2.2.2.2.2.2.2.2.1 r hr_p hr
+  exact (hval p.1 hp_m.1).2.2.2.2.2.2.2.2.2.1 r (List.mem_eraseDups.mp hr_p) hr
 
 theorem initSymGen_subst_flat_expand_fanout (loanOf : PathLoanFn) (symOf : PathSymFn)
     (gfd : GFunDecl) (θ : TySubst)
@@ -3052,7 +3204,7 @@ theorem initSymGen_subst_flat_expand_fanout (loanOf : PathLoanFn) (symOf : PathS
     have hc := hΩ₀_sym σ h
     rw [← heq, hf] at hc; cases hc
   have hfd_regs : (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions =
-      gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions) := by
+      gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions.eraseDups) := by
     rw [toSymbolicFunDecl_substGFunDecl_regions_ef]
     exact instRegions_eq_append_flat_ef hnd_id hval hnone himp_complete
   have hlenAbs' : (flatExpandFanoutAbsIds gfd θ absIds mainImpIds).length =

@@ -161,7 +161,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 125 closed `PL` entry points (124 borrow-checked compiled `LLBC` programs: 59 Stage 1a + 25 unconditional Stage 1b/2a/2b + 38 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 137 closed `PL` entry points (136 borrow-checked compiled `LLBC` programs: 59 Stage 1a + 25 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -550,7 +550,55 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_twice_mutex_guard" [])
       (initPLProgRtState GenericSafeCompose.mainIdTwiceMutexGuardLP.toPLProg)
-      (fun v _ => v = .val [.lit (.int 65)]) :=
+      (fun v _ => v = .val [.lit (.int 65)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_same_mut_pair" [])
+      (initPLProgRtState GenericSafe.idSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 300)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_rep_mut_triple" [])
+      (initPLProgRtState GenericSafe.idRepMutTripleLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 600)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_same_mut_pair" [])
+      (initPLProgRtState GenericSafe.swapSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 1000)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_same_mut_pair" [])
+      (initPLProgRtState GenericSafe.chooseSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 330)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_mixed_same_reg" [])
+      (initPLProgRtState GenericSafe.swapMixedSameRegLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_mixed_same_reg" [])
+      (initPLProgRtState GenericSafe.chooseMixedSameRegLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_same_shr_pair" [])
+      (initPLProgRtState GenericSafe.chooseSameShrPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_mut_pair" [])
+      (initPLProgRtState GenericSafe.pairSwapMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_same_mut_pair" [])
+      (initPLProgRtState GenericSafe.pairSwapSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 342)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_twice_mut_int" [])
+      (initPLProgRtState GenericSafeComposeMut.mainIdTwiceMutIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_nested_mut_int" [])
+      (initPLProgRtState GenericSafe.idNestedMutIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 40)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_nested_mut_int" [])
+      (initPLProgRtState GenericSafe.pairSwapNestedMutIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 52)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -675,7 +723,19 @@ theorem all_examples_main_adequate :
    GenericSafePolyShowcase.pair_swap_opt_shr2_adequate,
    GenericSafeCompose.id_twice_opt_shr_int_adequate,
    GenericSafeCompose.id_twice_cell_adequate,
-   GenericSafeCompose.id_twice_mutex_guard_adequate⟩
+   GenericSafeCompose.id_twice_mutex_guard_adequate,
+   GenericSafeRepeatedLifetimes.id_same_mut_pair_adequate,
+   GenericSafeRepeatedLifetimes.id_rep_mut_triple_adequate,
+   GenericSafeRepeatedLifetimes.swap_same_mut_pair_adequate,
+   GenericSafeRepeatedChooseMut.choose_same_mut_pair_adequate,
+   GenericSafeRepeatedChooseMut.swap_mixed_same_reg_adequate,
+   GenericSafeRepeatedMixedShr.choose_mixed_same_reg_adequate,
+   GenericSafeRepeatedMixedShr.choose_same_shr_pair_adequate,
+   GenericSafeMutInT.pair_swap_mut_pair_adequate,
+   GenericSafeMutInT.pair_swap_same_mut_pair_adequate,
+   GenericSafeMutInT.id_twice_mut_int_adequate,
+   GenericSafeMutInT.id_nested_mut_int_adequate,
+   GenericSafeMutInT.pair_swap_nested_mut_int_adequate⟩
 
 #print axioms all_examples_main_adequate
 

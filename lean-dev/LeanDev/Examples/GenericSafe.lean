@@ -12,17 +12,28 @@ import LeanDev.Examples.GenericSafeInstBoxLeak
 import LeanDev.Examples.GenericSafeInstShr
 import LeanDev.Examples.GenericSafePolyShowcase
 import LeanDev.Examples.GenericSafeCompose
+import LeanDev.LLBCSharp.Generic.SubstTopFanoutCall
+import LeanDev.Examples.GenericSafeRepeatedLifetimes
+import LeanDev.Examples.GenericSafeRepeatedChooseMut
+import LeanDev.Examples.GenericSafeRepeatedMixedShr
+import LeanDev.Examples.GenericSafeMutInT
 
 /-!
 # Stage 3 & Stage 4 Generic Safe Adequacy Aggregator (`Examples/GenericSafe.lean`)
 
-Combines all **38** closed, unconditional `_root_.Iris.ProgramLogic.adequate .NotStuck`
+Combines all **50** closed, unconditional `_root_.Iris.ProgramLogic.adequate .NotStuck`
 theorems instantiated directly from single-pass generic `GenDeriv` derivations (`id`,
 `swap`, `f_mut2`, `choose`, `swap_via_guards`, `leak_and_swap`, `dup_copy`, `dup_shr`,
 `pair_swap`, `apply_id_twice`) across Pure (`Int`, `(Int, Bool)`, `&'2 mut Int`),
 Stage 3b-1 shared-borrow-in-type-parameter (`&'2 Int`, `Option<&'2 Int>`), `Cell<Int>`,
 `Mutex<Int>`, `MutexGuard<'2, Int>`, Stage 3b-3 multi-lifetime
 `(&'2 mut Int, &'3 mut Int)` and `(Option<&'2 Int>, Option<&'3 Int>)` callers,
+repeated-lifetime instantiations (`(&'2 mut Int, &'2 mut Int)`,
+`((&'2 mut Int, &'3 mut Int), &'2 mut Int)`, `(&'2 mut Int, &'2 Int)`,
+`(&'2 Int, &'2 Int)`), `&mut`-in-`T` multi-parameter / composition / 2-tier nested
+instantiations (`pair_swap<&'2 mut Int, &'3 mut Int>`,
+`pair_swap<(&'2 mut Int, &'2 mut Int), &'3 mut Int>`, `apply_id_twice<&'2 mut Int>`,
+`id<&'2 mut (&'3 mut Int)>`, `pair_swap<&'2 mut (&'3 mut Int), Int>`),
 generic-calling-generic composition (`apply_id_twice<T>`), and Stage 4 polymorphic
 `box_leak_val` / `leak_and_swap` callers (`Int`, `Cell<Int>`) without monomorphic
 re-borrow-checking.
@@ -30,14 +41,94 @@ re-borrow-checking.
 
 namespace LeanDev.LLBC.GenericSafe
 
+open LeanDev
+open LeanDev.ITree
 open LeanDev.LLBC
+open LeanDev.LLBC.NormITreeMulti
 open LeanDev.LLBC.GenericSafeAdequacyPure
 open LeanDev.LLBC.GenericSafeAdequacyMutex
 open LeanDev.LLBC.GenericSafeAdequacyBoxLeak
 open LeanDev.LLBC.GenericSafePolyShowcase
 open LeanDev.LLBC.GenericSafeCompose
 
-/-- Combined closed unconditional end-to-end Iris `.NotStuck` adequacy theorem across all 38 Stage 3 & Stage 4 generic-safe callers. -/
+noncomputable abbrev idSameMutPairLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedLifetimes.idSameMutPairSafeDecl
+    GenericSafeRepeatedLifetimes.mainIdSameMutPairDecl
+    GenericSafeRepeatedLifetimes.f_sem_id_same_mut_pair
+    (GenericSafeRepeatedLifetimes.mainIdSameMutPairSem
+      (fun nm => if nm == "id" then some GenericSafeRepeatedLifetimes.f_sem_id_same_mut_pair else none))
+
+noncomputable abbrev idRepMutTripleLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedLifetimes.idRepMutTripleSafeDecl
+    GenericSafeRepeatedLifetimes.mainIdRepMutTripleDecl
+    GenericSafeRepeatedLifetimes.f_sem_id_rep_mut_triple
+    (GenericSafeRepeatedLifetimes.mainIdRepMutTripleSem
+      (fun nm => if nm == "id" then some GenericSafeRepeatedLifetimes.f_sem_id_rep_mut_triple else none))
+
+noncomputable abbrev swapSameMutPairLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedLifetimes.swapSameMutPairSafeDecl
+    GenericSafeRepeatedLifetimes.mainSwapSameMutPairDecl
+    GenericSafeRepeatedLifetimes.f_sem_swap_same_mut_pair
+    (GenericSafeRepeatedLifetimes.mainSwapSameMutPairSem
+      (fun nm => if nm == "swap" then some GenericSafeRepeatedLifetimes.f_sem_swap_same_mut_pair else none))
+
+noncomputable abbrev chooseSameMutPairLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedChooseMut.chooseSameMutPairSafeDecl
+    GenericSafeRepeatedChooseMut.mainChooseSameMutPairDecl
+    GenericSafeRepeatedChooseMut.f_sem_choose_same_mut_pair
+    (GenericSafeRepeatedChooseMut.mainChooseSameMutPairSem
+      (fun nm => if nm == "choose" then some GenericSafeRepeatedChooseMut.f_sem_choose_same_mut_pair else none))
+
+noncomputable abbrev swapMixedSameRegLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedChooseMut.swapMixedSameRegSafeDecl
+    GenericSafeRepeatedChooseMut.mainSwapMixedSameRegDecl
+    GenericSafeRepeatedChooseMut.f_sem_swap_mixed_same_reg
+    (GenericSafeRepeatedChooseMut.mainSwapMixedSameRegSem
+      (fun nm => if nm == "swap" then some GenericSafeRepeatedChooseMut.f_sem_swap_mixed_same_reg else none))
+
+noncomputable abbrev chooseMixedSameRegLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedMixedShr.chooseMixedSameRegSafeDecl
+    GenericSafeRepeatedMixedShr.mainChooseMixedSameRegDecl
+    GenericSafeRepeatedMixedShr.f_sem_choose_mixed_same_reg
+    (GenericSafeRepeatedMixedShr.mainChooseMixedSameRegSem
+      (fun nm => if nm == "choose" then some GenericSafeRepeatedMixedShr.f_sem_choose_mixed_same_reg else none))
+
+noncomputable abbrev chooseSameShrPairLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeRepeatedMixedShr.chooseSameShrPairSafeDecl
+    GenericSafeRepeatedMixedShr.mainChooseSameShrPairDecl
+    GenericSafeRepeatedMixedShr.f_sem_choose_same_shr_pair
+    (GenericSafeRepeatedMixedShr.mainChooseSameShrPairSem
+      (fun nm => if nm == "choose" then some GenericSafeRepeatedMixedShr.f_sem_choose_same_shr_pair else none))
+
+noncomputable abbrev pairSwapMutPairLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeMutPairSwap.pairSwapMutPairSafeDecl
+    GenericSafeMutPairSwap.mainPairSwapMutPairDecl
+    GenericSafeMutPairSwap.f_sem_pair_swap_mut_pair
+    (GenericSafeMutPairSwap.mainPairSwapMutPairSem
+      (fun nm => if nm == "pair_swap" then some GenericSafeMutPairSwap.f_sem_pair_swap_mut_pair else none))
+
+noncomputable abbrev pairSwapSameMutPairLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeMutPairSwap.pairSwapSameMutPairSafeDecl
+    GenericSafeMutPairSwap.mainPairSwapSameMutPairDecl
+    GenericSafeMutPairSwap.f_sem_pair_swap_same_mut_pair
+    (GenericSafeMutPairSwap.mainPairSwapSameMutPairSem
+      (fun nm => if nm == "pair_swap" then some GenericSafeMutPairSwap.f_sem_pair_swap_same_mut_pair else none))
+
+noncomputable abbrev idNestedMutIntLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeMutInT.idNestedMutSafeDecl
+    GenericSafeMutInT.mainIdNestedMutIntDecl
+    GenericSafeMutInT.f_sem_id_nested_mut
+    (GenericSafeMutInT.mainIdNestedMutIntSem
+      (fun nm => if nm == "id" then some GenericSafeMutInT.f_sem_id_nested_mut else none))
+
+noncomputable abbrev pairSwapNestedMutIntLP : LinkedProgNested EmptyE :=
+  multiCallerLinkedProg GenericSafeMutInT.pairSwapNestedMutSafeDecl
+    GenericSafeMutInT.mainPairSwapNestedMutIntDecl
+    GenericSafeMutInT.f_sem_pair_swap_nested_mut
+    (GenericSafeMutInT.mainPairSwapNestedMutIntSem
+      (fun nm => if nm == "pair_swap" then some GenericSafeMutInT.f_sem_pair_swap_nested_mut else none))
+
+/-- Combined closed unconditional end-to-end Iris `.NotStuck` adequacy theorem across all 50 Stage 3 & Stage 4 generic-safe callers. -/
 theorem generic_safe_all_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_int" [])
@@ -190,7 +281,55 @@ theorem generic_safe_all_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_twice_mutex_guard" [])
       (initPLProgRtState mainIdTwiceMutexGuardLP.toPLProg)
-      (fun v _ => v = .val [.lit (.int 65)]) :=
+      (fun v _ => v = .val [.lit (.int 65)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_same_mut_pair" [])
+      (initPLProgRtState idSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 300)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_rep_mut_triple" [])
+      (initPLProgRtState idRepMutTripleLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 600)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_same_mut_pair" [])
+      (initPLProgRtState swapSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 1000)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_same_mut_pair" [])
+      (initPLProgRtState chooseSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 330)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_swap_mixed_same_reg" [])
+      (initPLProgRtState swapMixedSameRegLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_mixed_same_reg" [])
+      (initPLProgRtState chooseMixedSameRegLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_choose_same_shr_pair" [])
+      (initPLProgRtState chooseSameShrPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 99)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_mut_pair" [])
+      (initPLProgRtState pairSwapMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 142)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_same_mut_pair" [])
+      (initPLProgRtState pairSwapSameMutPairLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 342)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_twice_mut_int" [])
+      (initPLProgRtState GenericSafeComposeMut.mainIdTwiceMutIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_id_nested_mut_int" [])
+      (initPLProgRtState idNestedMutIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 40)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_pair_swap_nested_mut_int" [])
+      (initPLProgRtState pairSwapNestedMutIntLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 52)]) :=
   ⟨id_int_adequate,
    swap_int_adequate,
    swap_mut_int_adequate,
@@ -228,7 +367,19 @@ theorem generic_safe_all_adequate :
    pair_swap_opt_shr2_adequate,
    id_twice_opt_shr_int_adequate,
    id_twice_cell_adequate,
-   id_twice_mutex_guard_adequate⟩
+   id_twice_mutex_guard_adequate,
+   GenericSafeRepeatedLifetimes.id_same_mut_pair_adequate,
+   GenericSafeRepeatedLifetimes.id_rep_mut_triple_adequate,
+   GenericSafeRepeatedLifetimes.swap_same_mut_pair_adequate,
+   GenericSafeRepeatedChooseMut.choose_same_mut_pair_adequate,
+   GenericSafeRepeatedChooseMut.swap_mixed_same_reg_adequate,
+   GenericSafeRepeatedMixedShr.choose_mixed_same_reg_adequate,
+   GenericSafeRepeatedMixedShr.choose_same_shr_pair_adequate,
+   GenericSafeMutInT.pair_swap_mut_pair_adequate,
+   GenericSafeMutInT.pair_swap_same_mut_pair_adequate,
+   GenericSafeMutInT.id_twice_mut_int_adequate,
+   GenericSafeMutInT.id_nested_mut_int_adequate,
+   GenericSafeMutInT.pair_swap_nested_mut_int_adequate⟩
 
 #print axioms generic_safe_all_adequate
 

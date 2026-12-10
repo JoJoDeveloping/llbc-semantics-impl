@@ -142,7 +142,7 @@ def fanoutMappedProjsExpandPath (tps : List TyParamDecl) (θ : TySubst)
     (cOpt : Option LLBC.RegionVar) (projs : List GAbsProj) : List LLBCSharp.AbsProj :=
   let sub := match cOpt with
     | some c => substGAbsProjAt? tps θ c
-    | none => substGAbsProj? tps θ
+    | none => substGAbsProjDedup? tps θ
   projs.filterMap fun p =>
     match p with
     | .projBorrows _ τ R | .projLoans _ τ R =>
@@ -1035,12 +1035,12 @@ private theorem containsLoan_substGAbsProjAt?_of_some_ef {tps : List TyParamDecl
   · cases h; simpa [LLBCSharp.AbsProj.containsLoan, GAbsProj.containsLoan] using hln
   · cases h
 
-private theorem containsLoan_substGAbsProj?_of_some_ef {tps : List TyParamDecl} {θ : TySubst}
+private theorem containsLoan_substGAbsProjDedup?_of_some_ef {tps : List TyParamDecl} {θ : TySubst}
     {pg : GAbsProj} {pc : LLBCSharp.AbsProj} {ℓ : LLBC.Loan}
-    (h : substGAbsProj? tps θ pg = some pc)
+    (h : substGAbsProjDedup? tps θ pg = some pc)
     (hln : pc.containsLoan ℓ = true) :
     pg.containsLoan ℓ = true := by
-  cases pg <;> dsimp only [substGAbsProj?] at h <;> split at h
+  cases pg <;> dsimp only [substGAbsProjDedup?] at h <;> split at h
   · cases h
   · cases h; simp [LLBCSharp.AbsProj.containsLoan] at hln
   · cases h
@@ -1065,12 +1065,12 @@ private theorem containsSym_substGAbsProjAt?_of_some_ef {tps : List TyParamDecl}
   · cases h; simp [LLBCSharp.AbsProj.containsSym] at hsym
   · cases h
 
-private theorem containsSym_substGAbsProj?_of_some_ef {tps : List TyParamDecl} {θ : TySubst}
+private theorem containsSym_substGAbsProjDedup?_of_some_ef {tps : List TyParamDecl} {θ : TySubst}
     {pg : GAbsProj} {pc : LLBCSharp.AbsProj} {σ : LLBCSharp.SymId}
-    (h : substGAbsProj? tps θ pg = some pc)
+    (h : substGAbsProjDedup? tps θ pg = some pc)
     (hsym : pc.containsSym σ = true) :
     pg.containsSym σ = true := by
-  cases pg <;> dsimp only [substGAbsProj?] at h <;> split at h
+  cases pg <;> dsimp only [substGAbsProjDedup?] at h <;> split at h
   · cases h
   · cases h; simpa [LLBCSharp.AbsProj.containsSym, GAbsProj.containsSym] using hsym
   · cases h
@@ -1175,7 +1175,7 @@ private theorem fanoutMappedProjsExpandPath_mem_unpack (tps : List TyParamDecl) 
     (cOpt : Option LLBC.RegionVar) (projs : List GAbsProj) {pc : LLBCSharp.AbsProj}
     (hpc : pc ∈ fanoutMappedProjsExpandPath tps θ cOpt projs) :
     ∃ pg ∈ projs,
-      (match cOpt with | some c => substGAbsProjAt? tps θ c | none => substGAbsProj? tps θ) pg =
+      (match cOpt with | some c => substGAbsProjAt? tps θ c | none => substGAbsProjDedup? tps θ) pg =
         some pc := by
   dsimp only [fanoutMappedProjsExpandPath] at hpc
   rw [List.mem_filterMap] at hpc
@@ -1251,7 +1251,7 @@ theorem substGStateExpandFanout_freshLoan (loanOf : PathLoanFn) (symOf : PathSym
         refine Or.inr ⟨pg, hpg, ?_⟩
         cases cOpt with
         | some c => exact containsLoan_substGAbsProjAt?_of_some_ef hpm hpc_ln
-        | none => exact containsLoan_substGAbsProj?_of_some_ef hpm hpc_ln
+        | none => exact containsLoan_substGAbsProjDedup?_of_some_ef hpm hpc_ln
   rw [hfresh] at h1
   cases h1
 
@@ -1307,7 +1307,7 @@ theorem substGStateExpandFanout_freshSym (loanOf : PathLoanFn) (symOf : PathSymF
         refine Or.inr ⟨pg, hpg, ?_⟩
         cases cOpt with
         | some c => exact containsSym_substGAbsProjAt?_of_some_ef hpm hpc_sym
-        | none => exact containsSym_substGAbsProj?_of_some_ef hpm hpc_sym
+        | none => exact containsSym_substGAbsProjDedup?_of_some_ef hpm hpc_sym
   rw [hfresh] at h1
   cases h1
 
@@ -3391,12 +3391,6 @@ private theorem fanoutExtraValsExpandPath_substLoan (loanOf : PathLoanFn) (tps :
         simp only [hhf, Bool.false_eq_true, ↓reduceIte, List.map_nil]
   | _ => rfl
 
-private theorem substGAbsProj?_substLoan_ef (tps : List TyParamDecl) (θ : TySubst)
-    (ℓ_new ℓ_old : LLBC.Loan) (p : GAbsProj) :
-    substGAbsProj? tps θ (p.substLoan ℓ_new ℓ_old) =
-      (substGAbsProj? tps θ p).map (LLBCSharp.AbsProj.substLoan ℓ_new ℓ_old) := by
-  cases p <;> dsimp only [GAbsProj.substLoan, substGAbsProj?] <;> split <;> rfl
-
 private theorem filterMap_map_comm_ef {α β γ δ : Type} (f : α → Option γ) (g : γ → δ)
     (h₁ : α → β) (h₂ : β → Option δ) (hstep : ∀ a, h₂ (h₁ a) = (f a).map g) :
     ∀ xs : List α, (xs.map h₁).filterMap h₂ = (xs.filterMap f).map g
@@ -3434,7 +3428,7 @@ private theorem fanoutMappedProjsExpandPath_substLoan (tps : List TyParamDecl) (
             flatTvarShapeOkExpandFanout (substGTySym θ τ)) = false := Bool.eq_false_iff.mpr hhit
         rw [hhf]
         simpa [GAbsProj.substLoan] using
-          substGAbsProj?_substLoan_ef tps θ ℓ_new ℓ_old (.projBorrows σ τ R)
+          substGAbsProjDedup?_substLoan tps θ ℓ_new ℓ_old (.projBorrows σ τ R)
   | projLoans σ τ R =>
     cases cOpt with
     | some c =>
@@ -3456,11 +3450,11 @@ private theorem fanoutMappedProjsExpandPath_substLoan (tps : List TyParamDecl) (
             flatTvarShapeOkExpandFanout (substGTySym θ τ)) = false := Bool.eq_false_iff.mpr hhit
         rw [hhf]
         simpa [GAbsProj.substLoan] using
-          substGAbsProj?_substLoan_ef tps θ ℓ_new ℓ_old (.projLoans σ τ R)
+          substGAbsProjDedup?_substLoan tps θ ℓ_new ℓ_old (.projLoans σ τ R)
   | _ =>
     cases cOpt with
     | some c => exact substGAbsProjAt?_substLoan tps θ c ℓ_new ℓ_old _
-    | none => exact substGAbsProj?_substLoan_ef tps θ ℓ_new ℓ_old _
+    | none => exact substGAbsProjDedup?_substLoan tps θ ℓ_new ℓ_old _
 
 theorem substGStateExpandFanout_substLoan (loanOf : PathLoanFn) (symOf : PathSymFn)
     (tps : List TyParamDecl) (θ : TySubst) (Ω : GState) (ℓ_new ℓ_old : LLBC.Loan)
@@ -3616,7 +3610,7 @@ private theorem substGStateExpandFanout_noPendingProjBorrows (loanOf : PathLoanF
       subst hp_loan
       exact hno B hB (.pendingProjBorrows ℓ τ' R') hpg rfl
     | none =>
-      dsimp only [substGAbsProj?] at hpm
+      dsimp only [substGAbsProjDedup?] at hpm
       split at hpm <;> cases hpm
       simp only [LLBCSharp.AbsProj.containsLoan, beq_iff_eq] at hp_loan
       subst hp_loan
@@ -3627,7 +3621,7 @@ private theorem substGStateExpandFanout_noPendingProjBorrows (loanOf : PathLoanF
       dsimp only [substGAbsProjAt?] at hpm
       split at hpm <;> cases hpm <;> cases hp_pend
     | none =>
-      dsimp only [substGAbsProj?] at hpm
+      dsimp only [substGAbsProjDedup?] at hpm
       split at hpm <;> cases hpm <;> cases hp_pend
   | pendingProjLoans _ _ _ =>
     cases cOpt with
@@ -3635,7 +3629,7 @@ private theorem substGStateExpandFanout_noPendingProjBorrows (loanOf : PathLoanF
       dsimp only [substGAbsProjAt?] at hpm
       split at hpm <;> cases hpm <;> cases hp_pend
     | none =>
-      dsimp only [substGAbsProj?] at hpm
+      dsimp only [substGAbsProjDedup?] at hpm
       split at hpm <;> cases hpm <;> cases hp_pend
 
 /-- Predicate selecting flat `ReorgGen` derivations (no `.endAbstraction*` or `.splitPendingMutBorrow`). -/
@@ -4162,7 +4156,7 @@ def expandSymBValAbsList (loanOf : PathLoanFn) (aid : LLBCSharp.AbsId) (σ : LLB
        vals := [.borrowMut (loanOf σ path) (.ignored τ_in)], projs := [] }]
   | _ => []
 
-private theorem expandSymBValAbsList_map_absId (loanOf : PathLoanFn) (aid : LLBCSharp.AbsId)
+theorem expandSymBValAbsList_map_absId (loanOf : PathLoanFn) (aid : LLBCSharp.AbsId)
     (σ : LLBCSharp.SymId) :
     ∀ path idx τ, (expandSymBValAbsList loanOf aid σ path idx τ).map (·.absId) =
       (List.range (tyRefMutRegionsEF τ).length).map (fun j => fanoutAbsId aid (idx + j)) := by
@@ -4245,23 +4239,35 @@ theorem expandSymBVal_toAbsITree {E : Effect} {R : Type} (loanOf : PathLoanFn)
     rw [hb]
     cases path.isEmpty <;> exact .empty (by simp [LLBCSharp.Val.hasNoLoansOrBorrows])
 
-private theorem expandSymBValAbsList_eq_zipIdx (loanOf : PathLoanFn)
+theorem eraseDups_eq_self_of_nodup_ef {α : Type _} [BEq α] [LawfulBEq α] :
+    ∀ {xs : List α}, xs.Nodup → xs.eraseDups = xs
+  | [], _ => rfl
+  | x :: xs, hnd => by
+    rw [List.nodup_cons] at hnd
+    rw [List.eraseDups_cons]
+    have hflt : xs.filter (fun b => !(b == x)) = xs := by
+      rw [List.filter_eq_self]
+      intro b hb
+      simp only [Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq]
+      exact fun h => hnd.1 (h ▸ hb)
+    rw [hflt, eraseDups_eq_self_of_nodup_ef hnd.2]
+
+theorem expandSymBValAbsList_eq_zipIdx (loanOf : PathLoanFn)
     (σ : LLBCSharp.SymId) (aid : LLBCSharp.AbsId) :
-    ∀ path idx τc, flatTvarShapeOkExpandFanout τc = true → (tyRefMutRegionsEF τc).Nodup →
+    ∀ path idx τc, flatTvarShapeOkExpandFanout τc = true →
       expandSymBValAbsList loanOf aid σ path idx τc =
         ((tyRefMutEntriesEF path τc).zipIdx idx).map fun ((p_hit, c, τ_in), j) =>
           { absId := fanoutAbsId aid j, regions := [c],
             vals := [.borrowMut (loanOf σ p_hit) (.ignored τ_in)], projs := [] } := by
-  intro path idx τc hok hnd
+  intro path idx τc hok
   induction τc generalizing path idx with
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [flatTvarShapeOkExpandFanout, Bool.and_eq_true] at hok
-    simp only [tyRefMutRegionsEF, List.nodup_append] at hnd
     dsimp only [expandSymBValAbsList, tyRefMutEntriesEF]
-    rw [ih₀ (path ++ [false]) idx hok.1 hnd.1,
-        ih₁ (path ++ [true]) (idx + (tyRefMutRegionsEF τ₀).length) hok.2 hnd.2.1]
+    rw [ih₀ (path ++ [false]) idx hok.1,
+        ih₁ (path ++ [true]) (idx + (tyRefMutRegionsEF τ₀).length) hok.2]
     have hlen : (tyRefMutEntriesEF (path ++ [false]) τ₀).length = (tyRefMutRegionsEF τ₀).length := by
-      clear ih₀ ih₁ hok hnd
+      clear ih₀ ih₁ hok
       generalize path ++ [false] = p0
       induction τ₀ generalizing p0 with
       | pair a b iha ihb => simp [tyRefMutEntriesEF, tyRefMutRegionsEF, iha, ihb]
@@ -4284,9 +4290,10 @@ theorem expandSymBValAbsList_eq_substGRegionAbs_of_fanout (loanOf : PathLoanFn)
     substGRegionAbsExpandFanout? loanOf symOf tps θ metaList A =
       expandSymBValAbsList loanOf aid σ [] 0 (substGTySym θ τ) := by
   intro A
-  rw [expandSymBValAbsList_eq_zipIdx loanOf σ aid [] 0 (substGTySym θ τ) hok hnd]
+  rw [expandSymBValAbsList_eq_zipIdx loanOf σ aid [] 0 (substGTySym θ τ) hok]
   have hregs : A.fanoutRegions tps θ = tyRefMutRegionsEF (substGTySym θ τ) := by
-    simp [A, GRegionAbs.fanoutRegions, hmap]
+    simp only [A, GRegionAbs.fanoutRegions, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      mapRegionDedup, hmap, eraseDups_eq_self_of_nodup_ef hnd]
   have hAer : A.isErased tps θ = false := by
     simp only [A, GRegionAbs.isErased, List.flatMap_cons, List.flatMap_nil, List.append_nil, hmap]
     cases he : tyRefMutRegionsEF (substGTySym θ τ)
@@ -4798,12 +4805,12 @@ theorem toAbsGen_toITree_noSymB_ef {E : Effect} {R : Type}
     have hfan0 : ({ absId := absId, regions := regs, vals := [v_p] } : GRegionAbs).isFannedOut = false := rfl
     have hsub : ([{ absId := absId, regions := regs, vals := [v_p] }] : List GRegionAbs).flatMap
         (substGRegionAbsExpandFanout? loanOf symOf tps θ []) =
-        [{ absId := fanoutAbsId absId 0, regions := regs.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regs.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [substGValExpandPath loanOf symOf θ v_p] }] := by
       simp [substGRegionAbsExpandFanout?, hner0, hfan0, substGRegionAbsOneExpandPath,
         GRegionAbs.fanoutRegions, fanoutExtraValsExpandPath, fanoutMappedProjsExpandPath]
     rw [hsub]
-    exact .plain (fanoutAbsId absId 0) (regs.flatMap (mapRegion tps θ))
+    exact .plain (fanoutAbsId absId 0) ((regs.flatMap (mapRegionDedup tps θ)).eraseDups)
       (substGValExpandPath_isPlainVal_of_isPlain loanOf symOf hval hplain)
   | sumLeft _ ih =>
     exact .sumLeft (ih _ hn hner k)
@@ -4832,38 +4839,38 @@ theorem toAbsGen_toITree_noSymB_ef {E : Effect} {R : Type}
     have hfan0 : ({ absId := absId, regions := regs, vals := [.borrowShr ℓ τ] } : GRegionAbs).isFannedOut = false := rfl
     have hsub : ([{ absId := absId, regions := regs, vals := [.borrowShr ℓ τ] }] : List GRegionAbs).flatMap
         (substGRegionAbsExpandFanout? loanOf symOf tps θ []) =
-        [{ absId := fanoutAbsId absId 0, regions := regs.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regs.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [.borrowShr ℓ (substGTySym θ τ)] }] := by
       simp [substGRegionAbsExpandFanout?, hner0, hfan0, substGRegionAbsOneExpandPath,
         GRegionAbs.fanoutRegions, fanoutExtraValsExpandPath, fanoutMappedProjsExpandPath,
         substGValExpandPath]
     rw [hsub]
-    exact .sharedBorrow (fanoutAbsId absId 0) (regs.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
+    exact .sharedBorrow (fanoutAbsId absId 0) ((regs.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ (substGTySym θ τ)
   | sharedLoan absId regs ℓ v_s =>
     have hner0 : ({ absId := absId, regions := regs, vals := [.loanShr ℓ v_s] } : GRegionAbs).isErased tps θ = false := hner
     have hfan0 : ({ absId := absId, regions := regs, vals := [.loanShr ℓ v_s] } : GRegionAbs).isFannedOut = false := rfl
     have hsub : ([{ absId := absId, regions := regs, vals := [.loanShr ℓ v_s] }] : List GRegionAbs).flatMap
         (substGRegionAbsExpandFanout? loanOf symOf tps θ []) =
-        [{ absId := fanoutAbsId absId 0, regions := regs.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regs.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [.loanShr ℓ (substGValExpandPath loanOf symOf θ v_s)] }] := by
       simp [substGRegionAbsExpandFanout?, hner0, hfan0, substGRegionAbsOneExpandPath,
         GRegionAbs.fanoutRegions, fanoutExtraValsExpandPath, fanoutMappedProjsExpandPath,
         substGValExpandPath]
     rw [hsub]
-    exact .sharedLoan (fanoutAbsId absId 0) (regs.flatMap (mapRegion tps θ)) ℓ
+    exact .sharedLoan (fanoutAbsId absId 0) ((regs.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ
       (substGValExpandPath loanOf symOf θ v_s)
   | mutLoan absId regs ℓ τ =>
     have hner0 : ({ absId := absId, regions := regs, vals := [.loanMut ℓ τ] } : GRegionAbs).isErased tps θ = false := hner
     have hfan0 : ({ absId := absId, regions := regs, vals := [.loanMut ℓ τ] } : GRegionAbs).isFannedOut = false := rfl
     have hsub : ([{ absId := absId, regions := regs, vals := [.loanMut ℓ τ] }] : List GRegionAbs).flatMap
         (substGRegionAbsExpandFanout? loanOf symOf tps θ []) =
-        [{ absId := fanoutAbsId absId 0, regions := regs.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regs.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := [.loanMut ℓ (substGTySym θ τ)] }] := by
       simp [substGRegionAbsExpandFanout?, hner0, hfan0, substGRegionAbsOneExpandPath,
         GRegionAbs.fanoutRegions, fanoutExtraValsExpandPath, fanoutMappedProjsExpandPath,
         substGValExpandPath]
     rw [hsub]
-    exact .mutLoan (fanoutAbsId absId 0) (regs.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
+    exact .mutLoan (fanoutAbsId absId 0) ((regs.flatMap (mapRegionDedup tps θ)).eraseDups) ℓ (substGTySym θ τ)
   | mutBorrow absId regs hnb hinner hnotMem hsize hty ih =>
     rename_i ℓ v_in As_in τ
     let vs0 := GVal.borrowMut ℓ (GVal.ignored τ) :: As_in.flatMap GRegionAbs.vals
@@ -4882,7 +4889,7 @@ theorem toAbsGen_toITree_noSymB_ef {E : Effect} {R : Type}
     let As_in_c := As_in.flatMap (substGRegionAbsExpandFanout? loanOf symOf tps θ [])
     have hsub : ([{ absId := absId, regions := regs, vals := vs0, projs := ps0 }] : List GRegionAbs).flatMap
           (substGRegionAbsExpandFanout? loanOf symOf tps θ []) =
-        [{ absId := fanoutAbsId absId 0, regions := regs.flatMap (mapRegion tps θ),
+        [{ absId := fanoutAbsId absId 0, regions := (regs.flatMap (mapRegionDedup tps θ)).eraseDups,
            vals := .borrowMut ℓ (.ignored (substGTySym θ τ)) :: As_in_c.flatMap LLBCSharp.RegionAbs.vals,
            projs := As_in_c.flatMap LLBCSharp.RegionAbs.projs }] := by
       have hfan0 : ({ absId := absId, regions := regs, vals := vs0, projs := ps0 } : GRegionAbs).isFannedOut = false := rfl
@@ -4910,7 +4917,7 @@ theorem toAbsGen_toITree_noSymB_ef {E : Effect} {R : Type}
       rw [substGValExpandPath_sizeof, hty]
     have hnb_c := substGValExpandPath_hasNoBorrowsOrBot loanOf symOf θ hnb
     have hinner_c := (ih m_u hn hner.2 k).toToAbs
-    exact .mutBorrow (fanoutAbsId absId 0) (regs.flatMap (mapRegion tps θ)) hnb_c hinner_c hnotMem_c hsz_c hty_c
+    exact .mutBorrow (fanoutAbsId absId 0) ((regs.flatMap (mapRegionDedup tps θ)).eraseDups) hnb_c hinner_c hnotMem_c hsz_c hty_c
   | symB => exact False.elim hn
 
 theorem list_perm_flatMap_ef {α β : Type} (f : α → List β) :
@@ -5374,10 +5381,14 @@ theorem state_substSymB_toSymbolic_ef (loanOf : PathLoanFn) (symOf : PathSymFn)
                 cases p with
                 | projLoans σ' τ' R =>
                   dsimp only [GAbsProj.regions] at hR_nil
-                  simp [GAbsProj.substSymB, substGAbsProj?, hR_nil]
+                  have hR_nil' : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := by
+                    rw [flatMap_mapRegionDedup_eraseDups_isEmpty, hR_nil]; rfl
+                  simp [GAbsProj.substSymB, substGAbsProjDedup?, hR_nil']
                 | projBorrows σ' τ' R =>
                   dsimp only [GAbsProj.regions] at hR_nil
-                  simp [GAbsProj.substSymB, substGAbsProj?, hR_nil]
+                  have hR_nil' : ((R.flatMap (mapRegionDedup tps θ)).eraseDups).isEmpty = true := by
+                    rw [flatMap_mapRegionDedup_eraseDups_isEmpty, hR_nil]; rfl
+                  simp [GAbsProj.substSymB, substGAbsProjDedup?, hR_nil']
                 | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
                   simp [GAbsProj.containsSym] at hcs
               · cases p with
@@ -5929,7 +5940,6 @@ def StateRelGen.validForConcreteExpandFanout (loanOf : PathLoanFn) (symOf : Path
     ((substGTySym θ τ).hasBorrows = true →
       (∃ r, regions = [r]) ∧
       flatTvarShapeOkExpandFanout (substGTySym θ τ) = true ∧
-      (tyRefMutRegionsEF (substGTySym θ τ)).Nodup ∧
       tyRefMutRegionsEF (substGTySym θ τ) ≠ [] ∧
       regions.flatMap (mapRegion tps θ) = tyRefMutRegionsEF (substGTySym θ τ))
   | Ω_l, _, .substSymBAt _ σ_new σ_old τ .. =>
@@ -5974,78 +5984,5 @@ def StateRelGen.validForConcreteExpandFanout (loanOf : PathLoanFn) (symOf : Path
       A_c.pendingProjLoansData.Nodup ∧ A_c.pendingProjBorrowsData.Nodup
   | _, _, .absClearValue .. => True
   | _, _, .absTaintNoPureShr .. => True
-
-/-- Computable continuation transformer lowering a `StateRelGen` step under
-    path-indexed `expandRefMut = true` fan-out. -/
-def synthStateRelGenITreeExpandFanout {E : Effect} {R : Type}
-    (loanOf : PathLoanFn) (symOf : PathSymFn) (tps : List TyParamDecl) (θ : TySubst) :
-    {Ω_l Ω_r : GState} → StateRelGen tps Ω_l Ω_r → LLBCSharp.ContITree E R → LLBCSharp.ContITree E R
-  | _, _, .refl _, k_r => k_r
-  | _, _, .trans h₀₁ h₁₂, k_r =>
-    synthStateRelGenITreeExpandFanout loanOf symOf tps θ h₀₁
-      (synthStateRelGenITreeExpandFanout loanOf symOf tps θ h₁₂ k_r)
-  | Ω_l, _, .toSymbolic (h := h) (v := v) (σ := σ) .., k_r =>
-    let Ω_c := substGStateExpandFanout loanOf symOf tps θ Ω_l
-    fun ρ => ITree.bind
-      (holeOrFallbackReaderITreeEF Ω_c (substGHoleFanout h) (substGValExpandPath loanOf symOf θ v) ρ)
-      (fun dv => k_r (ρ.setVar (.sym σ) dv))
-  | Ω_l, _, .moveValue (h := h) (v := v) (u := u) .., k_r =>
-    let Ω_c := substGStateExpandFanout loanOf symOf tps θ Ω_l
-    fun ρ => ITree.bind
-      (holeOrFallbackReaderITreeEF Ω_c (substGHoleFanout h) (substGValExpandPath loanOf symOf θ v) ρ)
-      (fun dv => k_r (ρ.setVar (.anon u) dv))
-  | _, _, .toAbs (u := u) (htoAbs := htoAbs) .., k_r =>
-    let m_u : LLBCSharp.SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) LLBCSharp.DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
-    synthToAbsGenITreeNoSymBEF loanOf symOf tps θ m_u htoAbs k_r
-  | _, _, .toAbsSymB (u := u) (σ := σ) (τ := τ) (absId := absId) .., k_r =>
-    let m_u : LLBCSharp.SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) LLBCSharp.DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
-    if (substGTySym θ τ).hasBorrows = false then k_r
-    else synthExpandSymBValToAbsITree loanOf symOf absId σ m_u [] 0 (substGTySym θ τ) k_r
-  | Ω_l, _, .substSymBAt h σ_new σ_old τ .., k_r =>
-    let Ω_c := substGStateExpandFanout loanOf symOf tps θ Ω_l
-    let τc := substGTySym θ τ
-    let Ω_mid := applySubstSymBLoanFoldEF loanOf σ_new σ_old Ω_c (refMutPathsEF [] τc)
-    synthSubstSymBToSymITreeEF loanOf symOf σ_new σ_old Ω_mid (substGHoleFanout h) [] τc k_r
-  | _, _, .substLoan .., k_r => k_r
-  | Ω_l, _, .reborrowMutBorrow (h := h) (v := v) (u := u) .., k_r =>
-    let Ω_c := substGStateExpandFanout loanOf symOf tps θ Ω_l
-    fun ρ => ITree.bind
-      (holeOrFallbackReaderITreeEF Ω_c (substGHoleFanout h) (substGValExpandPath loanOf symOf θ v) ρ)
-      (fun dv => k_r (ρ.setVar (.anon u) dv))
-  | _, _, .mergeAbs .., k_r | _, _, .mergeAbsWaits .., k_r | _, _, .mergeParentChildWaits .., k_r => k_r
-  | Ω_l, _, .absPerm (A := A) (vals' := vals') .., k_r =>
-    let Ω_c := substGStateExpandFanout loanOf symOf tps θ Ω_l
-    match Ω_c.findAbs? (fanoutAbsId A.absId 0) with
-    | some A_c =>
-      LLBCSharp.synthesizeAbsPermITree A_c
-        (vals'.map (substGValExpandPath loanOf symOf θ) ++
-          A_c.vals.drop (A.vals.map (substGValExpandPath loanOf symOf θ)).length) k_r
-    | none => k_r
-  | Ω_l, _, .absPermProjs (A := A) (projs' := projs') .., k_r =>
-    let Ω_c := substGStateExpandFanout loanOf symOf tps θ Ω_l
-    if A.isErased tps θ then k_r
-    else if A.isFannedOut then
-      (A.fanoutRegions tps θ).zipIdx.foldr (fun p k =>
-        match Ω_c.findAbs? (fanoutAbsId A.absId p.2) with
-        | some A_c =>
-          let newVals := (if p.2 == 0 then A.vals.map (substGValExpandPath loanOf symOf θ) else []) ++
-            fanoutExtraValsExpandPath loanOf tps θ (some p.1) projs'
-          let newProjs := fanoutMappedProjsExpandPath tps θ (some p.1) projs'
-          LLBCSharp.synthesizeAbsPermITree A_c newVals
-            (LLBCSharp.synthesizeAbsPermProjsITree { A_c with vals := newVals } newProjs k)
-        | none => k) k_r
-    else
-      match Ω_c.findAbs? (fanoutAbsId A.absId 0) with
-      | some A_c =>
-        let newVals := A.vals.map (substGValExpandPath loanOf symOf θ) ++
-          fanoutExtraValsExpandPath loanOf tps θ none projs'
-        let newProjs := fanoutMappedProjsExpandPath tps θ none projs'
-        LLBCSharp.synthesizeAbsPermITree A_c newVals
-          (LLBCSharp.synthesizeAbsPermProjsITree { A_c with vals := newVals } newProjs k_r)
-      | none => k_r
-  | _, _, .absClearValue .., k_r => k_r
-  | _, _, .absTaintNoPureShr .., k_r => k_r
 
 end LeanDev.LLBCSharp.Generic

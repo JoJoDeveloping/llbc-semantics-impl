@@ -78,8 +78,13 @@ semantically, classifying each by whether it is a limitation of:
     at `&'a mut Int` and `&'a Int`), direct `PL`-level `Mutex<&'b mut Int>`
     adequacy (`MutexBorrowAdequacy.mutex_borrow_swap_adequate`; safe `LLBC`
     `LinkedProgNested` extern integration of `Mutex<&'b mut Int>` remains open),
-    multi-lifetime fan-out (`(&'2 mut Int, &'3 mut Int)`), and polymorphic
-    `box_leak_val` / `leak_and_swap`. All closed adequacy entry points in
+    multi-lifetime fan-out (`(&'2 mut Int, &'3 mut Int)` plus repeated lifetimes
+    inside `T` such as `(&'2 mut Int, &'2 mut Int)`, `(&'2 mut Int, &'2 Int)`,
+    `(&'2 Int, &'2 Int)`, and `((&'2 mut Int, &'3 mut Int), &'2 mut Int)`),
+    `&mut`-in-`T` generic composition (`apply_id_twice<&'2 mut Int>` via
+    `SubstTopExpandCall`) and 2-tier nested `&'2 mut (&'3 mut Int)` inside `T`
+    (`SubstNestedTvarTop`), and polymorphic `box_leak_val` / `leak_and_swap`.
+    All closed adequacy entry points in
     [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
     verify with `[propext, Classical.choice, Quot.sound]`, zero `sorry`, and
     zero `LLBC/*` TCB edits. Residual structural guards and generic boundaries
@@ -771,15 +776,35 @@ retains eight explicit architectural boundaries:
             where `&'1 mut MutexGuard<'0, &'b mut Int>` fails `ProjInput`.
             Lifting this requires relaxing `.adt` `flatMut` across TCB
             `LLBC/Syntax.lean`, `LLBCSharp/Basic/Syntax.lean`, and `OwnVal`.
-5.  **Flat-only scope of `SubstTopExpand{,Fanout}` & bare-`.tvar`
-    `flatTvarShapeOk` on bare `&'a T`**:
-    -   Reference-expanding substitution (`expandRefMut = true` in
-        [`SubstTopExpand.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpand.lean)
+5.  **Scope of `SubstTopExpand{,Call,Fanout}` & bare-`.tvar` `flatTvarShapeOk`
+    on bare `&'a T`**:
+    -   Reference-expanding substitution (`expandRefMut = true`) now covers flat
+        Stage 1a generic derivations
+        ([`SubstTopExpand.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpand.lean)),
+        flat generic-calling-generic `.callSymbolic` + `.mergeAbs` composition
+        (`MergeAbsGen.projCancel` → `MergeAbs.mutCancel` in
+        [`SubstTopExpandCall.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandCall.lean),
+        verified end-to-end on `apply_id_twice<&'2 mut Int>` in
+        [`GenericSafeComposeMut.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeComposeMut.lean)),
+        and multi-region / repeated-lifetime expand+fan-out (`id` and
+        `pair_swap` on `(&'2 mut Int, &'3 mut Int)`,
+        `(&'2 mut Int, &'2 mut Int)`, and
+        `((&'2 mut Int, &'3 mut Int), &'2 mut Int)` via
+        [`SubstTopExpandFanoutMerge.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutMerge.lean)
         and
-        [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean))
-        expands `.refMut` on flat Stage 1a generic derivations without
-        `.callSymbolic`, `.endAbstraction*`, `.splitPendingMutBorrow`, or
-        `.mergeAbs*`.
+        [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean),
+        without `.endAbstraction*` or `.splitPendingMutBorrow`).
+    -   2-tier nested mutable references `T = &'a mut τ_in` (`τ_in.hasBorrows ∧
+        τ_in.flatMut ∧ giveBackDataTy? [b] τ_in = some (eraseTyData τ_in)`, e.g.
+        `T = &'2 mut (&'3 mut Int)`) on top-level/tuple type-parameter generics
+        (`id`, `pair_swap`, `outerRegionsOfImplicit r_tp = []`) lower directly
+        into Stage 1b `BorrowChecksSemNested` via
+        [`SubstNestedTvarTop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstNestedTvarTop.lean)
+        (verified end-to-end in
+        [`GenericSafeMutInT.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeMutInT.lean)),
+        whereas 3-tier `swap<'0, &'2 mut (&'3 mut Int)>`
+        (`&'0 mut (&'2 mut (&'3 mut Int))`) remains gated on depth-3 local-root
+        `ProjResMut` propagation (§3.2).
     -   For non-expanding lowering (`expandRefMut = false`), bare `.tvar`
         parameter/return positions outside `&'ρ mut T` require
         `SubstInstSig.flatTvarShapeOk false` (`!τ.hasBorrows || τ.isSymProjHead`
@@ -791,17 +816,23 @@ retains eight explicit architectural boundaries:
         `&'2 Int` lowers under `&'ρ mut T` (`swap<'0, &'2 Int>`,
         `choose<'0, &'2 Int>`, `f_mut2<'0, '1, &'2 Int>`) rather than bare
         top-level `T`.
-6.  **Remaining `ValidTySubst` / `ValidTySubstMulti` / `ValidTyInstGen`
-    conjuncts**:
+6.  **Remaining `ValidTySubst` / `ValidTySubstMulti` / `ValidTySubstNested2` /
+    `ValidTyInstGen` conjuncts**:
     -   [`ValidTySubst`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/Syntax.lean)
         (`12` conjuncts) and
         [`ValidTySubstMulti`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstCoreFanout.lean)
-        (`12` conjuncts) require `noRefInRef`, `flatMut`, `isFlatSymForget`,
-        `noRawPtrRegions`, `allRegions.length ≤ 1` (`ValidTySubst`) vs.
-        `allRegions.Nodup` (`ValidTySubstMulti`), trait bounds (`isCopy`,
+        (`11` conjuncts — `τs.allRegions.Nodup` is lifted, supporting repeated
+        lifetimes inside a single `T` via `mapRegionDedup`,
+        `substGAbsProjDedup?`, and `SubstTopExpandFanoutMerge`, verified in
+        [`GenericSafeRepeatedLifetimes.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeRepeatedLifetimes.lean))
+        require `noRefInRef`, `flatMut`, `isFlatSymForget`, `noRawPtrRegions`,
+        `allRegions.length ≤ 1` (`ValidTySubst` only), trait bounds (`isCopy`,
         `isFreeze`, `isSend`, `isSync`, `noBorrows`), disjointness of
         `τs.allRegions` from `fnRegions`, and pairwise region disjointness
-        across distinct type parameters; generic call-site
+        across distinct type parameters;
+        [`ValidTySubstNested2`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstNestedTvarCore.lean)
+        relaxes `flatMut` on top-level `.tvar`s to 2-tier `.refMut ρ_out τ_in`
+        (`τ_in.flatMut = true`); generic call-site
         [`ValidTyInstGen`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean)
         (`13` conjuncts) additionally enforces
         `tp.outlivesRegions ≠ [] → τ.hasBorrowsOf tps = false` on outlives-free
@@ -812,23 +843,27 @@ retains eight explicit architectural boundaries:
         [`SubstTopFanout.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopFanout.lean),
         [`SubstTopNestedCall.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopNestedCall.lean),
         [`SubstTopExpand.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpand.lean),
+        [`SubstTopExpandCall.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandCall.lean),
+        [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean),
         and
-        [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean))
+        [`SubstNestedTvarTop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstNestedTvarTop.lean))
         take decidable per-`θ` concrete-validity side conditions
         (`FunDecl*SubstWF*`, `symEvalStmtGen_valid*`, `GenDeriv*ExitValid*`, and
-        `SymEvalStmtGenSplitTaintOk` / `ReorgGen.splitPendingTaintOk`)
+        `SymEvalStmtGenSplitTaintOk{,_fan}` / `ReorgGen.splitPendingTaintOk*`)
         discharged at each monomorphization site rather than a single
         `θ`-universal `∀ θ, ValidTySubst ... → BorrowChecksSafeNested` theorem.
 8.  **Fan-out-only restrictions**:
     -   Multi-region DAG fan-out (`GenDerivDagExitValidFanout` in
         [`SubstTopFanout.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopFanout.lean))
         forbids `.mutLoan` residual links on any implicit region `q` with
-        `1 < (toSymbolicTy (θ q.1.id)).allRegions.length` (allowing only
-        `.symProj` links, e.g., `choose<(&'2 mut Int, &'3 mut Int)>` with
-        per-region `remSlotTys` via
-        [`SubstInitFinalDagFanoutTop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstInitFinalDagFanoutTop.lean))
-        and requires `(gLinkLLBCTy? θ c l).isSome = true` unconditionally on
-        implicit-region residual links.
+        `1 < (toSymbolicTy (θ q.1.id)).allRegions.eraseDups.length` (allowing
+        `.symProj` links — including 0-`DataVal` shared-borrow links such as
+        `choose<'0, (&'2 Int, &'2 Int)>` under `hasMutSignature = true`, mixed
+        `choose<'0, (&'2 mut Int, &'2 Int)>`, and multi-mutable
+        `choose<(&'2 mut Int, &'3 mut Int)>` /
+        `choose<(&'2 mut Int, &'2 mut Int)>` with deduplicated per-region
+        `remSlotTys` via
+        [`SubstInitFinalDagFanoutTop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstInitFinalDagFanoutTop.lean)).
     -   Path-indexed expand+fan-out (`FunDeclFlatSubstWFExpandFanout` in
         [`SubstTopExpandFanoutDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandFanoutDeriv.lean))
         additionally requires
