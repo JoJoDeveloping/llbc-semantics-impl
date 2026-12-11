@@ -58,6 +58,7 @@ import LeanDev.Examples.MutexBorrowAdequacy
 import LeanDev.Examples.GenericSafeAdequacyMemSwapBorrow
 import LeanDev.Examples.GenericSafeAdequacyMemSwapShr
 import LeanDev.Examples.NoPureShrCertRegression
+import LeanDev.Examples.SumBorrowLoops
 
 namespace LeanDev.LLBC
 
@@ -109,6 +110,7 @@ def example_unsafe_mutex_guard_loop : IO Unit := UnsafeMutexGuardLoop.example_un
 def example_mutex_incr : IO Unit := MutexIncr.example_mutex_incr
 def example_no_pure_shr_cert_regression : IO Unit :=
   NoPureShrCertRegression.example_no_pure_shr_cert_regression
+def example_sum_borrow_loops : IO Unit := SumBorrowLoops.example_sum_borrow_loops
 
 def runAllExamples : IO Unit := do
   example1
@@ -158,10 +160,11 @@ def runAllExamples : IO Unit := do
   example_unsafe_mutex_guard_loop
   example_mutex_incr
   example_no_pure_shr_cert_regression
+  example_sum_borrow_loops
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 139 closed `PL` entry points (138 borrow-checked compiled `LLBC` programs: 59 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 143 closed `PL` entry points (142 borrow-checked compiled `LLBC` programs: 63 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -606,7 +609,15 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_pair_swap_nested_mut_int" [])
       (initPLProgRtState GenericSafe.pairSwapNestedMutIntLP.toPLProg)
-      (fun v _ => v = .val [.lit (.int 52)]) :=
+      (fun v _ => v = .val [.lit (.int 52)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SumBorrowLoops.LocalOptionMut.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SumBorrowLoops.ParamOptionMut.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SumBorrowLoops.OptionShr.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SumBorrowLoops.EitherTwoMut.prog) (fun v _ => v = .val [.lit .unit]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -745,7 +756,11 @@ theorem all_examples_main_adequate :
    GenericSafeMutInT.pair_swap_same_mut_pair_adequate,
    GenericSafeMutInT.id_twice_mut_int_adequate,
    GenericSafeMutInT.id_nested_mut_int_adequate,
-   GenericSafeMutInT.pair_swap_nested_mut_int_adequate⟩
+   GenericSafeMutInT.pair_swap_nested_mut_int_adequate,
+   SumBorrowLoops.main_local_option_mut_loop_adequate,
+   SumBorrowLoops.main_param_option_mut_early_break_adequate,
+   SumBorrowLoops.main_option_shr_loop_adequate,
+   SumBorrowLoops.main_either_two_mut_loop_adequate⟩
 
 #print axioms all_examples_main_adequate
 

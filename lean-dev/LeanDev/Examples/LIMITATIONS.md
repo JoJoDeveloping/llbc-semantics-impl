@@ -45,13 +45,19 @@ semantically, classifying each by whether it is a limitation of:
     [`EvalStmt.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/EvalStmt.lean)
     — see
     [`MultiContinueLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MultiContinueLoop.lean).
--   **2.1 — Heterogeneous sum variants with borrows (`Left(&mut x)` vs.
-    `Right(())`) across a loop header** (**Theory (`LLBCSharp`)**):
-    [`SymEvalStmtITree.loop`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean)
-    (single invariant state `Ω₁`) +
-    [`JoinCollapse.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean)
-    /
-    [`StateRel.toSymbolic`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean).
+-   **2.1 — Flat heterogeneous sum variants with borrows (`Left(&mut x)` /
+    `Left(&x)` / `Either<&mut A, &mut B>`) across a loop header**
+    (**Theory & Checker, Resolved for flat `!τ.flatMut`-free sums; Nested `&mut`
+    in sums Open**): Resolved in Stages 1–3 via
+    [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Types.lean),
+    [`SymEvalStmtITree.expandSymSum`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean),
+    symmetric borrow/proj cancellation in
+    [`JoinCollapse.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean),
+    and early-`break` cleanup in
+    [`TranslateITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/TranslateITree.lean)
+    — see
+    [`SumBorrowLoops.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SumBorrowLoops.lean).
+    Non-flat nested mutable borrows inside sums (`!τ.flatMut`) remain open.
 -   **2.2 — One-sided dead nested borrow blocking eager `Join-MutBorrows`**
     (**Heuristic & Theory, Resolved**): `SymEvalStmt.postReorg` +
     `postReorgForJoin` / `postReorgForLoopBody` in
@@ -195,7 +201,7 @@ fn reborrow_either_in_loop(b: bool) -> i32 {
 
 ## 2. Hybrid & Declarative `LLBCSharp` Theory Limitations
 
-### 2.1 Heterogeneous Sum Variants Carrying Borrows (`Left(&mut x)` vs. `Right(())`) — **Theory Limitation (in Loops / Joins)**
+### 2.1 Heterogeneous Sum Variants Carrying Borrows (`Left(&mut x)` vs. `Right(())`) — **Resolved for Flat Sum Borrows (`SumBorrowLoops.lean`); Nested `&mut` in Sums Open**
 
 ```rust
 fn option_mut_ref(b: bool) {
@@ -216,37 +222,36 @@ fn option_mut_ref(b: bool) {
     `joinUnitOutcomes` falls back to `S₀ ++ S₁` when `joinAndCollapse?` returns
     `none`, and `match opt` evaluates `Match-Left` on the first branch and
     `Match-Right` on the second branch.
--   **At a loop header (Theory limitation in `LLBCSharp`)**:
-    -   [`SymEvalStmtITree.loop`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean)
-        requires a **single** invariant state `Ω₁ : State` (not a
-        disjunction/list of states) that is refined by both the loop entry state
-        and all `.cont 0` states.
-    -   If `opt : Either<&mut i32, ()>` is `Left(borrow^m ℓ v)` on loop entry
-        and `Right(())` on `continue` (and `opt` is matched inside the loop),
-        there is **no value `v_inv : Val`** in `LLBCSharp` such that `StateRel`
-        relates both `Left(borrow^m ℓ v)` and `Right(())` to `v_inv` while
-        keeping `opt` matchable:
-        -   `StateRel.toSymbolic` (and `JoinVal.symbolic`) requires
-            `v.isPlainVal = true` (no borrows or loans),
-        -   `JoinVal` only has homogeneous `Join-Inl` (`.left ⊔ .left`) and
-            `Join-Inr` (`.right ⊔ .right`), and
-        -   Replacing `opt` with `.bot` makes a subsequent `match opt` stuck.
--   **Comparison with OCaml Aeneas (Partially Resolved in Stages 1–3;
-    Heterogeneous Sum Joining Open)**:
-    -   Symbolic loan/borrow projectors (`Val.symB`,
-        `AbsProj.{projLoans,projBorrows}`, and positional
-        `StateRelITree.{splitProjLoans,splitProjBorrows}`) were added in Stages
-        1–3
-        ([`SplitProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SplitProj.lean),
-        [`LLBCSharp/Generic/BorrowCheck.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean)),
-        resolving borrow-bearing sum/ADT splitting (`EitherMut`, `Pair2Mut`) and
-        generic type parameters `T`.
-    -   However, heterogeneous sum-variant *joining* (`Left(&mut x)` vs.
-        `Right(())` across a loop header) remains open because `JoinVal` /
-        `StateRel.toSymbolic` still only forms `.symB` from
-        identical-constructor or parameter/call roots rather than joining
-        `.left` against `.right` directly into a borrow-bearing symbolic sum
-        `.symB σ ((&'a mut T) + unit)` (cf. Aeneas's
+-   **At a loop header with flat borrow-bearing sums (`Pattern A/B/C`,
+    Resolved)**:
+    -   [`SumBorrowLoops.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/SumBorrowLoops.lean)
+        verifies 4 end-to-end programs via `#compile_llbc_prog` and closed
+        `PL.Iris` `.NotStuck` adequacy covering:
+        1.  **Pattern A (local & `'0` param `Either<&'a mut Int, ()>`)**:
+            concrete `Left(&mut x)` entry without pre-loop `if/else`, widening
+            with `Right(())` at the loop header via `.symB` projectors,
+            symmetric multi-kind `merge{Mut,Shr,Proj}Cancel` cancellation in
+            [`JoinCollapse.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean)
+            and
+            [`StateRelITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/StateRelITree.lean),
+            and early `break` teardown on `.symB` both when returning directly
+            (`hasNonRetOuterEnvLoan` + `.ret` `expandSymSumFallback` in
+            [`TranslateITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/TranslateITree.lean))
+            and before post-loop `match opt`.
+        2.  **Pattern B (`Either<&'a Int, ()>`)**: shared-borrow sum loops
+            across local stack borrows and `'0` parameters read via both `copy`
+            and `move` projections.
+        3.  **Pattern C (`Either<&'a mut Int, &'b mut Int>`)**: two-variant
+            mutable-borrow loops alternating `Left(&mut *x)` and `Right(&mut *y)`
+            in both single-region (`regions := [0]`) and distinct-region
+            (`regions := [0, 1]`) callees.
+-   **Remaining boundary (Non-flat nested `&mut` in sums, `!τ.flatMut`)**:
+    -   Flat borrow-bearing sum widening relies on
+        [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Types.lean)
+        plus `SymEvalStmtITree.expandSymSum`, which require sum variant payloads
+        not to contain nested mutable borrows (`!τ.flatMut`, e.g.,
+        `Either<&mut (&mut Int), ()>` or `&mut (Either<&mut Int, ()>)`), and
+        remains open outside the flat sum fragment (cf. Aeneas's
         [`InterpMatchCtxs.ml`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpMatchCtxs.ml)
         and
         [`InterpProjectors.ml`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpProjectors.ml)).

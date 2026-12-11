@@ -2600,17 +2600,34 @@ private def Val.allBorrowMutLoans : Val → List Loan
   | .pair v₀ v₁ => v₀.allBorrowMutLoans ++ v₁.allBorrowMutLoans
   | _ => []
 
-private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State) : Nat → RegionAbs → Option (ReorgStep ⊕ Loan)
-  | 0, _ => none
-  | fuel + 1, A =>
+/-- Extract the root identifier of a hole, if it is rooted at an environment identifier. -/
+private def holeRootIdent? : Hole → Option Ident
+  | .id id => some id
+  | .abs _ _ => none
+  | .step h _ => holeRootIdent? h
+
+/-- Enumerate all `loan^m` / `loan^s` IDs occurring inside `v`. -/
+private def valAllLoanIds : Val → List Loan
+  | .loanMut ℓ _ => [ℓ]
+  | .loanShr ℓ v => ℓ :: valAllLoanIds v
+  | .left v _ | .right v _ | .borrowMut _ v => valAllLoanIds v
+  | .pair v₀ v₁ => valAllLoanIds v₀ ++ valAllLoanIds v₁
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => []
+
+private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State)
+    (fuel : Nat) (A : RegionAbs) (skipRetVar? : Option Var := none)
+    (skipLoans : List Loan := []) : Option (ReorgStep ⊕ Loan) :=
+  match fuel with
+  | 0 => none
+  | fuel' + 1 =>
     if !A.waitsOn.isEmpty then
       A.waitsOn.findSome? fun waitId =>
         if !fixedAbs.contains waitId then
-          (Ω.findAbs? waitId).bind (stepToClearAbsProjsOrLoan? fixedAbs Ω fuel)
+          (Ω.findAbs? waitId).bind (fun B => stepToClearAbsProjsOrLoan? fixedAbs Ω fuel' B skipRetVar? skipLoans)
         else none
     else if A.hasNoActiveLoans then some (.inl (endAbsStepFor Ω A))
     else
-      match A.vals.findSome? Val.firstLoan? with
+      match A.vals.findSome? (Val.firstLoanExcept? skipLoans) with
       | some ℓ' => some (.inr ℓ')
       | none =>
         A.projs.findSome? fun
@@ -2618,9 +2635,10 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State) : Na
             (Ω.abs.findSome? fun B =>
               if B.absId != A.absId && !fixedAbs.contains B.absId &&
                  B.projs.any (fun p => p.isProjBorrows && (p.symId == σ)) then
-                stepToClearAbsProjsOrLoan? fixedAbs Ω fuel B
+                stepToClearAbsProjsOrLoan? fixedAbs Ω fuel' B skipRetVar? skipLoans
               else none).orElse fun _ =>
               (Ω.allHoles.findSome? fun h =>
+                if skipRetVar?.any (fun rv => holeRootIdent? h == some (.var rv)) then none else
                 match Ω.lookup h with
                 | some (.symB σ' (.refMut _ τ₀)) =>
                   if σ' == σ && !h.insideAbs then
@@ -2634,20 +2652,24 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State) : Na
           | _ => none
 
 /-- Heuristic to find the next `ReorgStep` needed to end loan `ℓ` in `Ω`. -/
-def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State) : Nat → Loan → Option ReorgStep
-  | 0, _ => none
-  | fuel + 1, ℓ =>
+def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State)
+    (fuel : Nat) (ℓ : Loan) (skipRetVar? : Option Var := none)
+    (skipLoans : List Loan := []) : Option ReorgStep :=
+  match fuel with
+  | 0 => none
+  | fuel' + 1 =>
     let clearAbs (A : RegionAbs) : Option ReorgStep :=
-      match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A with
+      match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A skipRetVar? skipLoans with
       | some (.inl step) => some step
-      | some (.inr ℓ') => stepToEndLoan? fixedAbs Ω fuel ℓ'
+      | some (.inr ℓ') => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
       | none => none
     match Ω.findMutLoanHole? ℓ with
     | some _ =>
       match Ω.findAnyMutBorrowHole? ℓ with
       | some h_bor =>
+        if skipRetVar?.any (fun rv => holeRootIdent? h_bor == some (.var rv)) then none else
         match enclosingMutBorrowLoan? Ω h_bor with
-        | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel ℓ_outer
+        | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel' ℓ_outer skipRetVar? skipLoans
         | none =>
           match Ω.lookup h_bor with
           | some (.borrowMut _ v) =>
@@ -2655,19 +2677,19 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State) : Nat → Loan → Optio
               if canSplitPendingMutCheck v then some (.splitPendingMut ℓ)
               else
                 match v.firstLoan? with
-                | some ℓ' => stepToEndLoan? fixedAbs Ω fuel ℓ'
+                | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
                 | none => none
             else if v.canEndMutBor then some (.endMut ℓ)
             else
               match v.firstLoan? with
-              | some ℓ' => stepToEndLoan? fixedAbs Ω fuel ℓ'
+              | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
               | none => none
           | _ => none
       | none =>
         match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.vals.any (fun w => match w with | .borrowMut ℓ' _ => ℓ' == ℓ | _ => Bool.false)) with
         | some A =>
-          match A.vals.findSome? Val.firstLoan? with
-          | some ℓ' => stepToEndLoan? fixedAbs Ω fuel ℓ'
+          match A.vals.findSome? (Val.firstLoanExcept? skipLoans) with
+          | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
           | none => clearAbs A
         | none => none
     | none =>
@@ -2675,14 +2697,15 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State) : Nat → Loan → Optio
       | some _ =>
         match Ω.findAnyShrBorrowHole? ℓ with
         | some h_bor =>
+          if skipRetVar?.any (fun rv => holeRootIdent? h_bor == some (.var rv)) then none else
           match enclosingMutBorrowLoan? Ω h_bor with
-          | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel ℓ_outer
+          | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel' ℓ_outer skipRetVar? skipLoans
           | none => some (.endShrBor ℓ)
         | none =>
           match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.containsBorrowShrRes ℓ) with
           | some A =>
-            match A.vals.findSome? Val.firstLoan? with
-            | some ℓ' => stepToEndLoan? fixedAbs Ω fuel ℓ'
+            match A.vals.findSome? (Val.firstLoanExcept? skipLoans) with
+            | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
             | none => clearAbs A
           | none =>
             if !Ω.hasBorrowShrRes ℓ then some (.endShrLoan ℓ) else none
@@ -2974,37 +2997,50 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
     | some ℓ_res => stepToActivateReserved? fixedAbs Ω 10 ℓ_res
     | none =>
       let retLoans := match v_ret? with | some v_ret => v_ret.allLoans | none => []
-      match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.firstLoanExcept? retLoans) with
-      | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
-      | none =>
+      let endStepDirect? (ℓ : Loan) : Option ReorgStep :=
+        stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := some retVar) (skipLoans := retLoans)
+      let envFast? :=
+        (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) =>
+          (v.firstLoanExcept? retLoans).bind endStepDirect?)
+      envFast?.orElse fun _ =>
         let pendingSplitStep? :=
           (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? fun (id, v) =>
             if id == .var retVar then none
             else v.allBorrowMutLoans.findSome? fun ℓ =>
               if Ω.abs.any (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ)) then
-                stepToEndLoan? fixedAbs Ω 10 ℓ
+                endStepDirect? ℓ
               else none
         pendingSplitStep?.orElse fun _ =>
-        match Ω.abs.find? (fun A =>
+        (Ω.abs.find? (fun A =>
             !fixedAbs.contains A.absId && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
-            A.vals.all (fun v => (v.firstLoanExcept? retLoans).isNone)) with
-        | some A => some (endAbsStepFor Ω A)
-        | none =>
-          match Ω.abs.findSome? (fun A =>
-              if !fixedAbs.contains A.absId then
-                match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A with
-                | some (.inl step) => some step
-                | some (.inr ℓ') => stepToEndLoan? fixedAbs Ω 10 ℓ'
-                | none => none
-              else none) with
-          | some step => some step
-          | none =>
-            match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.waitsOn.isEmpty) with
-            | some A =>
-              match A.vals.findSome? (Val.firstLoanExcept? retLoans) with
-              | some ℓ' => stepToEndLoan? fixedAbs Ω 10 ℓ'
-              | none => some (endAbsStepFor Ω A)
+            A.vals.all (fun v => (v.firstLoanExcept? retLoans).isNone))).map (endAbsStepFor Ω)
+        |>.orElse fun _ =>
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId then
+            match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A (skipRetVar? := some retVar) (skipLoans := retLoans) with
+            | some (.inl step) => some step
+            | some (.inr ℓ') => endStepDirect? ℓ'
             | none => none
+          else none).orElse fun _ =>
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && A.waitsOn.isEmpty then
+            (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind endStepDirect?
+          else none).orElse fun _ =>
+        let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
+          match endStepDirect? ℓ with
+          | some step => if (runReorgStep? Ω step).isSome then some step else none
+          | none => none
+        (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) =>
+          (valAllLoanIds v).findSome? fun ℓ =>
+            if retLoans.contains ℓ then none else tryEndStep? ℓ)
+        |>.orElse fun _ =>
+        Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && A.waitsOn.isEmpty then
+            ((A.vals.flatMap valAllLoanIds).findSome? fun ℓ' =>
+              if retLoans.contains ℓ' then none else tryEndStep? ℓ').orElse fun _ =>
+              let s := endAbsStepFor Ω A
+              if (runReorgStep? Ω s).isSome then some s else none
+          else none
   | _ => none
 
 /-- Continuation evaluator for `loop s` over exit outcome branches (`r ≠ .cont 0`). -/
@@ -3069,6 +3105,13 @@ def Val.firstBorrowLoan? : Val → Option Loan
   | .pair v₀ v₁ => v₀.firstBorrowLoan?.orElse (fun _ => v₁.firstBorrowLoan?)
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .sym _ _ | .symB _ _ | .ignored _ => none
 
+/-- Find the loan ID `ℓ` of the first mutable borrow (`borrow^m ℓ _`) in `v`. -/
+def Val.firstMutBorrowLoan? : Val → Option Loan
+  | .borrowMut ℓ _ => some ℓ
+  | .left v _ | .right v _ | .loanShr _ v => v.firstMutBorrowLoan?
+  | .pair v₀ v₁ => v₀.firstMutBorrowLoan?.orElse (fun _ => v₁.firstMutBorrowLoan?)
+  | _ => none
+
 /-- Find the first orphaned shared loan (`loan^s ℓ _`) in `v` that has no remaining `borrow^s`/`borrow^r` in `Ω`
     and is not in `keepLoans`. -/
 def Val.firstOrphanShrLoan? (Ω : State) (keepLoans : List Loan) : Val → Option Loan
@@ -3117,19 +3160,20 @@ def findAnonShrResBorrow? (Ω : State) : Option (Hole × Hole) :=
         | _ => none
     | .var _ => none
 
-/-- Extract the root identifier of a hole, if it is rooted at an environment identifier. -/
-private def holeRootIdent? : Hole → Option Ident
-  | .id id => some id
-  | .abs _ _ => none
-  | .step h _ => holeRootIdent? h
-
-/-- Enumerate all `loan^m` / `loan^s` IDs occurring inside `v`. -/
-private def valAllLoanIds : Val → List Loan
-  | .loanMut ℓ _ => [ℓ]
-  | .loanShr ℓ v => ℓ :: valAllLoanIds v
-  | .left v _ | .right v _ | .borrowMut _ v => valAllLoanIds v
-  | .pair v₀ v₁ => valAllLoanIds v₀ ++ valAllLoanIds v₁
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => []
+/-- Find a shared or reserved borrow `.borrowShr ℓ` or `.borrowRes ℓ` at a non-borrowed hole in
+    a dead `botVars` variable of `Ω`, together with the hole of `.loanShr ℓ`. -/
+def findBotShrResBorrow? (Ω : State) (botVars : List Var) : Option (Hole × Hole) :=
+  botVars.findSome? fun x =>
+    match Ω (.var x) with
+    | some v =>
+      (v.nonBorrowedHoles (.id (.var x))).findSome? fun (h_bor, w) =>
+        match w with
+        | .borrowShr ℓ _ | .borrowRes ℓ _ =>
+          match Ω.findSharedLoanHole? ℓ with
+          | some h_loan => some (h_bor, h_loan)
+          | none => none
+        | _ => none
+    | none => none
 
 /-- Whether loan `ℓ'` has any matching borrow in `Ω` outside `botVars` (e.g., in a live variable or abstraction). -/
 private def loanHasLiveBorrowOutsideBotVars (Ω : State) (botVars : List Var) (ℓ' : Loan) : Bool :=
@@ -3142,41 +3186,86 @@ private def loanHasLiveBorrowOutsideBotVars (Ω : State) (botVars : List Var) (�
       | _ => Bool.true
     | _ => Bool.false
 
+/-- Whether symbolic ID `σ` occurs in any live named variable outside `botVars`. -/
+private def symHasLiveRefOutsideBotVars (Ω : State) (botVars : List Var) (σ : SymId) : Bool :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any fun (id, v) =>
+    match id with
+    | .var y => !botVars.contains y && v.containsSym σ
+    | .unnamed _ => Bool.false
+
+/-- Expand a dead `.symB σ` hole rooted in `botVars` or `.unnamed u` when a non-fixed abstraction
+    holds `.projLoans σ _ _` and no live variable outside `botVars` references `σ`. -/
+private def findDeadSymBExpandStep? (fixedAbs : List AbsId) (botVars : List Var) (Ω : State) :
+    Option ReorgStep :=
+  Ω.allHoles.findSome? fun h =>
+    let isDeadRoot := match holeRootIdent? h with
+      | some (.var x) => botVars.contains x
+      | some (.unnamed _) => Bool.true
+      | none => Bool.false
+    if !isDeadRoot then none
+    else
+      match Ω.lookup h with
+      | some (.symB σ τ) =>
+        let hasProjLoan := Ω.abs.any fun A =>
+          !fixedAbs.contains A.absId && A.projs.any (fun p => p.isProjLoans && p.symId == σ)
+        if hasProjLoan && !symHasLiveRefOutsideBotVars Ω botVars σ then
+          let step? := match τ with
+            | .refMut _ τ₀ => some (if τ₀.hasBorrows then ReorgStep.expandSymRefMutNested h else ReorgStep.expandSymRefMut h)
+            | .ref _ _ => some (ReorgStep.expandSymRef h)
+            | .pair _ _ => some (ReorgStep.expandSymPair h)
+            | _ => none
+          step?.bind fun step => if (runReorgStep? Ω step).isSome then some step else none
+        else none
+      | _ => none
+
 /-- Select a post-statement `ReorgStep` to clean up dead borrows (`botVars`),
-    anonymous shared/reserved borrows, or orphaned shared loans in `Ω`. -/
-def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans : List Loan) (Ω : State) :
+    anonymous shared/reserved borrows, dead `.symB` holes, or orphaned shared loans in `Ω`. -/
+def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans : List Loan)
+    (cleanRegionlessAbs : Bool := Bool.false) (Ω : State) :
     Option ReorgStep :=
   let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
   let botBorrowLoan? := botVars.findSome? fun x =>
     match Ω (.var x) with
     | some v =>
       if (valAllLoanIds v).any (loanHasLiveBorrowOutsideBotVars Ω botVars) then none
-      else v.firstBorrowLoan?.orElse (fun _ => v.firstLoan?)
+      else v.firstMutBorrowLoan?.orElse (fun _ => v.firstLoan?)
     | none => none
-  match botBorrowLoan?.bind (stepToEndLoan? fixedAbs Ω 10) with
+  match botBorrowLoan?.bind (fun ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ) with
   | some step => some step
   | none =>
-    match (findAnonShrResBorrow? Ω).map (fun (h_bor, h_loan) => .endShrBorHole h_bor h_loan) with
+    match ((findBotShrResBorrow? Ω botVars).orElse (fun _ => findAnonShrResBorrow? Ω)).bind
+        (fun (h_bor, h_loan) =>
+          let step := ReorgStep.endShrBorHole h_bor h_loan
+          if (runReorgStep? Ω step).isSome then some step else none) with
     | some step => some step
     | none =>
-      let orphanShr? := envList.findSome? fun (id, v) =>
-        match id with
-        | .var _ => v.firstOrphanShrLoan? Ω keepLoans
-        | .unnamed _ => none
-      (orphanShr?.bind (stepToEndLoan? fixedAbs Ω 10)).orElse fun _ =>
+      let tryEndShrLoan? (ℓ : Loan) : Option ReorgStep :=
+        if !keepLoans.contains ℓ && (runReorgStep? Ω (.endShrLoan ℓ)).isSome then
+          some (.endShrLoan ℓ)
+        else none
+      let orphanShrStep? :=
+        (envList.findSome? fun (_, v) =>
+          v.allLoansShr.findSome? tryEndShrLoan?).orElse fun _ =>
+        Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId then
+            (A.vals.flatMap Val.allLoansShr).findSome? tryEndShrLoan?
+          else none
+      orphanShrStep?.orElse fun _ =>
         let anonBorrow? := envList.findSome? fun (id, v) =>
           match id with
           | .unnamed _ =>
             if (valAllLoanIds v).any (loanHasLiveBorrowOutsideBotVars Ω botVars) then none
-            else v.firstBorrowLoan?.bind (stepToEndLoan? fixedAbs Ω 10)
+            else v.firstMutBorrowLoan?.bind (fun ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ)
           | .var _ => none
         anonBorrow?.orElse fun _ =>
-          Ω.abs.findSome? fun A =>
-            if !(fixedAbs.contains A.absId) && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
-               (!A.regions.isEmpty || Ω.abs.any (fun C => C.waitsOn.contains A.absId)) then
-              let step := endAbsStepFor Ω A
-              if (runReorgStep? Ω step).isSome then some step else none
-            else none
+          (findDeadSymBExpandStep? fixedAbs botVars Ω).orElse fun _ =>
+            Ω.abs.findSome? fun A =>
+              if !(fixedAbs.contains A.absId) && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
+                 (!A.regions.isEmpty || (cleanRegionlessAbs && A.projs.isEmpty) ||
+                  Ω.abs.any (fun C => C.waitsOn.contains A.absId)) then
+                let step := endAbsStepFor Ω A
+                if (runReorgStep? Ω step).isSome then some step else none
+              else none
 
 /-- Synthesize `StateRelStep`s that clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`,
     erase plain `.unnamed` bindings, and simplify any resulting region abstractions. -/
@@ -3321,12 +3410,99 @@ def widenStatePlainList (Ω_cand : State) (conts : List State) : State × Bool :
         | _, _ => (Ω, ns, ch)) (Ω_acc, ns₀, changed)
     (Ω_acc', ch)) (Ω_cand, Bool.false)
 
+/-- Certified back-edge refinement check matching `TranslateITree.lean`:
+    `Ω_b` refines `Ω_cand` via `solveStateRelSteps`, after `clearVarsToTargetBotSteps`,
+    or (when `allowJoin` is true) via `checkStateRelWithJoin`. -/
+def loopContRefines (Ω_b Ω_cand : State) (allowJoin : Bool := Bool.false) : Bool :=
+  stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand ||
+  stateRelStepsReachTarget Ω_b
+    (clearVarsToTargetBotSteps Ω_cand Ω_b ++ solveStateRelSteps (clearVarsToTargetBot Ω_cand Ω_b) Ω_cand)
+    Ω_cand ||
+  (allowJoin && checkStateRelWithJoin Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
+
+/-- Synthesize verified initial `StateRelStep`s from loop entry `Ω₀` to candidate invariant `Ω_cand`. -/
+def synthInitSteps? (Ω₀ Ω_cand : State) : Option (List StateRelStep) :=
+  let s1 := solveStateRelSteps Ω₀ Ω_cand
+  if stateRelStepsReachTarget Ω₀ s1 Ω_cand then some s1
+  else
+    let s2 := clearVarsToTargetBotSteps Ω_cand Ω₀ ++ solveStateRelSteps (clearVarsToTargetBot Ω_cand Ω₀) Ω_cand
+    if stateRelStepsReachTarget Ω₀ s2 Ω_cand then some s2
+    else none
+
+private def forceBool {α : Type} (b : Bool) (k : Bool → α) : α :=
+  match b with | Bool.true => k Bool.true | Bool.false => k Bool.false
+
+private def forceListAux {β α : Type} (f : β → (β → α) → α) :
+    List β → List β → (List β → α) → α
+  | [], acc, k => k acc.reverse
+  | x :: xs, acc, k => f x fun x' => forceListAux f xs (x' :: acc) k
+
+private def forceList {β α : Type} (f : β → (β → α) → α) (xs : List β) (k : List β → α) : α :=
+  forceListAux f xs [] k
+
+private def forceTy {α : Type} : LLBCSharp.Ty → (LLBCSharp.Ty → α) → α
+  | .int, k => k .int
+  | .bool, k => k .bool
+  | .unit, k => k .unit
+  | .rawPtr τ, k => forceTy τ fun τ' => k (.rawPtr τ')
+  | .unsafeCell τ, k => forceTy τ fun τ' => k (.unsafeCell τ')
+  | .sum τ₀ τ₁, k => forceTy τ₀ fun τ₀' => forceTy τ₁ fun τ₁' => k (.sum τ₀' τ₁')
+  | .pair τ₀ τ₁, k => forceTy τ₀ fun τ₀' => forceTy τ₁ fun τ₁' => k (.pair τ₀' τ₁')
+  | .ref r τ, k => withNat r fun r' => forceTy τ fun τ' => k (.ref r' τ')
+  | .refMut r τ, k => withNat r fun r' => forceTy τ fun τ' => k (.refMut r' τ')
+  | .adt spec, k => k (.adt spec)
+
+private def forceVal {α : Type} : LLBCSharp.Val → (LLBCSharp.Val → α) → α
+  | .lit l, k => k (.lit l)
+  | .rawPtr b o τ, k => forceTy τ fun τ' => k (.rawPtr b o τ')
+  | .bot τ, k => forceTy τ fun τ' => k (.bot τ')
+  | .loanMut ℓ τ, k => withNat ℓ fun ℓ' => forceTy τ fun τ' => k (.loanMut ℓ' τ')
+  | .borrowMut ℓ v, k => withNat ℓ fun ℓ' => forceVal v fun v' => k (.borrowMut ℓ' v')
+  | .loanShr ℓ v, k => withNat ℓ fun ℓ' => forceVal v fun v' => k (.loanShr ℓ' v')
+  | .borrowShr ℓ τ, k => withNat ℓ fun ℓ' => forceTy τ fun τ' => k (.borrowShr ℓ' τ')
+  | .borrowRes ℓ τ, k => withNat ℓ fun ℓ' => forceTy τ fun τ' => k (.borrowRes ℓ' τ')
+  | .left v τ, k => forceVal v fun v' => forceTy τ fun τ' => k (.left v' τ')
+  | .right v τ, k => forceVal v fun v' => forceTy τ fun τ' => k (.right v' τ')
+  | .pair v₀ v₁, k => forceVal v₀ fun v₀' => forceVal v₁ fun v₁' => k (.pair v₀' v₁')
+  | .sym σ τ, k => withNat σ fun σ' => forceTy τ fun τ' => k (.sym σ' τ')
+  | .symB σ τ, k => withNat σ fun σ' => forceTy τ fun τ' => k (.symB σ' τ')
+  | .ignored τ, k => forceTy τ fun τ' => k (.ignored τ')
+
+private def forceIdent {α : Type} : LLBCSharp.Ident → (LLBCSharp.Ident → α) → α
+  | .var x, k => k (.var x)
+  | .unnamed n, k => withNat n fun n' => k (.unnamed n')
+
+private def forceAbsProj {α : Type} : AbsProj → (AbsProj → α) → α
+  | .projLoans σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.projLoans σ' τ' R')
+  | .projBorrows σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.projBorrows σ' τ' R')
+  | .pendingProjLoans σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.pendingProjLoans σ' τ' R')
+  | .pendingProjBorrows σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.pendingProjBorrows σ' τ' R')
+
+private def forceRegionAbs {α : Type} (A : RegionAbs) (k : RegionAbs → α) : α :=
+  withNat A.absId fun id' =>
+  forceList withNat A.regions fun regs' =>
+  forceList forceVal A.vals fun vals' =>
+  forceList forceAbsProj A.projs fun projs' =>
+  forceList withNat A.waitsOn fun waits' =>
+  forceList (fun (cid, tys) k2 => withNat cid fun cid' => k2 (cid', tys)) A.edgeOutTys fun eot' =>
+  forceBool A.noPureShr fun nps' =>
+  k { absId := id', regions := regs', vals := vals', projs := projs',
+      waitsOn := waits', edgeOutTys := eot', noPureShr := nps' }
+
+/-- Force `Ω` into a constructor-reduced `State` once before passing it to `k`, preventing
+    exponential call-by-name thunk duplication during kernel `whnf` loop widening. -/
+private def forceState {α : Type} (Ω : LLBCSharp.State) (k : LLBCSharp.State → α) : α :=
+  forceList (fun (id, v) k2 => forceIdent id fun id' => forceVal v fun v' => k2 (id', v'))
+    (Iris.Std.FiniteMap.toList (M := StateF) Ω.env) fun ps =>
+  forceList forceRegionAbs Ω.abs fun abs' =>
+  k { env := ps.foldl (fun acc (id, v) => Iris.Std.PartialMap.insert (M := StateF) acc id v) ∅, abs := abs' }
+
 /-- Synthesize a loop invariant `(Ω_inv, steps_init)` for `.loop body` starting from `Ω₀`. -/
 def synthesizeLoopInvariant?
     (fixedAbs : List AbsId)
     (evalBody : State → Option (List (Outcome × State)))
     (Ω₀ : State)
-    (iterFuel : Nat := 1) : Option (State × List StateRelStep) :=
+    (iterFuel : Nat := 4) : Option (State × List StateRelStep) :=
   let fastTry? : Option (State × List StateRelStep) :=
     match (Iris.Std.FiniteMap.toList (M := StateF) Ω₀.env).findSome? (fun (id, v) =>
       match id, v with
@@ -3349,37 +3525,37 @@ def synthesizeLoopInvariant?
     | none => none
   fastTry?.orElse fun _ =>
   let Ω_start := (runStateRelStep? Ω₀ .eraseAllAnons).getD Ω₀
+  let acceptCand? (allowJoin : Bool) (Ω_cand : State) : Option (State × List StateRelStep) :=
+    match evalBody Ω_cand with
+    | none => none
+    | some S_body =>
+      let contStates := (S_body.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
+      if contStates.all (fun Ω_b => loopContRefines Ω_b Ω_cand allowJoin) then
+        (synthInitSteps? Ω₀ Ω_cand).map (fun steps_init => (Ω_cand, steps_init))
+      else none
   let rec widen (k : Nat) (Ω_cand : State) : Option (State × List StateRelStep) :=
     match k with
-    | 0 => some (Ω_cand, solveStateRelSteps Ω₀ Ω_cand)
+    | 0 => acceptCand? Bool.true Ω_cand
     | k' + 1 =>
       match evalBody Ω_cand with
       | none => none
       | some S_body =>
         let contStates := (S_body.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
-        let okNow :=
-          if k == iterFuel then
-            contStates.all (fun Ω_b => stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
-          else
-            contStates.all (fun Ω_b => checkStateRelWithJoin Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
-        if okNow then
-          some (Ω_cand, solveStateRelSteps Ω₀ Ω_cand)
-        else
+        let allowJoin := k != iterFuel
+        let okNow? :=
+          if contStates.all (fun Ω_b => loopContRefines Ω_b Ω_cand allowJoin) then
+            (synthInitSteps? Ω₀ Ω_cand).map (fun steps_init => (Ω_cand, steps_init))
+          else none
+        okNow?.orElse fun _ =>
           let clearedCont := contStates.map (clearVarsToTargetBot Ω_cand)
           let (Ω_plain, changed) := widenStatePlainList Ω_cand clearedCont
           let tryPlain? :=
-            if changed && contStates.all (fun Ω_b => stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
-              match evalBody Ω_plain with
-              | some S_plain =>
-                let contPlain := (S_plain.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
-                if contPlain.all (fun Ω_b => stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
-                  some (Ω_plain, solveStateRelSteps Ω₀ Ω_plain)
-                else none
-              | none => none
+            if changed && contStates.all (fun Ω_b => loopContRefines Ω_b Ω_plain allowJoin) then
+              acceptCand? allowJoin Ω_plain
             else none
           tryPlain?.orElse fun _ =>
             match joinStateList? Ω_plain clearedCont with
-            | some Ω_next => widen k' Ω_next
+            | some Ω_next => forceState Ω_next fun Ω_next' => widen k' Ω_next'
             | none => none
   widen iterFuel Ω_start
 

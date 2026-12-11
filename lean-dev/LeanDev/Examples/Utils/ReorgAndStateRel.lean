@@ -1628,7 +1628,7 @@ def checkUniqInnerShr (Ω : State) (h_loan : Hole) (v : Val) : Bool :=
   | none => Bool.false
 
 /-- Whether any `projLoans σ` in `A₀.projs` and `projBorrows σ` in `A₁.projs` remain uncancelled in `A_new.projs`. -/
-private def hasUncancProj (A₀ A₁ A_new : RegionAbs) : Bool :=
+def hasUncancProj (A₀ A₁ A_new : RegionAbs) : Bool :=
   A₀.projs.any fun p₀ =>
     match p₀ with
     | .projLoans σ _ _ =>
@@ -1638,6 +1638,72 @@ private def hasUncancProj (A₀ A₁ A_new : RegionAbs) : Bool :=
           σ' == σ && (A_new.projs.contains p₀ || A_new.projs.contains p₁)
         | _ => Bool.false
     | _ => Bool.false
+
+/-- Whether `vs` contains a top-level `.borrowShr ℓ _`. -/
+def hasTopBorrowShr (ℓ : Loan) (vs : List Val) : Bool :=
+  vs.any (fun | .borrowShr ℓ' _ => ℓ' == ℓ | _ => Bool.false)
+
+/-- Symmetric top-level check for uncancelled shared borrows across `(vs₀, vs₁)` where `Ω_rem` holds no `loanShr ℓ`. -/
+def hasUncancShr (Ω_rem : State) (vs₀ vs₁ : List Val) : Bool :=
+  vs₀.any (fun | .loanShr ℓ _ => !Ω_rem.hasLoanShr ℓ && hasTopBorrowShr ℓ vs₁ | _ => Bool.false) ||
+  vs₁.any (fun | .loanShr ℓ _ => !Ω_rem.hasLoanShr ℓ && hasTopBorrowShr ℓ vs₀ | _ => Bool.false)
+
+/-- Cancel one matching `(.loanMut ℓ τ, .borrowMut ℓ (.ignored τ))` pair between `vs₀` and `vs₁`
+    satisfying `MergeAbs` freshness (`!Ω_rem.hasLoan ℓ` and no remaining occurrences of `ℓ`). -/
+def cancelMatchingMutBorrowsStep? (Ω_rem : State) (ps₀ ps₁ : List AbsProj)
+    (vs₀ vs₁ : List Val) : Option (List Val × List Val) :=
+  vs₀.findSome? fun
+    | .loanMut ℓ τ =>
+      let (pre₀, suf₀) := splitAtVal (.loanMut ℓ τ) vs₀
+      let (pre₁, suf₁) := splitAtVal (.borrowMut ℓ (.ignored τ)) vs₁
+      let vs₀' := pre₀ ++ suf₀
+      let vs₁' := pre₁ ++ suf₁
+      if vs₀ == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
+         vs₁ == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
+         !Ω_rem.hasLoan ℓ &&
+         !(vs₀'.any (·.containsLoan ℓ)) && !(vs₁'.any (·.containsLoan ℓ)) &&
+         !(ps₀.any (·.containsLoan ℓ)) && !(ps₁.any (·.containsLoan ℓ)) then
+        some (vs₀', vs₁')
+      else none
+    | _ => none
+
+/-- Cancel all matching mutable borrow/loan pairs between `vs₀` and `vs₁` up to `fuel`. -/
+def cancelMatchingMutBorrowsAux (Ω_rem : State) (ps₀ ps₁ : List AbsProj) :
+    Nat → List Val → List Val → List Val × List Val
+  | 0, vs₀, vs₁ => (vs₀, vs₁)
+  | fuel + 1, vs₀, vs₁ =>
+    match cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁ with
+    | some (vs₀', vs₁') => cancelMatchingMutBorrowsAux Ω_rem ps₀ ps₁ fuel vs₀' vs₁'
+    | none => (vs₀, vs₁)
+
+/-- Cancel all matching mutable borrow/loan pairs between `vs₀` and `vs₁`. -/
+def cancelMatchingMutBorrows (Ω_rem : State) (ps₀ ps₁ : List AbsProj)
+    (vs₀ vs₁ : List Val) : List Val × List Val :=
+  cancelMatchingMutBorrowsAux Ω_rem ps₀ ps₁ vs₀.length vs₀ vs₁
+
+/-- Cancel one matching `.borrowShr ℓ _` in `vs₁` paired with `.loanShr ℓ _` in `vs₀` when `!Ω_rem.hasLoanShr ℓ`. -/
+def cancelMatchingShrBorrowsStep? (Ω_rem : State) (vs₀ vs₁ : List Val) : Option (List Val) :=
+  vs₁.findSome? fun
+    | .borrowShr ℓ _ =>
+      if (findLoanShrVal? ℓ vs₀).isSome && !Ω_rem.hasLoanShr ℓ then
+        match splitAtBorrowShr ℓ vs₁ with
+        | some (pre₁, τ', suf₁) =>
+          if vs₁ == pre₁ ++ [.borrowShr ℓ τ'] ++ suf₁ then some (pre₁ ++ suf₁) else none
+        | none => none
+      else none
+    | _ => none
+
+/-- Cancel all matching top-level shared borrows from `vs₁` against `vs₀` up to `fuel`. -/
+def cancelMatchingShrBorrowsAux (Ω_rem : State) (vs₀ : List Val) : Nat → List Val → List Val
+  | 0, vs₁ => vs₁
+  | fuel + 1, vs₁ =>
+    match cancelMatchingShrBorrowsStep? Ω_rem vs₀ vs₁ with
+    | some vs₁' => cancelMatchingShrBorrowsAux Ω_rem vs₀ fuel vs₁'
+    | none => vs₁
+
+/-- Cancel all matching top-level shared borrows from `vs₁` against `vs₀`. -/
+def cancelMatchingShrBorrows (Ω_rem : State) (vs₀ vs₁ : List Val) : List Val :=
+  cancelMatchingShrBorrowsAux Ω_rem vs₀ vs₁.length vs₁
 
 /-- Cancel one matching `(.projLoans, .projBorrows)` pair between `ps₀` and `ps₁`. -/
 def cancelMatchingProjsStep? (ps₀ ps₁ : List AbsProj) : Option (List AbsProj × List AbsProj) :=
@@ -1667,6 +1733,14 @@ def cancelMatchingProjsAux : Nat → List AbsProj → List AbsProj → List AbsP
 /-- Cancel all matching `(.projLoans, .projBorrows)` pairs between `ps₀` and `ps₁`. -/
 def cancelMatchingProjs (ps₀ ps₁ : List AbsProj) : List AbsProj × List AbsProj :=
   cancelMatchingProjsAux ps₀.length ps₀ ps₁
+
+/-- Cancel all remaining matching projectors, mutable borrows, and shared borrows between `(vs₀, ps₀)` and `(vs₁, ps₁)`. -/
+def applyMultiCancel (Ω_rem : State) (vs₀ vs₁ : List Val) (ps₀ ps₁ : List AbsProj) :
+    List Val × List Val × List AbsProj × List AbsProj :=
+  let (remP₀, remP₁) := cancelMatchingProjs ps₀ ps₁
+  let (remV₀, remV₁_mut) := cancelMatchingMutBorrows Ω_rem remP₀ remP₁ vs₀ vs₁
+  let remV₁ := cancelMatchingShrBorrows Ω_rem remV₀ remV₁_mut
+  (remV₀, remV₁, remP₀, remP₁)
 
 /-- Whether a positional region mask has at least one `true` entry. -/
 def maskIsNonEmpty (m : List Bool) : Bool :=
@@ -2233,7 +2307,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId &&
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) &&
-         !hasUncancProj A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ => A₀.containsBorrowMut ℓ) &&
+         !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem A₀.vals A₁.vals &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
@@ -2248,11 +2324,12 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let (pre₀, suf₀) := splitAtVal (.loanMut ℓ τ) A₀.vals
       let (pre₁, suf₁) := splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem (pre₀ ++ suf₀) (pre₁ ++ suf₁) A₀.projs A₁.projs
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
-          projs := A₀.projs ++ A₁.projs
+          vals := remV₀ ++ remV₁
+          projs := remP₀ ++ remP₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2266,7 +2343,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProj A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+         !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem remV₀ remV₁ &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
@@ -2282,11 +2361,12 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       match findLoanShrVal? ℓ A₀.vals, splitAtBorrowShr ℓ A₁.vals with
       | some _, some (pre₁, τ, suf₁) =>
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+        let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem A₀.vals (pre₁ ++ suf₁) A₀.projs A₁.projs
         let A_new : RegionAbs :=
           { absId := newAbsId
             regions := (A₀.regions ++ A₁.regions).eraseDups
-            vals := A₀.vals ++ (pre₁ ++ suf₁)
-            projs := A₀.projs ++ A₁.projs
+            vals := remV₀ ++ remV₁
+            projs := remP₀ ++ remP₁
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
               (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
             edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2299,9 +2379,12 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
            !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
            !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-           !hasUncancProj A₀ A₁ A_new &&
+           !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+           !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+           !hasUncancShr Ω_rem remV₀ remV₁ &&
            A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
            RegionAbs.uniqProjCancel A₀ A₁ &&
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
            A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
            A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
            A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
@@ -2314,13 +2397,13 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
-      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem A₀.vals A₁.vals (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := A₀.vals ++ A₁.vals
-          projs := rem₀ ++ rem₁
+          vals := remV₀ ++ remV₁
+          projs := remP₀ ++ remP₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2336,9 +2419,12 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId &&
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProj A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+         !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem remV₀ remV₁ &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
+         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
          A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
@@ -2363,7 +2449,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId &&
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) &&
-         !hasUncancProj A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ => A₀.containsBorrowMut ℓ) &&
+         !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem A₀.vals A₁.vals &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
@@ -2380,11 +2468,12 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let (pre₀, suf₀) := splitAtVal (.loanMut ℓ τ) A₀.vals
       let (pre₁, suf₁) := splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem (pre₀ ++ suf₀) (pre₁ ++ suf₁) A₀.projs A₁.projs
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
-          projs := A₀.projs ++ A₁.projs
+          vals := remV₀ ++ remV₁
+          projs := remP₀ ++ remP₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2396,7 +2485,9 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProj A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+         !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem remV₀ remV₁ &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
@@ -2414,11 +2505,12 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       match findLoanShrVal? ℓ A₀.vals, splitAtBorrowShr ℓ A₁.vals with
       | some _, some (pre₁, τ, suf₁) =>
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+        let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem A₀.vals (pre₁ ++ suf₁) A₀.projs A₁.projs
         let A_new : RegionAbs :=
           { absId := newAbsId
             regions := (A₀.regions ++ A₁.regions).eraseDups
-            vals := A₀.vals ++ (pre₁ ++ suf₁)
-            projs := A₀.projs ++ A₁.projs
+            vals := remV₀ ++ remV₁
+            projs := remP₀ ++ remP₁
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
               (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
             edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2429,14 +2521,17 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
            !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
            !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-           !hasUncancProj A₀ A₁ A_new &&
+           !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+           !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+           !hasUncancShr Ω_rem remV₀ remV₁ &&
            A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
            RegionAbs.uniqProjCancel A₀ A₁ &&
            (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
            (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
            (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
            (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
+           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
           some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
         else none
       | _, _ => none
@@ -2446,13 +2541,13 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
-      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem A₀.vals A₁.vals (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let A_new : RegionAbs :=
         { absId := newAbsId
           regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := A₀.vals ++ A₁.vals
-          projs := rem₀ ++ rem₁
+          vals := remV₀ ++ remV₁
+          projs := remP₀ ++ remP₁
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
             (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
           edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -2466,14 +2561,17 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId &&
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProj A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+         !hasUncancProj A₀ A₁ A_new && !hasUncancProj A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem remV₀ remV₁ &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
+         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
+         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -2946,6 +3044,7 @@ def alignValAtHoleSteps (Ω_target : State) :
     | _ =>
       if v.canMove && v.mutBorrowPayloadsPlain && τ.flatMut && τ.hasBorrows &&
          !base.insideBorrowedValue && !base.insideAbs && base.hasLLBCAddr && τ.noRawPtrRegions &&
+         v.hasNoSymB && τ.noRefInRef &&
          decide (v.sizeof = τ.sizeof) && decide (EqUpToRegions (stateValTy Ω v) τ) then
         let σ_use := if !Ω.hasSym σ_t then σ_t else max Ω.nextSym Ω_target.nextSym
         withNat σ_use fun σ_use =>
@@ -2966,10 +3065,14 @@ def alignValAtHoleSteps (Ω_target : State) :
         withNat Ω.nextAbsId fun nextId =>
         emitStep Ω acc (.reborrowMutLoanAbs base ℓ_t nextId [])
     | _ =>
-      if !v.hasOuterLoan && !base.insideBorrowedValue && !base.insideAbs && base.hasLLBCAddr &&
+      if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot &&
+         !base.insideSharedValue && !base.insideAbs && base.hasLLBCAddr &&
+         !(τ_t.hasBorrows && τ_t.nestedMutShapeOk) &&
          decide (v.sizeof = τ_t.sizeof) && decide (EqUpToRegions (stateValTy Ω v) τ_t) then
+        let ℓ_use := if !Ω.hasLoan ℓ_t then ℓ_t else max Ω.nextLoan Ω_target.nextLoan
+        withNat ℓ_use fun ℓ_use =>
         withNat Ω.nextAbsId fun nextId =>
-        emitStep Ω acc (.freshMutLoanAbs base ℓ_t nextId [])
+        emitStep Ω acc (.freshMutLoanAbs base ℓ_use nextId [])
       else (Ω, acc)
   | fuel + 1, Ω, acc, base, .borrowMut ℓ v, .borrowMut ℓ_t (.symB σ_t τ_in) =>
     if τ_in.hasBorrows && τ_in.flatMut && v.hasNoSymB &&
@@ -3199,10 +3302,13 @@ private def pickDedupShrBorStep? (Ω Ω_target : State) : Option (StateRelStep �
   Ω.abs.findSome? fun A =>
     A.vals.findSome? fun v =>
       match v with
-      | .borrowShr ℓ τ =>
-        let cnt := A.vals.count (.borrowShr ℓ τ)
-        let targetCnt := match Ω_target.abs.find? (fun B => B.regions == A.regions) with
-          | some B => B.vals.count (.borrowShr ℓ τ)
+      | .borrowShr ℓ _ =>
+        let isBorrowShrFor : Val → Bool
+          | .borrowShr ℓ' _ => ℓ' == ℓ
+          | _ => Bool.false
+        let cnt := A.vals.countP isBorrowShrFor
+        let targetCnt := match Ω_target.abs.find? (fun B => B.absId == A.absId || (!A.regions.isEmpty && B.regions == A.regions)) with
+          | some B => max 1 (B.vals.countP isBorrowShrFor)
           | none => 1
         if cnt > 1 && cnt > targetCnt then
           match Ω.findSharedLoanHole? ℓ with
@@ -3211,8 +3317,10 @@ private def pickDedupShrBorStep? (Ω Ω_target : State) : Option (StateRelStep �
               tryStep? Ω (.absEndDupSharedBorrow A.absId idx h_loan)) with
             | some res => some res
             | none =>
-              let rest := (A.vals.erase (.borrowShr ℓ τ)).erase (.borrowShr ℓ τ)
-              tryStep? Ω (.absPerm A.absId (.borrowShr ℓ τ :: .borrowShr ℓ τ :: rest))
+              let (dups, others) := A.vals.partition isBorrowShrFor
+              if dups ++ others != A.vals then
+                tryStep? Ω (.absPerm A.absId (dups ++ others))
+              else none
           | none => none
         else none
       | _ => none

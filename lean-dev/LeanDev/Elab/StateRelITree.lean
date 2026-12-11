@@ -889,6 +889,368 @@ private theorem mergeAbs_of_cancelMatchingProjs {A₀ A₁ A : RegionAbs}
     MergeAbs A₀ A₁ A :=
   mergeAbs_of_cancelMatchingProjsAux rfl hmerge
 
+private theorem mergeAbs_of_cancelMatchingMutBorrowsAux
+    {Ω_rem : State} {ps₀ ps₁ : List AbsProj} {n : Nat} {A₀ A₁ A : RegionAbs}
+    {vs₀' vs₁' : List Val}
+    (hcancel : cancelMatchingMutBorrowsAux Ω_rem ps₀ ps₁ n A₀.vals A₁.vals = (vs₀', vs₁'))
+    (hmerge : MergeAbs { A₀ with vals := vs₀' } { A₁ with vals := vs₁' } A) :
+    MergeAbs A₀ A₁ A := by
+  induction n generalizing A₀ A₁ with
+  | zero =>
+    simp only [cancelMatchingMutBorrowsAux, Prod.mk.injEq] at hcancel
+    obtain ⟨rfl, rfl⟩ := hcancel
+    exact hmerge
+  | succ n ih =>
+    simp only [cancelMatchingMutBorrowsAux] at hcancel
+    cases hstep : cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ A₀.vals A₁.vals with
+    | none =>
+      rw [hstep] at hcancel
+      simp only [Prod.mk.injEq] at hcancel
+      obtain ⟨rfl, rfl⟩ := hcancel
+      exact hmerge
+    | some pair =>
+      rw [hstep] at hcancel
+      have hih := ih (A₀ := { A₀ with vals := pair.1 }) (A₁ := { A₁ with vals := pair.2 }) hcancel hmerge
+      simp only [cancelMatchingMutBorrowsStep?] at hstep
+      obtain ⟨v₀, _, hv₀_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₀ with
+      | loanMut ℓ τ =>
+        dsimp only at hv₀_res
+        split at hv₀_res <;> try contradiction
+        rename_i hcond
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        injection hv₀_res with hEq
+        subst hEq
+        exact .mutCancel hcond.1.1.1.1.1.1 hcond.1.1.1.1.1.2 hih
+      | _ => simp at hv₀_res
+
+private theorem mergeAbs_of_cancelMatchingMutBorrows
+    {Ω_rem : State} {ps₀ ps₁ : List AbsProj} {A₀ A₁ A : RegionAbs}
+    (hmerge : MergeAbs
+      { A₀ with vals := (cancelMatchingMutBorrows Ω_rem ps₀ ps₁ A₀.vals A₁.vals).1 }
+      { A₁ with vals := (cancelMatchingMutBorrows Ω_rem ps₀ ps₁ A₀.vals A₁.vals).2 } A) :
+    MergeAbs A₀ A₁ A :=
+  mergeAbs_of_cancelMatchingMutBorrowsAux rfl hmerge
+
+private theorem mergeAbs_of_cancelMatchingShrBorrowsAux
+    {Ω_rem : State} {n : Nat} {A₀ A₁ A : RegionAbs} {vs₁' : List Val}
+    (hcancel : cancelMatchingShrBorrowsAux Ω_rem A₀.vals n A₁.vals = vs₁')
+    (hmerge : MergeAbs A₀ { A₁ with vals := vs₁' } A) :
+    MergeAbs A₀ A₁ A := by
+  induction n generalizing A₁ with
+  | zero =>
+    simp only [cancelMatchingShrBorrowsAux] at hcancel
+    subst hcancel; exact hmerge
+  | succ n ih =>
+    simp only [cancelMatchingShrBorrowsAux] at hcancel
+    cases hstep : cancelMatchingShrBorrowsStep? Ω_rem A₀.vals A₁.vals with
+    | none =>
+      rw [hstep] at hcancel; subst hcancel; exact hmerge
+    | some vs₁'' =>
+      rw [hstep] at hcancel
+      have hih := ih (A₁ := { A₁ with vals := vs₁'' }) hcancel hmerge
+      simp only [cancelMatchingShrBorrowsStep?] at hstep
+      obtain ⟨v₁, _, hv₁_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₁ with
+      | borrowShr ℓ τ =>
+        dsimp only at hv₁_res
+        split at hv₁_res <;> try contradiction
+        rename_i hcond
+        cases hfl : findLoanShrVal? ℓ A₀.vals with
+        | none => simp [hfl] at hcond
+        | some w =>
+          split at hv₁_res <;> try contradiction
+          rename_i pre₁ τ' suf₁ hsp
+          split at hv₁_res <;> try contradiction
+          rename_i hv₁_eq
+          injection hv₁_res with hEq; subst hEq
+          exact .sharedCancel (mem_loanShr_of_findLoanShrVal? hfl) (beq_iff_eq.mp hv₁_eq) hih
+      | _ => simp at hv₁_res
+
+private theorem mergeAbs_of_cancelMatchingShrBorrows
+    {Ω_rem : State} {A₀ A₁ A : RegionAbs}
+    (hmerge : MergeAbs A₀ { A₁ with vals := cancelMatchingShrBorrows Ω_rem A₀.vals A₁.vals } A) :
+    MergeAbs A₀ A₁ A :=
+  mergeAbs_of_cancelMatchingShrBorrowsAux rfl hmerge
+
+private theorem mergeAbs_of_applyMultiCancel
+    {Ω_rem : State} {A₀ A₁ : RegionAbs} {newAbsId : AbsId}
+    (hwaits : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn) :
+    let res := applyMultiCancel Ω_rem A₀.vals A₁.vals A₀.projs A₁.projs
+    MergeAbs A₀ A₁
+      { absId := newAbsId
+        regions := (A₀.regions ++ A₁.regions).eraseDups
+        vals := res.1 ++ res.2.1
+        projs := res.2.2.1 ++ res.2.2.2
+        waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+          (fun id => id != A₀.absId && id != A₁.absId && id != newAbsId))
+        edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+        noPureShr := A₀.noPureShr || A₁.noPureShr } := by
+  dsimp only [applyMultiCancel]
+  refine mergeAbs_of_cancelMatchingProjs ?_
+  refine mergeAbs_of_cancelMatchingMutBorrows (Ω_rem := Ω_rem)
+    (ps₀ := (cancelMatchingProjs A₀.projs A₁.projs).1)
+    (ps₁ := (cancelMatchingProjs A₀.projs A₁.projs).2) ?_
+  refine mergeAbs_of_cancelMatchingShrBorrows (Ω_rem := Ω_rem) ?_
+  exact .union _ _ newAbsId hwaits
+
+private theorem mem_of_cancelMatchingMutBorrowsAux
+    {Ω_rem : State} {ps₀ ps₁ : List AbsProj} {n : Nat} {vs₀ vs₁ remV₀ remV₁ : List Val}
+    (h : cancelMatchingMutBorrowsAux Ω_rem ps₀ ps₁ n vs₀ vs₁ = (remV₀, remV₁)) :
+    (∀ v ∈ remV₀, v ∈ vs₀) ∧ (∀ v ∈ remV₁, v ∈ vs₁) := by
+  induction n generalizing vs₀ vs₁ with
+  | zero =>
+    simp only [cancelMatchingMutBorrowsAux, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun _ hv => hv, fun _ hv => hv⟩
+  | succ n ih =>
+    simp only [cancelMatchingMutBorrowsAux] at h
+    cases hstep : cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁ with
+    | none =>
+      rw [hstep] at h; simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hv => hv, fun _ hv => hv⟩
+    | some pair =>
+      rw [hstep] at h
+      obtain ⟨ih₀, ih₁⟩ := ih h
+      simp only [cancelMatchingMutBorrowsStep?] at hstep
+      obtain ⟨v₀, _, hv₀_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₀ with
+      | loanMut ℓ τ =>
+        dsimp only at hv₀_res
+        split at hv₀_res <;> try contradiction
+        rename_i hcond
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        injection hv₀_res with hEq; subst hEq
+        refine ⟨fun v hv => ?_, fun v hv => ?_⟩
+        · have hm := ih₀ v hv
+          rw [hcond.1.1.1.1.1.1]
+          rcases List.mem_append.mp hm with hp | hs
+          · exact List.mem_append_left _ (List.mem_append_left _ hp)
+          · exact List.mem_append_right _ hs
+        · have hm := ih₁ v hv
+          rw [hcond.1.1.1.1.1.2]
+          rcases List.mem_append.mp hm with hp | hs
+          · exact List.mem_append_left _ (List.mem_append_left _ hp)
+          · exact List.mem_append_right _ hs
+      | _ => simp at hv₀_res
+
+private theorem fresh_of_cancelMatchingMutBorrowsAux
+    {Ω_rem : State} {ps₀ ps₁ : List AbsProj} {n : Nat} {vs₀ vs₁ remV₀ remV₁ : List Val}
+    (h : cancelMatchingMutBorrowsAux Ω_rem ps₀ ps₁ n vs₀ vs₁ = (remV₀, remV₁)) :
+    ∀ ℓ, vs₀.any (·.containsLoanMut ℓ) = Bool.true →
+      remV₀.any (·.containsLoanMut ℓ) = Bool.false →
+      Ω_rem.hasLoan ℓ = Bool.false ∧
+      remV₀.any (·.containsLoan ℓ) = Bool.false ∧
+      remV₁.any (·.containsLoan ℓ) = Bool.false ∧
+      ps₀.any (·.containsLoan ℓ) = Bool.false ∧
+      ps₁.any (·.containsLoan ℓ) = Bool.false := by
+  induction n generalizing vs₀ vs₁ with
+  | zero =>
+    simp only [cancelMatchingMutBorrowsAux, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    intro ℓ h1 h2; rw [h1] at h2; cases h2
+  | succ n ih =>
+    simp only [cancelMatchingMutBorrowsAux] at h
+    cases hstep : cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁ with
+    | none =>
+      rw [hstep] at h; simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      intro ℓ h1 h2; rw [h1] at h2; cases h2
+    | some pair =>
+      rw [hstep] at h
+      intro ℓ hvs₀ hrem₀
+      have hstep_copy := hstep
+      simp only [cancelMatchingMutBorrowsStep?] at hstep
+      obtain ⟨v₀, _, hv₀_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₀ with
+      | loanMut ℓ' τ =>
+        dsimp only at hv₀_res
+        split at hv₀_res <;> try contradiction
+        rename_i hcond
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hcond
+        rcases hcond with ⟨⟨⟨⟨⟨⟨hvs₀_eq, hvs₁_eq⟩, hfresh⟩, hnoV₀⟩, hnoV₁⟩, hnoP₀⟩, hnoP₁⟩
+        injection hv₀_res with hEq; subst hEq
+        cases hpair₀ : (splitAtVal (.loanMut ℓ' τ) vs₀).1 ++ (splitAtVal (.loanMut ℓ' τ) vs₀).2 |>.any (·.containsLoanMut ℓ) with
+        | true => exact ih h ℓ hpair₀ hrem₀
+        | false =>
+          obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hvs₀
+          rw [hvs₀_eq] at hw
+          simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+          rcases hw with hp | rfl | hs
+          · exact absurd hcw (by simp [List.any_eq_false.mp hpair₀ w (List.mem_append_left _ hp)])
+          · simp only [Val.containsLoanMut, beq_iff_eq] at hcw; subst hcw
+            obtain ⟨hm₀, hm₁⟩ := mem_of_cancelMatchingMutBorrowsAux h
+            refine ⟨hfresh, ?_, ?_, hnoP₀, hnoP₁⟩
+            · exact List.any_eq_false.mpr fun v hv => List.any_eq_false.mp hnoV₀ v (hm₀ v hv)
+            · exact List.any_eq_false.mpr fun v hv => List.any_eq_false.mp hnoV₁ v (hm₁ v hv)
+          · exact absurd hcw (by simp [List.any_eq_false.mp hpair₀ w (List.mem_append_right _ hs)])
+      | _ => simp at hv₀_res
+
+private theorem any_borrowShrRes_of_cancelMatchingMutBorrowsAux
+    {Ω_rem : State} {ps₀ ps₁ : List AbsProj} {n : Nat} {vs₀ vs₁ remV₀ remV₁ : List Val}
+    (h : cancelMatchingMutBorrowsAux Ω_rem ps₀ ps₁ n vs₀ vs₁ = (remV₀, remV₁)) :
+    ∀ ℓ, vs₁.any (·.containsBorrowShrRes ℓ) = Bool.true →
+      remV₁.any (·.containsBorrowShrRes ℓ) = Bool.true := by
+  induction n generalizing vs₀ vs₁ with
+  | zero =>
+    simp only [cancelMatchingMutBorrowsAux, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h; exact fun _ h1 => h1
+  | succ n ih =>
+    simp only [cancelMatchingMutBorrowsAux] at h
+    cases hstep : cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁ with
+    | none =>
+      rw [hstep] at h; simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h; exact fun _ h1 => h1
+    | some pair =>
+      rw [hstep] at h
+      intro ℓ hvs₁
+      refine ih h ℓ ?_
+      simp only [cancelMatchingMutBorrowsStep?] at hstep
+      obtain ⟨v₀, _, hv₀_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₀ with
+      | loanMut ℓ' τ =>
+        dsimp only at hv₀_res
+        split at hv₀_res <;> try contradiction
+        rename_i hcond
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        injection hv₀_res with hEq; subst hEq
+        obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hvs₁
+        rw [hcond.1.1.1.1.1.2] at hw
+        simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+        rcases hw with hp | rfl | hs
+        · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hcw⟩
+        · simp [Val.containsBorrowShrRes] at hcw
+        · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hcw⟩
+      | _ => simp at hv₀_res
+
+private theorem mem_of_cancelMatchingShrBorrowsAux
+    {Ω_rem : State} {vs₀ : List Val} {n : Nat} {vs₁ remV₁ : List Val}
+    (h : cancelMatchingShrBorrowsAux Ω_rem vs₀ n vs₁ = remV₁) :
+    ∀ v ∈ remV₁, v ∈ vs₁ := by
+  induction n generalizing vs₁ with
+  | zero =>
+    simp only [cancelMatchingShrBorrowsAux] at h; subst h; exact fun _ hv => hv
+  | succ n ih =>
+    simp only [cancelMatchingShrBorrowsAux] at h
+    cases hstep : cancelMatchingShrBorrowsStep? Ω_rem vs₀ vs₁ with
+    | none =>
+      rw [hstep] at h; subst h; exact fun _ hv => hv
+    | some vs₁' =>
+      rw [hstep] at h
+      intro v hv
+      have hm := ih h v hv
+      simp only [cancelMatchingShrBorrowsStep?] at hstep
+      obtain ⟨v₁, _, hv₁_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₁ with
+      | borrowShr ℓ τ =>
+        dsimp only at hv₁_res
+        split at hv₁_res <;> try contradiction
+        split at hv₁_res <;> try contradiction
+        rename_i pre₁ τ' suf₁ _
+        split at hv₁_res <;> try contradiction
+        rename_i hvs₁_eq
+        injection hv₁_res with hEq; subst hEq
+        rw [beq_iff_eq.mp hvs₁_eq]
+        rcases List.mem_append.mp hm with hp | hs
+        · exact List.mem_append_left _ (List.mem_append_left _ hp)
+        · exact List.mem_append_right _ hs
+      | _ => simp at hv₁_res
+
+private theorem not_hasLoanShr_of_cancelMatchingShrBorrowsAux
+    {Ω_rem : State} {vs₀ : List Val} {n : Nat} {vs₁ remV₁ : List Val}
+    (h : cancelMatchingShrBorrowsAux Ω_rem vs₀ n vs₁ = remV₁) :
+    ∀ ℓ, vs₁.any (·.containsBorrowShrRes ℓ) = Bool.true →
+      remV₁.any (·.containsBorrowShrRes ℓ) = Bool.false →
+      Ω_rem.hasLoanShr ℓ = Bool.false := by
+  induction n generalizing vs₁ with
+  | zero =>
+    simp only [cancelMatchingShrBorrowsAux] at h; subst h
+    intro ℓ h1 h2; rw [h1] at h2; cases h2
+  | succ n ih =>
+    simp only [cancelMatchingShrBorrowsAux] at h
+    cases hstep : cancelMatchingShrBorrowsStep? Ω_rem vs₀ vs₁ with
+    | none =>
+      rw [hstep] at h; subst h
+      intro ℓ h1 h2; rw [h1] at h2; cases h2
+    | some vs₁' =>
+      rw [hstep] at h
+      intro ℓ hvs₁ hrem₁
+      simp only [cancelMatchingShrBorrowsStep?] at hstep
+      obtain ⟨v₁, _, hv₁_res⟩ := exists_of_findSome?_eq_some hstep
+      cases v₁ with
+      | borrowShr ℓ' τ =>
+        dsimp only at hv₁_res
+        split at hv₁_res <;> try contradiction
+        rename_i hcond
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+        split at hv₁_res <;> try contradiction
+        rename_i pre₁ τ' suf₁ _
+        split at hv₁_res <;> try contradiction
+        rename_i hvs₁_eq
+        injection hv₁_res with hEq; subst hEq
+        cases hmid : (pre₁ ++ suf₁).any (·.containsBorrowShrRes ℓ) with
+        | true => exact ih h ℓ hmid hrem₁
+        | false =>
+          obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hvs₁
+          rw [beq_iff_eq.mp hvs₁_eq] at hw
+          simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+          rcases hw with hp | rfl | hs
+          · exact absurd hcw (by simp [List.any_eq_false.mp hmid w (List.mem_append_left _ hp)])
+          · simp only [Val.containsBorrowShrRes, beq_iff_eq] at hcw; subst hcw
+            exact hcond.2
+          · exact absurd hcw (by simp [List.any_eq_false.mp hmid w (List.mem_append_right _ hs)])
+      | _ => simp at hv₁_res
+
+private theorem noDupShr_of_applyMultiCancel
+    {Ω_rem : State} {vs₀ vs₁ : List Val} {ps₀ ps₁ : List AbsProj}
+    {remV₀ remV₁ : List Val} {remP₀ remP₁ : List AbsProj}
+    (hmc : applyMultiCancel Ω_rem vs₀ vs₁ ps₀ ps₁ = (remV₀, remV₁, remP₀, remP₁))
+    {ℓ : Loan}
+    (h1 : vs₁.any (·.containsBorrowShrRes ℓ) = Bool.true)
+    (h2 : (remV₀ ++ remV₁).any (·.containsBorrowShrRes ℓ) = Bool.false) :
+    ¬ Ω_rem.containsLoanShr ℓ := by
+  dsimp only [applyMultiCancel] at hmc
+  cases hmut : cancelMatchingMutBorrows Ω_rem (cancelMatchingProjs ps₀ ps₁).1 (cancelMatchingProjs ps₀ ps₁).2 vs₀ vs₁ with
+  | mk remV₀' remV₁_mut =>
+    rw [hmut] at hmc
+    injection hmc with hEq0 hEqRest
+    have hEq1 : cancelMatchingShrBorrows Ω_rem remV₀' remV₁_mut = remV₁ := congrArg Prod.fst hEqRest
+    have h2' : remV₁.any (·.containsBorrowShrRes ℓ) = Bool.false :=
+      List.any_eq_false.mpr fun v hv => List.any_eq_false.mp h2 v (List.mem_append_right _ hv)
+    have h1' : remV₁_mut.any (·.containsBorrowShrRes ℓ) = Bool.true :=
+      any_borrowShrRes_of_cancelMatchingMutBorrowsAux hmut ℓ h1
+    exact State.not_containsLoanShr_of_hasLoanShr_false
+      (not_hasLoanShr_of_cancelMatchingShrBorrowsAux hEq1 ℓ h1' h2')
+
+private theorem noDupMut_of_applyMultiCancel
+    {Ω_rem : State} {vs₀ vs₁ : List Val} {ps₀ ps₁ : List AbsProj}
+    {remV₀ remV₁ : List Val} {remP₀ remP₁ : List AbsProj}
+    (hmc : applyMultiCancel Ω_rem vs₀ vs₁ ps₀ ps₁ = (remV₀, remV₁, remP₀, remP₁))
+    {ℓ : Loan}
+    (h1 : vs₀.any (·.containsLoanMut ℓ) = Bool.true)
+    (h2 : (remV₀ ++ remV₁).any (·.containsLoanMut ℓ) = Bool.false) :
+    Ω_rem.FreshLoan ℓ ∧
+    ((remV₀ ++ remV₁).any (·.containsLoan ℓ) || (remP₀ ++ remP₁).any (·.containsLoan ℓ)) = Bool.false := by
+  dsimp only [applyMultiCancel] at hmc
+  cases hproj : cancelMatchingProjs ps₀ ps₁ with
+  | mk rp₀ rp₁ =>
+    rw [hproj] at hmc
+    cases hmut : cancelMatchingMutBorrows Ω_rem rp₀ rp₁ vs₀ vs₁ with
+    | mk rv₀ rv₁_mut =>
+      rw [hmut] at hmc
+      simp only [Prod.mk.injEq] at hmc
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hmc
+      have h2' : rv₀.any (·.containsLoanMut ℓ) = Bool.false :=
+        List.any_eq_false.mpr fun v hv => List.any_eq_false.mp h2 v (List.mem_append_left _ hv)
+      obtain ⟨hfr, hrv₀, hrv₁_mut, hrp₀, hrp₁⟩ := fresh_of_cancelMatchingMutBorrowsAux hmut ℓ h1 h2'
+      refine ⟨State.freshLoan_of_hasLoan_false hfr, ?_⟩
+      have hrv₁ : (cancelMatchingShrBorrows Ω_rem rv₀ rv₁_mut).any (·.containsLoan ℓ) = Bool.false :=
+        List.any_eq_false.mpr fun v hv =>
+          List.any_eq_false.mp hrv₁_mut v (mem_of_cancelMatchingShrBorrowsAux rfl v hv)
+      simp only [Bool.or_eq_false_iff, List.any_append]
+      exact ⟨⟨hrv₀, hrv₁⟩, ⟨hrp₀, hrp₁⟩⟩
+
 private def anonReaderITree {E : Effect} (u : Unnamed) : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal :=
   fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
 
@@ -1245,6 +1607,51 @@ private theorem runAbsUpdateStepStrict?_eq (Ω : State) (s : StateRelStep) :
     runAbsUpdateStepStrict? Ω s = runStateRelStep? Ω s := by
   cases s <;> simp only [runAbsUpdateStepStrict?, runStateRelStep?, updateAbsValsStrict_eq] <;> rfl
 
+private def evalMultiCancelBranch {α : Type _} (Ω_rem : State)
+    (vs₀ vs₁ : List Val) (ps₀ ps₁ : List AbsProj)
+    (body : List Val → List Val → List AbsProj → List AbsProj → Option α) : Option α :=
+  if (cancelMatchingProjsStep? ps₀ ps₁).isNone &&
+     (cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁).isNone &&
+     (cancelMatchingShrBorrowsStep? Ω_rem vs₀ vs₁).isNone then
+    body vs₀ vs₁ ps₀ ps₁
+  else
+    let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem vs₀ vs₁ ps₀ ps₁
+    body remV₀ remV₁ remP₀ remP₁
+
+private theorem applyMultiCancel_eq_self_of_none {Ω_rem : State}
+    {vs₀ vs₁ : List Val} {ps₀ ps₁ : List AbsProj}
+    (hP : (cancelMatchingProjsStep? ps₀ ps₁).isNone = Bool.true)
+    (hM : (cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁).isNone = Bool.true)
+    (hS : (cancelMatchingShrBorrowsStep? Ω_rem vs₀ vs₁).isNone = Bool.true) :
+    applyMultiCancel Ω_rem vs₀ vs₁ ps₀ ps₁ = (vs₀, vs₁, ps₀, ps₁) := by
+  have hPn : cancelMatchingProjsStep? ps₀ ps₁ = none := Option.isNone_iff_eq_none.mp hP
+  have hMn : cancelMatchingMutBorrowsStep? Ω_rem ps₀ ps₁ vs₀ vs₁ = none := Option.isNone_iff_eq_none.mp hM
+  have hSn : cancelMatchingShrBorrowsStep? Ω_rem vs₀ vs₁ = none := Option.isNone_iff_eq_none.mp hS
+  have hcP : cancelMatchingProjs ps₀ ps₁ = (ps₀, ps₁) := by
+    dsimp [cancelMatchingProjs]
+    cases ps₀.length <;> simp [cancelMatchingProjsAux, hPn]
+  have hcM : cancelMatchingMutBorrows Ω_rem ps₀ ps₁ vs₀ vs₁ = (vs₀, vs₁) := by
+    dsimp [cancelMatchingMutBorrows]
+    cases vs₀.length <;> simp [cancelMatchingMutBorrowsAux, hMn]
+  have hcS : cancelMatchingShrBorrows Ω_rem vs₀ vs₁ = vs₁ := by
+    dsimp [cancelMatchingShrBorrows]
+    cases vs₁.length <;> simp [cancelMatchingShrBorrowsAux, hSn]
+  simp [applyMultiCancel, hcP, hcM, hcS]
+
+private theorem evalMultiCancelBranch_eq_some {α : Type _} {Ω_rem : State}
+    {vs₀ vs₁ : List Val} {ps₀ ps₁ : List AbsProj}
+    {body : List Val → List Val → List AbsProj → List AbsProj → Option α} {x : α}
+    (h : evalMultiCancelBranch Ω_rem vs₀ vs₁ ps₀ ps₁ body = some x) :
+    let (remV₀, remV₁, remP₀, remP₁) := applyMultiCancel Ω_rem vs₀ vs₁ ps₀ ps₁
+    body remV₀ remV₁ remP₀ remP₁ = some x := by
+  unfold evalMultiCancelBranch at h
+  split at h
+  · rename_i hcond
+    simp only [Bool.and_eq_true] at hcond
+    rw [applyMultiCancel_eq_self_of_none hcond.1.1 hcond.1.2 hcond.2]
+    exact h
+  · exact h
+
 def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep) :
     Option (State × ContITreeT E R) :=
   match s with
@@ -1273,7 +1680,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId &&
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) &&
-         !hasUncancProjITree A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ => A₀.containsBorrowMut ℓ) &&
+         !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem A₀.vals A₁.vals &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
@@ -1288,45 +1697,13 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let (pre₀, suf₀) := splitAtVal (.loanMut ℓ τ) A₀.vals
       let (pre₁, suf₁) := splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
-      let A_new : RegionAbs :=
-        { absId := newAbsId
-          regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
-          projs := A₀.projs ++ A₁.projs
-          waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
-          noPureShr := A₀.noPureShr || A₁.noPureShr }
-      if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
-         !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
-         Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
-           (!C.waitsOn.contains absId₀ && !C.waitsOn.contains absId₁)) &&
-         A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
-         A₁.vals == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
-         decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
-         !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProjITree A₀ A₁ A_new &&
-         A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.uniqProjCancel A₀ A₁ &&
-         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
-         A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
-         A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
-         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
-        some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsITree A₀ A₁ A_new k)
-      else none
-    | _, _ => none
-  | .mergeShrCancel absId₀ absId₁ newAbsId ℓ =>
-    match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
-    | some A₀, some A₁ =>
-      match findLoanShrVal? ℓ A₀.vals, splitAtBorrowShr ℓ A₁.vals with
-      | some _, some (pre₁, τ, suf₁) =>
-        let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      evalMultiCancelBranch Ω_rem (pre₀ ++ suf₀) (pre₁ ++ suf₁) A₀.projs A₁.projs
+        fun remV₀ remV₁ remP₀ remP₁ =>
         let A_new : RegionAbs :=
           { absId := newAbsId
             regions := (A₀.regions ++ A₁.regions).eraseDups
-            vals := A₀.vals ++ (pre₁ ++ suf₁)
-            projs := A₀.projs ++ A₁.projs
+            vals := remV₀ ++ remV₁
+            projs := remP₀ ++ remP₁
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
               (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
             edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
@@ -1335,18 +1712,59 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
            !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
            Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
              (!C.waitsOn.contains absId₀ && !C.waitsOn.contains absId₁)) &&
-           A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
+           A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
+           A₁.vals == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
            decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
+           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
            !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-           !hasUncancProjITree A₀ A₁ A_new &&
+           !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+           !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+           !hasUncancShr Ω_rem remV₀ remV₁ &&
            A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
            RegionAbs.uniqProjCancel A₀ A₁ &&
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
            A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
            A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
            A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
           some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsITree A₀ A₁ A_new k)
         else none
+    | _, _ => none
+  | .mergeShrCancel absId₀ absId₁ newAbsId ℓ =>
+    match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
+    | some A₀, some A₁ =>
+      match findLoanShrVal? ℓ A₀.vals, splitAtBorrowShr ℓ A₁.vals with
+      | some _, some (pre₁, τ, suf₁) =>
+        let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+        evalMultiCancelBranch Ω_rem A₀.vals (pre₁ ++ suf₁) A₀.projs A₁.projs
+          fun remV₀ remV₁ remP₀ remP₁ =>
+          let A_new : RegionAbs :=
+            { absId := newAbsId
+              regions := (A₀.regions ++ A₁.regions).eraseDups
+              vals := remV₀ ++ remV₁
+              projs := remP₀ ++ remP₁
+              waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+                (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+              edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+              noPureShr := A₀.noPureShr || A₁.noPureShr }
+          if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+             !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
+             Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
+               (!C.waitsOn.contains absId₀ && !C.waitsOn.contains absId₁)) &&
+             A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
+             decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+             !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
+             !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
+             !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+             !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+             !hasUncancShr Ω_rem remV₀ remV₁ &&
+             A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+             RegionAbs.uniqProjCancel A₀ A₁ &&
+             mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
+             A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
+             A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
+             A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
+            some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsITree A₀ A₁ A_new k)
+          else none
       | _, _ => none
     | _, _ => none
   | .mergeProjCancel absId₀ absId₁ newAbsId σ τ τ' R R' =>
@@ -1354,36 +1772,40 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
-      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
-      let A_new : RegionAbs :=
-        { absId := newAbsId
-          regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := A₀.vals ++ A₁.vals
-          projs := rem₀ ++ rem₁
-          waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
-          noPureShr := A₀.noPureShr || A₁.noPureShr }
-      if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
-         !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
-         Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
-           (!C.waitsOn.contains absId₀ && !C.waitsOn.contains absId₁)) &&
-         A₀.projs == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
-         A₁.projs == pre₁ ++ [.projBorrows σ τ' R'] ++ suf₁ &&
-         projMaskMatch τ R τ' R' &&
-         τ.noRawPtrRegions &&
-         decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId &&
-         !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProjITree A₀ A₁ A_new &&
-         A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.uniqProjCancel A₀ A₁ &&
-         A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
-         A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
-         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
-        some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsITree A₀ A₁ A_new k)
-      else none
+      evalMultiCancelBranch Ω_rem A₀.vals A₁.vals (pre₀ ++ suf₀) (pre₁ ++ suf₁)
+        fun remV₀ remV₁ remP₀ remP₁ =>
+        let A_new : RegionAbs :=
+          { absId := newAbsId
+            regions := (A₀.regions ++ A₁.regions).eraseDups
+            vals := remV₀ ++ remV₁
+            projs := remP₀ ++ remP₁
+            waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+              (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
+        if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+           !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
+           Ω.abs.all (fun C => C.absId == absId₀ || C.absId == absId₁ ||
+             (!C.waitsOn.contains absId₀ && !C.waitsOn.contains absId₁)) &&
+           A₀.projs == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
+           A₁.projs == pre₁ ++ [.projBorrows σ τ' R'] ++ suf₁ &&
+           projMaskMatch τ R τ' R' &&
+           τ.noRawPtrRegions &&
+           decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+           !Ω_rem.hasAbsId newAbsId &&
+           !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
+           !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+           !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+           !hasUncancShr Ω_rem remV₀ remV₁ &&
+           A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+           RegionAbs.uniqProjCancel A₀ A₁ &&
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
+           A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
+           A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
+           A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
+          some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsITree A₀ A₁ A_new k)
+        else none
     | _, _ => none
   | .mergeUnionWaits absId₀ absId₁ newAbsId =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
@@ -1403,7 +1825,9 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
          !Ω_rem.hasAbsId newAbsId &&
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) &&
-         !hasUncancProjITree A₀ A₁ A_new &&
+         !(A₁.loansMut.any fun ℓ => A₀.containsBorrowMut ℓ) &&
+         !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+         !hasUncancShr Ω_rem A₀.vals A₁.vals &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
          RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
@@ -1421,34 +1845,38 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let (pre₀, suf₀) := splitAtVal (.loanMut ℓ τ) A₀.vals
       let (pre₁, suf₁) := splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
-      let A_new : RegionAbs :=
-        { absId := newAbsId
-          regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
-          projs := A₀.projs ++ A₁.projs
-          waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
-          noPureShr := A₀.noPureShr || A₁.noPureShr }
-      if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
-         !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
-         A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
-         A₁.vals == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
-         decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
-         !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProjITree A₀ A₁ A_new &&
-         A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.uniqProjCancel A₀ A₁ &&
-         (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
-         (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
-         (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
-         (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
-        some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
-          fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
-      else none
+      evalMultiCancelBranch Ω_rem (pre₀ ++ suf₀) (pre₁ ++ suf₁) A₀.projs A₁.projs
+        fun remV₀ remV₁ remP₀ remP₁ =>
+        let A_new : RegionAbs :=
+          { absId := newAbsId
+            regions := (A₀.regions ++ A₁.regions).eraseDups
+            vals := remV₀ ++ remV₁
+            projs := remP₀ ++ remP₁
+            waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+              (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
+        if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+           !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
+           A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
+           A₁.vals == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
+           decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
+           !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
+           !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+           !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+           !hasUncancShr Ω_rem remV₀ remV₁ &&
+           A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+           RegionAbs.uniqProjCancel A₀ A₁ &&
+           (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
+           (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
+           (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
+           (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
+           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
+          some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
+            fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
+        else none
     | _, _ => none
   | .mergeShrCancelWaits absId₀ absId₁ newAbsId ℓ =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
@@ -1456,32 +1884,37 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       match findLoanShrVal? ℓ A₀.vals, splitAtBorrowShr ℓ A₁.vals with
       | some _, some (pre₁, τ, suf₁) =>
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
-        let A_new : RegionAbs :=
-          { absId := newAbsId
-            regions := (A₀.regions ++ A₁.regions).eraseDups
-            vals := A₀.vals ++ (pre₁ ++ suf₁)
-            projs := A₀.projs ++ A₁.projs
-            waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-              (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
-            noPureShr := A₀.noPureShr || A₁.noPureShr }
-        if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
-           !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
-           A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
-           decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
-           !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-           !hasUncancProjITree A₀ A₁ A_new &&
-           A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-           RegionAbs.uniqProjCancel A₀ A₁ &&
-           (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
-           (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
-           (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
-           (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
-          some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
-            fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
-        else none
+        evalMultiCancelBranch Ω_rem A₀.vals (pre₁ ++ suf₁) A₀.projs A₁.projs
+          fun remV₀ remV₁ remP₀ remP₁ =>
+          let A_new : RegionAbs :=
+            { absId := newAbsId
+              regions := (A₀.regions ++ A₁.regions).eraseDups
+              vals := remV₀ ++ remV₁
+              projs := remP₀ ++ remP₁
+              waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+                (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+              edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+              noPureShr := A₀.noPureShr || A₁.noPureShr }
+          if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+             !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
+             A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
+             decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+             !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
+             !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
+             !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+             !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+             !hasUncancShr Ω_rem remV₀ remV₁ &&
+             A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+             RegionAbs.uniqProjCancel A₀ A₁ &&
+             (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
+             (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
+             (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
+             (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
+             !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
+             mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
+            some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
+              fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
+          else none
       | _, _ => none
     | _, _ => none
   | .mergeProjCancelWaits absId₀ absId₁ newAbsId σ τ τ' R R' =>
@@ -1489,37 +1922,41 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
     | some A₀, some A₁ =>
       let (pre₀, suf₀) := splitAtAbsProj (.projLoans σ τ R) A₀.projs
       let (pre₁, suf₁) := splitAtAbsProj (.projBorrows σ τ' R') A₁.projs
-      let (rem₀, rem₁) := cancelMatchingProjs (pre₀ ++ suf₀) (pre₁ ++ suf₁)
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
-      let A_new : RegionAbs :=
-        { absId := newAbsId
-          regions := (A₀.regions ++ A₁.regions).eraseDups
-          vals := A₀.vals ++ A₁.vals
-          projs := rem₀ ++ rem₁
-          waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
-            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
-          edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
-          noPureShr := A₀.noPureShr || A₁.noPureShr }
-      if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
-         !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
-         A₀.projs == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
-         A₁.projs == pre₁ ++ [.projBorrows σ τ' R'] ++ suf₁ &&
-         projMaskMatch τ R τ' R' &&
-         τ.noRawPtrRegions &&
-         decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId &&
-         !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
-         !hasUncancProjITree A₀ A₁ A_new &&
-         A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.uniqProjCancel A₀ A₁ &&
-         (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
-         (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
-         (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
-         (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
-        some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
-          fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
-      else none
+      evalMultiCancelBranch Ω_rem A₀.vals A₁.vals (pre₀ ++ suf₀) (pre₁ ++ suf₁)
+        fun remV₀ remV₁ remP₀ remP₁ =>
+        let A_new : RegionAbs :=
+          { absId := newAbsId
+            regions := (A₀.regions ++ A₁.regions).eraseDups
+            vals := remV₀ ++ remV₁
+            projs := remP₀ ++ remP₁
+            waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+              (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+            edgeOutTys := A₀.edgeOutTys ++ A₁.edgeOutTys
+            noPureShr := A₀.noPureShr || A₁.noPureShr }
+        if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+           !A₁.waitsOn.contains absId₀ && !A₀.waitsOn.contains absId₁ &&
+           A₀.projs == pre₀ ++ [.projLoans σ τ R] ++ suf₀ &&
+           A₁.projs == pre₁ ++ [.projBorrows σ τ' R'] ++ suf₁ &&
+           projMaskMatch τ R τ' R' &&
+           τ.noRawPtrRegions &&
+           decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+           !Ω_rem.hasAbsId newAbsId &&
+           !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
+           !(A₁.loansMut.any fun ℓ' => A₀.containsBorrowMut ℓ') &&
+           !hasUncancProjITree A₀ A₁ A_new && !hasUncancProjITree A₁ A₀ A_new &&
+           !hasUncancShr Ω_rem remV₀ remV₁ &&
+           A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+           RegionAbs.uniqProjCancel A₀ A₁ &&
+           (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
+           (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
+           (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
+           (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
+           !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
+          some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
+            fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
+        else none
     | _, _ => none
   | .mergeParentChild absId₀ absId₁ newAbsId =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
@@ -2164,7 +2601,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
       List.isEmpty_iff] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
@@ -2188,16 +2625,20 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
     rename_i A₀ A₁ hA₀ hA₁
+    replace h := evalMultiCancelBranch_eq_some h
+    dsimp only at h
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
       List.isEmpty_iff] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hv₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlR⟩, hnlA⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hncb⟩, hncl⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hv₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlR⟩, hnlA⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hncb⟩, hncl⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
-    have hmerge := MergeAbs.mutCancel hv₀ hv₁ (.union _ _ newAbsId hwPair)
-    refine .mergeAbs hA₀ hA₁ hne (.mk hmerge) hu₀ hu₁
+    refine .mergeAbs hA₀ hA₁ hne
+      (.mk (.mutCancel hv₀ hv₁
+        (mergeAbs_of_applyMultiCancel (Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId) (newAbsId := newAbsId) hwPair)))
+      hu₀ hu₁
       (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
@@ -2208,90 +2649,101 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (fun p hp => by simpa using List.all_eq_true.mp hnp₀ p hp)
       (fun p hp => by simpa using List.all_eq_true.mp hnp₁ p hp)
       hce₀ hce₁
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
-      simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
-      rcases hw with hp | rfl | hs
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_left _ hp)) hc)
-      · simp [Val.containsBorrowShrRes] at hc
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_right _ hs)) hc)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₀] at hw
-      simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
-      rcases hw with hp | rfl | hs
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_left _ (List.mem_append_left _ hp)) hc)
-      · simp only [Val.containsLoanMut, beq_iff_eq] at hc; subst hc
-        exact ⟨State.freshLoan_of_hasLoan_false hnlR, hnlA⟩
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_left _ (List.mem_append_right _ hs)) hc)
+    · intro ℓ' h₁ h₂
+      have h1' : ((splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals).1 ++
+          (splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals).2).any (·.containsBorrowShrRes ℓ') = Bool.true := by
+        obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
+        simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+        rcases hw with hp | rfl | hs
+        · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hc⟩
+        · simp [Val.containsBorrowShrRes] at hc
+        · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hc⟩
+      exact noDupShr_of_applyMultiCancel rfl h1' h₂
+    · intro ℓ' h₁ h₂
+      by_cases heq : ℓ' = ℓ
+      · subst heq; exact ⟨State.freshLoan_of_hasLoan_false hnlR, hnlA⟩
+      · have h1' : ((splitAtVal (.loanMut ℓ τ) A₀.vals).1 ++
+            (splitAtVal (.loanMut ℓ τ) A₀.vals).2).any (·.containsLoanMut ℓ') = Bool.true := by
+          obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₀] at hw
+          simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+          rcases hw with hp | rfl | hs
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hc⟩
+          · simp only [Val.containsLoanMut, beq_iff_eq] at hc; exact absurd hc heq
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hc⟩
+        exact noDupMut_of_applyMultiCancel rfl h1' h₂
   | mergeShrCancel absId₀ absId₁ newAbsId ℓ =>
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
     rename_i A₀ A₁ hA₀ hA₁
     split at h <;> try contradiction
     rename_i v_l pre₁ τ suf₁ hfL _
+    replace h := evalMultiCancelBranch_eq_some h
+    dsimp only at h
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
       List.isEmpty_iff] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlS⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlS⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hncb⟩, hncl⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
-    have hmerge := MergeAbs.sharedCancel (mem_loanShr_of_findLoanShrVal? hfL) hv₁ (.union _ _ newAbsId hwPair)
-    refine .mergeAbs hA₀ hA₁ hne (.mk hmerge)
+    refine .mergeAbs hA₀ hA₁ hne
+      (.mk (.sharedCancel (mem_loanShr_of_findLoanShrVal? hfL) hv₁
+        (mergeAbs_of_applyMultiCancel (Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId) (newAbsId := newAbsId) hwPair)))
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisj)
       huniqPC (noWaiter_of_absAll hnoW)
-      (noCancelBorrow_sharedCancel hv₁ rfl) (noCancelLoan_sharedCancel hv₁ rfl)
+      (mergeNoCancelBorrow_of_bool hncb) (mergeNoCancelLoan_of_bool hncl)
       hwe₀ hwe₁
       (fun p hp => by simpa using List.all_eq_true.mp hnp₀ p hp)
       (fun p hp => by simpa using List.all_eq_true.mp hnp₁ p hp)
       hce₀ hce₁
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
-      simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
-      rcases hw with hp | rfl | hs
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_left _ hp)) hc)
-      · simp only [Val.containsBorrowShrRes, beq_iff_eq] at hc; subst hc
-        exact State.not_containsLoanShr_of_hasLoanShr_false hnlS
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_right _ hs)) hc)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
-      exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_left _ hw) hc)
+    · intro ℓ' h₁ h₂
+      by_cases heq : ℓ' = ℓ
+      · subst heq; exact State.not_containsLoanShr_of_hasLoanShr_false hnlS
+      · have h1' : (pre₁ ++ suf₁).any (·.containsBorrowShrRes ℓ') = Bool.true := by
+          obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
+          simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+          rcases hw with hp | rfl | hs
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hc⟩
+          · simp only [Val.containsBorrowShrRes, beq_iff_eq] at hc; exact absurd hc heq
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hc⟩
+        exact noDupShr_of_applyMultiCancel rfl h1' h₂
+    · intro ℓ' h₁ h₂
+      exact noDupMut_of_applyMultiCancel rfl h₁ h₂
   | mergeProjCancel absId₀ absId₁ newAbsId σ τ τ' R R' =>
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
     rename_i A₀ A₁ hA₀ hA₁
+    replace h := evalMultiCancelBranch_eq_some h
+    dsimp only at h
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
       List.isEmpty_iff] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hp₀⟩, hp₁⟩, hmask⟩, hnr⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hnoW⟩, hp₀⟩, hp₁⟩, hmask⟩, hnr⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hncb⟩, hncl⟩, hwe₀⟩, hwe₁⟩, hnp₀⟩, hnp₁⟩, hce₀⟩, hce₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
-    let A₀' : RegionAbs :=
-      { A₀ with projs := (splitAtAbsProj (.projLoans σ τ R) A₀.projs).1 ++
-                         (splitAtAbsProj (.projLoans σ τ R) A₀.projs).2 }
-    let A₁' : RegionAbs :=
-      { A₁ with projs := (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).1 ++
-                         (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).2 }
-    let rem := cancelMatchingProjs A₀'.projs A₁'.projs
-    have hmerge := MergeAbs.projCancel hp₀ hp₁ hmask hnr
-      (mergeAbs_of_cancelMatchingProjs (.union { A₀' with projs := rem.1 } { A₁' with projs := rem.2 } newAbsId hwPair))
-    refine .mergeAbs hA₀ hA₁ hne (.mk hmerge)
+    refine .mergeAbs hA₀ hA₁ hne
+      (.mk (.projCancel hp₀ hp₁ hmask hnr
+        (mergeAbs_of_applyMultiCancel (Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId) (newAbsId := newAbsId) hwPair)))
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisj)
       huniqPC (noWaiter_of_absAll hnoW)
-      (noCancelBorrow_of_vals_append rfl) (noCancelLoan_of_vals_append rfl)
+      (mergeNoCancelBorrow_of_bool hncb) (mergeNoCancelLoan_of_bool hncl)
       hwe₀ hwe₁
       (fun p hp => by simpa using List.all_eq_true.mp hnp₀ p hp)
       (fun p hp => by simpa using List.all_eq_true.mp hnp₁ p hp)
       hce₀ hce₁
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
-      exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_right _ hw)])
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
-      exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_left _ hw)])
+    · intro ℓ' h₁ h₂
+      exact noDupShr_of_applyMultiCancel rfl h₁ h₂
+    · intro ℓ' h₁ h₂
+      exact noDupMut_of_applyMultiCancel rfl h₁ h₂
   | mergeUnionWaits absId₀ absId₁ newAbsId =>
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
@@ -2299,7 +2751,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
@@ -2327,14 +2779,19 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
     rename_i A₀ A₁ hA₀ hA₁
+    replace h := evalMultiCancelBranch_eq_some h
+    dsimp only at h
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlR⟩, hnlA⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hncb⟩, hncl⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlR⟩, hnlA⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hncb⟩, hncl⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
-    refine .mergeAbsWaits hA₀ hA₁ hne (.mutCancel hv₀ hv₁ (.union _ _ newAbsId hwPair)) hu₀ hu₁
+    refine .mergeAbsWaits hA₀ hA₁ hne
+      (.mutCancel hv₀ hv₁
+        (mergeAbs_of_applyMultiCancel (Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId) (newAbsId := newAbsId) hwPair))
+      hu₀ hu₁
       (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
@@ -2350,34 +2807,46 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
       (mergeNoCancelBorrow_of_bool hncb) (mergeNoCancelLoan_of_bool hncl)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
-      simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
-      rcases hw with hp | rfl | hs
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_left _ hp)) hc)
-      · simp [Val.containsBorrowShrRes] at hc
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_right _ hs)) hc)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₀] at hw
-      simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
-      rcases hw with hp | rfl | hs
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_left _ (List.mem_append_left _ hp)) hc)
-      · simp only [Val.containsLoanMut, beq_iff_eq] at hc; subst hc
-        exact ⟨State.freshLoan_of_hasLoan_false hnlR, hnlA⟩
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_left _ (List.mem_append_right _ hs)) hc)
+    · intro ℓ' h₁ h₂
+      have h1' : ((splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals).1 ++
+          (splitAtVal (.borrowMut ℓ (.ignored τ)) A₁.vals).2).any (·.containsBorrowShrRes ℓ') = Bool.true := by
+        obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
+        simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+        rcases hw with hp | rfl | hs
+        · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hc⟩
+        · simp [Val.containsBorrowShrRes] at hc
+        · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hc⟩
+      exact noDupShr_of_applyMultiCancel rfl h1' h₂
+    · intro ℓ' h₁ h₂
+      by_cases heq : ℓ' = ℓ
+      · subst heq; exact ⟨State.freshLoan_of_hasLoan_false hnlR, hnlA⟩
+      · have h1' : ((splitAtVal (.loanMut ℓ τ) A₀.vals).1 ++
+            (splitAtVal (.loanMut ℓ τ) A₀.vals).2).any (·.containsLoanMut ℓ') = Bool.true := by
+          obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₀] at hw
+          simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+          rcases hw with hp | rfl | hs
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hc⟩
+          · simp only [Val.containsLoanMut, beq_iff_eq] at hc; exact absurd hc heq
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hc⟩
+        exact noDupMut_of_applyMultiCancel rfl h1' h₂
   | mergeShrCancelWaits absId₀ absId₁ newAbsId ℓ =>
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
     rename_i A₀ A₁ hA₀ hA₁
     split at h <;> try contradiction
     rename_i v_l pre₁ τ suf₁ hfL _
+    replace h := evalMultiCancelBranch_eq_some h
+    dsimp only at h
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlS⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hv₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnlS⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hncb⟩, hncl⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
     refine .mergeAbsWaits hA₀ hA₁ hne
-      (.sharedCancel (mem_loanShr_of_findLoanShrVal? hfL) hv₁ (.union _ _ newAbsId hwPair))
+      (.sharedCancel (mem_loanShr_of_findLoanShrVal? hfL) hv₁
+        (mergeAbs_of_applyMultiCancel (Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId) (newAbsId := newAbsId) hwPair))
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
@@ -2392,37 +2861,36 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPL)
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
-      (noCancelBorrow_sharedCancel hv₁ rfl) (noCancelLoan_sharedCancel hv₁ rfl)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
-      simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
-      rcases hw with hp | rfl | hs
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_left _ hp)) hc)
-      · simp only [Val.containsBorrowShrRes, beq_iff_eq] at hc; subst hc
-        exact State.not_containsLoanShr_of_hasLoanShr_false hnlS
-      · exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ (List.mem_append_right _ hs)) hc)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
-      exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_left _ hw) hc)
+      (mergeNoCancelBorrow_of_bool hncb) (mergeNoCancelLoan_of_bool hncl)
+    · intro ℓ' h₁ h₂
+      by_cases heq : ℓ' = ℓ
+      · subst heq; exact State.not_containsLoanShr_of_hasLoanShr_false hnlS
+      · have h1' : (pre₁ ++ suf₁).any (·.containsBorrowShrRes ℓ') = Bool.true := by
+          obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁; rw [hv₁] at hw
+          simp only [List.append_assoc, List.singleton_append, List.mem_append, List.mem_cons] at hw
+          rcases hw with hp | rfl | hs
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_left _ hp, hc⟩
+          · simp only [Val.containsBorrowShrRes, beq_iff_eq] at hc; exact absurd hc heq
+          · exact List.any_eq_true.mpr ⟨w, List.mem_append_right _ hs, hc⟩
+        exact noDupShr_of_applyMultiCancel rfl h1' h₂
+    · intro ℓ' h₁ h₂
+      exact noDupMut_of_applyMultiCancel rfl h₁ h₂
   | mergeProjCancelWaits absId₀ absId₁ newAbsId σ τ τ' R R' =>
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction
     rename_i A₀ A₁ hA₀ hA₁
+    replace h := evalMultiCancelBranch_eq_some h
+    dsimp only at h
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hp₀⟩, hp₁⟩, hmask⟩, hnr⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hw₁⟩, hw₀⟩, hp₀⟩, hp₁⟩, hmask⟩, hnr⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, _hnoUncRev⟩, hnoProj⟩, _hnoProjRev⟩, _hnoShr⟩, hdisj⟩, huniqPC⟩, hnoBoth⟩, hdisjWaits⟩, hdisjPL⟩, hdisjPB⟩, hnr₀⟩, hnr₁⟩, hncb⟩, hncl⟩
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     have hwPair : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn :=
       ⟨by simpa [List.contains_eq_mem] using hw₁, by simpa [List.contains_eq_mem] using hw₀⟩
-    let A₀' : RegionAbs :=
-      { A₀ with projs := (splitAtAbsProj (.projLoans σ τ R) A₀.projs).1 ++
-                         (splitAtAbsProj (.projLoans σ τ R) A₀.projs).2 }
-    let A₁' : RegionAbs :=
-      { A₁ with projs := (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).1 ++
-                         (splitAtAbsProj (.projBorrows σ τ' R') A₁.projs).2 }
-    let rem := cancelMatchingProjs A₀'.projs A₁'.projs
     refine .mergeAbsWaits hA₀ hA₁ hne
       (.projCancel hp₀ hp₁ hmask hnr
-        (mergeAbs_of_cancelMatchingProjs (.union { A₀' with projs := rem.1 } { A₁' with projs := rem.2 } newAbsId hwPair)))
+        (mergeAbs_of_applyMultiCancel (Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId) (newAbsId := newAbsId) hwPair))
       hu₀ hu₁ (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
       (noUncancMut_of_loansMut_any_false hnoUnc)
       (noUncancProj_of_hasUncancProjITree_false hnoProj)
@@ -2437,11 +2905,11 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPL)
       (by simpa [List.all_eq_true, bne_iff_ne] using hdisjPB)
       ⟨hnr₀, hnr₁⟩
-      (noCancelBorrow_of_vals_append rfl) (noCancelLoan_of_vals_append rfl)
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
-      exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_right _ hw)])
-    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
-      exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_left _ hw)])
+      (mergeNoCancelBorrow_of_bool hncb) (mergeNoCancelLoan_of_bool hncl)
+    · intro ℓ' h₁ h₂
+      exact noDupShr_of_applyMultiCancel rfl h₁ h₂
+    · intro ℓ' h₁ h₂
+      exact noDupMut_of_applyMultiCancel rfl h₁ h₂
   | mergeParentChild absId₀ absId₁ newAbsId =>
     simp only [runStateRelStepITree?] at h
     split at h <;> try contradiction

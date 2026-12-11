@@ -997,11 +997,21 @@ theorem list_zipWith_apply_map {α β γ : Type _} (f : α → β → γ) (xs : 
   | nil => rfl
   | cons x xs ih => cases ys <;> simp [ih]
 
+private def pickBrkPostReorgStep? (fixedAbs : List AbsId) (Ω : State) : Option ReorgStep :=
+  Ω.abs.findSome? fun A =>
+    if !(fixedAbs.contains A.absId) && A.regions.isEmpty && A.projs.isEmpty &&
+       A.hasNoActiveLoans && A.waitsOn.isEmpty then
+      let step := ReorgStep.endAbs A.absId
+      if (runReorgStep? Ω step).isSome then some step else none
+    else none
+
 def postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
     (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) :
     State × ContITreeT E R :=
   if r == Outcome.cont 0 then
     runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
+  else if r == Outcome.brk 0 then
+    runPostReorgLoopITree (pickBrkPostReorgStep? fixedAbs) 16 Ω
   else (Ω, fun k => k)
 
 theorem reorgITree_postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
@@ -1011,7 +1021,9 @@ theorem reorgITree_postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAb
   unfold postReorgLoopBranchCoreITree
   split
   · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω k
-  · exact .none
+  · split
+    · exact reorgITree_of_runPostReorgLoopITree _ 16 Ω k
+    · exact .none
 
 def postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId) (Ω₀ : State)
     (r : Outcome) (Ω : State) : State × ContITreeT E R :=
@@ -1526,13 +1538,31 @@ private def expandSymSumAtHoleInfo? (Ω : State) (h : Hole) (σ σ₀ σ₁ : Sy
     else none
   | _, _, _ => none
 
-private def findBlockingSymSumInfo? (fixedAbs : List AbsId) (Ω : State) :
+private def holeRootIsRetVar (retVar : Var) : Hole → Bool
+  | .id (.var x) => x == retVar
+  | .step h _ => holeRootIsRetVar retVar h
+  | _ => Bool.false
+
+private def Val.hasSymBSum : Val → Bool
+  | .symB _ (.sum _ _) => Bool.true
+  | .pair v₀ v₁ => v₀.hasSymBSum || v₁.hasSymBSum
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.hasSymBSum
+  | .symB _ _ | .lit _ | .rawPtr _ _ _ | .sym _ _ | .bot _ | .loanMut _ _
+  | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => Bool.false
+
+private def hasNonRetOuterEnvLoan (Ω : State) (retVar : Var) : Bool :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any
+    (fun (id, v) => id != .var retVar && (v.hasOuterLoan || v.hasSymBSum))
+
+private def findBlockingSymSumInfo? (fixedAbs : List AbsId) (Ω : State)
+    (skipRetVar? : Option Var := none) :
     Option (Hole × SymId × SymId × SymId × Ty × Ty × State × State × State × State) :=
   let blockingSyms := Ω.abs.flatMap fun A =>
     if !fixedAbs.contains A.absId then
       A.projs.filterMap fun p => if p.isProjLoans then some p.symId else none
     else []
   Ω.allHoles.findSome? fun h =>
+    if skipRetVar?.any (fun rv => holeRootIsRetVar rv h) then none else
     match Ω.lookup h with
     | some (.symB σ (.sum τ₀ τ₁)) =>
       if blockingSyms.contains σ then
@@ -1543,11 +1573,13 @@ private def findBlockingSymSumInfo? (fixedAbs : List AbsId) (Ω : State) :
     | _ => none
 
 private theorem findBlockingSymSumInfo?_spec {fixedAbs : List AbsId} {Ω : State}
+    {skipRetVar? : Option Var}
     {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' : State}
-    (hfind : findBlockingSymSumInfo? fixedAbs Ω = some (h, σ, σ₀, σ₁, τ₀, τ₁, Ω_mid₀, Ω_mid₁, Ω₀', Ω₁')) :
+    (hfind : findBlockingSymSumInfo? fixedAbs Ω skipRetVar? = some (h, σ, σ₀, σ₁, τ₀, τ₁, Ω_mid₀, Ω_mid₁, Ω₀', Ω₁')) :
     expandSymSumAtHoleInfo? Ω h σ σ₀ σ₁ τ₀ τ₁ = some (Ω_mid₀, Ω_mid₁, Ω₀', Ω₁') := by
   simp only [findBlockingSymSumInfo?] at hfind
   obtain ⟨_, w, _, _, hres, _⟩ := List.findSome?_eq_some_iff.mp hfind
+  split at hres <;> try contradiction
   split at hres <;> try contradiction
   split at hres <;> try contradiction
   simp only [withNat_eq, Option.map_eq_some_iff] at hres
@@ -1598,9 +1630,10 @@ private theorem symEvalStmtITree_expandSymSum_atHole {E : Effect} {prog : Prog} 
 
 private def expandSymSumFallbackITree? {E : Effect} {R : Type}
     (fixedAbs : List AbsId) (Ω : State)
-    (next : State → Option (List (Outcome × State) × BranchContI E R)) :
+    (next : State → Option (List (Outcome × State) × BranchContI E R))
+    (skipRetVar? : Option Var := none) :
     Option (List (Outcome × State) × BranchContI E R) :=
-  match findBlockingSymSumInfo? fixedAbs Ω with
+  match findBlockingSymSumInfo? fixedAbs Ω skipRetVar? with
   | some (h_hole, σ, σ₀, σ₁, τ₀, τ₁, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
     match next Ω₀', next Ω₁' with
     | some (S₀, F₀), some (S₁, F₁) =>
@@ -1614,10 +1647,11 @@ private def expandSymSumFallbackITree? {E : Effect} {R : Type}
 private theorem symEvalStmtITree_expandSymSumFallback {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {fixedAbs : List AbsId} {Ω : State} {s : Stmt} {R : Type}
     {next : State → Option (List (Outcome × State) × BranchContI E R)}
+    {skipRetVar? : Option Var}
     {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
     (hnext : ∀ Ω' S' F' K' k', next Ω' = some (S', F') → F' K' = some k' →
       SymEvalStmtITree prog fnEnv Ω' s S' K' k')
-    (h : expandSymSumFallbackITree? fixedAbs Ω next = some (S, F)) (hF : F K = some k_out) :
+    (h : expandSymSumFallbackITree? fixedAbs Ω next skipRetVar? = some (S, F)) (hF : F K = some k_out) :
     SymEvalStmtITree prog fnEnv Ω s S K k_out := by
   simp only [expandSymSumFallbackITree?] at h
   split at h <;> try contradiction
@@ -1702,7 +1736,13 @@ def evalStmtWithPolicyITree? {E : Effect}
       | some (Ω₁, K_r) =>
         (evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ .ret retVar).map
           fun (S', F') => (S', reorgContI K_r F')
-      | none => some ([(.ret, Ω)], singleContI (fun k => k))
+      | none =>
+        (if hasNonRetOuterEnvLoan Ω retVar then
+          expandSymSumFallbackITree? fixedAbs Ω (fun Ω' =>
+            evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' .ret retVar)
+            (skipRetVar? := some retVar)
+         else none).orElse fun _ =>
+          some ([(.ret, Ω)], singleContI (fun k => k))
     | .seq s₀ s₁ =>
       match evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₀ retVar with
       | some (S₀, F₀) =>
@@ -1873,8 +1913,23 @@ theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
         obtain ⟨⟨S', F'⟩, hnext, rfl, rfl⟩ := h
         exact symEvalStmtITree_reorgCont (reorgITree_of_tryReorgStmtITree? hreorg) (fun _ hk' => ih hnext hk') hF
-      · injection h with hEq; rcases hEq with ⟨rfl, rfl⟩
-        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .ret Ω k
+      · cases hfb : (if hasNonRetOuterEnvLoan Ω retVar then
+            expandSymSumFallbackITree? fixedAbs Ω (fun Ω' =>
+              evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' .ret retVar)
+              (skipRetVar? := some retVar)
+          else none) with
+        | some p =>
+          rw [hfb] at h
+          simp only [Option.orElse, Option.some.injEq] at h
+          subst h
+          split at hfb
+          · exact symEvalStmtITree_expandSymSumFallback (fun _ _ _ _ _ hnext hk' => ih hnext hk') hfb hF
+          · cases hfb
+        | none =>
+          rw [hfb] at h
+          simp only [Option.orElse] at h
+          injection h with hEq; rcases hEq with ⟨rfl, rfl⟩
+          obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .ret Ω k
     | seq s₀ s₁ =>
       simp only [evalStmtWithPolicyITree?] at h
       split at h <;> try contradiction
@@ -2984,9 +3039,10 @@ theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog}
 
 private def expandSymSumFallbackWithCertITree? {E : Effect} {R : Type}
     (fixedAbs : List AbsId) (cert? : Option JoinCert) (Ω : State)
-    (next0 next1 : State → Option (List (Outcome × State) × BranchContI E R)) :
+    (next0 next1 : State → Option (List (Outcome × State) × BranchContI E R))
+    (skipRetVar? : Option Var := none) :
     Option (List (Outcome × State) × BranchContI E R) :=
-  match findBlockingSymSumInfo? fixedAbs Ω with
+  match findBlockingSymSumInfo? fixedAbs Ω skipRetVar? with
   | some (h_hole, σ, σ₀, σ₁, τ₀, τ₁, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
     match next0 Ω₀', next1 Ω₁' with
     | some (S₀, F₀), some (S₁, F₁) =>
@@ -3000,12 +3056,13 @@ private def expandSymSumFallbackWithCertITree? {E : Effect} {R : Type}
 private theorem symEvalStmtITree_expandSymSumFallbackWithCert {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {fixedAbs : List AbsId} {cert? : Option JoinCert} {Ω : State} {s : Stmt} {R : Type}
     {next0 next1 : State → Option (List (Outcome × State) × BranchContI E R)}
+    {skipRetVar? : Option Var}
     {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
     (hnext0 : ∀ Ω' S' F' K' k', next0 Ω' = some (S', F') → F' K' = some k' →
       SymEvalStmtITree prog fnEnv Ω' s S' K' k')
     (hnext1 : ∀ Ω' S' F' K' k', next1 Ω' = some (S', F') → F' K' = some k' →
       SymEvalStmtITree prog fnEnv Ω' s S' K' k')
-    (h : expandSymSumFallbackWithCertITree? fixedAbs cert? Ω next0 next1 = some (S, F))
+    (h : expandSymSumFallbackWithCertITree? fixedAbs cert? Ω next0 next1 skipRetVar? = some (S, F))
     (hF : F K = some k_out) :
     SymEvalStmtITree prog fnEnv Ω s S K k_out := by
   simp only [expandSymSumFallbackWithCertITree?] at h
@@ -3110,7 +3167,14 @@ def evalStmtWithCertITree? {E : Effect} (joinOracle : JoinOracle)
       | some (Ω₁, K_r) =>
         (evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ .ret retVar).map
           fun (S', F') => (S', reorgContI K_r F')
-      | none => some ([(.ret, Ω)], singleContI (fun k => k))
+      | none =>
+        (if hasNonRetOuterEnvLoan Ω retVar then
+          expandSymSumFallbackWithCertITree? fixedAbs (joinOracle path) Ω
+            (fun Ω' => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' .ret retVar)
+            (fun Ω' => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' .ret retVar)
+            (skipRetVar? := some retVar)
+         else none).orElse fun _ =>
+          some ([(.ret, Ω)], singleContI (fun k => k))
     | .seq s₀ s₁ =>
       match evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω s₀ retVar with
       | some (S₀, F₀) =>
@@ -3282,8 +3346,25 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
         obtain ⟨⟨S', F'⟩, hnext, rfl, rfl⟩ := h
         exact symEvalStmtITree_reorgCont (reorgITree_of_tryReorgStmtITree? hreorg) (fun _ hk' => ih hnext hk') hF
-      · injection h with hEq; rcases hEq with ⟨rfl, rfl⟩
-        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .ret Ω k
+      · cases hfb : (if hasNonRetOuterEnvLoan Ω retVar then
+            expandSymSumFallbackWithCertITree? fixedAbs (joinOracle path) Ω
+              (fun Ω' => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' .ret retVar)
+              (fun Ω' => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' .ret retVar)
+              (skipRetVar? := some retVar)
+          else none) with
+        | some p =>
+          rw [hfb] at h
+          simp only [Option.orElse, Option.some.injEq] at h
+          subst h
+          split at hfb
+          · exact symEvalStmtITree_expandSymSumFallbackWithCert
+              (fun _ _ _ _ _ hnext hk' => ih hnext hk') (fun _ _ _ _ _ hnext hk' => ih hnext hk') hfb hF
+          · cases hfb
+        | none =>
+          rw [hfb] at h
+          simp only [Option.orElse] at h
+          injection h with hEq; rcases hEq with ⟨rfl, rfl⟩
+          obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .ret Ω k
     | seq s₀ s₁ =>
       simp only [evalStmtWithCertITree?] at h; split at h <;> try contradiction
       rename_i S₀ F₀ hs₀; simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
@@ -3812,9 +3893,10 @@ def evalContTraceCerts? (path : List Nat)
 private def expandSymSumFallbackTraceCerts? {E : Effect}
     (fixedAbs : List AbsId) (path : List Nat) (Ω : State)
     (next : List Nat → State →
-      Option (List (Outcome × State) × List (List Nat × JoinCert))) :
+      Option (List (Outcome × State) × List (List Nat × JoinCert)))
+    (skipRetVar? : Option Var := none) :
     Option (List (Outcome × State) × List (List Nat × JoinCert)) :=
-  match findBlockingSymSumInfo? fixedAbs Ω with
+  match findBlockingSymSumInfo? fixedAbs Ω skipRetVar? with
   | some (_, _, _, _, _, _, _, _, Ω₀', Ω₁') =>
     match next (0 :: path) Ω₀', next (1 :: path) Ω₁' with
     | some (S₀, j₀), some (S₁, j₁) =>
@@ -3836,7 +3918,13 @@ def evalStmtTraceCerts? {E : Effect}
     | .ret =>
       match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω .ret retVar with
       | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ .ret retVar
-      | none => some ([(.ret, Ω)], [])
+      | none =>
+        (if hasNonRetOuterEnvLoan Ω retVar then
+          expandSymSumFallbackTraceCerts? (E := E) fixedAbs path Ω (fun p' Ω' =>
+            evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv p' Ω' .ret retVar)
+            (skipRetVar? := some retVar)
+         else none).orElse fun _ =>
+          some ([(.ret, Ω)], [])
     | .seq s₀ s₁ =>
       match evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) Ω s₀ retVar with
       | some (S₀, j₀) =>
