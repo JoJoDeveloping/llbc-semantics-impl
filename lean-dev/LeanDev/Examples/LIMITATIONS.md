@@ -49,7 +49,7 @@ semantically, classifying each by whether it is a limitation of:
     `Left(&x)` / `Either<&mut A, &mut B>`) across a loop header** (**Theory &
     Checker, Resolved for flat `!τ.flatMut`-free sums; Nested `&mut` in sums
     Open**): Resolved in Stages 1–3 via
-    [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Types.lean),
+    [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Val.lean),
     [`SymEvalStmtITree.expandSymSum`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean),
     symmetric borrow/proj cancellation in
     [`JoinCollapse.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Utils/JoinCollapse.lean),
@@ -247,7 +247,7 @@ fn option_mut_ref(b: bool) {
             distinct-region (`regions := [0, 1]`) callees.
 -   **Remaining boundary (Non-flat nested `&mut` in sums, `!τ.flatMut`)**:
     -   Flat borrow-bearing sum widening relies on
-        [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Types.lean)
+        [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Val.lean)
         plus `SymEvalStmtITree.expandSymSum`, which require sum variant payloads
         not to contain nested mutable borrows (`!τ.flatMut`, e.g.,
         `Either<&mut (&mut Int), ()>` or `&mut (Either<&mut Int, ()>)`), and
