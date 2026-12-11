@@ -29,21 +29,19 @@ private def collectTypedBorMutHoles (h : Hole) : Val → Ty → List (Hole × Re
   | .right v _, .sum _ τ₁ => collectTypedBorMutHoles (.step h .right) v τ₁
   | _, _ => []
 
-private def outlivesStepList (outlives : List (RegionVar × RegionVar)) (r : RegionVar) : List RegionVar :=
-  outlives.filterMap fun (rl, rs) => if rl == r then some rs else none
-
-private def outlivesReachableAux (outlives : List (RegionVar × RegionVar)) :
+private def outlChildrenReachableAux (outlChildren : RegionVar → List RegionVar) :
     Nat → List RegionVar → RegionVar → Bool
   | 0, _, _ => Bool.false
   | fuel + 1, frontier, target =>
     if frontier.contains target then Bool.true
     else
-      let next := (frontier.flatMap (outlivesStepList outlives)).eraseDups
+      let next := (frontier.flatMap outlChildren).eraseDups
       if next.isEmpty then Bool.false
-      else outlivesReachableAux outlives fuel next target
+      else outlChildrenReachableAux outlChildren fuel next target
 
-private def outlivesReachable (outlives : List (RegionVar × RegionVar)) (r_from r_to : RegionVar) : Bool :=
-  r_from == r_to || outlivesReachableAux outlives (outlives.length + 1) [r_from] r_to
+private def outlChildrenReachable (outlChildren : RegionVar → List RegionVar) (fuel : Nat)
+    (r_from r_to : RegionVar) : Bool :=
+  r_from == r_to || outlChildrenReachableAux outlChildren fuel [r_from] r_to
 
 private def tryMergeAbsIntoShort? (Ω : State) (r_short otherId : AbsId) :
     Option (State × StateRelStep) :=
@@ -138,6 +136,9 @@ private def satisfyOneOutlSlot? (fd : FunDecl) (r_short r_long : RegionVar) (dty
     (Ω : State) : Option (State × List StateRelStep) :=
   match Ω.findAbs? r_short, Ω.findAbs? r_long with
   | some _, some A_long =>
+    let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
+      fd.outerRegionsOfInnerDag fd.outlives
+    let reachFuel := fd.regions.length + 1
     let hasOutgoingRelay :=
       (fd.missingOutlEdgesDag Ω).any (fun (_, rl, dtys) => rl == r_short && dtys.contains dty)
     A_long.vals.findSome? fun v_long =>
@@ -175,7 +176,7 @@ private def satisfyOneOutlSlot? (fd : FunDecl) (r_short r_long : RegionVar) (dty
                                 (Ω₃, preSteps ++ [s₂, s₃])
                             | none => none
                           | none => none
-                        else if outlivesReachable fd.outlives r_short ρ_pipe then
+                        else if outlChildrenReachable outlChildren reachFuel r_short ρ_pipe then
                           reborrowAndMergeIntoShort? Ω r_short h
                         else none
                       | none => none
@@ -204,7 +205,7 @@ private def satisfyOneOutlSlot? (fd : FunDecl) (r_short r_long : RegionVar) (dty
             (collectTypedBorMutHoles (.id (.var fd.retVar)) retVal fd.retTy).findSome?
               fun (h, ρ_ret, ℓ', w) =>
                 if ℓ' == ℓ &&
-                   (ρ_ret == r_short || outlivesReachable fd.outlives r_short ρ_ret) &&
+                   outlChildrenReachable outlChildren reachFuel r_short ρ_ret &&
                    !(w.ty.hasBorrows && w.ty.nestedMutShapeOk) && eraseTyData w.ty == dty then
                   reborrowAndMergeIntoShort? Ω r_short h
                 else none

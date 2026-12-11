@@ -306,7 +306,7 @@ theorem memSwapBorrowExternOf_wellFormed_flat {Eff : LeanDev.ITree.Effect}
       dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
         memSwapBorrowSigOf] at hn ⊢
       rw [hn]; rfl
-    dsimp only [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf]
+    dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, memSwapBorrowExternOf]
     rw [hinfer, hsig]; rfl
   refine ⟨memSwapBorrowExternOf_matchesLLBCSig τ name,
     memSwapBorrowExternOf_regions_nodup τ name, ?_⟩
@@ -1059,7 +1059,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
           rw [hnir_dag, List.filterMap_cons, List.filterMap_nil, hparam_b]
           rfl
         rw [hi_fd]
-        dsimp only [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf]
+        dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, memSwapBorrowExternOf]
         rw [hinfer_b]
         simp [LLBCSharp.FunDecl.remSlotTysFor, LLBCSharp.lookupErasedSlotTys]
       have hregs_eq : i.fd.regions = [0, 1, b] := by

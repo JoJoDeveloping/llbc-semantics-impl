@@ -46,9 +46,9 @@ semantically, classifying each by whether it is a limitation of:
     — see
     [`MultiContinueLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MultiContinueLoop.lean).
 -   **2.1 — Flat heterogeneous sum variants with borrows (`Left(&mut x)` /
-    `Left(&x)` / `Either<&mut A, &mut B>`) across a loop header**
-    (**Theory & Checker, Resolved for flat `!τ.flatMut`-free sums; Nested `&mut`
-    in sums Open**): Resolved in Stages 1–3 via
+    `Left(&x)` / `Either<&mut A, &mut B>`) across a loop header** (**Theory &
+    Checker, Resolved for flat `!τ.flatMut`-free sums; Nested `&mut` in sums
+    Open**): Resolved in Stages 1–3 via
     [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Types.lean),
     [`SymEvalStmtITree.expandSymSum`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean),
     symmetric borrow/proj cancellation in
@@ -242,9 +242,9 @@ fn option_mut_ref(b: bool) {
             across local stack borrows and `'0` parameters read via both `copy`
             and `move` projections.
         3.  **Pattern C (`Either<&'a mut Int, &'b mut Int>`)**: two-variant
-            mutable-borrow loops alternating `Left(&mut *x)` and `Right(&mut *y)`
-            in both single-region (`regions := [0]`) and distinct-region
-            (`regions := [0, 1]`) callees.
+            mutable-borrow loops alternating `Left(&mut *x)` and
+            `Right(&mut *y)` in both single-region (`regions := [0]`) and
+            distinct-region (`regions := [0, 1]`) callees.
 -   **Remaining boundary (Non-flat nested `&mut` in sums, `!τ.flatMut`)**:
     -   Flat borrow-bearing sum widening relies on
         [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Types.lean)
@@ -619,17 +619,18 @@ tracked below:
     `remSlotTys` and `remEdgeSlotTys` deterministically from
     `(regions, params, retTy, outlives)` alone (`inferRemSlotTysSig`
     whole-slot-first + `.pair` leaf fallback, and `inferRemEdgeSlotTysSig` Kahn
-    topological peeling over `outlivesChildrenFor` with `immediateActiveShorts`),
-    with `remSlotTys` / `remEdgeSlotTys` fields deleted from `SafeFunDecl`,
-    `ExternFunNested`, and `GFunDecl`. Two structural
-    boundaries remain in the underlying `FinalSymDag` / `EraseBackRegion*`
-    representation: (1) bodies that internally overwrite/reborrow a returned
-    nested borrow when `paramNest = retNest` (`dup_rebor` / `rebor_id_nested`),
-    which would require fusing `(back_pipe_ρ, back_main_ρ)` into a single
-    per-region backward closure across `EraseBackRegion*` and `IrisWP`; and (2)
-    branching multi-target outlives (`'0 : '1, '0 : '2` where one `'0` loan
-    dynamically flows to `'1` on one branch and `'2` on another), which would
-    require `Option`/tagged dynamic edge payloads in `FinalSymDag`. Lives in
+    topological peeling over `outlivesChildrenFor` with
+    `immediateActiveShorts`), with `remSlotTys` / `remEdgeSlotTys` fields
+    deleted from `SafeFunDecl`, `ExternFunNested`, and `GFunDecl`. Two
+    structural boundaries remain in the underlying `FinalSymDag` /
+    `EraseBackRegion*` representation: (1) bodies that internally
+    overwrite/reborrow a returned nested borrow when `paramNest = retNest`
+    (`dup_rebor` / `rebor_id_nested`), which would require fusing
+    `(back_pipe_ρ, back_main_ρ)` into a single per-region backward closure
+    across `EraseBackRegion*` and `IrisWP`; and (2) branching multi-target
+    outlives (`'0 : '1, '0 : '2` where one `'0` loan dynamically flows to `'1`
+    on one branch and `'2` on another), which would require `Option`/tagged
+    dynamic edge payloads in `FinalSymDag`. Lives in
     [`InferRemSlots.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/InferRemSlots.lean),
     [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean),
     and

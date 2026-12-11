@@ -675,6 +675,14 @@ private def cancelMatchingMarkedShrs (Ω_rem : MarkedState) (bothRegionless : Bo
     (mvs₀ mvs₁ : List MarkedVal) : List MarkedVal × List MarkedVal :=
   cancelMatchingMarkedShrsAux Ω_rem bothRegionless (mvs₀.length + mvs₁.length) mvs₀ mvs₁
 
+/-- Cancel remaining matching marked projector, mutable-loan/borrow, and shared-loan/borrow pairs
+    between `A₀` and `A₁`. Note: bidirectional cancellation on the same `JoinSide` is intentionally
+    allowed during untrusted `MarkedState` candidate collapse because an earlier collapse step on
+    the opposite `JoinSide` can merge the endpoints `M_top` and `M_bot` of an asymmetric 3-chain
+    (`M_top → M_bot` on one side vs. `M_top → M_mid → M_bot` on the other side, as in
+    `SumBorrowLoops`); every candidate `Ω_joined` returned by `joinAndCollapse?` is independently
+    certified via strictly unidirectional `MergeAbs` steps in `solveStateRelSteps` /
+    `runStateRelStepITree?`. -/
 private def applyMultiCancelMarked (Ω_rem : MarkedState) (bothRegionless : Bool)
     (mvs₀ mvs₁ : List MarkedVal) (mps₀ mps₁ : List MarkedAbsProj) :
     List MarkedVal × List MarkedVal × List MarkedAbsProj × List MarkedAbsProj :=

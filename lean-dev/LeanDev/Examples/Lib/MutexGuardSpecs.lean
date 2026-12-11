@@ -1944,6 +1944,27 @@ abbrev mutex3LockExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = B
   ExternFun.ofFnLean (mutexLockSigOf τ name) (mutexLockPLDeclOf name)
     (mutex3LockFnOf τ hnb name)
 
+theorem stubOfSig_guardDerefMutSigOf (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (name : String := "guard_deref_mut")
+    (ht_hb : τ.hasBorrows = Bool.false := by rfl) :
+    ExternFunNested.stubOfSig (guardDerefMutSigOf τ name) =
+      (guardDerefMutSigOf τ name).toSymbolicStub := by
+  dsimp only [ExternFunNested.stubOfSig]
+  have hrem_nil : LLBCSharp.inferRemSlotTysFunSig (guardDerefMutSigOf τ name) = [] := by
+    dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
+      guardDerefMutSigOf, List.map, Function.comp_def, toSymbolicTy]
+    refine List.filterMap_eq_nil_iff.mpr fun ρ _ => ?_
+    have hgb_nil := fun ρ => giveBackDataTyLLBC?_none_of_hasBorrows_false [ρ] τ ht_hb
+    simp [LLBCSharp.Ty.nestedMutInnerDataTysAtDag, LLBCSharp.giveBackDataTyDag?,
+      LLBCSharp.giveBackDataTy?, LLBCSharp.giveBackDataTyList?, LLBCSharp.combineAdtBackTys,
+      LLBCSharp.combinePairBackTy, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
+      LLBC.TyList.hasBorrows, mutexGuardSpec, hnb, ht_hb, hgb_nil,
+      LLBCSharp.subtractSlotDataTys, LLBCSharp.eraseAllExact?]
+  have hedge_nil : LLBCSharp.inferRemEdgeSlotTysFunSig (guardDerefMutSigOf τ name) = [] := rfl
+  rw [hrem_nil, hedge_nil]
+  rfl
+
 abbrev guardDerefMutExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "guard_deref_mut")
     (ht_hb : τ.hasBorrows = Bool.false := by rfl)
@@ -1951,6 +1972,7 @@ abbrev guardDerefMutExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows 
     ExternFunNested SpecE :=
   ExternFunNested.ofFnLeanNested (guardDerefMutSigOf τ name) (guardDerefMutPLDeclOf name)
     (guardDerefMutFnOf τ hnb name ht_hb ht_cr)
+    (stubOfSig_guardDerefMutSigOf τ hnb name ht_hb)
 
 abbrev guardDerefExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "guard_deref") : ExternFun SpecE :=
@@ -1987,22 +2009,8 @@ theorem guardDerefMutExternOf_toSymbolicStub (τ : LLBC.Ty)
     (ht_hb : τ.hasBorrows = Bool.false := by rfl)
     (ht_cr : ∀ ρ, τ.containsRegion ρ = Bool.false := by intro _; rfl) :
     (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
-      (guardDerefMutSigOf τ name).toSymbolicStub := by
-  dsimp only [ExternFunNested.toSymbolicStub, guardDerefMutExternOf,
-    ExternFunNested.ofFnLeanNested]
-  have hrem_nil : LLBCSharp.inferRemSlotTysFunSig (guardDerefMutSigOf τ name) = [] := by
-    dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
-      guardDerefMutSigOf, List.map, Function.comp_def, toSymbolicTy]
-    refine List.filterMap_eq_nil_iff.mpr fun ρ _ => ?_
-    have hgb_nil := fun ρ => giveBackDataTyLLBC?_none_of_hasBorrows_false [ρ] τ ht_hb
-    simp [LLBCSharp.Ty.nestedMutInnerDataTysAtDag, LLBCSharp.giveBackDataTyDag?,
-      LLBCSharp.giveBackDataTy?, LLBCSharp.giveBackDataTyList?, LLBCSharp.combineAdtBackTys,
-      LLBCSharp.combinePairBackTy, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
-      LLBC.TyList.hasBorrows, mutexGuardSpec, hnb, ht_hb, hgb_nil,
-      LLBCSharp.subtractSlotDataTys, LLBCSharp.eraseAllExact?]
-  have hedge_nil : LLBCSharp.inferRemEdgeSlotTysFunSig (guardDerefMutSigOf τ name) = [] := rfl
-  rw [hrem_nil, hedge_nil]
-  rfl
+      (guardDerefMutSigOf τ name).toSymbolicStub :=
+  stubOfSig_guardDerefMutSigOf τ hnb name ht_hb
 
 theorem guardDerefMutExtern_wf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String)

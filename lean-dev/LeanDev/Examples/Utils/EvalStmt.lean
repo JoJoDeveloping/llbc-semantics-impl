@@ -2997,39 +2997,38 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
     | some ℓ_res => stepToActivateReserved? fixedAbs Ω 10 ℓ_res
     | none =>
       let retLoans := match v_ret? with | some v_ret => v_ret.allLoans | none => []
-      let endStepDirect? (ℓ : Loan) : Option ReorgStep :=
-        stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := some retVar) (skipLoans := retLoans)
+      let tryRunStep? (step : ReorgStep) : Option ReorgStep :=
+        if (runReorgStep? Ω step).isSome then some step else none
+      let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
+        (stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := some retVar) (skipLoans := retLoans)).bind tryRunStep?
       let envFast? :=
         (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) =>
-          (v.firstLoanExcept? retLoans).bind endStepDirect?)
+          (v.firstLoanExcept? retLoans).bind tryEndStep?)
       envFast?.orElse fun _ =>
         let pendingSplitStep? :=
           (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? fun (id, v) =>
             if id == .var retVar then none
             else v.allBorrowMutLoans.findSome? fun ℓ =>
               if Ω.abs.any (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ)) then
-                endStepDirect? ℓ
+                tryEndStep? ℓ
               else none
         pendingSplitStep?.orElse fun _ =>
-        (Ω.abs.find? (fun A =>
-            !fixedAbs.contains A.absId && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
-            A.vals.all (fun v => (v.firstLoanExcept? retLoans).isNone))).map (endAbsStepFor Ω)
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && A.hasNoActiveLoans && A.waitsOn.isEmpty then
+            tryRunStep? (endAbsStepFor Ω A)
+          else none)
         |>.orElse fun _ =>
         (Ω.abs.findSome? fun A =>
           if !fixedAbs.contains A.absId then
             match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A (skipRetVar? := some retVar) (skipLoans := retLoans) with
-            | some (.inl step) => some step
-            | some (.inr ℓ') => endStepDirect? ℓ'
+            | some (.inl step) => tryRunStep? step
+            | some (.inr ℓ') => tryEndStep? ℓ'
             | none => none
           else none).orElse fun _ =>
         (Ω.abs.findSome? fun A =>
           if !fixedAbs.contains A.absId && A.waitsOn.isEmpty then
-            (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind endStepDirect?
+            (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind tryEndStep?
           else none).orElse fun _ =>
-        let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
-          match endStepDirect? ℓ with
-          | some step => if (runReorgStep? Ω step).isSome then some step else none
-          | none => none
         (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) =>
           (valAllLoanIds v).findSome? fun ℓ =>
             if retLoans.contains ℓ then none else tryEndStep? ℓ)
@@ -3038,8 +3037,7 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
           if !fixedAbs.contains A.absId && A.waitsOn.isEmpty then
             ((A.vals.flatMap valAllLoanIds).findSome? fun ℓ' =>
               if retLoans.contains ℓ' then none else tryEndStep? ℓ').orElse fun _ =>
-              let s := endAbsStepFor Ω A
-              if (runReorgStep? Ω s).isSome then some s else none
+              tryRunStep? (endAbsStepFor Ω A)
           else none
   | _ => none
 
@@ -3221,7 +3219,7 @@ private def findDeadSymBExpandStep? (fixedAbs : List AbsId) (botVars : List Var)
 /-- Select a post-statement `ReorgStep` to clean up dead borrows (`botVars`),
     anonymous shared/reserved borrows, dead `.symB` holes, or orphaned shared loans in `Ω`. -/
 def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans : List Loan)
-    (cleanRegionlessAbs : Bool := Bool.false) (Ω : State) :
+    (Ω : State) :
     Option ReorgStep :=
   let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
   let botBorrowLoan? := botVars.findSome? fun x =>
@@ -3261,7 +3259,7 @@ def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans :
           (findDeadSymBExpandStep? fixedAbs botVars Ω).orElse fun _ =>
             Ω.abs.findSome? fun A =>
               if !(fixedAbs.contains A.absId) && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
-                 (!A.regions.isEmpty || (cleanRegionlessAbs && A.projs.isEmpty) ||
+                 (!A.regions.isEmpty ||
                   Ω.abs.any (fun C => C.waitsOn.contains A.absId)) then
                 let step := endAbsStepFor Ω A
                 if (runReorgStep? Ω step).isSome then some step else none

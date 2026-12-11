@@ -2048,10 +2048,33 @@ abbrev refcell3BorrowMutExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorr
   ExternFun.ofFnLean (refcellBorrowMutSigOf τ name) (refcellBorrowMutPLDeclOf name)
     (refcell3BorrowMutFnOf τ hnb name)
 
+theorem stubOfSig_refmutDerefMutSigOf (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (name : String := "refmut_deref_mut") :
+    ExternFunNested.stubOfSig (refmutDerefMutSigOf τ name) =
+      (refmutDerefMutSigOf τ name).toSymbolicStub := by
+  dsimp only [ExternFunNested.stubOfSig]
+  have hnb_llbc : τ.hasBorrows = Bool.false := by
+    rwa [← LLBCSharp.toSymbolicTy_hasBorrows]
+  have hrem_nil : LLBCSharp.inferRemSlotTysFunSig (refmutDerefMutSigOf τ name) = [] := by
+    dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
+      refmutDerefMutSigOf, List.map, Function.comp_def, toSymbolicTy]
+    refine List.filterMap_eq_nil_iff.mpr fun ρ _ => ?_
+    have hgb_nil := fun ρ => (giveBackDataTyList?_none_of_noBorrows [ρ]).2.2 τ hnb_llbc
+    simp [LLBCSharp.Ty.nestedMutInnerDataTysAtDag, LLBCSharp.giveBackDataTyDag?,
+      LLBCSharp.giveBackDataTy?, LLBCSharp.giveBackDataTyList?, LLBCSharp.combineAdtBackTys,
+      LLBCSharp.combinePairBackTy, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
+      LLBC.TyList.hasBorrows, refMutSpec, hnb, hnb_llbc, hgb_nil,
+      LLBCSharp.subtractSlotDataTys, LLBCSharp.eraseAllExact?]
+  have hedge_nil : LLBCSharp.inferRemEdgeSlotTysFunSig (refmutDerefMutSigOf τ name) = [] := rfl
+  rw [hrem_nil, hedge_nil]
+  rfl
+
 abbrev refmutDerefMutExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "refmut_deref_mut") : ExternFunNested SpecE :=
   ExternFunNested.ofFnLeanNested (refmutDerefMutSigOf τ name) (refmutDerefMutPLDeclOf name)
     (refmutDerefMutFnOf τ hnb name)
+    (stubOfSig_refmutDerefMutSigOf τ hnb name)
 
 abbrev refmutDropExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "refmut_drop") : ExternFun SpecE :=
@@ -2082,24 +2105,8 @@ theorem refmutDerefMutExternOf_toSymbolicStub (τ : LLBC.Ty)
     (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "refmut_deref_mut") :
     (refmutDerefMutExternOf τ hnb name).toSymbolicStub =
-      (refmutDerefMutSigOf τ name).toSymbolicStub := by
-  dsimp only [ExternFunNested.toSymbolicStub, refmutDerefMutExternOf,
-    ExternFunNested.ofFnLeanNested]
-  have hnb_llbc : τ.hasBorrows = Bool.false := by
-    rwa [← LLBCSharp.toSymbolicTy_hasBorrows]
-  have hrem_nil : LLBCSharp.inferRemSlotTysFunSig (refmutDerefMutSigOf τ name) = [] := by
-    dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
-      refmutDerefMutSigOf, List.map, Function.comp_def, toSymbolicTy]
-    refine List.filterMap_eq_nil_iff.mpr fun ρ _ => ?_
-    have hgb_nil := fun ρ => (giveBackDataTyList?_none_of_noBorrows [ρ]).2.2 τ hnb_llbc
-    simp [LLBCSharp.Ty.nestedMutInnerDataTysAtDag, LLBCSharp.giveBackDataTyDag?,
-      LLBCSharp.giveBackDataTy?, LLBCSharp.giveBackDataTyList?, LLBCSharp.combineAdtBackTys,
-      LLBCSharp.combinePairBackTy, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
-      LLBC.TyList.hasBorrows, refMutSpec, hnb, hnb_llbc, hgb_nil,
-      LLBCSharp.subtractSlotDataTys, LLBCSharp.eraseAllExact?]
-  have hedge_nil : LLBCSharp.inferRemEdgeSlotTysFunSig (refmutDerefMutSigOf τ name) = [] := rfl
-  rw [hrem_nil, hedge_nil]
-  rfl
+      (refmutDerefMutSigOf τ name).toSymbolicStub :=
+  stubOfSig_refmutDerefMutSigOf τ hnb name
 
 theorem refmutDerefMut_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "refmut_deref_mut") :

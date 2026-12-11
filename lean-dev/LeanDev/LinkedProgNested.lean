@@ -39,13 +39,18 @@ structure ExternFunNested (Eff : LeanDev.ITree.Effect) where
   plDecl : PL.FunDecl
   fSem   : LLBCSharp.FnSem Eff
 
+/-- Symbolic declaration stub for a Stage 1b/2b `LLBC.FunSig` with signature-inferred
+    residual slots. -/
+abbrev ExternFunNested.stubOfSig (sig : LLBC.FunSig) : LLBCSharp.FunDecl :=
+  { sig.toSymbolicStub with
+    remSlotTys := (LLBCSharp.inferRemSlotTysFunSig sig).map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy))
+    remEdgeSlotTys := (LLBCSharp.inferRemEdgeSlotTysFunSig sig).map (fun (e, tys) => (e, tys.map LLBCSharp.toSymbolicTy)) }
+
 /-- Symbolic declaration stub for a Stage 1b/2b external function with signature-inferred
     residual slots. -/
 def ExternFunNested.toSymbolicStub {Eff : LeanDev.ITree.Effect} (ef : ExternFunNested Eff) :
     LLBCSharp.FunDecl :=
-  { ef.sig.toSymbolicStub with
-    remSlotTys := (LLBCSharp.inferRemSlotTysFunSig ef.sig).map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy))
-    remEdgeSlotTys := (LLBCSharp.inferRemEdgeSlotTysFunSig ef.sig).map (fun (e, tys) => (e, tys.map LLBCSharp.toSymbolicTy)) }
+  ExternFunNested.stubOfSig ef.sig
 
 @[simp] theorem ExternFunNested.toSymbolicStub_name {Eff : LeanDev.ITree.Effect}
     (ef : ExternFunNested Eff) : ef.toSymbolicStub.name = ef.sig.name := rfl
@@ -61,23 +66,28 @@ def ExternFunNested.toSymbolicStub {Eff : LeanDev.ITree.Effect} (ef : ExternFunN
     (ef : ExternFunNested Eff) : ef.toSymbolicStub.emitBack = ef.sig.emitBack := rfl
 
 /-- Build an `ExternFunNested Eff` directly from a Stage 1b nested Lean model
-    `fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub`. -/
+    `fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub` when `sig` has empty inferred
+    residual slots (`ExternFunNested.stubOfSig sig = sig.toSymbolicStub`). -/
 def ExternFunNested.ofFnLeanNested {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub)
+    (_hstub : ExternFunNested.stubOfSig sig = sig.toSymbolicStub := by rfl) :
     ExternFunNested Eff :=
   { sig := sig
     plDecl := plDecl
     fSem := LLBCSharp.wrapFnToSemNested sig.toSymbolicStub fLean }
 
 @[simp] theorem ExternFunNested.ofFnLeanNested_sig {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
-    (ExternFunNested.ofFnLeanNested sig plDecl fLean).sig = sig := rfl
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub)
+    (hstub : ExternFunNested.stubOfSig sig = sig.toSymbolicStub) :
+    (ExternFunNested.ofFnLeanNested sig plDecl fLean hstub).sig = sig := rfl
 @[simp] theorem ExternFunNested.ofFnLeanNested_plDecl {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
-    (ExternFunNested.ofFnLeanNested sig plDecl fLean).plDecl = plDecl := rfl
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub)
+    (hstub : ExternFunNested.stubOfSig sig = sig.toSymbolicStub) :
+    (ExternFunNested.ofFnLeanNested sig plDecl fLean hstub).plDecl = plDecl := rfl
 @[simp] theorem ExternFunNested.ofFnLeanNested_fSem {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
-    (ExternFunNested.ofFnLeanNested sig plDecl fLean).fSem =
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub)
+    (hstub : ExternFunNested.stubOfSig sig = sig.toSymbolicStub) :
+    (ExternFunNested.ofFnLeanNested sig plDecl fLean hstub).fSem =
       LLBCSharp.wrapFnToSemNested sig.toSymbolicStub fLean := rfl
 
 /-- Decidable Stage 1b signature well-formedness check for symbolic/external declarations:

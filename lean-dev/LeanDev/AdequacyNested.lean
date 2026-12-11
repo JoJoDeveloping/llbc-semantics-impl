@@ -27,10 +27,25 @@ abbrev ExternFunNested.inferOf {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.F
     (fSem : LLBCSharp.FnSem Eff) : ExternFunNested Eff :=
   { sig := sig, plDecl := plDecl, fSem := fSem }
 
-/-- Build an `ExternFunNested Eff` from a typed Stage 1b model `fLean : FnLeanNested`. -/
-abbrev ExternFunNested.inferOfFnLeanNested {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
-    (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) : ExternFunNested Eff :=
-  ExternFunNested.ofFnLeanNested sig plDecl fLean
+/-- Build an `ExternFunNested Eff` from a typed Stage 1b model
+    `fLean : FnLeanNested Eff (ExternFunNested.stubOfSig sig)`, matching
+    `ExternFunNested.toSymbolicStub` definitionally. -/
+def ExternFunNested.inferOfFnLeanNested {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
+    (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) : ExternFunNested Eff :=
+  { sig := sig
+    plDecl := plDecl
+    fSem := LLBCSharp.wrapFnToSemNested (ExternFunNested.stubOfSig sig) fLean }
+
+@[simp] theorem ExternFunNested.inferOfFnLeanNested_sig {Eff : Effect} (sig : LLBC.FunSig)
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) :
+    (ExternFunNested.inferOfFnLeanNested sig plDecl fLean).sig = sig := rfl
+@[simp] theorem ExternFunNested.inferOfFnLeanNested_plDecl {Eff : Effect} (sig : LLBC.FunSig)
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) :
+    (ExternFunNested.inferOfFnLeanNested sig plDecl fLean).plDecl = plDecl := rfl
+@[simp] theorem ExternFunNested.inferOfFnLeanNested_fSem {Eff : Effect} (sig : LLBC.FunSig)
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) :
+    (ExternFunNested.inferOfFnLeanNested sig plDecl fLean).fSem =
+      LLBCSharp.wrapFnToSemNested (ExternFunNested.stubOfSig sig) fLean := rfl
 
 @[simp] theorem ExternFunNested.inferOf_sig {Eff : Effect} (sig : LLBC.FunSig)
     (plDecl : PL.FunDecl) (fSem : LLBCSharp.FnSem Eff) :

@@ -72,7 +72,7 @@ theorem ExternFun.toNested_toSymbolicStub_of_isStage1aFlatSig {Eff : LeanDev.ITr
   have hremE : LLBCSharp.inferRemEdgeSlotTysFunSig ef.sig = [] := by
     dsimp only [LLBCSharp.inferRemEdgeSlotTysFunSig, LLBCSharp.inferRemEdgeSlotTysSig]
     rw [hout]; rfl
-  dsimp only [ExternFun.toNested, ExternFunNested.toSymbolicStub]
+  dsimp only [ExternFun.toNested, ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig]
   rw [hrem, hremE]; rfl
 
 private theorem nestedInnerRegionsOf_eq_nestedInnerRegions (fd : LLBCSharp.FunDecl) :

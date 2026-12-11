@@ -175,7 +175,7 @@ theorem memSwapBorrowExternOf_funDeclDagSigWF_ref
     collectNestedOuterRegionsDag_nil_of_hasBorrows_false 1 _ hnb_sym
   have houterDagb : (LLBCSharp.toSymbolicTy τ_in).collectNestedOuterRegionsDag b = [] :=
     collectNestedOuterRegionsDag_nil_of_hasBorrows_false b _ hnb_sym
-  dsimp only [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf, memSwapBorrowSigOf]
+  dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, memSwapBorrowExternOf, memSwapBorrowSigOf]
   rw [hinner, hrem]
   simp [LeanDev.funDeclDagSigWF, LLBCSharp.nestedInnerRegionsOf, LLBCSharp.isNestedInnerRegion,
     LLBCSharp.hasSelfNestedMut, LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
@@ -315,13 +315,13 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
   rcases hframe with ⟨hlen_pb, hlen_lb, henv⟩
   have hi_sig_proj : i.fd.hasProjSig = Bool.true := by
     rw [hi_fd]
-    dsimp only [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf, memSwapBorrowSigOf,
+    dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, memSwapBorrowExternOf, memSwapBorrowSigOf,
       LLBCSharp.FunDecl.hasProjSig]
     rw [hinner]
     simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows]
   have hi_stage1a : i.fd.isStage1aFlatSig = Bool.false := by
     rw [hi_fd]
-    dsimp only [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf, memSwapBorrowSigOf]
+    dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, memSwapBorrowExternOf, memSwapBorrowSigOf]
     rw [hinner]
     simp [LLBCSharp.FunDecl.isStage1aFlatSig, LLBCSharp.nestedInnerRegionsDagOf, LLBCSharp.isNestedInnerRegionDag,
       LLBCSharp.outerRegionsOfInnerDag, LLBCSharp.Ty.collectNestedOuterRegionsDag, LLBCSharp.Ty.hasBorrows,
@@ -334,7 +334,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
       collectNestedOuterRegionsDag_nil_of_hasBorrows_false b _ hnb_sym, LLBCSharp.toSymbolicTy, hb0.symm, hb1.symm]
     decide
   have hi_stage1b : i.fd.isStage1bNested2Sig = Bool.false := by
-    rw [hi_fd]; dsimp only [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf, memSwapBorrowSigOf]; rw [hinner]
+    rw [hi_fd]; dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, memSwapBorrowExternOf, memSwapBorrowSigOf]; rw [hinner]
     simp [LLBCSharp.FunDecl.isStage1bNested2Sig, LLBCSharp.wellShapedNested2Sig, LLBCSharp.nestedInnerRegionsDagOf,
       LLBCSharp.nestedInnerRegionsOf, LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInnerTys,
       LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions, LLBCSharp.Ty.hasBorrows,
@@ -383,7 +383,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
   rw [hi_stage1a, hi_stage1b] at htm hshr
   simp only [Bool.false_eq_true, ite_false] at htm hshr
   rw [hi_fd] at htm hshr
-  dsimp only [ExternFunNested.toSymbolicStub, LLBC.FunSig.toSymbolicStub,
+  dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, LLBC.FunSig.toSymbolicStub,
     memSwapBorrowExternOf, memSwapBorrowSigOf] at htm hshr
   rw [hv_eq, hhvs_eq'] at htm hshr
   simp only [List.map, List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons, List.flatMap_nil,
@@ -509,7 +509,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
           rw [hi_stage1a, hi_stage1b, hi_mut]
           simp only [Bool.false_eq_true, eq_self, ite_false, ite_true]
           rw [hi_fd]
-          dsimp only [ExternFunNested.toSymbolicStub, LLBC.FunSig.toSymbolicStub,
+          dsimp only [ExternFunNested.toSymbolicStub, ExternFunNested.stubOfSig, LLBC.FunSig.toSymbolicStub,
             memSwapBorrowExternOf, memSwapBorrowSigOf]
           rw [hinner, hrem]
           have hshape_sym : (LLBCSharp.toSymbolicTy τ_in).nestedMutShapeOk = Bool.true :=
