@@ -997,21 +997,13 @@ theorem list_zipWith_apply_map {α β γ : Type _} (f : α → β → γ) (xs : 
   | nil => rfl
   | cons x xs ih => cases ys <;> simp [ih]
 
-private def pickBrkPostReorgStep? (fixedAbs : List AbsId) (Ω : State) : Option ReorgStep :=
-  Ω.abs.findSome? fun A =>
-    if !(fixedAbs.contains A.absId) && A.regions.isEmpty && A.projs.isEmpty &&
-       A.hasNoActiveLoans && A.waitsOn.isEmpty then
-      let step := ReorgStep.endAbs A.absId
-      if (runReorgStep? Ω step).isSome then some step else none
-    else none
-
 def postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
     (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) :
     State × ContITreeT E R :=
   if r == Outcome.cont 0 then
     runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
   else if r == Outcome.brk 0 then
-    runPostReorgLoopITree (pickBrkPostReorgStep? fixedAbs) 16 Ω
+    runPostReorgLoopITree (pickBrkPostReorgStep? fixedAbs keepLoans) 16 Ω
   else (Ω, fun k => k)
 
 theorem reorgITree_postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)

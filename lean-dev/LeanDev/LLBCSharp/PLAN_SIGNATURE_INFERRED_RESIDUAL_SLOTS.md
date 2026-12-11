@@ -44,12 +44,19 @@ function body:
         ([`MemSwapBorrow.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/MemSwapBorrow.lean),
         [`VecMutRef.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/VecMutRef.lean),
         [`UnsafeVecMutRef.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/UnsafeVecMutRef.lean)).
--   **Zero TCB / `Basic` / `IrisWP` / `Translation/Syntax` Churn**:
+-   **Zero TCB / `Basic` / `StateWF` Churn & Field-Free Input Declarations**:
     -   `LeanDev/LLBC/*`, `LeanDev/PL/*`, `LeanDev/ITree/*`,
-        `LeanDev/LLBCSharp/Basic/*`, `LeanDev/LLBCSharp/StateWF/*`,
-        `LeanDev/LLBCSharp/IrisWP/*`, and `LeanDev/Translation/Syntax.lean`
-        remain **`0`-byte modified** (`150,000+` lines stay `.olean`-cached on
-        disk).
+        `LeanDev/LLBCSharp/Basic/*`, and `LeanDev/LLBCSharp/StateWF/*` remain
+        **`0`-byte modified**.
+    -   Manual `remSlotTys` and `remEdgeSlotTys` fields are **completely
+        deleted** from `LLBCSharp.SafeFunDecl`
+        (`LeanDev/Translation/Syntax.lean`), `ExternFunNested`
+        (`LeanDev/LinkedProgNested.lean`), and `GFunDecl`
+        (`LeanDev/LLBCSharp/Generic/Syntax.lean`), inferring residual slots
+        directly inside `SafeFunDecl.toSymbolicFunDecl`,
+        `ExternFunNested.stubOfSig`, and 2-argument `substGFunDecl θ gfd` (with
+        a matching residual-slot proof update in
+        `LeanDev/LLBCSharp/IrisWP/FnSoundNestedFinal.lean`).
     -   Every new `.lean` file is kept `≤ 1,500` lines, with zero `sorry`,
         `admit`, `bv_decide`, `native_decide`, `Lean.ofReduceBool`,
         `Lean.trustCompiler`, custom `axiom`, or `maxHeartbeats` /
@@ -57,11 +64,14 @@ function body:
 
 --------------------------------------------------------------------------------
 
-## 2. Exact Signature-Only Formulas (`LeanDev/Translation/InferRemSlots.lean`)
+## 2. Exact Signature-Only Formulas (`LeanDev/Translation/Syntax.lean` & `LeanDev/Translation/InferRemSlots.lean`)
 
-We introduce a lightweight (`~300–450` LOC) pure companion module
-`LeanDev/Translation/InferRemSlots.lean` importing `LeanDev.Translation.Syntax`,
-`LeanDev.LLBC.Extern` (`48` LOC, pure `LLBC.FunSig` with zero Iris imports), and
+We place the pure signature-only slot-inference definitions directly in
+`LeanDev/Translation/Syntax.lean` (so `SafeFunDecl.toSymbolicFunDecl` populates
+`remSlotTys` and `remEdgeSlotTys` without extra struct fields), and introduce a
+lightweight pure companion module `LeanDev/Translation/InferRemSlots.lean`
+importing `LeanDev.Translation.Syntax`, `LeanDev.LLBC.Extern` (`48` LOC, pure
+`LLBC.FunSig` with zero Iris imports), and
 `LeanDev.LLBCSharp.Basic.SemanticsITree`.
 
 ### 2.1 Canonical `DataTy → LLBC.Ty` Representative & Multiset Slot Subtraction
@@ -168,8 +178,9 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
     evaluation is `fd.regions`-order-independent, evaluates each region at most
     once, and safely leaves cyclic regions at `[]` before `wellShapedDagSig`
     runs):
-    -   Define `outlReachable (r_from r_to : LLBC.RegionVar) : Bool` as
-        `regions.length`-bounded **reflexive** transitive reachability
+    -   Define `outlReachable (r_from r_to : LLBC.RegionVar) : Bool` via
+        frontier- and `visited`-deduplicated BFS (`outlReachableBfs`, bounded by
+        `regs.length` fuel) for **reflexive** transitive reachability
         (`r_from == r_to || ...`) strictly along **`outlChildren`** (never raw
         `outlives`, so structural nesting edges excluded by
         `outlivesChildrenFor` are never traversed).
@@ -177,8 +188,8 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         r).isEmpty || !(paramTys.flatMap
         (LLBCSharp.Ty.nestedMutInnerDataTysAtDag r)).isEmpty` (matching
         `TranslateITreeDag.lean:162`'s flat-return-hole guard), and define
-        `reachesLocalMutSink r : Bool := regions.any (fun r' => outlReachable r
-        r' && hasLocalMutSink r')`.
+        `reachesLocalMutSink r : Bool := regs.any (fun r' => hasLocalMutSink r'
+        && outlReachable r r')`.
     -   At each of `regions.length` Kahn peeling steps over remaining region set
         `rem` (initialized to `regions.eraseDups`), peel all `r_long ∈ rem`
         having no unpeeled ancestor `r_anc ∈ rem` with
@@ -302,17 +313,18 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
     -   `progNeedsRemSlotInference (prog : LLBC.Prog) : Bool` (`true` iff any
         `fd ∈ prog` has non-empty `nestedInnerRegionsDag` or non-empty
         `outlives`).
-2.  In a separate small Iris adequacy companion module
-    `LeanDev/AdequacyNested.lean` (`~200` LOC, importing
-    `LeanDev.LinkedProgNested` and `LeanDev.Translation.InferRemSlots` while
-    leaving `LinkedProgNested.lean` untouched so `Generic/*` `.olean`s stay
-    cached), export `ExternFunNested.inferOf` (populating
-    `remSlotTys := inferRemSlotTysFunSig sig` so
-    `ExternFunNested.toSymbolicStub` agrees definitionally with
-    `VecMutRef.withRemSlotTys sig (inferRemSlotTysFunSig sig)`) plus
-    whole-program `LLBC.Prog` adequacy wrappers so callers prove adequacy
-    directly on `initPLProgRtState (PL.compileProg prog)` / `initPLRtState prog`
-    without mentioning `SafeFunDecl` or `SafeProg`:
+2.  In `LeanDev/LinkedProgNested.lean`, factor
+    `ExternFunNested.stubOfSig (sig : LLBC.FunSig) : LLBCSharp.FunDecl`
+    (populating signature-inferred `remSlotTys` and `remEdgeSlotTys`
+    automatically with zero manual fields on `ExternFunNested`), and in a
+    separate small Iris adequacy companion module `LeanDev/AdequacyNested.lean`
+    (`~250` LOC, importing `LeanDev.LinkedProgNested` and
+    `LeanDev.Translation.InferRemSlots`), export `ExternFunNested.inferOf` /
+    `ExternFunNested.inferOfFnLeanNested` (typed against
+    `ExternFunNested.stubOfSig sig`) plus whole-program `LLBC.Prog` adequacy
+    wrappers so callers prove adequacy directly on
+    `initPLProgRtState (PL.compileProg prog)` / `initPLRtState prog` without
+    mentioning `SafeFunDecl` or `SafeProg`:
     -   `pl_adequate_int_of_llbc_dag_itree_wp` (consuming `#compile_llbc_prog`'s
         `BorrowChecksSem ∨ BorrowChecksSemNested ∨ BorrowChecksSemDag` over
         `(SafeProg.inferOfProg prog).toSymbolicProg`, guarding
@@ -392,39 +404,47 @@ Given `(regions : List LLBC.RegionVar)`, `(paramTys : List LLBCSharp.Ty)`,
         `PL.compileProg NestedMutSwap.*Prog` via `AdequacyNested` (retaining
         `boxLeakLinkedProg` for the extern `box_leak_mut` tests).
 3.  **Generic & Extern Helpers**:
-    -   Add a tiny pure Stage 2 generic helper module
-        `LeanDev/LLBCSharp/Generic/InferRemSlots.lean` (`~45` LOC, importing
-        `LeanDev.LLBCSharp.Generic.Syntax` and
+    -   Delete `remSlotTys` and `remEdgeSlotTys` from `GFunDecl` so 2-argument
+        `substGFunDecl (θ : TySubst) (gfd : GFunDecl) : SafeFunDecl` produces a
+        field-free `SafeFunDecl` directly, and add a tiny pure Stage 2 generic
+        helper module `LeanDev/LLBCSharp/Generic/InferRemSlots.lean` (`~45` LOC,
+        importing `LeanDev.LLBCSharp.Generic.Syntax` and
         `LeanDev.Translation.InferRemSlots`, zero Iris imports) exporting
         `inferSubstRemSlotTys θ gfd`, `inferSubstRemEdgeSlotTys θ gfd`, and
         `substGFunDeclAuto (θ : TySubst) (gfd : GFunDecl) : SafeFunDecl :=
-        substGFunDecl θ gfd (inferSubstRemSlotTys θ gfd)
-        (inferSubstRemEdgeSlotTys θ gfd)` (definitionally equal to
-        `SafeFunDecl.inferOfDecl (substGFunDecl θ gfd).decl`, and supplying the
-        matching `rem := inferSubstRemSlotTys θ gfd` argument to
+        substGFunDecl θ gfd` (supplying `rem := inferSubstRemSlotTys θ gfd` to
         `SubstTopFanout` proof sites in `Examples/GenericSafeInstMulti.lean`,
         `GenericSafeRepeatedChooseMut.lean`, and
         `GenericSafeRepeatedMixedShr.lean`).
     -   Use `SafeFunDecl.inferOfDecl` directly in
         `Examples/GenericSafeCallersMulti.lean` (preserving its zero-`Generic/`
-        import boundary), and use `inferRemSlotTysFunSig` /
-        `ExternFunNested.inferOf` across `MemSwapBorrow.lean`, `VecMutRef.lean`,
-        and `UnsafeVecMutRef.lean` (keeping
+        import boundary), and use `ExternFunNested.stubOfSig` /
+        `ExternFunNested.inferOf` across `MemSwapBorrow.lean`,
+        `MemSwapShrBorrow.lean`, `MutexGuardSpecs.lean`, `RefMutSpecs.lean`,
+        `VecMutRef.lean`, and `UnsafeVecMutRef.lean` (keeping
         `vecMutRefLinkedProg.toSymbolicProg = vecMutRefSymProg` definitional by
         `rfl`).
 4.  **Documentation
     ([`Examples/LIMITATIONS.md`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/LIMITATIONS.md))**:
     -   Document signature-only `remSlotTys` & `remEdgeSlotTys` inference and
-        plain-`LLBC.Prog` `#compile_llbc_prog` support, along with the two
-        remaining theoretical boundaries of the current `FinalSymDag` /
+        plain-`LLBC.Prog` `#compile_llbc_prog` support, along with the three
+        remaining structural boundaries of the current `FinalSymDag` /
         `EraseBackRegion*` representation:
         1.  Bodies that internally overwrite/reborrow a returned nested borrow
             when `paramNest = retNest` (`dup_rebor` / `rebor_id_nested`, which
             would require fusing `(back_pipe_ρ, back_main_ρ)` into a single
-            per-region backward closure in `EraseBackRegion*` / `IrisWP`), and
+            per-region backward closure in `EraseBackRegion*` / `IrisWP`),
         2.  Branching multi-target outlives (`'0 : '1, '0 : '2` where a single
             `'0` loan dynamically flows to `'1` on one branch and `'2` on
-            another, requiring `Option`/tagged edge payloads in `FinalSymDag`).
+            another, requiring `Option`/tagged edge payloads in `FinalSymDag`),
+            and
+        3.  Field-splitting mutations on `s : &'b mut (&'a mut T, &'a mut U)`
+            when `retNest = []` (where whole-slot `subtractSlotDataTys`
+            preserves `[.pair T U]` for generic `T = (&'a mut T, &'a mut U)`
+            lowering while concrete `expandSymPair` emits leaf `[T, U]`
+            `InternalLink`s; raw `LLBCSharp.FunDecl` `#compile_llbc` retains
+            explicit `remSlotTys` until `FinalSym*` / `EraseBackRegion*`
+            normalizes `.pair` link types).
 
 --------------------------------------------------------------------------------
 

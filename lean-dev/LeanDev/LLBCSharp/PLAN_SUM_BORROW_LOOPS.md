@@ -342,18 +342,22 @@ automatically borrow-check, compile (`#compile_llbc_prog`), and prove
             `inferValTyWithAbs (Ω : State) : Val → Ty` (using `Option RegionVar`
             so an explicit signature region `some 0` is never confused with an
             unannotated `none` fallback).
-    2.  Compute `let τ := inferJoinSymBTy Ω_l Ω_r v₀ v₁` in `joinValSymB?`:
+    2.  Compute `let τ := mergeInferredValTy Ω_l Ω_r v₀ v₁` in `joinValSymB?`
+        (via structural `Nat`-fueled `mergeInferredValTyAux` and
+        `inferValTyWithFallback`):
         -   if `v₀ = .symB _ τ₀` then `τ₀`;
         -   else if `v₁ = .symB _ τ₁` then `τ₁`;
-        -   else if `v₀ = .left _ τ_r` and `v₁ = .right _ τ_l` then
-            `.sum τ_l τ_r` (in `LLBCSharp`, `.left _ τ_r` stores the exact
-            right-branch type `τ_r` with its regions, and `.right _ τ_l` stores
-            the exact left-branch type `τ_l` with its regions);
-        -   else if `v₀ = .right _ τ_l` and `v₁ = .left _ τ_r` then
-            `.sum τ_l τ_r`;
+        -   else on cross-variant `.left w₀ τ_r, .right w₁ τ_l` or
+            `.right w₀ τ_l, .left w₁ τ_r` (at arbitrary nesting depth inside
+            pairs, sums, or borrows), combine
+            `inferValTyWithFallback Ω_l w₀ τ_l` and
+            `inferValTyWithFallback Ω_r w₁ τ_r` (preferring `inferLoanRegion?`
+            when `some` and falling back to the opposite sum arm's type
+            annotation otherwise);
         -   else merge `inferValTyWithAbs Ω_l v₀` with
-            `inferValTyWithAbs Ω_r v₁` (falling back to `v₀.ty` for purely local
-            region-`0` borrows).
+            `inferValTyWithAbs Ω_r v₁` recursively across `.pair`, `.left`,
+            `.right`, `.ref`, `.refMut`, `.loanShr`, and `.borrowMut` (falling
+            back to `v₀.ty` for purely local region-`0` borrows).
     3.  Guard `joinValSymB?` with `h.hasLLBCAddr`,
         `(v₀.isSymB || v₀.hasNoSymB) && (v₁.isSymB || v₁.hasNoSymB)` (rejecting
         partially-expanded values such as `.left (.symB σ₀ τ_l) τ_r` inside a
@@ -453,22 +457,22 @@ automatically borrow-check, compile (`#compile_llbc_prog`), and prove
             `true`.
 2.  **Post-loop regionless abstraction teardown on `r == Outcome.brk 0` &
     `Stmt.ret` `.symB`-sum drop fallback**:
-    -   Add `(cleanRegionlessAbs : Bool := Bool.false)` to `pickPostReorgStep?`
-        (`EvalStmt.lean#L3147`, `#L3174-L3179`), allowing `endAbsStepFor Ω A`
-        when `!(fixedAbs.contains A.absId) && A.hasNoActiveLoans &&
-        A.waitsOn.isEmpty && (!A.regions.isEmpty || (cleanRegionlessAbs &&
-        A.projs.isEmpty) || Ω.abs.any (fun C => C.waitsOn.contains A.absId))`,
-        and on `r == Outcome.brk 0` in `postReorgLoopBranchCoreITree`
-        (`Elab/TranslateITree.lean#L1000-L1015`) invoke `runPostReorgLoopITree
-        (pickPostReorgStep? fixedAbs [] keepLoans (cleanRegionlessAbs :=
-        Bool.true)) 16 Ω` — passing **`botVars := []`** on `Outcome.brk 0`
-        (keeping `botVars := Ω₀.botVars` strictly on `Outcome.cont 0`) so
-        variables declared uninitialized before the loop and assigned a live
-        borrow or `.symB` reference inside the loop before `break` are never
-        clobbered to `.bot` upon loop exit (any dead loop-local named variable
-        remaining at `break` is expanded and ended on demand by
-        `pickReorgForStmt?` when post-loop code accesses `x`, `y`, or
-        `Stmt.ret`).
+    -   Keep `pickPostReorgStep?` at its 4-argument signature `(fixedAbs : List
+        AbsId) (botVars : List Var) (keepLoans : List Loan) (Ω : State)` and
+        introduce `pickBrkPostReorgStep? (fixedAbs : List AbsId) (keepLoans :
+        List Loan) (Ω : State)` in `Examples/Utils/EvalStmt.lean` (invoked on
+        `Outcome.brk 0` by `postReorgLoopBranchCoreITree` in
+        `Elab/TranslateITree.lean`), which ends any eligible regionless
+        abstraction (`!(fixedAbs.contains A.absId) && A.regions.isEmpty &&
+        A.projs.isEmpty && A.hasNoActiveLoans && A.waitsOn.isEmpty`) via
+        `ReorgStep.endAbs A.absId` and discharges released `.unnamed`
+        shared/reserved/mutable borrows (whose loans live in `Ω.env` or
+        regionless non-fixed abstractions) and orphaned shared loans outside
+        `keepLoans` without prematurely ending non-empty-region `[ρ]` call
+        abstractions or clobbering named variables assigned inside the loop
+        before `break` (any dead loop-local named variable remaining at `break`
+        is expanded and ended on demand by `pickReorgForStmt?` when post-loop
+        code accesses `x`, `y`, or `Stmt.ret`).
     -   Harden `pickReorgForStmt?`'s `| .ret =>` arm
         (`EvalStmt.lean#L2971-L3007`) so that:
         1.  it searches *all* non-`retLoans` loan IDs across `Ω.env` with
@@ -494,8 +498,8 @@ automatically borrow-check, compile (`#compile_llbc_prog`), and prove
         (`#L3108-L3113`), and `evalStmtTraceCerts?` (`#L3836-L3839`), when
         `tryReorgStmtITree?` returns `none`, check
         `hasNonRetOuterEnvLoan Ω retVar` (`(Iris.Std.FiniteMap.toList (M :=
-        StateF) Ω.env).any (fun (id, v) => id != .var retVar &&
-        v.hasOuterLoan)`), try
+        StateF) Ω.env).any (fun (id, v) => id != .var retVar && (v.hasOuterLoan
+        || v.hasSymBSum))`), try
         `expandSymSumFallback{,WithCert,TraceCerts}ITree?` (skipping holes
         rooted at `.id (.var retVar)` so a `.symB` sum returned in `retVar` is
         never split), **and chain `.orElse` back to the terminal return leaf**
