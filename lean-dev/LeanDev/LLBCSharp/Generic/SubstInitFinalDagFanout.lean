@@ -197,15 +197,6 @@ def substGInternalLink (θ : TySubst) : GInternalLink → LLBCSharp.InternalLink
   | .mutLoan ℓ τ => .mutLoan ℓ (substGTySym θ τ)
   | .symProj σ τ => .symProj σ (substGTySym θ τ)
 
-/-- Exact `remSlotTys` hint list for `substGFunDecl θ gfd` under `ValidTySubstMulti` fan-out. -/
-def remSlotTysForSubstFanout (gfd : GFunDecl) (θ : TySubst)
-    (gLinks : LLBC.RegionVar → List GInternalLink := fun _ => []) :
-    List (LLBC.RegionVar × List LLBC.Ty) :=
-  gfd.implicitRegions.flatMap fun (tp, r_tp) =>
-    (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.filterMap fun c =>
-      let tys := (gLinks r_tp).filterMap (gLinkLLBCTy? θ c)
-      if tys.isEmpty then none else some (c, tys)
-
 /-- Concrete `absIds` list matching `fd.regions` order under fan-out. -/
 def fanoutDagAbsIds (gfd : GFunDecl) (θ : TySubst)
     (absIds mainImpIds : List LLBCSharp.AbsId) : List LLBCSharp.AbsId :=
@@ -1135,8 +1126,6 @@ theorem collectNestedOuterRegionsDag_substGTySym_explicit_empty_multi
 
 theorem outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi
     {gfd : GFunDecl} {θ : TySubst}
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
@@ -1152,7 +1141,7 @@ theorem outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi
     {tp : TyParamDecl} {r_tp : LLBC.RegionVar}
     (htp : tp ∈ gfd.tyParams) (hnb : tp.noBorrows = false) (hreg : tp.implicitRegion = some r_tp)
     {c : LLBC.RegionVar} (hc : c ∈ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) :
-    (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.outerRegionsOfInnerDag c =
+    (substGFunDecl θ gfd).toSymbolicFunDecl.outerRegionsOfInnerDag c =
       gfd.outerRegionsOfImplicit r_tp := by
   dsimp only [LLBCSharp.FunDecl.outerRegionsOfInnerDag, LLBCSharp.outerRegionsOfInnerDag,
     GFunDecl.outerRegionsOfImplicit, substGFunDecl, LLBCSharp.SafeFunDecl.toSymbolicFunDecl,
@@ -1188,8 +1177,6 @@ theorem outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi
 
 theorem outerRegionsOfInnerDag_substGFunDecl_eq_nil_of_explicit_multi
     {gfd : GFunDecl} {θ : TySubst}
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
@@ -1202,7 +1189,7 @@ theorem outerRegionsOfInnerDag_substGFunDecl_eq_nil_of_explicit_multi
     (hretDag : gtyDagShapeOk gfd.tyParams gfd.retTy = true)
     (hexpNoNest : explicitNotNestedInMut gfd = true)
     {ρ : LLBC.RegionVar} (hρ : ρ ∈ gfd.regions) :
-    (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.outerRegionsOfInnerDag ρ = [] := by
+    (substGFunDecl θ gfd).toSymbolicFunDecl.outerRegionsOfInnerDag ρ = [] := by
   simp only [explicitNotNestedInMut, List.all_eq_true, Bool.and_eq_true] at hexpNoNest
   have hnest := hexpNoNest ρ hρ
   simp only [LLBCSharp.FunDecl.outerRegionsOfInnerDag, LLBCSharp.outerRegionsOfInnerDag,
@@ -1257,8 +1244,6 @@ theorem outerRegionsOfInnerDag_map_snd (ps : List (LLBC.Var × LLBCSharp.Ty))
 
 theorem dagNestedInner_substGFunDecl_eq_multi
     {gfd : GFunDecl} {θ : TySubst}
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
@@ -1273,11 +1258,11 @@ theorem dagNestedInner_substGFunDecl_eq_multi
     (hparamDag : ∀ p ∈ gfd.params, gtyDagShapeOk gfd.tyParams p.2 = true)
     (hretDag : gtyDagShapeOk gfd.tyParams gfd.retTy = true)
     (hexpNoNest : explicitNotNestedInMut gfd = true) :
-    (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.nestedInnerRegionsDag =
+    (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegionsDag =
       gfd.implicitRegions.flatMap (fun (tp, r_tp) =>
         if (gfd.outerRegionsOfImplicit r_tp).isEmpty then []
         else (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups) := by
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   change fd.nestedInnerRegionsDag = _
   dsimp only [LLBCSharp.FunDecl.nestedInnerRegionsDag, LLBCSharp.nestedInnerRegionsDagOf]
   have hregs : fd.regions = gfd.regions ++ gfd.implicitRegions.flatMap
@@ -1290,7 +1275,7 @@ theorem dagNestedInner_substGFunDecl_eq_multi
     intro ρ hρ
     dsimp only [LLBCSharp.isNestedInnerRegionDag]
     rw [List.map_map]
-    have hnil := outerRegionsOfInnerDag_substGFunDecl_eq_nil_of_explicit_multi rem remE hval hnd_id
+    have hnil := outerRegionsOfInnerDag_substGFunDecl_eq_nil_of_explicit_multi hval hnd_id
       hnodupRegs hnone hparamTvars hretTvars hparamAdt hretAdt hparamDag hretDag hexpNoNest hρ
     rw [outerRegionsOfInnerDag_map_snd]
     have hnil' : LLBCSharp.outerRegionsOfInnerDag fd.params fd.retTy ρ = [] := hnil
@@ -1317,7 +1302,7 @@ theorem dagNestedInner_substGFunDecl_eq_multi
         cases hemp : (gfd.outerRegionsOfImplicit r_tp).isEmpty
         · simp only [Bool.false_eq_true, ↓reduceIte, List.filter_eq_self]
           intro c hc
-          have hout := outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi rem remE hval hnd_id
+          have hout := outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi hval hnd_id
             hnodupRegs hnone hparamTvars hretTvars hparamExp hretExp hparamAdt hretAdt
             hparamDag hretDag hp_mem.1 hp_mem.2.1 hp_mem.2.2 (List.mem_eraseDups.mp hc)
           dsimp only [LLBCSharp.isNestedInnerRegionDag]
@@ -1328,7 +1313,7 @@ theorem dagNestedInner_substGFunDecl_eq_multi
           simp [hout', hemp]
         · simp only [↓reduceIte, List.filter_eq_nil_iff]
           intro c hc
-          have hout := outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi rem remE hval hnd_id
+          have hout := outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi hval hnd_id
             hnodupRegs hnone hparamTvars hretTvars hparamExp hretExp hparamAdt hretAdt
             hparamDag hretDag hp_mem.1 hp_mem.2.1 hp_mem.2.2 (List.mem_eraseDups.mp hc)
           dsimp only [LLBCSharp.isNestedInnerRegionDag]
@@ -1342,8 +1327,6 @@ theorem dagNestedInner_substGFunDecl_eq_multi
 
 theorem outlivesChildrenFor_substGFunDecl_eq_nil_multi
     {gfd : GFunDecl} {θ : TySubst}
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
@@ -1363,7 +1346,7 @@ theorem outlivesChildrenFor_substGFunDecl_eq_nil_multi
       (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true →
       ∀ rs ∈ tp.outlivesRegions, rs ∈ gfd.outerRegionsOfImplicit r_tp)
     (r_long : LLBC.RegionVar) :
-    let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     LLBCSharp.outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag
       fd.outlives r_long = [] := by
   intro fd
@@ -1391,10 +1374,10 @@ theorem outlivesChildrenFor_substGFunDecl_eq_nil_multi
       rcases hrs with ⟨rs, hrs_mem, rfl⟩
       have hrs_outer : rs ∈ gfd.outerRegionsOfImplicit r_tp :=
         htpOut tp htp hnb r_tp hreg hnb_sym rs hrs_mem
-      have hnest_dag := dagNestedInner_substGFunDecl_eq_multi rem remE hval hnd_id hnone
+      have hnest_dag := dagNestedInner_substGFunDecl_eq_multi hval hnd_id hnone
         himp_complete hnodupRegs hparamTvars hretTvars hparamExp hretExp hparamAdt hretAdt
         hparamDag hretDag hexpNoNest
-      have houter_dag := outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi rem remE hval hnd_id
+      have houter_dag := outerRegionsOfInnerDag_substGFunDecl_eq_implicit_multi hval hnd_id
         hnodupRegs hnone hparamTvars hretTvars hparamExp hretExp hparamAdt hretAdt
         hparamDag hretDag htp hnb hreg hc
       by_cases hrl : c == r_long

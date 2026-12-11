@@ -885,13 +885,11 @@ private theorem mem_instRegions_of_explicit_top {tps : List TyParamDecl}
 
 theorem mem_allRegions_params_substGFunDecl_fanout
     (gfd : GFunDecl) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hparamRegs : ∀ p ∈ gfd.params, ∀ ρ ∈ p.2.allExplicitRegions, ρ ∈ gfd.regions)
     (hparamTvars : ∀ p ∈ gfd.params, SubstInitFinalDagFanout.tvarIn gfd.tyParams p.2 = true) :
-    ∀ p ∈ (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.params,
+    ∀ p ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.params,
       ∀ ρ ∈ p.2.allRegions,
-        ρ ∈ (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions := by
+        ρ ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.regions := by
   intro p hp ρ hρ
   change p ∈ (gfd.params.map (fun x => (x.1, substGTy θ x.2))).map LLBCSharp.toSymbolicVarTy at hp
   rw [List.mem_map] at hp
@@ -899,7 +897,7 @@ theorem mem_allRegions_params_substGFunDecl_fanout
   rw [List.mem_map] at hmem
   rcases hmem with ⟨⟨x', τ⟩, hmem', heq⟩
   cases heq
-  have hregs : (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions =
+  have hregs : (substGFunDecl θ gfd).toSymbolicFunDecl.regions =
       instRegions gfd.tyParams gfd.regions θ := rfl
   rw [hregs]
   have hτ : (LLBCSharp.toSymbolicVarTy (x', substGTy θ τ)).2 = substGTySym θ τ := rfl
@@ -953,17 +951,15 @@ end
 
 theorem mem_allRegions_retTy_substGFunDecl_fanout
     (gfd : GFunDecl) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hretRegs : ∀ ρ ∈ gfd.retTy.allExplicitRegions, ρ ∈ gfd.regions)
     (hretTvars : SubstInitFinalDagFanout.tvarIn gfd.tyParams gfd.retTy = true) :
-    ∀ ρ ∈ (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.retTy.allRegions,
-      ρ ∈ (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions := by
+    ∀ ρ ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.retTy.allRegions,
+      ρ ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.regions := by
   intro ρ hρ
-  have hregs : (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions =
+  have hregs : (substGFunDecl θ gfd).toSymbolicFunDecl.regions =
       instRegions gfd.tyParams gfd.regions θ := rfl
   rw [hregs]
-  have hτ : (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.retTy = substGTySym θ gfd.retTy := rfl
+  have hτ : (substGFunDecl θ gfd).toSymbolicFunDecl.retTy = substGTySym θ gfd.retTy := rfl
   rw [hτ] at hρ
   rcases mem_allRegions_substGTySym_top gfd.retTy hretTvars hρ with hexp | ⟨tp, htp, htpρ⟩
   · exact mem_instRegions_of_explicit_top (hretRegs ρ hexp)
@@ -2820,12 +2816,10 @@ noncomputable def synthExitContsDagFanout {E : Effect} {gfd : GFunDecl}
     {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
       Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) :
     List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let b := fd.hasMutSignature || !fd.isPureShrCallee
   let allAbsIds_c := (substGStateFanout gfd.tyParams θ Ω₀).abs.map LLBCSharp.RegionAbs.absId
   S.attach.map fun ⟨p, hp⟩ =>
@@ -4604,9 +4598,7 @@ end
 
 /-! ## Section 5: Top-Level Stage 2b DAG Fan-Out Assembly -/
 
-def FunDeclDagSubstWFFanout (gfd : GFunDecl) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty)) : Prop :=
+def FunDeclDagSubstWFFanout (gfd : GFunDecl) (θ : TySubst) : Prop :=
   ValidTySubstMulti gfd.tyParams gfd.regions θ ∧
   (gfd.tyParams.map TyParamDecl.id).Nodup ∧
   (∀ tp ∈ gfd.tyParams, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp) ∧
@@ -4629,13 +4621,13 @@ def FunDeclDagSubstWFFanout (gfd : GFunDecl) (θ : TySubst)
   (∀ tp ∈ gfd.tyParams, tp.noBorrows = false → ∀ r_tp, tp.implicitRegion = some r_tp →
     (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true →
     ∀ rs ∈ tp.outlivesRegions, rs ∈ gfd.outerRegionsOfImplicit r_tp) ∧
-  (let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl;
+  (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl;
     ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = [])) ∧
-  (let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl;
+  (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl;
     LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true) ∧
-  (let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl;
+  (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl;
     fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
-  (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isStage1bNested2Sig = false
+  (substGFunDecl θ gfd).toSymbolicFunDecl.isStage1bNested2Sig = false
 
 def GenDerivDagExitValidFanout {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
@@ -4643,8 +4635,6 @@ def GenDerivDagExitValidFanout {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     {paramVals : List GVal} {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
     (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
       Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) : Prop :=
@@ -4655,7 +4645,7 @@ def GenDerivDagExitValidFanout {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     (∀ q ∈ gfd.implicitRegions, ∀ c ∈ (LLBCSharp.toSymbolicTy (θ q.1.id)).allRegions,
       gfd.outerRegionsOfImplicit q.2 ≠ [] →
       ∀ l ∈ SubstInitFinalDagFanout.finalImpLinksOf w.2 q.2,
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature = true ∨
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature = true ∨
           (SubstInitFinalDagFanout.gLinkLLBCTy? θ c l).isSome = true) ∧
         (match l with
          | .symProj _ τ => (substGTySym θ τ).containsRegion c = true
@@ -4664,8 +4654,8 @@ def GenDerivDagExitValidFanout {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
       1 < (LLBCSharp.toSymbolicTy (θ q.1.id)).allRegions.eraseDups.length →
       ∀ l ∈ SubstInitFinalDagFanout.finalImpLinksOf w.2 q.2,
         match l with | .mutLoan _ _ => False | .symProj _ _ => True) ∧
-    (∀ c ∈ (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.nestedInnerRegionsDag,
-      (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.remSlotTysFor c =
+    (∀ c ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTysFor c =
         ((SubstInitFinalDagFanout.lowerPipeLinks gfd.tyParams θ
           (SubstInitFinalDagFanout.finalImpLinksOf w.2) c).filterMap
             (LLBCSharp.InternalLink.dataTy c)))
@@ -4674,15 +4664,13 @@ noncomputable def synthGenFnSemDagFanout {E : Effect} {gprog : GProg} {gexterns 
     {gfd : GFunDecl}
     (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of) :
     LLBCSharp.FnSem E :=
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let b := fd.hasMutSignature || !fd.isPureShrCallee
   let Ω₀_c := taintAllNoPureShr b (substGStateFanout gfd.tyParams θ d.Ω₀Of)
-  let K_exit := synthExitContsDagFanout finalHint θ rem remE d.hexitOf
+  let K_exit := synthExitContsDagFanout finalHint θ d.hexitOf
   let e_body := synthSymEvalStmtGenITreeFanout reorgHint relHint prog fnEnv θ d.hevalOf K_exit
   LLBCSharp.initSymWrapITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
     (d.paramValsOf.map (substGVal θ)) Ω₀_c.abs e_body
@@ -4691,17 +4679,15 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
     {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
     (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
-    (hwf : FunDeclDagSubstWFFanout gfd θ rem remE)
+    (hwf : FunDeclDagSubstWFFanout gfd θ)
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hvalid : symEvalStmtGen_validFanout reorgHint relHint θ d.hevalOf)
-    (hexit_v : GenDerivDagExitValidFanout finalHint θ rem remE d.hinitOf d.hexitOf)
+    (hexit_v : GenDerivDagExitValidFanout finalHint θ d.hinitOf d.hexitOf)
     (heval_taint : SymEvalStmtGenTaintOk_fan relHint
         (d.Ω₀Of.abs.map GRegionAbs.absId)
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
-          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         d.hevalOf := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, SymEvalStmtGenTaintOk_fan, SymEvalContGenTaintOk_fan]
       repeat' apply And.intro
@@ -4747,8 +4733,8 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
     (hexit_taint : ∀ p (hp : p ∈ d.SOf) (hret : p.1 = .ret),
       StateRelGenTaintOk_fan
         (d.Ω₀Of.abs.map GRegionAbs.absId)
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
-          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         (finalSymRelOf (pickFinalRet finalHint d.hexitOf hp hret).2) := by
       intro p hp hret
       dsimp only [GenDeriv.SOf, GenDeriv.Ω₀Of, GenDeriv.hexitOf] at hp hret ⊢
@@ -4757,8 +4743,8 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
       simp [pickFinalRet, pickFinal, finalSymRelOf, StateRelGenTaintOk_fan])
     (hsplit_taint : SymEvalStmtGenSplitTaintOk_fan θ
         (d.Ω₀Of.abs.map GRegionAbs.absId)
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
-          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         d.hevalOf := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, SymEvalStmtGenSplitTaintOk_fan,
         SymEvalContGenSplitTaintOk_fan]
@@ -4773,8 +4759,8 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
            · intro hf
              first | cases hf | ((conv at hf => lhs; whnf); cases hf)
                    | (intro A hA t hfind; first | (cases hfind; decide) | ((conv at hfind => lhs; whnf); cases hfind; decide) | decide))) :
-    LLBCSharp.BorrowChecksSemDag prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
-      (synthGenFnSemDagFanout reorgHint relHint prog fnEnv θ rem remE d finalHint) := by
+    LLBCSharp.BorrowChecksSemDag prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
+      (synthGenFnSemDagFanout reorgHint relHint prog fnEnv θ d finalHint) := by
   obtain ⟨hval, hnd_id, himp, himp_none, himp_fn, himp_uniq,
     hparamTvars, hretTvars, hparamExp, hretExp, hparamDag, hretDag,
     hparamAdt, hretAdt, hexpNoNest, htvarSymParam, htvarSymRet,
@@ -4794,7 +4780,7 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
     have hinit_extract := hinit; cases hinit_extract with | mk _ _ _ _ _ h _ _ _ _ _ _ => exact h
   have hext : InitExternGenList gfd.tyParams { } (gfd.params.map Prod.snd) A_ext P_ext M_ext := by
     have hinit_extract := hinit; cases hinit_extract with | mk _ _ _ _ _ _ h _ _ _ _ _ => exact h
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let b := fd.hasMutSignature || !fd.isPureShrCallee
   let absIds_c := SubstInitFinalDagFanout.fanoutDagAbsIds gfd θ absIds (SubstInitFinalDagFanout.initMainImpIdsOf hinit)
   let A_ext_c := SubstInitFinalDagFanout.lowerFanoutAbsMap gfd.tyParams θ A_ext M_ext
@@ -4805,14 +4791,14 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
   let Ω₀_t := taintAbsIds c_ids b Ω₀_c
   let S_t := S.map fun p => (p.1, taintAbsIds c_ids b (substGStateFanout gfd.tyParams θ p.2))
   let K_c : List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
-    synthExitContsDagFanout finalHint θ rem remE hexit
+    synthExitContsDagFanout finalHint θ hexit
   let e_body := synthSymEvalStmtGenITreeFanout reorgHint relHint prog fnEnv θ heval K_c
   have hlenK : K_c.length = S.length := by simp [K_c, synthExitContsDagFanout]
   have hlen_c : S_t.length = K_c.length := by simp [S_t, hlenK]
   have hΩ₀_eq : Ω₀_t = taintAllNoPureShr b Ω₀_c :=
     taintAbsIds_eq_taintAllNoPureShr_of_subset (ids := c_ids) (b := b) (Ω := Ω₀_c)
       (substGStateFanout_absIds_subset_expand gfd.tyParams θ Ω₀)
-  have hinit_raw := SubstInitFinalDagFanout.initSymGen_subst_dag_fanout gfd θ rem remE hinit
+  have hinit_raw := SubstInitFinalDagFanout.initSymGen_subst_dag_fanout gfd θ hinit
     hval hnd_id himp_none himp_complete hparamTvars hretTvars hparamExp hretExp
     hparamDag hretDag hparamAdt hretAdt hexpNoNest htvarSymParam hout htpOut hdag hwsDag
   have htaint_eq : ∀ s : LLBCSharp.State, SubstInitFinalDagFanout.taintAllNoPureShr b s = taintAllNoPureShr b s :=
@@ -4833,10 +4819,10 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
     symEvalStmtGen_substFanout_tainted reorgHint relHint prog fnEnv θ g_ids b
       hval himp_uniq heval K_c hlenK hinv₀ hvalid heval_taint hsplit_taint
   have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
-    mem_allRegions_params_substGFunDecl_fanout gfd θ rem remE
+    mem_allRegions_params_substGFunDecl_fanout gfd θ
       (fun p hp ρ hρ => mem_explicitRegsIn_top _ (hparamExp p hp) ρ hρ) hparamTvars
   have hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions :=
-    mem_allRegions_retTy_substGFunDecl_fanout gfd θ rem remE
+    mem_allRegions_retTy_substGFunDecl_fanout gfd θ
       (fun ρ hρ => mem_explicitRegsIn_top _ hretExp ρ hρ) hretTvars
   have hids_map_eq : Ω₀_t.abs.map LLBCSharp.RegionAbs.absId = Ω₀_c.abs.map LLBCSharp.RegionAbs.absId := by
     cases b <;> simp [Ω₀_t]
@@ -4869,7 +4855,7 @@ theorem borrowChecksSemDag_of_genDeriv_dag_fanout_with {E : Effect}
     · right
       let w := pickFinalRet finalHint hexit (List.getElem_mem hi_S) hret
       have hv_ex := hexit_v (S[i]'hi_S) (List.getElem_mem hi_S) hret
-      have hfin_raw := SubstInitFinalDagFanout.finalSymGen_subst_dag_fanout gfd θ rem remE w.2
+      have hfin_raw := SubstInitFinalDagFanout.finalSymGen_subst_dag_fanout gfd θ w.2
         hlenAbs hnodupRegs hval hnd_id himp_none himp_complete hparamTvars hretTvars hparamExp hretExp
         hparamDag hretDag hparamAdt hretAdt hexpNoNest htvarSymRet hout htpOut
         (SubstInitFinalDagFanout.initSymGen_pipe_isImplicit hinit hnodupRegs)
@@ -4944,17 +4930,15 @@ theorem borrowChecksSafeNested_of_genDeriv_dag_fanout_with {E : Effect}
     {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
     (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
-    (hwf : FunDeclDagSubstWFFanout gfd θ rem remE)
+    (hwf : FunDeclDagSubstWFFanout gfd θ)
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hvalid : symEvalStmtGen_validFanout reorgHint relHint θ d.hevalOf)
-    (hexit_v : GenDerivDagExitValidFanout finalHint θ rem remE d.hinitOf d.hexitOf)
+    (hexit_v : GenDerivDagExitValidFanout finalHint θ d.hinitOf d.hexitOf)
     (heval_taint : SymEvalStmtGenTaintOk_fan relHint
         (d.Ω₀Of.abs.map GRegionAbs.absId)
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
-          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         d.hevalOf := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, SymEvalStmtGenTaintOk_fan, SymEvalContGenTaintOk_fan]
       repeat' apply And.intro
@@ -5000,8 +4984,8 @@ theorem borrowChecksSafeNested_of_genDeriv_dag_fanout_with {E : Effect}
     (hexit_taint : ∀ p (hp : p ∈ d.SOf) (hret : p.1 = .ret),
       StateRelGenTaintOk_fan
         (d.Ω₀Of.abs.map GRegionAbs.absId)
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
-          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         (finalSymRelOf (pickFinalRet finalHint d.hexitOf hp hret).2) := by
       intro p hp hret
       dsimp only [GenDeriv.SOf, GenDeriv.Ω₀Of, GenDeriv.hexitOf] at hp hret ⊢
@@ -5010,8 +4994,8 @@ theorem borrowChecksSafeNested_of_genDeriv_dag_fanout_with {E : Effect}
       simp [pickFinalRet, pickFinal, finalSymRelOf, StateRelGenTaintOk_fan])
     (hsplit_taint : SymEvalStmtGenSplitTaintOk_fan θ
         (d.Ω₀Of.abs.map GRegionAbs.absId)
-        ((substGFunDecl θ gfd rem remE).toSymbolicFunDecl.hasMutSignature ||
-          !(substGFunDecl θ gfd rem remE).toSymbolicFunDecl.isPureShrCallee)
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+          !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         d.hevalOf := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, SymEvalStmtGenSplitTaintOk_fan,
         SymEvalContGenSplitTaintOk_fan]
@@ -5026,10 +5010,10 @@ theorem borrowChecksSafeNested_of_genDeriv_dag_fanout_with {E : Effect}
            · intro hf
              first | cases hf | ((conv at hf => lhs; whnf); cases hf)
                    | (intro A hA t hfind; first | (cases hfind; decide) | ((conv at hfind => lhs; whnf); cases hfind; decide) | decide))) :
-    BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
-      (synthGenFnSemDagFanout reorgHint relHint prog fnEnv θ rem remE d finalHint) :=
+    BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
+      (synthGenFnSemDagFanout reorgHint relHint prog fnEnv θ d finalHint) :=
   borrowChecksSafeNested_of_dag_compiled hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-    (borrowChecksSemDag_of_genDeriv_dag_fanout_with reorgHint relHint prog fnEnv θ rem remE
+    (borrowChecksSemDag_of_genDeriv_dag_fanout_with reorgHint relHint prog fnEnv θ
       hwf d finalHint hvalid hexit_v heval_taint hexit_taint hsplit_taint)
 
 end LeanDev.LLBCSharp.Generic

@@ -379,9 +379,7 @@ def idSameMutPairSafeDecl : SafeFunDecl :=
         locals := []
         retVar := "ret"
         retTy := ty
-        body := .seq (.assign (.var "ret" ty) (.op (.move (.var "x" ty)))) .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+        body := .seq (.assign (.var "ret" ty) (.op (.move (.var "x" ty)))) .ret } }
 
 theorem idSameMutPairSafeDecl_wf :
     funDeclNestedSigWF idSameMutPairSafeDecl.toSymbolicFunDecl = true := by decide
@@ -428,7 +426,7 @@ private theorem idSameMutPair_exit_valid :
 noncomputable def idSameMutPairSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
   synthGenFnSemFlatExpandFanout efLoanOf efSymOf
     (noReorgHintEF idGenDecl.tyParams) (noRelHintEF idGenDecl.tyParams)
-    prog fnEnv θ_sameMutPair [] [] idGenDeriv idFinalHint
+    prog fnEnv θ_sameMutPair idGenDeriv idFinalHint
 
 noncomputable def f_sem_id_same_mut_pair : FnSem EmptyE :=
   idSameMutPairSem [] (fun _ => none)
@@ -437,12 +435,12 @@ theorem idSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
     BorrowChecksSafeNested prog fnEnv idSameMutPairSafeDecl.toSymbolicFunDecl
       f_sem_id_same_mut_pair := by
   change BorrowChecksSafeNested prog fnEnv
-    (substGFunDecl θ_sameMutPair idGenDecl [] []).toSymbolicFunDecl
+    (substGFunDecl θ_sameMutPair idGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlatExpandFanout efLoanOf efSymOf
       (noReorgHintEF idGenDecl.tyParams) (noRelHintEF idGenDecl.tyParams)
-      prog fnEnv θ_sameMutPair [] [] idGenDeriv idFinalHint)
+      prog fnEnv θ_sameMutPair idGenDeriv idFinalHint)
   exact borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with
-    efLoanOf efSymOf _ _ prog fnEnv θ_sameMutPair [] []
+    efLoanOf efSymOf _ _ prog fnEnv θ_sameMutPair
     efLoanOf_inj efSymOf_inj (idWF_of_bool θ_sameMutPair (by decide) (by decide) (by decide))
     idGenDeriv idFinalHint
     (fun σ pt => id_Ω₀_freshLoan _)
@@ -640,9 +638,7 @@ def idRepMutTripleSafeDecl : SafeFunDecl :=
         locals := []
         retVar := "ret"
         retTy := ty
-        body := .seq (.assign (.var "ret" ty) (.op (.move (.var "x" ty)))) .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+        body := .seq (.assign (.var "ret" ty) (.op (.move (.var "x" ty)))) .ret } }
 
 theorem idRepMutTripleSafeDecl_wf :
     funDeclNestedSigWF idRepMutTripleSafeDecl.toSymbolicFunDecl = true := by decide
@@ -695,7 +691,7 @@ private theorem idRepMutTriple_exit_valid :
 noncomputable def idRepMutTripleSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
   synthGenFnSemFlatExpandFanout efLoanOf efSymOf
     (noReorgHintEF idGenDecl.tyParams) (noRelHintEF idGenDecl.tyParams)
-    prog fnEnv θ_repMutTriple [] [] idGenDeriv idFinalHint
+    prog fnEnv θ_repMutTriple idGenDeriv idFinalHint
 
 noncomputable def f_sem_id_rep_mut_triple : FnSem EmptyE :=
   idRepMutTripleSem [] (fun _ => none)
@@ -704,12 +700,12 @@ theorem idRepMutTriple_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : F
     BorrowChecksSafeNested prog fnEnv idRepMutTripleSafeDecl.toSymbolicFunDecl
       f_sem_id_rep_mut_triple := by
   change BorrowChecksSafeNested prog fnEnv
-    (substGFunDecl θ_repMutTriple idGenDecl [] []).toSymbolicFunDecl
+    (substGFunDecl θ_repMutTriple idGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlatExpandFanout efLoanOf efSymOf
       (noReorgHintEF idGenDecl.tyParams) (noRelHintEF idGenDecl.tyParams)
-      prog fnEnv θ_repMutTriple [] [] idGenDeriv idFinalHint)
+      prog fnEnv θ_repMutTriple idGenDeriv idFinalHint)
   exact borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with
-    efLoanOf efSymOf _ _ prog fnEnv θ_repMutTriple [] []
+    efLoanOf efSymOf _ _ prog fnEnv θ_repMutTriple
     efLoanOf_inj efSymOf_inj (idWF_of_bool θ_repMutTriple (by decide) (by decide) (by decide))
     idGenDeriv idFinalHint
     (fun σ pt => id_Ω₀_freshLoan _)
@@ -1056,8 +1052,6 @@ private theorem mem_of_list_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : �
 
 private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (outs : List LLBC.RegionVar)
-    {rem : List (LLBC.RegionVar × List LLBC.Ty)}
-    {remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty)}
     (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10, outlivesRegions := outs }])
     (hval : validTySubstMultiBool gfd.tyParams gfd.regions θ = true)
     (h1 : (∀ p ∈ gfd.params, SubstInitFinalDagFanout.tvarIn gfd.tyParams p.2 = true) ∧
@@ -1075,12 +1069,12 @@ private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hnotin : 10 ∉ gfd.regions)
     (hout_dag : (LLBCSharp.toSymbolicTy (θ 0)).hasBorrows = true →
       ∀ rs ∈ outs, rs ∈ gfd.outerRegionsOfImplicit 10)
-    (hdag : let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
       (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
       fd.isStage1bNested2Sig = false) :
-    FunDeclDagSubstWFFanout gfd θ rem remE := by
+    FunDeclDagSubstWFFanout gfd θ := by
   refine ⟨validTySubstMultiBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
@@ -1142,7 +1136,7 @@ private theorem swap_eval_valid_fanout (θ : TySubst) :
 
 noncomputable def swapSemDagFanout (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] []
+  synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ
     swapGenDeriv swapFinalHint
 
 /-! ## Section 3: `swap_same_mut_pair_adequate` (`swap<'0, (&'2 mut Int, &'2 mut Int)>`) -/
@@ -1163,9 +1157,7 @@ def swapSameMutPairSafeDecl : SafeFunDecl :=
           .seq
             (.assign (.var "ret" pTy)
               (.op (.pair (.move (.var "y" rTy)) (.move (.var "x" rTy)))))
-            .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+            .ret } }
 
 theorem swapSameMutPairSafeDecl_wf :
     funDeclDagSigWF swapSameMutPairSafeDecl.toSymbolicFunDecl = true := by decide
@@ -1173,14 +1165,14 @@ theorem swapSameMutPairSafeDecl_wf :
 theorem swapSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv swapSameMutPairSafeDecl.toSymbolicFunDecl
       (swapSemDagFanout θ_sameMutPair prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout swapGenDecl θ_sameMutPair [] [] :=
+  have hwf : FunDeclDagSubstWFFanout swapGenDecl θ_sameMutPair :=
     dagSubstWF_fanout_single_tp0 (gfd := swapGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ_sameMutPair [] [] hwf swapGenDeriv swapFinalHint
+    prog fnEnv θ_sameMutPair hwf swapGenDeriv swapFinalHint
     (swap_eval_valid_fanout θ_sameMutPair) ?_
     (hexit_taint := by
       intro p hp hret
@@ -1207,7 +1199,7 @@ theorem swapSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : 
     rw [hqe] at hl; change l ∈ [] at hl; cases hl
   · intro c hc
     have hce : c = 2 :=
-      (by decide : ∀ x ∈ (substGFunDecl θ_sameMutPair swapGenDecl [] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDecl θ_sameMutPair swapGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2) c hc
     subst hce; rfl
 

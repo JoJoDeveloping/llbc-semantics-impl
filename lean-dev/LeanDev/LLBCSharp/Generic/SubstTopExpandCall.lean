@@ -2867,33 +2867,31 @@ def GenDerivFlatExitValidExpandCall {gfd : GFunDecl} {absIds : List LLBCSharp.Ab
 
 noncomputable def synthExitContsFlatExpandCall {E : Effect} {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId} {A_ext : LLBC.RegionVar → List GVal × List GAbsProj} {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
     {paramVals : List GVal} {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)} (loanOf : LLBCSharp.SymId → LLBC.Loan)
-    (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀) (θ : TySubst) (rem : List (LLBC.RegionVar × List LLBC.Ty)) (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
+    (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀) (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
     (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧ Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) : List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)
   S.attach.map fun ⟨p, hp⟩ => match h : p.1 with
     | .ret => synthStateRelGenITree true loanOf gfd.tyParams θ (finalSymRelOf (pickFinalRet finalHint hexit hp h).2) (LLBCSharp.finalContITree fd absIds_c) | _ => fun _ => ITree.panic
 
 noncomputable def synthGenFnSemFlatExpandCall {E : Effect} {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl} (loanOf : LLBCSharp.SymId → LLBC.Loan)
     (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams) (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty)) (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (d : GenDeriv gprog gexterns gfd) (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of) : LLBCSharp.FnSem E :=
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := SubstInitFinal.flatAbsIds gfd θ d.absIdsOf (SubstInitFinal.initMainImpIdsOf d.hinitOf)
-  let e_body := synthSymEvalStmtGenITreeExpandCall loanOf reorgHint relHint prog fnEnv θ d.hevalOf (synthExitContsFlatExpandCall loanOf finalHint θ rem remE d.hinitOf d.hexitOf)
+  let e_body := synthSymEvalStmtGenITreeExpandCall loanOf reorgHint relHint prog fnEnv θ d.hevalOf (synthExitContsFlatExpandCall loanOf finalHint θ d.hinitOf d.hexitOf)
   LLBCSharp.initSymWrapITree fd absIds_c (d.paramValsOf.map (substGValWith true loanOf θ)) (substGStateWith true loanOf gfd.tyParams θ d.Ω₀Of).abs e_body
 
 theorem borrowChecksSem_of_genDeriv_flat_expand_call_with {E : Effect} {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
     (loanOf : LLBCSharp.SymId → LLBC.Loan) (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty)) (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hinj : Function.Injective loanOf) (hwf : FunDeclFlatSubstWFExpand gfd θ) (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of) (hfresh₀ : ∀ σ, d.Ω₀Of.FreshLoan (loanOf σ))
     (hvalid : symEvalStmtGen_validExpandCall loanOf reorgHint relHint prog gfd.regions θ d.hevalOf)
     (hexit_v : GenDerivFlatExitValidExpandCall loanOf finalHint θ d.hinitOf d.hexitOf) :
-    LLBCSharp.BorrowChecksSem prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
-      (synthGenFnSemFlatExpandCall loanOf reorgHint relHint prog fnEnv θ rem remE d finalHint) := by
+    LLBCSharp.BorrowChecksSem prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
+      (synthGenFnSemFlatExpandCall loanOf reorgHint relHint prog fnEnv θ d finalHint) := by
   obtain ⟨hval, hnd_id, himp, himp_none, himp_fn, himp_uniq, hflatTvar, hparamTvars, hretTvars, hparamExp, hretExp, hparamNoMut, hretNoMut, hparamAdt, hretAdt, hout, htpOut⟩ := hwf
   have himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true := fun tp htp hnb => by obtain ⟨_, hr⟩ := himp tp htp hnb; simp [hr]
   have htp_uniq : ∀ tp₁ ∈ gfd.tyParams, ∀ tp₂ ∈ gfd.tyParams, tp₁.id = tp₂.id → tp₁.implicitRegion = tp₂.implicitRegion := by
@@ -2910,26 +2908,26 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_call_with {E : Effect} {gprog : 
   dsimp only [GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf, GenDeriv.M_extOf, GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hfresh₀ hvalid hexit_v ⊢
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   have hinit_extract := hinit; rcases hinit_extract with ⟨hlenAbs, _, _, _, _, hnodupRegs, hext, _, _, _, _, _⟩
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl; let absIds_c := SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl; let absIds_c := SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)
   let A_ext_c := lowerFlatAbsMap true loanOf gfd.tyParams θ A_ext M_ext; let paramVals_c := paramVals.map (substGValWith true loanOf θ)
   let Ω₀_c := substGStateWith true loanOf gfd.tyParams θ Ω₀; let S_c := S.map fun p => (p.1, substGStateWith true loanOf gfd.tyParams θ p.2)
-  let K_c := synthExitContsFlatExpandCall (E := E) loanOf finalHint θ rem remE hinit hexit; let e_body := synthSymEvalStmtGenITreeExpandCall loanOf reorgHint relHint prog fnEnv θ heval K_c
+  let K_c := synthExitContsFlatExpandCall (E := E) loanOf finalHint θ hinit hexit; let e_body := synthSymEvalStmtGenITreeExpandCall loanOf reorgHint relHint prog fnEnv θ heval K_c
   have hlenK : K_c.length = S.length := by simp [K_c, synthExitContsFlatExpandCall]
   have her₀ := initSymGen_erasedAbsEmptyVals (θ := θ) hinit
   refine ⟨absIds_c, A_ext_c, paramVals_c, Ω₀_c, S_c, K_c, e_body,
-    initSymGen_subst_flat true loanOf gfd θ rem remE hinit hval hnd_id himp_none himp_complete hflatTvar hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hparamAdt hout htpOut (fun _ => hinj) (fun _ => hfresh₀),
+    initSymGen_subst_flat true loanOf gfd θ hinit hval hnd_id himp_none himp_complete hflatTvar hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hparamAdt hout htpOut (fun _ => hinj) (fun _ => hfresh₀),
     symEvalStmtGen_substExpandCall loanOf reorgHint relHint prog fnEnv θ hval himp himp_none himp_fn himp_uniq htp_uniq hnd_id hinj heval K_c hlenK her₀ hvalid,
     by simp [S_c, hlenK],
-    SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ rem remE (fun p hp ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp (hparamExp p hp)) ρ hρ) hparamTvars,
-    SubstInitFinal.mem_allRegions_retTy_substGFunDecl gfd θ rem remE (fun ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp hretExp) ρ hρ) hretTvars,
-    (fun _ => rfl), ?_, (SubstInitFinal.nestedInnerRegions_substGFunDecl_eq_nil gfd θ rem remE hval hparamTvars hretTvars hparamNoMut hretNoMut).1⟩
+    SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ (fun p hp ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp (hparamExp p hp)) ρ hρ) hparamTvars,
+    SubstInitFinal.mem_allRegions_retTy_substGFunDecl gfd θ (fun ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp hretExp) ρ hρ) hretTvars,
+    (fun _ => rfl), ?_, (SubstInitFinal.nestedInnerRegions_substGFunDecl_eq_nil gfd θ hval hparamTvars hretTvars hparamNoMut hretNoMut).1⟩
   intro i hi; have hi_S : i < S.length := by simpa [S_c] using hi
   have hk0 : K_c[i]'(by omega) = (match h : (S[i]'hi_S).1 with | .ret => synthStateRelGenITree true loanOf gfd.tyParams θ (finalSymRelOf (pickFinalRet finalHint hexit (List.getElem_mem hi_S) h).2) (LLBCSharp.finalContITree fd absIds_c) | _ => fun _ => ITree.panic) := by
     change (S.attach.map _)[i]'(by simp [hi_S]) = _; rw [List.getElem_map, List.getElem_attach]
   rcases hexit (S[i]'hi_S) (List.getElem_mem hi_S) with hpan | ⟨_, hret, _⟩
   · exact .inl ⟨substGStateWith true loanOf gfd.tyParams θ (S[i]'hi_S).2, by simp [S_c, hpan], by simp [hk0, hpan]⟩
   · let w := pickFinalRet finalHint hexit (List.getElem_mem hi_S) hret; have hv_ex := hexit_v (S[i]'hi_S) (List.getElem_mem hi_S) hret
-    have hfin_c := finalSymGen_subst_flat true loanOf gfd θ rem remE w.2 hlenAbs hnodupRegs hext hval hnd_id himp_none himp_complete hflatTvar hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hretAdt hout htpOut (fun _ => hinj) (fun _ => hfresh₀) (fun _ => hv_ex.2.2.2.1) (fun _ => hv_ex.2.2.2.2)
+    have hfin_c := finalSymGen_subst_flat true loanOf gfd θ w.2 hlenAbs hnodupRegs hext hval hnd_id himp_none himp_complete hflatTvar hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hretAdt hout htpOut (fun _ => hinj) (fun _ => hfresh₀) (fun _ => hv_ex.2.2.2.1) (fun _ => hv_ex.2.2.2.2)
     rw [congrArg (SubstInitFinal.flatAbsIds gfd θ absIds) hv_ex.1] at hfin_c
     have hsr := stateRelGen_substExpandCall loanOf hval himp himp_fn himp_uniq (finalSymRelOf w.2) (symEvalStmtGen_erasedAbsEmptyVals_expandCall loanOf reorgHint relHint prog θ hval himp himp_none himp_uniq htp_uniq hnd_id hinj heval her₀ hvalid (S[i]'hi_S) (List.getElem_mem hi_S)) hv_ex.2.2.1 hv_ex.2.1 (LLBCSharp.finalContITree (E := E) fd absIds_c)
     refine .inr ⟨substGStateWith true loanOf gfd.tyParams θ (S[i]'hi_S).2, substGStateWith true loanOf gfd.tyParams θ w.1, by simp [S_c, hret], hfin_c, ?_⟩
@@ -2937,11 +2935,11 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_call_with {E : Effect} {gprog : 
 
 theorem borrowChecksSafeNested_of_genDeriv_flat_expand_call_with {E : Effect} {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
     (loanOf : LLBCSharp.SymId → LLBC.Loan) (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams)
-    (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst) (rem : List (LLBC.RegionVar × List LLBC.Ty)) (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
+    (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
     (hinj : Function.Injective loanOf) (hwf : FunDeclFlatSubstWFExpand gfd θ) (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of) (hfresh₀ : ∀ σ, d.Ω₀Of.FreshLoan (loanOf σ))
     (hvalid : symEvalStmtGen_validExpandCall loanOf reorgHint relHint prog gfd.regions θ d.hevalOf) (hexit_v : GenDerivFlatExitValidExpandCall loanOf finalHint θ d.hinitOf d.hexitOf) :
-    BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd rem remE).toSymbolicFunDecl (synthGenFnSemFlatExpandCall loanOf reorgHint relHint prog fnEnv θ rem remE d finalHint) :=
-  borrowChecksSafeNested_of_flat_compiled (borrowChecksSem_of_genDeriv_flat_expand_call_with loanOf reorgHint relHint prog fnEnv θ rem remE hinj hwf d finalHint hfresh₀ hvalid hexit_v)
+    BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl (synthGenFnSemFlatExpandCall loanOf reorgHint relHint prog fnEnv θ d finalHint) :=
+  borrowChecksSafeNested_of_flat_compiled (borrowChecksSem_of_genDeriv_flat_expand_call_with loanOf reorgHint relHint prog fnEnv θ hinj hwf d finalHint hfresh₀ hvalid hexit_v)
 
 end LeanDev.LLBCSharp.Generic

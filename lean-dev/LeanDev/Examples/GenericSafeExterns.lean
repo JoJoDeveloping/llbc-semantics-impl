@@ -623,15 +623,9 @@ theorem swapViaGuardsGenDecl_explicitRegsIn_ret : explicitRegsIn swapViaGuardsGe
 theorem swapViaGuardsGenDecl_adtTyArgsNoBorrows_params : ∀ p ∈ swapViaGuardsGenDecl.params, adtTyArgsNoBorrows swapViaGuardsGenDecl.tyParams p.2 = true := by decide
 theorem swapViaGuardsGenDecl_adtTyArgsNoBorrows_ret : adtTyArgsNoBorrows swapViaGuardsGenDecl.tyParams swapViaGuardsGenDecl.retTy = true := by decide
 
-/-- Residual `remSlotTys` hint for `chooseGenDecl` matching `chooseGenDeriv`. -/
+/-- Residual `GInternalLink` map for `chooseGenDecl` matching `chooseGenDeriv`. -/
 def chooseGImpLinks : LLBC.RegionVar → List GInternalLink :=
   fun r => if r == 10 then [.symProj 7 (.tvar 0)] else []
-
-theorem remSlotTysForSubst_choose_int : remSlotTysForSubst chooseGenDecl θ_int chooseGImpLinks = [] := by decide
-theorem remSlotTysForSubst_choose_mutInt :
-    remSlotTysForSubst chooseGenDecl (θ_mutInt 2) chooseGImpLinks = [(2, [.int])] := by decide
-theorem remSlotTysForSubst_choose_cellInt : remSlotTysForSubst chooseGenDecl θ_cellInt chooseGImpLinks = [] := by decide
-theorem remSlotTysForSubst_choose_mutexInt : remSlotTysForSubst chooseGenDecl θ_mutexInt chooseGImpLinks = [] := by decide
 
 /-! ### 1–5: `id<T>` (`Int`, `&'2 mut Int`, `Cell<Int>`, `Mutex<Int>`, `MutexGuard<'2, Int>`) -/
 
@@ -684,8 +678,7 @@ theorem swap_noMutAroundBorrows_ret {θ : TySubst} (h : (toSymbolicTy (θ 0)).ha
 /-! ### 10–13: `choose<'0, T>` (`Int`, `&'2 mut Int`, `Cell<Int>`, `Mutex<Int>`) -/
 
 def chooseIntSafeDecl : SafeFunDecl := substGFunDecl θ_int chooseGenDecl
-def chooseMutIntSafeDecl : SafeFunDecl :=
-  substGFunDecl (θ_mutInt 2) chooseGenDecl (remSlotTysForSubst chooseGenDecl (θ_mutInt 2) chooseGImpLinks)
+def chooseMutIntSafeDecl : SafeFunDecl := substGFunDecl (θ_mutInt 2) chooseGenDecl
 def chooseCellIntSafeDecl : SafeFunDecl := substGFunDecl θ_cellInt chooseGenDecl
 def chooseMutexIntSafeDecl : SafeFunDecl := substGFunDecl θ_mutexInt chooseGenDecl
 

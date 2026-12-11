@@ -233,17 +233,17 @@ private theorem idMutInt_exit_valid :
 
 noncomputable def idMutIntSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
   synthGenFnSemFlatExpand idMutLoanOf (noReorgHint idGenDecl.tyParams)
-    (noRelHint idGenDecl.tyParams) prog fnEnv (θ_mutInt 2) [] [] idGenDeriv idFinalHint
+    (noRelHint idGenDecl.tyParams) prog fnEnv (θ_mutInt 2) idGenDeriv idFinalHint
 
 private theorem idMutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv idMutIntSafeDecl.toSymbolicFunDecl
       (idMutIntSem prog fnEnv) := by
   change BorrowChecksSafeNested prog fnEnv
-    (substGFunDecl (θ_mutInt 2) idGenDecl [] []).toSymbolicFunDecl
+    (substGFunDecl (θ_mutInt 2) idGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlatExpand idMutLoanOf (noReorgHint idGenDecl.tyParams)
-      (noRelHint idGenDecl.tyParams) prog fnEnv (θ_mutInt 2) [] [] idGenDeriv idFinalHint)
+      (noRelHint idGenDecl.tyParams) prog fnEnv (θ_mutInt 2) idGenDeriv idFinalHint)
   refine borrowChecksSafeNested_of_genDeriv_flat_expand_with idMutLoanOf _ _ prog fnEnv
-    (θ_mutInt 2) [] [] idMutLoanOf_inj idMutInt_wf idGenDeriv idFinalHint ?_
+    (θ_mutInt 2) idMutLoanOf_inj idMutInt_wf idGenDeriv idFinalHint ?_
     (idMutInt_eval_valid idGenDecl.regions) idMutInt_exit_valid
   intro σ
   dsimp only [GenDeriv.Ω₀Of, idGenDeriv, GState.FreshLoan, GState.containsLoan, id_Ω₀]

@@ -165,7 +165,7 @@ def dupCopyIntSafeDecl : SafeFunDecl := substGFunDecl θ_int dupCopyGenDecl
 
 noncomputable def fSemDupCopyInt : FnSem EmptyE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-    [] (fun _ => none) θ_int [] [] dupCopyGenDeriv dupCopyFinalHint
+    [] (fun _ => none) θ_int dupCopyGenDeriv dupCopyFinalHint
 
 def mainDupCopyIntDecl : LLBC.FunDecl :=
   let p := Var.of "p" (.pair .int .int)
@@ -206,11 +206,11 @@ private theorem dupCopy_borrowChecksSafeNested {E : Effect}
     (hval : ValidTySubst dupCopyGenDecl.tyParams dupCopyGenDecl.regions θ)
     (hwf_b : funDeclFlatSubstWFBool dupCopyGenDecl θ = true) :
     BorrowChecksSafeNested prog fnEnv
-      (substGFunDecl θ dupCopyGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl θ dupCopyGenDecl).toSymbolicFunDecl
       (synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-        prog fnEnv θ [] [] dupCopyGenDeriv dupCopyFinalHint) := by
+        prog fnEnv θ dupCopyGenDeriv dupCopyFinalHint) := by
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ [] [] (funDeclFlatSubstWF_of_bool hval hwf_b)
+    prog fnEnv θ (funDeclFlatSubstWF_of_bool hval hwf_b)
     dupCopyGenDeriv dupCopyFinalHint ?_ ?_
   · dsimp only [dupCopyGenDeriv, GenDeriv.hevalOf, dupCopy_eval,
       symEvalStmtGen_valid, symEvalContGen_valid]
@@ -234,7 +234,7 @@ private theorem dupCopyInt_hbc :
   have h0 := dupCopy_borrowChecksSafeNested (E := EmptyE) dupCopyIntLP.toSymbolicProg
     (fun _ => none) θ_int validTySubst_dupCopy_int (by decide)
   have hsem : synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-      dupCopyIntLP.toSymbolicProg (fun _ => (none : Option (FnSem EmptyE))) θ_int [] []
+      dupCopyIntLP.toSymbolicProg (fun _ => (none : Option (FnSem EmptyE))) θ_int
       dupCopyGenDeriv dupCopyFinalHint = fSemDupCopyInt := rfl
   rw [hsem] at h0
   exact _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv
@@ -264,7 +264,7 @@ def dupCopyPairSafeDecl : SafeFunDecl := substGFunDecl θ_pairIntBool dupCopyGen
 
 noncomputable def fSemDupCopyPair : FnSem EmptyE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-    [] (fun _ => none) θ_pairIntBool [] [] dupCopyGenDeriv dupCopyFinalHint
+    [] (fun _ => none) θ_pairIntBool dupCopyGenDeriv dupCopyFinalHint
 
 def mainDupCopyPairDecl : LLBC.FunDecl :=
   let ibTy : LLBC.Ty := .pair .int .bool
@@ -309,7 +309,7 @@ private theorem dupCopyPair_hbc :
   have h0 := dupCopy_borrowChecksSafeNested (E := EmptyE) dupCopyPairLP.toSymbolicProg
     (fun _ => none) θ_pairIntBool validTySubst_dupCopy_pairIntBool (by decide)
   have hsem : synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-      dupCopyPairLP.toSymbolicProg (fun _ => (none : Option (FnSem EmptyE))) θ_pairIntBool [] []
+      dupCopyPairLP.toSymbolicProg (fun _ => (none : Option (FnSem EmptyE))) θ_pairIntBool
       dupCopyGenDeriv dupCopyFinalHint = fSemDupCopyPair := rfl
   rw [hsem] at h0
   exact _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv
@@ -434,11 +434,11 @@ private theorem dupShr_borrowChecksSafeNested {E : Effect}
     (hnest : LLBCSharp.nestedInnerRegionsOf fd_use.regions
       (fd_use.params.map Prod.snd) fd_use.retTy = []) :
     BorrowChecksSafeNested prog fnEnv
-      (substGFunDecl θ dupShrGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl θ dupShrGenDecl).toSymbolicFunDecl
       (synthGenFnSemFlat dupShrReorgHint dupShrRelHint
-        prog fnEnv θ [] [] dupShrGenDeriv dupShrFinalHint) := by
+        prog fnEnv θ dupShrGenDeriv dupShrFinalHint) := by
   refine borrowChecksSafeNested_of_genDeriv_flat_with dupShrReorgHint dupShrRelHint
-    prog fnEnv θ [] [] (funDeclFlatSubstWF_of_bool hval hwf_b)
+    prog fnEnv θ (funDeclFlatSubstWF_of_bool hval hwf_b)
     dupShrGenDeriv dupShrFinalHint ?_ ?_
   · dsimp only [dupShrGenDeriv, GenDeriv.hevalOf, GenDeriv.SOf, dupShr_eval]
     refine ⟨⟨?_, ?_, ?_⟩, ?_, ?_⟩
@@ -547,7 +547,7 @@ def dupShrIntCalleeEnv : FnEnv EmptyE :=
 
 noncomputable def fSemDupShrInt : FnSem EmptyE :=
   synthGenFnSemFlat dupShrReorgHint dupShrRelHint
-    dupShrIntProg dupShrIntCalleeEnv θ_int [] [] dupShrGenDeriv dupShrFinalHint
+    dupShrIntProg dupShrIntCalleeEnv θ_int dupShrGenDeriv dupShrFinalHint
 
 noncomputable def dupShrIntMainEnv : FnEnv EmptyE :=
   fun nm =>
@@ -680,7 +680,7 @@ noncomputable def dupShrCellCalleeEnv : FnEnv SpecE :=
 
 noncomputable def fSemDupShrCell : FnSem SpecE :=
   synthGenFnSemFlat dupShrReorgHint dupShrRelHint
-    dupShrCellProg dupShrCellCalleeEnv θ_cellInt [] [] dupShrGenDeriv dupShrFinalHint
+    dupShrCellProg dupShrCellCalleeEnv θ_cellInt dupShrGenDeriv dupShrFinalHint
 
 noncomputable def dupShrCellMainEnv : FnEnv SpecE :=
   fun nm =>
@@ -824,12 +824,12 @@ private theorem pairSwap_borrowChecksSafeNested {E : Effect}
     (hwf_b : funDeclFlatSubstWFBool pairSwapGenDecl θ = true)
     (hperm_b : pairSwapPermOkBool θ = true) :
     BorrowChecksSafeNested prog fnEnv
-      (substGFunDecl θ pairSwapGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl θ pairSwapGenDecl).toSymbolicFunDecl
       (synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-        prog fnEnv θ [] [] pairSwapGenDeriv pairSwapFinalHint) := by
+        prog fnEnv θ pairSwapGenDeriv pairSwapFinalHint) := by
   simp only [pairSwapPermOkBool, Bool.and_eq_true] at hperm_b
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ [] [] (funDeclFlatSubstWF_of_bool hval hwf_b)
+    prog fnEnv θ (funDeclFlatSubstWF_of_bool hval hwf_b)
     pairSwapGenDeriv pairSwapFinalHint ?_ ?_
   · dsimp only [pairSwapGenDeriv, GenDeriv.hevalOf, pairSwap_eval,
       symEvalStmtGen_valid, symEvalContGen_valid]
@@ -867,7 +867,7 @@ def pairSwapIntCellSafeDecl : SafeFunDecl := substGFunDecl θ_int_cellInt pairSw
 
 noncomputable def fSemPairSwapIntCell : FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-    [] (fun _ => none) θ_int_cellInt [] [] pairSwapGenDeriv pairSwapFinalHint
+    [] (fun _ => none) θ_int_cellInt pairSwapGenDeriv pairSwapFinalHint
 
 def mainPairSwapIntCellDecl : LLBC.FunDecl :=
   let inTy : LLBC.Ty := .pair .int cellIntTy
@@ -941,7 +941,7 @@ theorem pair_swap_int_cell_adequate :
       have h0 := pairSwap_borrowChecksSafeNested (E := SpecE) pairSwapIntCellLP.toSymbolicProg
         (fun _ => none) θ_int_cellInt validTySubst_pairSwap_int_cellInt (by decide) (by decide)
       have hsem : synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-          pairSwapIntCellLP.toSymbolicProg (fun _ => (none : Option (FnSem SpecE))) θ_int_cellInt [] []
+          pairSwapIntCellLP.toSymbolicProg (fun _ => (none : Option (FnSem SpecE))) θ_int_cellInt
           pairSwapGenDeriv pairSwapFinalHint = fSemPairSwapIntCell := rfl
       rw [hsem] at h0
       exact _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv
@@ -1012,7 +1012,7 @@ def pairSwapOptShr2SafeDecl : SafeFunDecl := substGFunDecl θ_optShr2_optShr3 pa
 
 noncomputable def fSemPairSwapOptShr2 : FnSem EmptyE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-    [] (fun _ => none) θ_optShr2_optShr3 [] [] pairSwapGenDeriv pairSwapFinalHint
+    [] (fun _ => none) θ_optShr2_optShr3 pairSwapGenDeriv pairSwapFinalHint
 
 def mainPairSwapOptShr2Decl : LLBC.FunDecl :=
   let opt2Ty : LLBC.Ty := .sum (.ref 2 .int) .unit
@@ -1076,7 +1076,7 @@ private theorem pairSwapOptShr2_hbc :
   have h0 := pairSwap_borrowChecksSafeNested (E := EmptyE) pairSwapOptShr2LP.toSymbolicProg
     (fun _ => none) θ_optShr2_optShr3 validTySubst_pairSwap_optShr2_optShr3 (by decide) (by decide)
   have hsem : synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-      pairSwapOptShr2LP.toSymbolicProg (fun _ => (none : Option (FnSem EmptyE))) θ_optShr2_optShr3 [] []
+      pairSwapOptShr2LP.toSymbolicProg (fun _ => (none : Option (FnSem EmptyE))) θ_optShr2_optShr3
       pairSwapGenDeriv pairSwapFinalHint = fSemPairSwapOptShr2 := rfl
   rw [hsem] at h0
   exact _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv
@@ -1109,7 +1109,7 @@ theorem pairSwapMg2OptShr3_borrowChecksSafeNested {E : Effect}
     BorrowChecksSafeNested prog fnEnv
       pairSwapMg2OptShr3SafeDecl.toSymbolicFunDecl
       (synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none)
-        prog fnEnv θ_mg2_optShr3 [] [] pairSwapGenDeriv pairSwapFinalHint) :=
+        prog fnEnv θ_mg2_optShr3 pairSwapGenDeriv pairSwapFinalHint) :=
   pairSwap_borrowChecksSafeNested prog fnEnv θ_mg2_optShr3
     validTySubst_pairSwap_mg2_optShr3 (by decide) (by decide)
 

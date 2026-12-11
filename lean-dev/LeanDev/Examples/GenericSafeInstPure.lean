@@ -145,8 +145,6 @@ private theorem flatSubstWF_single_tp0 {gfd : GFunDecl} {θ : TySubst}
 
 private theorem dagSubstWF_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (outs : List LLBC.RegionVar)
-    {rem : List (LLBC.RegionVar × List LLBC.Ty)}
-    {remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty)}
     (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10, outlivesRegions := outs }])
     (hval : validTySubstBool gfd.tyParams gfd.regions θ = true)
     (h1 : (∀ p ∈ gfd.params, tvarIn gfd.tyParams p.2 = true) ∧
@@ -164,12 +162,12 @@ private theorem dagSubstWF_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hnotin : 10 ∉ gfd.regions)
     (hout_dag : (LLBCSharp.toSymbolicTy (θ 0)).hasBorrows = true →
       ∀ rs ∈ outs, rs ∈ gfd.outerRegionsOfImplicit 10)
-    (hdag : let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
       (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
       fd.isStage1bNested2Sig = false) :
-    FunDeclDagSubstWF gfd θ rem remE := by
+    FunDeclDagSubstWF gfd θ := by
   refine ⟨validTySubstBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
@@ -227,7 +225,7 @@ private theorem id_exit_valid (θ : TySubst)
     | (intro _ h; simp at h)
 
 noncomputable def idSem (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] [] idGenDeriv idFinalHint
+  synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) prog fnEnv θ idGenDeriv idFinalHint
 
 private theorem idInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv idIntSafeDecl.toSymbolicFunDecl (idSem θ_int prog fnEnv) := by
@@ -240,7 +238,7 @@ private theorem idInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
     intro A_c hA; conv at hA => lhs; whnf
     cases hA
   exact borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ_int [] [] hwf idGenDeriv idFinalHint
+    prog fnEnv θ_int hwf idGenDeriv idFinalHint
     (id_eval_valid prog θ_int) (id_exit_valid θ_int habs)
 
 noncomputable def f_sem_id_int : FnSem EmptyE :=
@@ -270,7 +268,7 @@ private theorem swap_eval_valid (prog : LLBCSharp.Prog) (θ : TySubst) :
 
 noncomputable def swapSemFlat (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] [] swapGenDeriv swapFinalHint
+  synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) prog fnEnv θ swapGenDeriv swapFinalHint
 
 private theorem swapInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv swapIntSafeDecl.toSymbolicFunDecl
@@ -280,7 +278,7 @@ private theorem swapInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : 
       ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide, rfl⟩
       (by decide) (fun h => by cases h)
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ_int [] [] hwf swapGenDeriv swapFinalHint
+    prog fnEnv θ_int hwf swapGenDeriv swapFinalHint
     (swap_eval_valid prog θ_int) ?_
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, swapGenDeriv] at hp ⊢
@@ -325,18 +323,18 @@ theorem swap_int_adequate :
 
 noncomputable def swapSemDag (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemDag (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] [] swapGenDeriv swapFinalHint
+  synthGenFnSemDag (fun _ _ => none) (fun _ _ => none) prog fnEnv θ swapGenDeriv swapFinalHint
 
 private theorem swapMutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv swapMutIntSafeDecl.toSymbolicFunDecl
       (swapSemDag (θ_mutInt 2) prog fnEnv) := by
-  have hwf : FunDeclDagSubstWF swapGenDecl (θ_mutInt 2) [] [] :=
+  have hwf : FunDeclDagSubstWF swapGenDecl (θ_mutInt 2) :=
     dagSubstWF_single_tp0 (gfd := swapGenDecl) [0] (by decide) (by decide)
       ⟨by decide, by decide, by decide, by decide, by decide, by decide,
         by decide, by decide, by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv (θ_mutInt 2) [] [] hwf swapGenDeriv swapFinalHint
+    prog fnEnv (θ_mutInt 2) hwf swapGenDeriv swapFinalHint
     (swap_eval_valid prog (θ_mutInt 2)) ?_
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, swapGenDeriv] at hp ⊢
@@ -407,7 +405,7 @@ private theorem fMut2_eval_valid (prog : LLBCSharp.Prog) (θ : TySubst) :
 
 noncomputable def fMut2SemFlat (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] [] fMut2GenDeriv fMut2FinalHint
+  synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) prog fnEnv θ fMut2GenDeriv fMut2FinalHint
 
 private theorem fMut2Int_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv fMut2IntSafeDecl.toSymbolicFunDecl
@@ -417,7 +415,7 @@ private theorem fMut2Int_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv :
       ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide, rfl⟩
       (by decide) (fun h => by cases h)
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ_int [] [] hwf fMut2GenDeriv fMut2FinalHint
+    prog fnEnv θ_int hwf fMut2GenDeriv fMut2FinalHint
     (fMut2_eval_valid prog θ_int) ?_
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, fMut2GenDeriv] at hp ⊢
@@ -463,18 +461,18 @@ theorem f_mut2_int_adequate :
 
 noncomputable def fMut2SemDag (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemDag (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] [] fMut2GenDeriv fMut2FinalHint
+  synthGenFnSemDag (fun _ _ => none) (fun _ _ => none) prog fnEnv θ fMut2GenDeriv fMut2FinalHint
 
 private theorem fMut2MutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv fMut2MutIntSafeDecl.toSymbolicFunDecl
       (fMut2SemDag (θ_mutInt 2) prog fnEnv) := by
-  have hwf : FunDeclDagSubstWF fMut2GenDecl (θ_mutInt 2) [] [] :=
+  have hwf : FunDeclDagSubstWF fMut2GenDecl (θ_mutInt 2) :=
     dagSubstWF_single_tp0 (gfd := fMut2GenDecl) [0, 1] (by decide) (by decide)
       ⟨by decide, by decide, by decide, by decide, by decide, by decide,
         by decide, by decide, by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv (θ_mutInt 2) [] [] hwf fMut2GenDeriv fMut2FinalHint
+    prog fnEnv (θ_mutInt 2) hwf fMut2GenDeriv fMut2FinalHint
     (fMut2_eval_valid prog (θ_mutInt 2)) ?_
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, fMut2GenDeriv] at hp ⊢
@@ -649,7 +647,7 @@ private theorem choose_eval_valid_int (prog : LLBCSharp.Prog) :
 
 noncomputable def chooseSemFlat (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemFlat (fun _ _ => none) chooseRelHint prog fnEnv θ [] [] chooseGenDeriv chooseFinalHint
+  synthGenFnSemFlat (fun _ _ => none) chooseRelHint prog fnEnv θ chooseGenDeriv chooseFinalHint
 
 private theorem chooseInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseIntSafeDecl.toSymbolicFunDecl
@@ -659,7 +657,7 @@ private theorem chooseInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv 
       ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide, rfl⟩
       (by decide) (fun h => by cases h)
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) chooseRelHint
-    prog fnEnv θ_int [] [] hwf chooseGenDeriv chooseFinalHint
+    prog fnEnv θ_int hwf chooseGenDeriv chooseFinalHint
     (choose_eval_valid_int prog) ?_
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, chooseGenDeriv] at hp ⊢
@@ -750,20 +748,19 @@ private theorem choose_eval_valid_mutInt (prog : LLBCSharp.Prog) :
          intro h; cases h)
 
 noncomputable def chooseSemDag (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  synthGenFnSemDag (fun _ _ => none) chooseRelHint prog fnEnv θ rem [] chooseGenDeriv chooseFinalHint
+  synthGenFnSemDag (fun _ _ => none) chooseRelHint prog fnEnv θ chooseGenDeriv chooseFinalHint
 
 private theorem chooseMutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseMutIntSafeDecl.toSymbolicFunDecl
-      (chooseSemDag (θ_mutInt 2) [(2, [.int])] prog fnEnv) := by
-  have hwf : FunDeclDagSubstWF chooseGenDecl (θ_mutInt 2) [(2, [.int])] [] :=
+      (chooseSemDag (θ_mutInt 2) prog fnEnv) := by
+  have hwf : FunDeclDagSubstWF chooseGenDecl (θ_mutInt 2) :=
     dagSubstWF_single_tp0 (gfd := chooseGenDecl) [0] (by decide) (by decide)
       ⟨by decide, by decide, by decide, by decide, by decide, by decide,
         by decide, by decide, by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_with (fun _ _ => none) chooseRelHint
-    prog fnEnv (θ_mutInt 2) [(2, [.int])] [] hwf chooseGenDeriv chooseFinalHint
+    prog fnEnv (θ_mutInt 2) hwf chooseGenDeriv chooseFinalHint
     (choose_eval_valid_mutInt prog)
     (hsplit_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, chooseGenDeriv,
@@ -804,13 +801,13 @@ private theorem chooseMutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnE
     decide
   · intro c hc
     have hce : c = 2 :=
-      (by decide : ∀ x ∈ (substGFunDecl (θ_mutInt 2) chooseGenDecl [(2, [.int])] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDecl (θ_mutInt 2) chooseGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2) c hc
     subst hce
     rfl
 
 noncomputable def f_sem_choose_mut_int : FnSem EmptyE :=
-  chooseSemDag (θ_mutInt 2) [(2, [.int])] [] (fun _ => none)
+  chooseSemDag (θ_mutInt 2) [] (fun _ => none)
 
 theorem choose_mut_int_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck

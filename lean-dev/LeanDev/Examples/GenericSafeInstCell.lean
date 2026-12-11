@@ -103,7 +103,7 @@ private theorem concrete_subst_validSubstLoan {tps : List TyParamDecl} {θ : TyS
 
 noncomputable def idCellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   synthGenFnSemFlat (noReorgHint idGenDecl.tyParams) (noRelHint idGenDecl.tyParams)
-    prog fnEnv θ_cellInt [] [] idGenDeriv idFinalHint
+    prog fnEnv θ_cellInt idGenDeriv idFinalHint
 
 private theorem idCell_wf : FunDeclFlatSubstWF idGenDecl θ_cellInt := by
   refine ⟨validTySubst_id_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
@@ -128,10 +128,10 @@ private theorem idCell_wf : FunDeclFlatSubstWF idGenDecl θ_cellInt := by
 
 private theorem idCell_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) :
     BorrowChecksSafeNested prog fnEnv idCellIntSafeDecl.toSymbolicFunDecl (idCellSem prog fnEnv) := by
-  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt idGenDecl [] []).toSymbolicFunDecl
+  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt idGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlat (noReorgHint idGenDecl.tyParams) (noRelHint idGenDecl.tyParams)
-      prog fnEnv θ_cellInt [] [] idGenDeriv idFinalHint)
-  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt [] []
+      prog fnEnv θ_cellInt idGenDeriv idFinalHint)
+  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt
     idCell_wf idGenDeriv idFinalHint ?_ ?_
   · dsimp only [idGenDeriv, GenDeriv.hevalOf]
     conv => whnf
@@ -173,7 +173,7 @@ theorem id_cell_adequate :
 
 noncomputable def swapCellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   synthGenFnSemFlat (noReorgHint swapGenDecl.tyParams) (noRelHint swapGenDecl.tyParams)
-    prog fnEnv θ_cellInt [] [] swapGenDeriv swapFinalHint
+    prog fnEnv θ_cellInt swapGenDeriv swapFinalHint
 
 private theorem swapCell_wf : FunDeclFlatSubstWF swapGenDecl θ_cellInt := by
   refine ⟨validTySubst_swap_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
@@ -209,10 +209,10 @@ private theorem swapCell_wf : FunDeclFlatSubstWF swapGenDecl θ_cellInt := by
 
 private theorem swapCell_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) :
     BorrowChecksSafeNested prog fnEnv swapCellIntSafeDecl.toSymbolicFunDecl (swapCellSem prog fnEnv) := by
-  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt swapGenDecl [] []).toSymbolicFunDecl
+  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt swapGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlat (noReorgHint swapGenDecl.tyParams) (noRelHint swapGenDecl.tyParams)
-      prog fnEnv θ_cellInt [] [] swapGenDeriv swapFinalHint)
-  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt [] []
+      prog fnEnv θ_cellInt swapGenDeriv swapFinalHint)
+  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt
     swapCell_wf swapGenDeriv swapFinalHint ?_ ?_
   · dsimp only [swapGenDeriv, GenDeriv.hevalOf]
     conv => whnf
@@ -263,7 +263,7 @@ theorem swap_cell_adequate :
 
 noncomputable def fMut2CellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   synthGenFnSemFlat (noReorgHint fMut2GenDecl.tyParams) (noRelHint fMut2GenDecl.tyParams)
-    prog fnEnv θ_cellInt [] [] fMut2GenDeriv fMut2FinalHint
+    prog fnEnv θ_cellInt fMut2GenDeriv fMut2FinalHint
 
 private theorem fMut2Cell_wf : FunDeclFlatSubstWF fMut2GenDecl θ_cellInt := by
   refine ⟨validTySubst_fMut2_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
@@ -299,10 +299,10 @@ private theorem fMut2Cell_wf : FunDeclFlatSubstWF fMut2GenDecl θ_cellInt := by
 
 private theorem fMut2Cell_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) :
     BorrowChecksSafeNested prog fnEnv fMut2CellIntSafeDecl.toSymbolicFunDecl (fMut2CellSem prog fnEnv) := by
-  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt fMut2GenDecl [] []).toSymbolicFunDecl
+  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt fMut2GenDecl).toSymbolicFunDecl
     (synthGenFnSemFlat (noReorgHint fMut2GenDecl.tyParams) (noRelHint fMut2GenDecl.tyParams)
-      prog fnEnv θ_cellInt [] [] fMut2GenDeriv fMut2FinalHint)
-  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt [] []
+      prog fnEnv θ_cellInt fMut2GenDeriv fMut2FinalHint)
+  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt
     fMut2Cell_wf fMut2GenDeriv fMut2FinalHint ?_ ?_
   · dsimp only [fMut2GenDeriv, GenDeriv.hevalOf]
     conv => whnf
@@ -354,7 +354,7 @@ theorem f_mut2_cell_adequate :
 
 noncomputable def chooseCellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   synthGenFnSemFlat (noReorgHint chooseGenDecl.tyParams) chooseRelHint
-    prog fnEnv θ_cellInt [] [] chooseGenDeriv chooseFinalHint
+    prog fnEnv θ_cellInt chooseGenDeriv chooseFinalHint
 
 private theorem chooseCell_wf : FunDeclFlatSubstWF chooseGenDecl θ_cellInt := by
   refine ⟨validTySubst_choose_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
@@ -480,10 +480,10 @@ private theorem symSizeMatchesAt_of_all {Ω : GState} {θ : TySubst} {σ : LLBCS
 
 private theorem chooseCell_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) :
     BorrowChecksSafeNested prog fnEnv chooseCellIntSafeDecl.toSymbolicFunDecl (chooseCellSem prog fnEnv) := by
-  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt chooseGenDecl [] []).toSymbolicFunDecl
+  change BorrowChecksSafeNested prog fnEnv (substGFunDecl θ_cellInt chooseGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlat (noReorgHint chooseGenDecl.tyParams) chooseRelHint
-      prog fnEnv θ_cellInt [] [] chooseGenDeriv chooseFinalHint)
-  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt [] []
+      prog fnEnv θ_cellInt chooseGenDeriv chooseFinalHint)
+  refine borrowChecksSafeNested_of_genDeriv_flat_with _ _ prog fnEnv θ_cellInt
     chooseCell_wf chooseGenDeriv chooseFinalHint ?_ ?_
   · dsimp only [chooseGenDeriv, GenDeriv.hevalOf, GenDeriv.SOf]
     conv => whnf

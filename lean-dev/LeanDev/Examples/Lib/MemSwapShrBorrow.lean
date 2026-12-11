@@ -120,14 +120,6 @@ theorem memSwapBorrowInnerRegs_ref (b : LLBC.RegionVar) (τ_in : LLBC.Ty)
   simp [hb0, hb1]
   rfl
 
-theorem memSwapBorrowRemSlotTys_ref (b : LLBC.RegionVar) (τ_in : LLBC.Ty)
-    (hb0 : b ≠ 0) (hb1 : b ≠ 1)
-    (hall : (LLBCSharp.toSymbolicTy τ_in).allRegions = []) :
-    memSwapBorrowRemSlotTys (.ref b τ_in) = [] := by
-  dsimp only [memSwapBorrowRemSlotTys]
-  rw [memSwapBorrowInnerRegs_ref b τ_in hb0 hb1 hall]
-  simp [LLBCSharp.toSymbolicTy, LLBCSharp.giveBackDataTy?]
-
 theorem memSwapBorrowInferRemSlotTys_ref_expanded (b : LLBC.RegionVar) (τ_in : LLBC.Ty)
     (name : String) :
     LLBCSharp.inferRemSlotTysFunSig
@@ -696,13 +688,13 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
               · iintro %habs; simp at habs
               · have hbne0 : (0 != b) = Bool.true := bne_iff_ne.mpr hb0.symm
                 have hbne1 : (1 != b) = Bool.true := bne_iff_ne.mpr hb1.symm
-                have hdag_edge_0 : ∀ ρ',
+                have hdag_edge_0 : ∀ ρ' rst rest,
                     ({ name := name, regions := [0, 1, b],
                        params := [("a", LLBCSharp.Ty.refMut 0 (LLBCSharp.Ty.ref b (LLBCSharp.toSymbolicTy τ_in))),
                                   ("b", LLBCSharp.Ty.refMut 1 (LLBCSharp.Ty.ref b (LLBCSharp.toSymbolicTy τ_in)))],
                        locals := [], retVar := "_extern_ret", retTy := LLBCSharp.Ty.unit,
-                       body := LLBCSharp.Stmt.panic, remSlotTys := [] } : LLBCSharp.FunDecl).dagOuterEdgeDataTysAt
-                        ρ' b = [] := fun ρ' => by
+                       body := LLBCSharp.Stmt.panic, remSlotTys := rst, remEdgeSlotTys := rest } : LLBCSharp.FunDecl).dagOuterEdgeDataTysAt
+                        ρ' b = [] := fun ρ' _ _ => by
                   simp [LLBCSharp.FunDecl.dagOuterEdgeDataTysAt, LLBCSharp.Ty.nestedMutInnerDataTysForOuterDag]
                 simp only [List.map, List.append_nil, List.filterMap_nil, LLBCSharp.toSymbolicTy,
                   LLBCSharp.FunDecl.remSlotTysFor, LLBCSharp.IrisWP.llbcDagPendingLoansListAt,

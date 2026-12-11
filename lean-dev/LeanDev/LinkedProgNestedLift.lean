@@ -56,6 +56,25 @@ theorem ExternFun.isStage1aFlatSig_of_isFlatWF {Eff : LeanDev.ITree.Effect}
   exact LLBCSharp.IrisWP.isStage1aFlatSig_of_nestedInnerRegions_nil
     hflat.1.1.1.1 hflat.1.1.1.2 hflat.1.1.2 hflat.1.2 hflat.2
 
+theorem ExternFun.toNested_toSymbolicStub_of_isStage1aFlatSig {Eff : LeanDev.ITree.Effect}
+    {ef : ExternFun Eff} (hflat1a : ef.sig.toSymbolicStub.isStage1aFlatSig = Bool.true) :
+    ef.toNested.toSymbolicStub = ef.sig.toSymbolicStub := by
+  dsimp only [LLBCSharp.FunDecl.isStage1aFlatSig, LLBCSharp.FunDecl.nestedInnerRegionsDag,
+    LLBC.FunSig.toSymbolicStub] at hflat1a
+  simp only [Bool.and_eq_true, List.isEmpty_iff, List.map_map] at hflat1a
+  obtain ⟨hni_dag, hout⟩ := hflat1a
+  have hrem : LLBCSharp.inferRemSlotTysFunSig ef.sig = [] := by
+    dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig]
+    rw [show ef.sig.params.map (LLBCSharp.toSymbolicTy ∘ Prod.snd) =
+        List.map (Prod.snd ∘ fun (x, τ) => (x, LLBCSharp.toSymbolicTy τ)) ef.sig.params from rfl,
+      hni_dag]
+    rfl
+  have hremE : LLBCSharp.inferRemEdgeSlotTysFunSig ef.sig = [] := by
+    dsimp only [LLBCSharp.inferRemEdgeSlotTysFunSig, LLBCSharp.inferRemEdgeSlotTysSig]
+    rw [hout]; rfl
+  dsimp only [ExternFun.toNested, ExternFunNested.toSymbolicStub]
+  rw [hrem, hremE]; rfl
+
 private theorem nestedInnerRegionsOf_eq_nestedInnerRegions (fd : LLBCSharp.FunDecl) :
     LLBCSharp.nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy =
       fd.nestedInnerRegions := by
@@ -74,10 +93,11 @@ theorem ExternFun.funDeclNestedSigWF_of_isFlatWF {Eff : LeanDev.ITree.Effect}
   have hni_empty : (LLBCSharp.nestedInnerRegionsOf ef.sig.toSymbolicStub.regions
       (ef.sig.toSymbolicStub.params.map Prod.snd) ef.sig.toSymbolicStub.retTy).isEmpty = Bool.true := by
     rw [nestedInnerRegionsOf_eq_nestedInnerRegions, hnest]; rfl
+  rw [ef.toNested_toSymbolicStub_of_isStage1aFlatSig (ef.isStage1aFlatSig_of_isFlatWF hflat)]
   dsimp only [ExternFun.isFlatWF] at hflat
   simp only [Bool.and_eq_true] at hflat
-  dsimp only [funDeclNestedSigWF, ExternFun.toNested, ExternFunNested.toSymbolicStub]
-  simp only [List.map_nil, Bool.and_eq_true, Bool.or_eq_true]
+  dsimp only [funDeclNestedSigWF]
+  simp only [Bool.and_eq_true, Bool.or_eq_true]
   exact ⟨⟨⟨⟨⟨hflat.1.1.1.2, hflat.1.1.2⟩, hws2⟩, hflat.1.2⟩, Or.inl hni_empty⟩, Or.inr ⟨rfl, rfl⟩⟩
 
 theorem ExternFun.toNested_wellFormed {Eff : LeanDev.ITree.Effect} {ef : ExternFun Eff}
@@ -177,6 +197,7 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
   intro γt E hsub
   letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
   intro i hi_fn hi_fd
+  rw [ef.toNested_toSymbolicStub_of_isStage1aFlatSig hef_flat] at hi_fd
   iintro #Hprog #HAll Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
     %hframe Hret_sz Hret_sl Hblocks
   ihave #Hprog_sub : LLBC.Iris.ownPLProg lp_sub.toPLProg $$ []
@@ -370,7 +391,8 @@ theorem externFnBodySound_toNested_leaf_of_mem {hlc : HasLC} {st : Stuckness}
             d.toSymbolicFunDecl :: LLBCSharp.SafeProg.toSymbolicProg ds from rfl,
           List.find?_cons, beq_false_of_ne hne]
         exact ih hnot_mem.2
-    rw [hnone_safe, Option.none_or]
+    rw [hnone_safe, Option.none_or,
+      ← ef.toNested_toSymbolicStub_of_isStage1aFlatSig (ef.isStage1aFlatSig_of_isFlatWF hflat)]
     exact find?_sym_extern_of_mem hnd_ext hmem
   exact externFnBodySound_toNested_leaf hflat hmem_pl hef_nest_sym hef_nest_sem hsound
 

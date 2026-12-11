@@ -1077,7 +1077,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   have hp := symTy_noBorrows_props (toSymbolicTy τ) hnb
   have hp0 := hp.2.2.2.2.2.2 0
   have hp1 := hp.2.2.2.2.2.2 1
-  replace hi_fd : i.fd = (refmutDerefMutSigOf τ name).toSymbolicStub := hi_fd
+  rw [refmutDerefMutExternOf_toSymbolicStub τ hnb name] at hi_fd
   have h_ed1 : ([1] : List LLBC.RegionVar).eraseDups = [1] := rfl
   have hinner_eq :
       LLBCSharp.nestedInnerRegionsOf (refmutDerefMutSigOf τ name).toSymbolicStub.regions

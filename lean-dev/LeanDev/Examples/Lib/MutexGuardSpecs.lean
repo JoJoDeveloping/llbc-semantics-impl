@@ -1981,6 +1981,29 @@ theorem mutex3LockExtern_wf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows =
     dsimp only [mutex3LockExternOf, ExternFun.ofFnLean, mutexLockPLDeclOf, List.map]
     decide⟩, by dsimp [mutex3LockExternOf, ExternFun.ofFnLean, mutexLockSigOf]; decide⟩
 
+theorem guardDerefMutExternOf_toSymbolicStub (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (name : String := "guard_deref_mut")
+    (ht_hb : τ.hasBorrows = Bool.false := by rfl)
+    (ht_cr : ∀ ρ, τ.containsRegion ρ = Bool.false := by intro _; rfl) :
+    (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
+      (guardDerefMutSigOf τ name).toSymbolicStub := by
+  dsimp only [ExternFunNested.toSymbolicStub, guardDerefMutExternOf,
+    ExternFunNested.ofFnLeanNested]
+  have hrem_nil : LLBCSharp.inferRemSlotTysFunSig (guardDerefMutSigOf τ name) = [] := by
+    dsimp only [LLBCSharp.inferRemSlotTysFunSig, LLBCSharp.inferRemSlotTysSig,
+      guardDerefMutSigOf, List.map, Function.comp_def, toSymbolicTy]
+    refine List.filterMap_eq_nil_iff.mpr fun ρ _ => ?_
+    have hgb_nil := fun ρ => giveBackDataTyLLBC?_none_of_hasBorrows_false [ρ] τ ht_hb
+    simp [LLBCSharp.Ty.nestedMutInnerDataTysAtDag, LLBCSharp.giveBackDataTyDag?,
+      LLBCSharp.giveBackDataTy?, LLBCSharp.giveBackDataTyList?, LLBCSharp.combineAdtBackTys,
+      LLBCSharp.combinePairBackTy, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
+      LLBC.TyList.hasBorrows, mutexGuardSpec, hnb, ht_hb, hgb_nil,
+      LLBCSharp.subtractSlotDataTys, LLBCSharp.eraseAllExact?]
+  have hedge_nil : LLBCSharp.inferRemEdgeSlotTysFunSig (guardDerefMutSigOf τ name) = [] := rfl
+  rw [hrem_nil, hedge_nil]
+  rfl
+
 theorem guardDerefMutExtern_wf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String)
     (ht_hb : τ.hasBorrows = Bool.false := by rfl)
@@ -1989,7 +2012,8 @@ theorem guardDerefMutExtern_wf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     (guardDerefMutExternOf τ hnb name ht_hb ht_cr).WellFormed :=
   ⟨⟨rfl, rfl, rfl, by
     dsimp only [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutPLDeclOf, List.map]
-    decide⟩, by dsimp [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutSigOf]; decide, hwf⟩
+    decide⟩, by dsimp [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutSigOf]; decide,
+    by rw [guardDerefMutExternOf_toSymbolicStub τ hnb name ht_hb ht_cr]; exact hwf⟩
 
 theorem guardDerefExtern_wf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String) :

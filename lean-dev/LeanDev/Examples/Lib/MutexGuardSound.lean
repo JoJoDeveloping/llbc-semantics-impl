@@ -2345,8 +2345,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     simpa [hi_fd, guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutSigOf,
       LLBC.FunSig.toSymbolicStub] using hlen_hvs)
   rw [hi_fd, hv_in_llbc, hhv_in] at htm hshr
-  rw [show (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
-      (guardDerefMutSigOf τ name).toSymbolicStub from rfl, hflat_sig, hn2_sig] at htm hshr
+  rw [guardDerefMutExternOf_toSymbolicStub τ hnb name ht_hb ht_cr, hflat_sig, hn2_sig] at htm hshr
   simp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map, List.zip_cons_cons,
     List.zip_nil_left, List.flatMap_cons, List.flatMap_nil, List.append_nil,
     Bool.false_eq_true, ↓reduceIte] at htm hshr
@@ -2550,9 +2549,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map] at hni ⊢
     rw [hni]; rfl
   unfold LLBCSharp.IrisWP.funSpecPostNested
-  rw [hi_fd]
-  rw [show (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
-    (guardDerefMutSigOf τ name).toSymbolicStub from rfl]
+  rw [hi_fd, guardDerefMutExternOf_toSymbolicStub τ hnb name ht_hb ht_cr]
   simp only [hflat_sig, hn2_sig, hmut_sig, Bool.false_eq_true, ↓reduceIte]
   iexists (.borrowMut ℓ_ret v_v), hv_cur, [v_back1, v_back0_pipe, v_back0_main], [],
     resBor, resLoan, remAbs, outerChildEdge, remAbsShr, outerChildEdgeShr

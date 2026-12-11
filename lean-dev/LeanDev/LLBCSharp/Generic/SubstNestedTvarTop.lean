@@ -1520,10 +1520,10 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
     symEvalStmtGen_substNested2 outerLoanOf hinj reorgHint relHint prog fnEnv θ hval ids
       heval K_c hlenK hvalid hvs₀ hdisj₀ hnodup₀
   have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
-    SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ [] []
+    SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ
       (fun p hp ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp (hparamExp p hp)) ρ hρ) hparamTvars
   have hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions :=
-    SubstInitFinal.mem_allRegions_retTy_substGFunDecl gfd θ [] []
+    SubstInitFinal.mem_allRegions_retTy_substGFunDecl gfd θ
       (fun ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp hretExp) ρ hρ) hretTvars
   have hinv_S := symEvalStmtGen_preserves_invariants_n2 outerLoanOf reorgHint relHint θ
     heval hvalid hvs₀ hdisj₀ hnodup₀

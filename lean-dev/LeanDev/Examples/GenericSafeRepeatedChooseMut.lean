@@ -85,8 +85,7 @@ private theorem mem_of_list_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : �
     · exact List.mem_cons_of_mem _ (ih h)
 
 private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
-    (outs : List LLBC.RegionVar) {rem : List (LLBC.RegionVar × List LLBC.Ty)}
-    {remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty)}
+    (outs : List LLBC.RegionVar)
     (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10, outlivesRegions := outs }])
     (hval : validTySubstMultiBool gfd.tyParams gfd.regions θ = true)
     (h1 : (∀ p ∈ gfd.params, SubstInitFinalDagFanout.tvarIn gfd.tyParams p.2 = true) ∧
@@ -102,11 +101,11 @@ private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
       SubstInitFinalDagFanout.tvarSymProjOk gfd.tyParams θ gfd.retTy = true ∧ gfd.outlives = [])
     (hnotin : 10 ∉ gfd.regions)
     (hout_dag : (LLBCSharp.toSymbolicTy (θ 0)).hasBorrows = true → ∀ rs ∈ outs, rs ∈ gfd.outerRegionsOfImplicit 10)
-    (hdag : let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
       (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧ fd.isStage1bNested2Sig = false) :
-    FunDeclDagSubstWFFanout gfd θ rem remE := by
+    FunDeclDagSubstWFFanout gfd θ := by
   refine ⟨validTySubstMultiBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
@@ -322,18 +321,15 @@ private theorem choose_eval_valid_sameMutPair :
 
 theorem chooseSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseSameMutPairSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout θ_sameMutPair (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl)
-        prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout chooseGenDecl θ_sameMutPair
-      (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl) [] :=
+      (chooseSemDagFanout θ_sameMutPair prog fnEnv) := by
+  have hwf : FunDeclDagSubstWFFanout chooseGenDecl θ_sameMutPair :=
     dagSubstWF_fanout_single_tp0 (gfd := chooseGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) chooseRelHint
-    prog fnEnv θ_sameMutPair (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl) []
-    hwf chooseGenDeriv chooseFinalHint
+    prog fnEnv θ_sameMutPair hwf chooseGenDeriv chooseFinalHint
     choose_eval_valid_sameMutPair ?_
     (heval_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, GenDeriv.SOf, chooseGenDeriv,
@@ -420,8 +416,7 @@ theorem chooseSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv 
     subst hce; rfl
 
 noncomputable def f_sem_choose_same_mut_pair : FnSem EmptyE :=
-  chooseSemDagFanout θ_sameMutPair (inferSubstRemSlotTys θ_sameMutPair chooseGenDecl) []
-    (fun _ => none)
+  chooseSemDagFanout θ_sameMutPair [] (fun _ => none)
 
 private abbrev chooseSameSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax bx cy dy : Int) :
     LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE) → IProp LLBC.Iris.LLBCS :=
@@ -702,14 +697,14 @@ private theorem swap_eval_valid_fanout (θ : TySubst) :
 theorem swapMixedSameReg_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv swapMixedSameRegSafeDecl.toSymbolicFunDecl
       (swapSemDagFanout θ_mixedSameReg prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout swapGenDecl θ_mixedSameReg [] [] :=
+  have hwf : FunDeclDagSubstWFFanout swapGenDecl θ_mixedSameReg :=
     dagSubstWF_fanout_single_tp0 (gfd := swapGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv θ_mixedSameReg [] [] hwf swapGenDeriv swapFinalHint
+    prog fnEnv θ_mixedSameReg hwf swapGenDeriv swapFinalHint
     (swap_eval_valid_fanout θ_mixedSameReg) ?_
     (hexit_taint := by
       intro p hp hret

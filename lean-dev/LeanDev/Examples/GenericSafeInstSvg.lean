@@ -40,7 +40,7 @@ noncomputable def svgExtFnEnv (externs : List (ExternFunNested SpecE)) : LLBCSha
 noncomputable def svgSynthFnSem (τ : LLBC.Ty) (externs : List (ExternFunNested SpecE)) :
     LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
-    (fun _ => τ) [] [] swapViaGuardsGenDeriv svgFinalHint
+    (fun _ => τ) swapViaGuardsGenDeriv svgFinalHint
 
 private theorem swapViaGuards_flatSubstWF (τ : LLBC.Ty)
     (hval : ValidTySubst swapViaGuardsGenDecl.tyParams swapViaGuardsGenDecl.regions (fun _ => τ)) :
@@ -1162,18 +1162,18 @@ theorem svg_borrowChecksSafeNested (τ : LLBC.Ty)
       some (memSwapSigOf τ "mem_swap").toSymbolicStub)
     (hsvg_drop : (svgBaseProg externs).findFun? "guard_drop" =
       some (guardDropSigOf τ "guard_drop").toSymbolicStub)
-    (hfnEnv : ∀ fn ∈ (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+    (hfnEnv : ∀ fn ∈ (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
       fnEnv fn = svgExtFnEnv externs fn)
-    (hprog_eq : ∀ fn ∈ (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+    (hprog_eq : ∀ fn ∈ (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
       prog.findFun? fn = (svgBaseProg externs).findFun? fn) :
     LeanDev.BorrowChecksSafeNested prog fnEnv
-      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl
       (svgSynthFnSem τ externs) := by
   have hbc : LLBCSharp.BorrowChecksSem (svgBaseProg externs) (svgExtFnEnv externs)
-      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl
       (svgSynthFnSem τ externs) :=
     borrowChecksSem_of_genDeriv_flat_nc_with svgReorgHint svgRelHint
-      (svgBaseProg externs) (svgExtFnEnv externs) (fun _ => τ) [] []
+      (svgBaseProg externs) (svgExtFnEnv externs) (fun _ => τ)
       (swapViaGuards_flatSubstWF τ hval) swapViaGuardsGenDeriv svgFinalHint
       (svg_valid τ hnb ht_hb ht_cr externs hsvg_lock hsvg_deref hsvg_swap hsvg_drop)
       (svg_exitValid τ)
@@ -1275,16 +1275,14 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
     {paramVals : List GVal} {Ω₀ Ω' Ω₁ : GState}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
     (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')], p.1 = .panic ∨ ∃ Ω₁', p.1 = .ret ∧
       Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
     {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁}
     (hopt : finalHint Ω' = some ⟨Ω₁, hf⟩) :
-    synthExitContsFlat (E := E) finalHint θ rem remE hinit hexit =
+    synthExitContsFlat (E := E) finalHint θ hinit hexit =
       [synthStateRelGenITree false (fun _ => 0) gfd.tyParams θ (finalSymRelOf hf)
-        (LLBCSharp.finalContITree (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+        (LLBCSharp.finalContITree (substGFunDecl θ gfd).toSymbolicFunDecl
           (SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)))] := by
   dsimp only [synthExitContsFlat, pickFinalRet]
   simp only [List.attach_cons, List.attach_nil, List.map_cons, List.map_nil]
@@ -1293,7 +1291,7 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
 private theorem svg_finalContITree_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (absIds_c : List LLBCSharp.AbsId) :
     LLBCSharp.finalContITree (E := SpecE)
-      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl [] []).toSymbolicFunDecl absIds_c =
+      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl absIds_c =
       fun _ => ITree.ret (.lit .unit, []) := by
   funext ρ
   have hm_any : ∀ R, LLBC.Ty.hasMutBorrowsIn R τ = false :=
@@ -1305,12 +1303,12 @@ private theorem svg_finalContITree_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).ha
     LLBC.TyList.hasMutBorrowsIn, hm_any]
 
 private theorem svg_k_exit_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false) :
-    synthExitContsFlat (E := SpecE) svgFinalHint (fun _ => τ) [] []
+    synthExitContsFlat (E := SpecE) svgFinalHint (fun _ => τ)
       swapViaGuardsGenDeriv.hinitOf swapViaGuardsGenDeriv.hexitOf =
       [fun ρ => ITree.bind
         (match ρ.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
         (fun _ => ITree.ret (.lit .unit, []))] := by
-  erw [synthExitContsFlat_singleton svgFinalHint (fun _ => τ) [] [] _ _ svgFinalHint_exit]
+  erw [synthExitContsFlat_singleton svgFinalHint (fun _ => τ) _ _ svgFinalHint_exit]
   rw [svg_finalContITree_eq τ hnb]
   dsimp only [finalSymRelOf, svgFinal]
   rfl
@@ -1322,7 +1320,7 @@ private theorem svg_initSymWrap_eq (τ : LLBC.Ty)
     (k_body : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE))
     (dv1 dv2 : LLBC.DataVal) :
     LLBCSharp.initSymWrapITree
-      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl
       (SubstInitFinal.flatAbsIds swapViaGuardsGenDecl (fun _ => τ)
         swapViaGuardsGenDeriv.absIdsOf (SubstInitFinal.initMainImpIdsOf swapViaGuardsGenDeriv.hinitOf))
       (swapViaGuardsGenDeriv.paramValsOf.map (substGVal (fun _ => τ)))

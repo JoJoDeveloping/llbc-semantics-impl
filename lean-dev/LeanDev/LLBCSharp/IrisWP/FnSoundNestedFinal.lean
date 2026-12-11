@@ -4545,30 +4545,29 @@ theorem finalSym_absFrac_values_gen
       · exact hno e_i.ℓ_ext
     rw [hnb] at hdom; cases h : fracsAbsOut B.absId e_i.ℓ_ext <;> simp_all
 
-theorem finalSym_nested_env_ret_extract_safe {hlc : HasLC} {GF : BundledGFunctors}
+private theorem finalSym_nested_env_ret_extract_sym {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {E : CoPset}
-    {fd : SafeFunDecl} {absIds : List AbsId}
+    {fd_sym : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {_paramVals : List Val}
     {Ω₀ Ω' : State} {v_out : Val}
     {A_out_ret_main : RegionVar → List Val × List AbsProj}
     {A_out_ret_pipe : RegionVar → List AbsProj}
     {A_sig : List RegionAbs}
-    (hnodupVars : (fd.toSymbolicFunDecl.retVar ::
-      (fd.toSymbolicFunDecl.params.map Prod.fst ++ fd.toSymbolicFunDecl.locals.map Prod.fst)).Nodup)
-    (hfinal : FinalSym fd.toSymbolicFunDecl absIds A_ext Ω₀ Ω' (fd.toSymbolicFunDecl.finalSymState v_out A_sig))
-    (hret_out : ProjOutputNested Ω' fd.toSymbolicFunDecl.retTy v_out A_out_ret_main A_out_ret_pipe)
+    (hnodupVars : (fd_sym.retVar ::
+      (fd_sym.params.map Prod.fst ++ fd_sym.locals.map Prod.fst)).Nodup)
+    (hfinal : FinalSym fd_sym absIds A_ext Ω₀ Ω' (fd_sym.finalSymState v_out A_sig))
+    (hret_out : ProjOutputNested Ω' fd_sym.retTy v_out A_out_ret_main A_out_ret_pipe)
     (hA_ret_mem : ∀ r ℓ v, .loanShr ℓ v ∈ (A_out_ret_main r).1 →
       ∃ A ∈ A_sig, .loanShr ℓ v ∈ A.vals)
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)}
     {symBs : List InitSymBLeaf}
     (hsymBs_ext_nd : ((symBs.filter InitSymBLeaf.isOwned).map InitSymBLeaf.σ_ext).Nodup)
     {paramBlocks localBlocks' : List PL.BlockId} {retBlock : PL.BlockId}
-    (hb_len : paramBlocks.length = fd.decl.params.length)
-    (hl_loc_len : localBlocks'.length = fd.decl.locals.length)
+    (hb_len_s : paramBlocks.length = fd_sym.params.length)
+    (hl_loc_s : localBlocks'.length = fd_sym.locals.length)
     {ctx₁ : NestedResCtx GF} {ρ₁ : SemEnv Eff}
-    (hrwf₁ : NestedReorgBaseWF (fd.toSymbolicFunDecl.finalSymState v_out A_sig) ρ₁) :
-    let fd_sym := fd.toSymbolicFunDecl
+    (hrwf₁ : NestedReorgBaseWF (fd_sym.finalSymState v_out A_sig) ρ₁) :
     let Ω₁_st := fd_sym.finalSymState v_out A_sig
     OwnStateNestedBaseFrameAt (GF := GF) (Eff := Eff) γt E
       (entryBMap fd_sym paramBlocks localBlocks' retBlock)
@@ -4631,11 +4630,7 @@ theorem finalSym_nested_env_ret_extract_safe {hlc : HasLC} {GF : BundledGFunctor
           OwnAbsListNested γt E L S S_sym ρ₁ ctx₁ fracsAbsReq fracsAbsOut A_sig
             (edgesExtraOuts edges) (edgesExtraIns edges)
             (edgesExtraShrOuts edges) (edgesExtraShrIns edges)) := by
-  intro fd_sym Ω₁_st
-  have hb_len_s : paramBlocks.length = fd_sym.params.length := by
-    simpa [fd_sym, SafeFunDecl.toSymbolicFunDecl, toSymbolicFunDecl] using hb_len
-  have hl_loc_s : localBlocks'.length = fd_sym.locals.length := by
-    simpa [fd_sym, SafeFunDecl.toSymbolicFunDecl, toSymbolicFunDecl] using hl_loc_len
+  intro Ω₁_st
   have hlen_pl_blk : (paramBlocks ++ localBlocks').length = (fd_sym.params ++ fd_sym.locals).length := by
     simp [hb_len_s, hl_loc_s]
   have hnd_pl : ((fd_sym.params ++ fd_sym.locals).map Prod.fst).Nodup := by
@@ -4803,6 +4798,97 @@ theorem finalSym_nested_env_ret_extract_safe {hlc : HasLC} {GF : BundledGFunctor
       exact ⟨(hqt_orig ℓ q hq).1, (hqt_orig ℓ q hq).2, h3⟩
   iframe Hbvs Hret_pt Hraw_ret Hpool' Habs_rem
 
+theorem finalSym_nested_env_ret_extract_safe {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {γt : LLBC.ThreadId} {E : CoPset}
+    {fd : SafeFunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {_paramVals : List Val}
+    {Ω₀ Ω' : State} {v_out : Val}
+    {A_out_ret_main : RegionVar → List Val × List AbsProj}
+    {A_out_ret_pipe : RegionVar → List AbsProj}
+    {A_sig : List RegionAbs}
+    (hnodupVars : (fd.toSymbolicFunDecl.retVar ::
+      (fd.toSymbolicFunDecl.params.map Prod.fst ++ fd.toSymbolicFunDecl.locals.map Prod.fst)).Nodup)
+    (hfinal : FinalSym fd.toSymbolicFunDecl absIds A_ext Ω₀ Ω' (fd.toSymbolicFunDecl.finalSymState v_out A_sig))
+    (hret_out : ProjOutputNested Ω' fd.toSymbolicFunDecl.retTy v_out A_out_ret_main A_out_ret_pipe)
+    (hA_ret_mem : ∀ r ℓ v, .loanShr ℓ v ∈ (A_out_ret_main r).1 →
+      ∃ A ∈ A_sig, .loanShr ℓ v ∈ A.vals)
+    {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)}
+    {symBs : List InitSymBLeaf}
+    (hsymBs_ext_nd : ((symBs.filter InitSymBLeaf.isOwned).map InitSymBLeaf.σ_ext).Nodup)
+    {paramBlocks localBlocks' : List PL.BlockId} {retBlock : PL.BlockId}
+    (hb_len : paramBlocks.length = fd.decl.params.length)
+    (hl_loc_len : localBlocks'.length = fd.decl.locals.length)
+    {ctx₁ : NestedResCtx GF} {ρ₁ : SemEnv Eff}
+    (hrwf₁ : NestedReorgBaseWF (fd.toSymbolicFunDecl.finalSymState v_out A_sig) ρ₁) :
+    let fd_sym := fd.toSymbolicFunDecl
+    let Ω₁_st := fd_sym.finalSymState v_out A_sig
+    OwnStateNestedBaseFrameAt (GF := GF) (Eff := Eff) γt E
+      (entryBMap fd_sym paramBlocks localBlocks' retBlock)
+      (shrExtFullFold paramShrs.flatten)
+      (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) ctx₁ Ω₁_st ρ₁
+      (initExtSymCtx symBs) ⊢
+      LLBC.Iris.LUpd γt E iprop(
+        ∃ (bvs : List (PL.BlockId × PL.PLVal)) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+            (L : Loan → LLBC.Loan) (S : ShrCtx) (S_sym : SymCtx)
+            (fracsAbsReq fracsAbsOut : AbsId → FracMap) (f_pool : FracMap) (ls_pool : List Loan)
+            (edges : List (HandoffEdge GF))
+            (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+            (muts_ret : List RetMutLeaf) (shrs_ret : List RetShrLeaf)
+            (symBs_ret nestedSymBs_ret : List RetSymBLeaf),
+          ⌜bvs.map Prod.fst = paramBlocks ++ localBlocks' ∧
+            (∀ b ∈ symBs, b.isOwned = Bool.true → S_sym b.σ_ext = some b.real) ∧
+            RetProjBundleNested L S S_sym fd_sym.retTy A_out_ret_main A_out_ret_pipe v_ret_llbc hv_ret
+              (retShrEnvFold shrs_ret) FracMap.empty shrRets muts_ret shrs_ret symBs_ret nestedSymBs_ret ∧
+            ls_pool.Nodup ∧
+            (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
+            (∀ ℓ, ∀ A ∈ A_sig, A.containsLoanShr ℓ = Bool.true →
+              optQpLe (fracsAbsReq A.absId ℓ)
+                (optQpAdd (f_pool ℓ) (optQpAdd (retShrFold shrs_ret ℓ) (foldAbsFrac A_sig fracsAbsOut ℓ)))) ∧
+            (∀ ℓ q, shrExtFullFold paramShrs.flatten ℓ = some q →
+              Ω₁_st.containsBorrowShrRes ℓ ∧ ¬ Ω₁_st.containsLoanShr ℓ ∧
+                optQpAdd (f_pool ℓ) (optQpAdd (retShrFold shrs_ret ℓ) (foldAbsFrac A_sig fracsAbsOut ℓ)) = some q) ∧
+            (∀ ℓ ℓ_pl, initLoanExt muts paramShrs.flatten ℓ = some ℓ_pl → L ℓ = ℓ_pl) ∧
+            (∀ ℓ us, initShrExt paramShrs.flatten ℓ = some us → S ℓ = some us) ∧
+            HandoffEdgesWF Ω₁_st edges ∧
+            (∀ A ∈ A_sig, ∀ ℓ, (fracsAbsOut A.absId ℓ).isSome = A.containsTopBorrowShrRes ℓ) ∧
+            (if fd_sym.retTy == .unit then hv_ret = .lit .unit
+              else ρ₁.getVar (.prog fd_sym.retVar) = some hv_ret) ∧
+            (∀ r hvs,
+              (llbcMutProjSlotsAt r fd_sym.retTy v_ret_llbc = [] ∨
+                llbcNestedRetMutProjSlotsAt r fd_sym.retTy v_ret_llbc = []) →
+              hvs.length =
+                (llbcMutProjSlotsAt r fd_sym.retTy v_ret_llbc ++
+                  llbcNestedRetMutProjSlotsAt r fd_sym.retTy v_ret_llbc).length →
+              (concreteProjMut (GF := GF) γt r
+                (llbcMutProjSlotsAt r fd_sym.retTy v_ret_llbc ++
+                  llbcNestedRetMutProjSlotsAt r fd_sym.retTy v_ret_llbc) hvs ⊢
+                absProjMutInputs γt S_sym (A_out_ret_main r).2 hvs)) ∧
+            (∀ r,
+              (rawShrTokBag (GF := GF) γt
+                  (shrTokAt r ((symBs_ret ++ nestedSymBs_ret).flatMap RetSymBLeaf.shrRets)) ∗
+                concreteProjShr γt r
+                  (adtShrSlotsAt r fd_sym.retTy v_ret_llbc ++
+                    llbcNestedAdtShrSlotsAt r fd_sym.retTy v_ret_llbc) ⊢
+                absProjShrInputs γt S_sym (A_out_ret_main r).2)) ∧
+            (∀ P ∈ A_sig,
+              (ctx₁.consumers P.absId).Nodup ∧
+              (∀ cid, cid ∈ ctx₁.consumers P.absId ↔ ∃ C ∈ A_sig, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+              (∀ cid, ctx₁.edgeChildTys P.absId cid = P.edgeOutTysFor cid) ∧
+              ctx₁.consumers P.absId = P.consumers) ∧
+            (∀ A ∈ A_sig, ∀ p ∈ A.projs, p.isPending = Bool.false →
+              ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))⌝ ∗
+          PL.Iris.ownBlocks bvs ∗ (retBlock ↦var[γt] v_ret_llbc) ∗
+          rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
+          shrTokBag γt L S f_pool ls_pool ∗
+          OwnAbsListNested γt E L S S_sym ρ₁ ctx₁ fracsAbsReq fracsAbsOut A_sig
+            (edgesExtraOuts edges) (edgesExtraIns edges)
+            (edgesExtraShrOuts edges) (edgesExtraShrIns edges)) :=
+  finalSym_nested_env_ret_extract_sym (_paramVals := _paramVals)
+    hnodupVars hfinal hret_out hA_ret_mem hsymBs_ext_nd
+    (by simpa [SafeFunDecl.toSymbolicFunDecl, toSymbolicFunDecl] using hb_len)
+    (by simpa [SafeFunDecl.toSymbolicFunDecl, toSymbolicFunDecl] using hl_loc_len) hrwf₁
+
 theorem finalSym_nested_env_ret_extract {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {E : CoPset}
@@ -4889,8 +4975,10 @@ theorem finalSym_nested_env_ret_extract {hlc : HasLC} {GF : BundledGFunctors}
           OwnAbsListNested γt E L S S_sym ρ₁ ctx₁ fracsAbsReq fracsAbsOut A_sig
             (edgesExtraOuts edges) (edgesExtraIns edges)
             (edgesExtraShrOuts edges) (edgesExtraShrIns edges)) :=
-  finalSym_nested_env_ret_extract_safe (fd := SafeFunDecl.ofDecl fd) (_paramVals := _paramVals)
-    hnodupVars hfinal hret_out hA_ret_mem hsymBs_ext_nd hb_len hl_loc_len hrwf₁
+  finalSym_nested_env_ret_extract_sym (_paramVals := _paramVals)
+    hnodupVars hfinal hret_out hA_ret_mem hsymBs_ext_nd
+    (by simpa [toSymbolicFunDecl] using hb_len)
+    (by simpa [toSymbolicFunDecl] using hl_loc_len) hrwf₁
 
 end ExitExtractionNested
 

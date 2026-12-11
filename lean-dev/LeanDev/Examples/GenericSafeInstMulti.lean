@@ -102,8 +102,6 @@ private theorem mem_of_list_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : �
 
 private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (outs : List LLBC.RegionVar)
-    {rem : List (LLBC.RegionVar × List LLBC.Ty)}
-    {remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty)}
     (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10, outlivesRegions := outs }])
     (hval : validTySubstMultiBool gfd.tyParams gfd.regions θ = true)
     (h1 : (∀ p ∈ gfd.params, SubstInitFinalDagFanout.tvarIn gfd.tyParams p.2 = true) ∧
@@ -121,12 +119,12 @@ private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hnotin : 10 ∉ gfd.regions)
     (hout_dag : (LLBCSharp.toSymbolicTy (θ 0)).hasBorrows = true →
       ∀ rs ∈ outs, rs ∈ gfd.outerRegionsOfImplicit 10)
-    (hdag : let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
       (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
       fd.isStage1bNested2Sig = false) :
-    FunDeclDagSubstWFFanout gfd θ rem remE := by
+    FunDeclDagSubstWFFanout gfd θ := by
   refine ⟨validTySubstMultiBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
@@ -195,20 +193,20 @@ private theorem swap_eval_valid_fanout (θ : TySubst) :
 
 noncomputable def swapSemDagFanout (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] []
+  synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ
     swapGenDeriv swapFinalHint
 
 theorem swapMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv swapMutPairSafeDecl.toSymbolicFunDecl
       (swapSemDagFanout (θ_mutPair 2 3) prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout swapGenDecl (θ_mutPair 2 3) [] [] :=
+  have hwf : FunDeclDagSubstWFFanout swapGenDecl (θ_mutPair 2 3) :=
     dagSubstWF_fanout_single_tp0 (gfd := swapGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv (θ_mutPair 2 3) [] [] hwf swapGenDeriv swapFinalHint
+    prog fnEnv (θ_mutPair 2 3) hwf swapGenDeriv swapFinalHint
     (swap_eval_valid_fanout (θ_mutPair 2 3)) ?_
     (hexit_taint := by
       intro p hp hret
@@ -236,7 +234,7 @@ theorem swapMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEn
     rw [hqe] at hl; change l ∈ [] at hl; cases hl
   · intro c hc
     have hce : c = 2 ∨ c = 3 :=
-      (by decide : ∀ x ∈ (substGFunDecl (θ_mutPair 2 3) swapGenDecl [] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDecl (θ_mutPair 2 3) swapGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2 ∨ x = 3) c hc
     rcases hce with rfl | rfl <;> rfl
 
@@ -313,20 +311,20 @@ private theorem fMut2_eval_valid_fanout (θ : TySubst) :
 
 noncomputable def fMut2SemDagFanout (θ : TySubst) (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     FnSem EmptyE :=
-  synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ [] []
+  synthGenFnSemDagFanout (fun _ _ => none) (fun _ _ => none) prog fnEnv θ
     fMut2GenDeriv fMut2FinalHint
 
 theorem fMut2MutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv fMut2MutPairSafeDecl.toSymbolicFunDecl
       (fMut2SemDagFanout (θ_mutPair 2 3) prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout fMut2GenDecl (θ_mutPair 2 3) [] [] :=
+  have hwf : FunDeclDagSubstWFFanout fMut2GenDecl (θ_mutPair 2 3) :=
     dagSubstWF_fanout_single_tp0 (gfd := fMut2GenDecl) [0, 1] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) (fun _ _ => none)
-    prog fnEnv (θ_mutPair 2 3) [] [] hwf fMut2GenDeriv fMut2FinalHint
+    prog fnEnv (θ_mutPair 2 3) hwf fMut2GenDeriv fMut2FinalHint
     (fMut2_eval_valid_fanout (θ_mutPair 2 3)) ?_
     (hexit_taint := by
       intro p hp hret
@@ -354,7 +352,7 @@ theorem fMut2MutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnE
     rw [hqe] at hl; change l ∈ [] at hl; cases hl
   · intro c hc
     have hce : c = 2 ∨ c = 3 :=
-      (by decide : ∀ x ∈ (substGFunDecl (θ_mutPair 2 3) fMut2GenDecl [] []).toSymbolicFunDecl.nestedInnerRegionsDag,
+      (by decide : ∀ x ∈ (substGFunDecl (θ_mutPair 2 3) fMut2GenDecl).toSymbolicFunDecl.nestedInnerRegionsDag,
         x = 2 ∨ x = 3) c hc
     rcases hce with rfl | rfl <;> rfl
 
@@ -582,25 +580,21 @@ private theorem choose_eval_valid_mutPair :
          intro h; cases h)
 
 noncomputable def chooseSemDagFanout (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  synthGenFnSemDagFanout (fun _ _ => none) chooseRelHint prog fnEnv θ rem []
+  synthGenFnSemDagFanout (fun _ _ => none) chooseRelHint prog fnEnv θ
     chooseGenDeriv chooseFinalHint
 
 theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseMutPairSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout (θ_mutPair 2 3) (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl)
-        prog fnEnv) := by
-  have hwf : FunDeclDagSubstWFFanout chooseGenDecl (θ_mutPair 2 3)
-      (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl) [] :=
+      (chooseSemDagFanout (θ_mutPair 2 3) prog fnEnv) := by
+  have hwf : FunDeclDagSubstWFFanout chooseGenDecl (θ_mutPair 2 3) :=
     dagSubstWF_fanout_single_tp0 (gfd := chooseGenDecl) [0] (by decide) (by decide)
       ⟨by solve_gty_bool, by solve_gty_bool, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by solve_gty_bool, by solve_gty_bool,
         by decide, by decide, by decide, rfl⟩
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) chooseRelHint
-    prog fnEnv (θ_mutPair 2 3) (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl) []
-    hwf chooseGenDeriv chooseFinalHint
+    prog fnEnv (θ_mutPair 2 3) hwf chooseGenDeriv chooseFinalHint
     choose_eval_valid_mutPair ?_
     (heval_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, GenDeriv.SOf, chooseGenDeriv,
@@ -687,8 +681,7 @@ theorem chooseMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : Fn
     rcases hce with rfl | rfl <;> rfl
 
 noncomputable def f_sem_choose_mut_pair : FnSem EmptyE :=
-  chooseSemDagFanout (θ_mutPair 2 3) (inferSubstRemSlotTys (θ_mutPair 2 3) chooseGenDecl) []
-    (fun _ => none)
+  chooseSemDagFanout (θ_mutPair 2 3) [] (fun _ => none)
 
 theorem chooseMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax bx cy dy : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}

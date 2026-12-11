@@ -486,9 +486,7 @@ def pairSwapMutPairSafeDecl : SafeFunDecl :=
             (.assign (.var "ret" outTy)
               (.op (.pair (.move (.proj (.var "p" inTy) .snd))
                           (.move (.proj (.var "p" inTy) .fst)))))
-            .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+            .ret } }
 
 theorem pairSwapMutPairSafeDecl_wf :
     funDeclNestedSigWF pairSwapMutPairSafeDecl.toSymbolicFunDecl = true := by decide
@@ -510,7 +508,7 @@ private theorem pairSwapMutPair_exit_valid :
 noncomputable def pairSwapMutPairSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
   synthGenFnSemFlatExpandFanout efLoanOf efSymOf
     (noReorgHintEF pairSwapGenDecl.tyParams) (noRelHintEF pairSwapGenDecl.tyParams)
-    prog fnEnv θ_mutPair_pairSwap [] [] pairSwapGenDeriv pairSwapFinalHint
+    prog fnEnv θ_mutPair_pairSwap pairSwapGenDeriv pairSwapFinalHint
 
 noncomputable def f_sem_pair_swap_mut_pair : FnSem EmptyE :=
   pairSwapMutPairSem [] (fun _ => none)
@@ -519,12 +517,12 @@ theorem pairSwapMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : 
     BorrowChecksSafeNested prog fnEnv pairSwapMutPairSafeDecl.toSymbolicFunDecl
       f_sem_pair_swap_mut_pair := by
   change BorrowChecksSafeNested prog fnEnv
-    (substGFunDecl θ_mutPair_pairSwap pairSwapGenDecl [] []).toSymbolicFunDecl
+    (substGFunDecl θ_mutPair_pairSwap pairSwapGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlatExpandFanout efLoanOf efSymOf
       (noReorgHintEF pairSwapGenDecl.tyParams) (noRelHintEF pairSwapGenDecl.tyParams)
-      prog fnEnv θ_mutPair_pairSwap [] [] pairSwapGenDeriv pairSwapFinalHint)
+      prog fnEnv θ_mutPair_pairSwap pairSwapGenDeriv pairSwapFinalHint)
   exact borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with
-    efLoanOf efSymOf _ _ prog fnEnv θ_mutPair_pairSwap [] []
+    efLoanOf efSymOf _ _ prog fnEnv θ_mutPair_pairSwap
     efLoanOf_inj efSymOf_inj
     (pairSwapWF_of_bool θ_mutPair_pairSwap (by decide) (by decide) (by decide) (by decide) (by decide))
     pairSwapGenDeriv pairSwapFinalHint
@@ -732,9 +730,7 @@ def pairSwapSameMutPairSafeDecl : SafeFunDecl :=
             (.assign (.var "ret" outTy)
               (.op (.pair (.move (.proj (.var "p" inTy) .snd))
                           (.move (.proj (.var "p" inTy) .fst)))))
-            .ret }
-    remSlotTys := []
-    remEdgeSlotTys := [] }
+            .ret } }
 
 theorem pairSwapSameMutPairSafeDecl_wf :
     funDeclNestedSigWF pairSwapSameMutPairSafeDecl.toSymbolicFunDecl = true := by decide
@@ -760,7 +756,7 @@ private theorem pairSwapSameMutPair_exit_valid :
 noncomputable def pairSwapSameMutPairSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
   synthGenFnSemFlatExpandFanout efLoanOf efSymOf
     (noReorgHintEF pairSwapGenDecl.tyParams) (noRelHintEF pairSwapGenDecl.tyParams)
-    prog fnEnv θ_sameMutPair_pairSwap [] [] pairSwapGenDeriv pairSwapFinalHint
+    prog fnEnv θ_sameMutPair_pairSwap pairSwapGenDeriv pairSwapFinalHint
 
 noncomputable def f_sem_pair_swap_same_mut_pair : FnSem EmptyE :=
   pairSwapSameMutPairSem [] (fun _ => none)
@@ -769,12 +765,12 @@ theorem pairSwapSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEn
     BorrowChecksSafeNested prog fnEnv pairSwapSameMutPairSafeDecl.toSymbolicFunDecl
       f_sem_pair_swap_same_mut_pair := by
   change BorrowChecksSafeNested prog fnEnv
-    (substGFunDecl θ_sameMutPair_pairSwap pairSwapGenDecl [] []).toSymbolicFunDecl
+    (substGFunDecl θ_sameMutPair_pairSwap pairSwapGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlatExpandFanout efLoanOf efSymOf
       (noReorgHintEF pairSwapGenDecl.tyParams) (noRelHintEF pairSwapGenDecl.tyParams)
-      prog fnEnv θ_sameMutPair_pairSwap [] [] pairSwapGenDeriv pairSwapFinalHint)
+      prog fnEnv θ_sameMutPair_pairSwap pairSwapGenDeriv pairSwapFinalHint)
   exact borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with
-    efLoanOf efSymOf _ _ prog fnEnv θ_sameMutPair_pairSwap [] []
+    efLoanOf efSymOf _ _ prog fnEnv θ_sameMutPair_pairSwap
     efLoanOf_inj efSymOf_inj
     (pairSwapWF_of_bool θ_sameMutPair_pairSwap (by decide) (by decide) (by decide) (by decide) (by decide))
     pairSwapGenDeriv pairSwapFinalHint

@@ -18,11 +18,11 @@ theorem nested2AbsIds_length {gfd : GFunDecl} {θ : TySubst}
     {absIds mainImpIds : List LLBCSharp.AbsId}
     (hwf : FunDeclNested2SubstWF gfd θ)
     (hlenAbs : absIds.length = gfd.regions.length)
-    (hlenImp : mainImpIds.length = gfd.implicitRegions.length) (rem remE) :
+    (hlenImp : mainImpIds.length = gfd.implicitRegions.length) :
     (nested2AbsIds gfd θ absIds mainImpIds).length =
-      (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions.length := by
+      (substGFunDecl θ gfd).toSymbolicFunDecl.regions.length := by
   have hval := hwf.1; have hnd := hwf.2.1
-  have hreg_eq : (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.regions =
+  have hreg_eq : (substGFunDecl θ gfd).toSymbolicFunDecl.regions =
       gfd.regions ++ gfd.implicitRegions.flatMap (fun p => tpNested2Regions θ p.1) := by
     change instRegions gfd.tyParams gfd.regions θ = _
     rw [instRegions_eq_nested2 hval hnd, flatMap_tpNested2Regions_eq_implicit hwf]
@@ -65,10 +65,9 @@ theorem nested2AbsIds_length {gfd : GFunDecl} {θ : TySubst}
   simpa [List.length_flatMap, hlen_eq] using hf
 
 theorem nested2PipeIds_length {gfd : GFunDecl} {θ : TySubst} {mainImpIds : List LLBCSharp.AbsId}
-    (hwf : FunDeclNested2SubstWF gfd θ) (hlenImp : mainImpIds.length = gfd.implicitRegions.length)
-    (rem remE) :
+    (hwf : FunDeclNested2SubstWF gfd θ) (hlenImp : mainImpIds.length = gfd.implicitRegions.length) :
     (nested2PipeIds gfd θ mainImpIds).length =
-      (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.nestedInnerRegions.length := by
+      (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegions.length := by
   have hval := hwf.1
   rw [fd_nestedInnerRegions_eq_nested2 hwf, flatMap_tpNested2InnerRegions_eq_implicit hwf]
   have haux : ∀ (ids : List LLBCSharp.AbsId) (imps : List (TyParamDecl × LLBC.RegionVar)),
@@ -375,14 +374,13 @@ theorem buildGenAbsList_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loa
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
     (A₀ A₁ : LLBC.RegionVar → List GVal × List GAbsProj)
     (M₀ M₁ : LLBC.RegionVar → List GAbsProj)
-    (P₀ P₁ : LLBC.RegionVar → List GAbsProj)
-    (rem remE) :
+    (P₀ P₁ : LLBC.RegionVar → List GAbsProj) :
     ((buildGenAbsList gfd absIds pipeIds mainImpIds
         (fun r => ((A₀ r).1 ++ (A₁ r).1, (A₀ r).2 ++ (A₁ r).2))
         (fun r => P₀ r ++ P₁ r) (fun r => M₀ r ++ M₁ r)).flatMap
       (substGRegionAbsListNested2 outerLoanOf gfd.tyParams θ)).map
       (fun A => { A with noPureShr := true }) =
-    let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     LLBCSharp.buildNestedAbsList fd.regions fd.nestedInnerRegions
       (nested2AbsIds gfd θ absIds mainImpIds) (nested2PipeIds gfd θ mainImpIds)
       fd.outerRegionsOfInner
@@ -397,13 +395,13 @@ theorem buildGenAbsList_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loa
   have hval := hwf.1; have hnd_id := hwf.2.1; have himp := hwf.2.2.1
   have himp_uniq := hwf.2.2.2.2.2.1
   have hout_imp := hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   have hreg_eq : fd.regions = gfd.regions ++ gfd.implicitRegions.flatMap (fun p => tpNested2Regions θ p.1) := by
     change instRegions gfd.tyParams gfd.regions θ = _
     rw [instRegions_eq_nested2 hval hnd_id, flatMap_tpNested2Regions_eq_implicit hwf]
   have hni_eq : fd.nestedInnerRegions = gfd.implicitRegions.flatMap (fun p => tpNested2InnerRegions θ p.1) := by
     rw [fd_nestedInnerRegions_eq_nested2 hwf, flatMap_tpNested2InnerRegions_eq_implicit hwf]
-  have hout_fn := fd_outerRegionsOfInner_eq_nested2 hwf rem remE
+  have hout_fn := fd_outerRegionsOfInner_eq_nested2 hwf
   have hnd_imps : (gfd.implicitRegions.map Prod.snd).Nodup := (List.nodup_append.mp hnodupRegs).2.1
   have himp_tp_mem : ∀ {tp r_tp}, (tp, r_tp) ∈ gfd.implicitRegions →
       tp ∈ gfd.tyParams ∧ tp.noBorrows = false ∧ tp.implicitRegion = some r_tp := by
@@ -417,8 +415,8 @@ theorem buildGenAbsList_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loa
       obtain ⟨r, hr, heq'⟩ := heq; cases heq'; exact ⟨htp', hnb, hr⟩
   have hnd_r : fd.regions.Nodup :=
     LLBCSharp.wellShapedNested2Sig_nodup (paramTys := fd.params.map Prod.snd) (retTy := fd.retTy)
-      (by rw [nestedInnerRegionsOf_eq_funDecl]; exact fd_nestedInnerRegions_ne_substGFunDecl hwf rem remE)
-      (fd_wellShapedNested2_substGFunDecl hwf rem remE)
+      (by rw [nestedInnerRegionsOf_eq_funDecl]; exact fd_nestedInnerRegions_ne_substGFunDecl hwf)
+      (fd_wellShapedNested2_substGFunDecl hwf)
   have hnd_ni : fd.nestedInnerRegions.Nodup := hnd_r.filter _
   let expFn := fun (aid : LLBCSharp.AbsId) (ρ : LLBC.RegionVar) =>
     ({ absId := nestedTvarAbsId aid 0, regions := [ρ],
@@ -623,9 +621,9 @@ theorem buildGenAbsList_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loa
     let mainPairs := (nested2AbsIds gfd θ absIds mainImpIds).zip fd.regions
     let pipePairs := (nested2PipeIds gfd θ mainImpIds).zip fd.nestedInnerRegions
     have hnd_main : (mainPairs.map Prod.snd).Nodup := by
-      rw [map_snd_zip_eq_self_n2 (nested2AbsIds_length hwf hlenAbs hlenImp rem remE)]; exact hnd_r
+      rw [map_snd_zip_eq_self_n2 (nested2AbsIds_length hwf hlenAbs hlenImp)]; exact hnd_r
     have hnd_pipe : (pipePairs.map Prod.snd).Nodup := by
-      rw [map_snd_zip_eq_self_n2 (nested2PipeIds_length hwf hlenImp rem remE)]; exact hnd_ni
+      rw [map_snd_zip_eq_self_n2 (nested2PipeIds_length hwf hlenImp)]; exact hnd_ni
     have hmain_split : mainPairs =
         (absIds.map (nestedTvarAbsId · 0)).zip gfd.regions ++
         (mainImpIds.zip gfd.implicitRegions).flatMap (fun (id, (tp, _)) =>
@@ -1612,7 +1610,7 @@ theorem initSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
     {θ : TySubst} (hwf : FunDeclNested2SubstWF gfd θ)
     (hdisj : ExplicitLoansDisjoint outerLoanOf Ω₀) :
-    LLBCSharp.InitSym ((substGFunDecl θ gfd [] []).toSymbolicFunDecl)
+    LLBCSharp.InitSym ((substGFunDecl θ gfd).toSymbolicFunDecl)
       (nested2AbsIds gfd θ absIds (initMainImpIds hinit))
       (lowerNested2MainMap outerLoanOf gfd.tyParams θ A_ext M_ext)
       (paramVals.map (substGValNested2 outerLoanOf θ))
@@ -1621,7 +1619,7 @@ theorem initSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
   rcases hwf with ⟨hval, hnd_id, himp, hnoBor_imp, _himp_disj_fn, himp_uniq, hparam_tv, _hret_tv,
     hparam_exp, _hret_exp, hparam_top, _hret_top, _hparam_nem, _hret_nem, hparam_adt, _hret_adt,
     _himp_used, houtlives, htp_out, hout_imp, _hrem_empty, _hfd_props⟩
-  let fd := (substGFunDecl θ gfd [] []).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   cases hinit
   rename_i pipeIds mainImpIds A_out P_out M_out A_in hlenAbs hlenPipe hlenImp hnodupAll hnodupVars hnodupRegs
     hext hparams hdisjExtParams hdisjExtParamsSym hA_in hΩ
@@ -1681,10 +1679,10 @@ theorem initSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
                 (lowerNested2MainMap outerLoanOf gfd.tyParams θ A_out M_out ρ).2)
       (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee) := by
     have hmut : fd.hasMutSignature = true :=
-      fd_hasMutSignature_true_of_nestedInner_ne (fd_nestedInnerRegions_ne_substGFunDecl hwf_cp [] [])
+      fd_hasMutSignature_true_of_nestedInner_ne (fd_nestedInnerRegions_ne_substGFunDecl hwf_cp)
     simp only [hmut, Bool.true_or, A_in_c, hA_in]
     exact buildGenAbsList_substNested2 outerLoanOf gfd θ hwf_cp hlenAbs hlenImp hnodupRegs
-      A_ext A_out M_ext M_out P_ext P_out [] []
+      A_ext A_out M_ext M_out P_ext P_out
   have hstate_eq : taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀) =
       fd.initSymState (paramVals.map (substGValNested2 outerLoanOf θ)) A_in_c := by
     rw [hΩ]
@@ -1712,8 +1710,8 @@ theorem initSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
     · simp only [A_in_c]
       exact List.map_congr_left fun A _ => by cases A; simp [taintAbsNoPureShr]
   rw [hstate_eq]
-  have hne : fd.nestedInnerRegions ≠ [] := fd_nestedInnerRegions_ne_substGFunDecl hwf_cp [] []
-  have hws2 := fd_wellShapedNested2_substGFunDecl hwf_cp [] []
+  have hne : fd.nestedInnerRegions ≠ [] := fd_nestedInnerRegions_ne_substGFunDecl hwf_cp
+  have hws2 := fd_wellShapedNested2_substGFunDecl hwf_cp
   have hnd_vars_c : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by
     dsimp only [fd]
     rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_params,
@@ -1739,8 +1737,8 @@ theorem initSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
         (hval.hasBorrows_false_of_noBorrows htp hnb)
       simp [har]
   refine LLBCSharp.InitSym.mkNested hne hself_c
-    (nested2AbsIds_length hwf_cp hlenAbs hlenImp [] [])
-    (nested2PipeIds_length hwf_cp hlenImp [] [])
+    (nested2AbsIds_length hwf_cp hlenAbs hlenImp)
+    (nested2PipeIds_length hwf_cp hlenImp)
     (nested2_absIds_nodup gfd θ hnodupAll)
     hext_c hparams_c ?_ ?_ hA_in_c hnd_vars_c hnd_regs_c hws2
     hfd_outlives
@@ -1816,7 +1814,7 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       let P_out := match hfin with | .mk (P_out := P_out) .. => P_out
       let M_out := match hfin with | .mk (M_out := M_out) .. => M_out
       (v_out.containsLoan ℓ = true ∨ GAbsMap.containsLoan A_out P_out M_out ℓ) → outerLoanOf σ ≠ ℓ) :
-    let fd := (substGFunDecl θ gfd [] []).toSymbolicFunDecl
+    let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     let v_out := match hfin with | .mk (v_out := v_out) .. => v_out
     let A_out := match hfin with | .mk (A_out := A_out) .. => A_out
     let M_out := match hfin with | .mk (M_out := M_out) .. => M_out
@@ -1843,7 +1841,7 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
   rcases hwf with ⟨hval, hnd_id, _himp, hnoBor_imp, _himp_disj_fn, himp_uniq, _hparam_tv, hret_tv,
     hparam_exp, hret_exp, hparam_top, hret_top, _hparam_nem, _hret_nem, _hparam_adt, hret_adt,
     _himp_used, _houtlives, _htp_out, hout_imp, hrem_empty, _hfd_props⟩
-  let fd := (substGFunDecl θ gfd [] []).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   cases hinit
   rename_i pipeIds₀ mainImpIds₀ A_out₀ P_out₀ M_out₀ A_in₀ hlenAbs₀ _ hlenImp₀ _ hnodupVars₀ hnodupRegs₀
     hext₀ hparams₀ _ _ hA_in₀ hΩ₀
@@ -1874,14 +1872,14 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
     · exact .inl fun p hp hpr => he ⟨p, hp, hpr⟩
   rw [hlinks_nil] at hA_sig
   have hret_ty_eq : fd.retTy = substGTySym θ gfd.retTy :=
-    SubstInitFinal.toSymbolicFunDecl_substGFunDecl_retTy θ gfd [] []
+    SubstInitFinal.toSymbolicFunDecl_substGFunDecl_retTy θ gfd
   have hret₀_c := taintAllNoPureShr_projOutputNested (projOutputGen_substNested2 outerLoanOf hinj hval hnd_id himp_uniq' himp_disj'
     hret₀ hret_tv hret_exp hret_top hret_adt hdisj₀ hnoLoan_ret)
   have hret'_c := taintAllNoPureShr_projOutputNested (projOutputGen_substNested2 outerLoanOf hinj hval hnd_id himp_uniq' himp_disj'
     hret' hret_tv hret_exp hret_top hret_adt hdisj' hnoLoan_ret)
   rw [← hret_ty_eq] at hret₀_c hret'_c
   have hmut : fd.hasMutSignature = true :=
-    fd_hasMutSignature_true_of_nestedInner_ne (fd_nestedInnerRegions_ne_substGFunDecl hwf_cp [] [])
+    fd_hasMutSignature_true_of_nestedInner_ne (fd_nestedInnerRegions_ne_substGFunDecl hwf_cp)
   let A_sig_c := LLBCSharp.buildNestedAbsList fd.regions fd.nestedInnerRegions
     (nested2AbsIds gfd θ absIds mainImpIds₁) (nested2PipeIds gfd θ mainImpIds₁)
     fd.outerRegionsOfInner (fun _ => [])
@@ -1896,7 +1894,7 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       fun A => { A with noPureShr := true }) = A_sig_c := by
     simp only [hmut, Bool.true_or, hA_sig, A_sig_c]
     exact buildGenAbsList_substNested2 outerLoanOf gfd θ hwf_cp hlenAbs₀ hlenImp₁ hnodupRegs₀
-      A_out₁ A_ext M_out₁ M_ext P_out₁ P_ext [] []
+      A_out₁ A_ext M_out₁ M_ext P_out₁ P_ext
   have hstate_eq : taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₁) =
       fd.finalSymState (substGValNested2 outerLoanOf θ v_out₁) A_sig_c := by
     rw [hΩ₁]
@@ -1916,8 +1914,8 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       List.map_congr_left fun A _ => by cases A; simp [taintAbsNoPureShr]]
     exact hA_sig_eq
   refine ⟨hstate_eq, ?_⟩
-  have hne : fd.nestedInnerRegions ≠ [] := fd_nestedInnerRegions_ne_substGFunDecl hwf_cp [] []
-  have hws2 := fd_wellShapedNested2_substGFunDecl hwf_cp [] []
+  have hne : fd.nestedInnerRegions ≠ [] := fd_nestedInnerRegions_ne_substGFunDecl hwf_cp
+  have hws2 := fd_wellShapedNested2_substGFunDecl hwf_cp
   have hself_c : LLBCSharp.hasSelfNestedMut fd.params fd.retTy = false := by
     rw [← hasSelfNestedMutTys_eq_funDecl]
     exact LLBCSharp.wellShapedNested2Sig_noSelfNestedMut
@@ -1925,10 +1923,10 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
   refine LLBCSharp.FinalSym.mkNested
     (A_ext_pipe := lowerNested2PipeMap outerLoanOf gfd.tyParams θ M_ext)
     (links := fun _ => []) hne hself_c
-    (nested2PipeIds_length hwf_cp hlenImp₁ [] [])
+    (nested2PipeIds_length hwf_cp hlenImp₁)
     (nested2_absIds_nodup gfd θ hnodupAll₁)
     ?_ hret₀_c hret'_c (fun _ _ _ h => by cases h)
-    (fun ρ _ => (SubstInitFinal.remSlotTysFor_substGFunDecl_nil gfd θ hrem_empty ρ).symm)
+    (fun ρ _ => (LLBCSharp.FunDecl.remSlotTysFor_nil fd hrem_empty ρ).symm)
     (fun _ _ => rfl) (fun _ _ => rfl) (by simp only [List.flatMap_nil, List.append_nil])
   -- Prove `hpipe₀` from `Ω₀.abs`
   intro p hp
@@ -1967,12 +1965,12 @@ theorem finalSymGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
               (fun r => P_ext r ++ P_out₀ r) (fun r => M_ext r ++ M_out₀ r)))) from
       List.map_congr_left fun A _ => by cases A; simp [taintAbsNoPureShr]]
     exact buildGenAbsList_substNested2 outerLoanOf gfd θ hwf_cp hlenAbs₀ hlenImp₀ hnodupRegs₀
-      A_ext A_out₀ M_ext M_out₀ P_ext P_out₀ [] []
+      A_ext A_out₀ M_ext M_out₀ P_ext P_out₀
   rw [hΩ₀_abs]
   have hp2_mem : p.2 ∈ fd.nestedInnerRegions := (List.of_mem_zip hp).2
   have hp2_reg : p.2 ∈ fd.regions := (List.mem_filter.mp hp2_mem).1
-  have hpipe_len := nested2PipeIds_length hwf_cp hlenImp₁ [] []
-  have hmain_len := nested2AbsIds_length hwf_cp hlenAbs₀ hlenImp₁ [] []
+  have hpipe_len := nested2PipeIds_length hwf_cp hlenImp₁
+  have hmain_len := nested2AbsIds_length hwf_cp hlenAbs₀ hlenImp₁
   have hnd_pipe_pairs : (((nested2PipeIds gfd θ mainImpIds₁).zip fd.nestedInnerRegions).map Prod.snd).Nodup := by
     rw [map_snd_zip_eq_self_n2 hpipe_len]; exact hnd_ni
   have hid_eq := lookupRegionAbsId?_mem_fst_eq hnd_pipe_pairs hp

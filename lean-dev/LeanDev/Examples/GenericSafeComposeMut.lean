@@ -62,12 +62,12 @@ private theorem mutComposeLoanOf_inj : Function.Injective mutComposeLoanOf := fu
   Nat.add_right_cancel (h : _ + 100 = _ + 100)
 
 noncomputable def idMutIntSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  synthGenFnSemFlatExpand mutComposeLoanOf (noReorgHint idGenDecl.tyParams) (noRelHint idGenDecl.tyParams) prog fnEnv (θ_mutInt 2) [] [] idGenDeriv idFinalHint
+  synthGenFnSemFlatExpand mutComposeLoanOf (noReorgHint idGenDecl.tyParams) (noRelHint idGenDecl.tyParams) prog fnEnv (θ_mutInt 2) idGenDeriv idFinalHint
 
 noncomputable def fSemIdMut : FnSem EmptyE := idMutIntSem [] (fun _ => none)
 
 noncomputable def applyIdTwiceMutSem (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  synthGenFnSemFlatExpandCall mutComposeLoanOf applyIdTwiceReorgHint applyIdTwiceRelHint mainIdTwiceMutIntProg fnEnv (θ_mutInt 2) [] [] applyIdTwiceGenDeriv applyIdTwiceFinalHint
+  synthGenFnSemFlatExpandCall mutComposeLoanOf applyIdTwiceReorgHint applyIdTwiceRelHint mainIdTwiceMutIntProg fnEnv (θ_mutInt 2) applyIdTwiceGenDeriv applyIdTwiceFinalHint
 
 noncomputable def fSemApplyIdTwiceMut : FnSem EmptyE := applyIdTwiceMutSem (fun nm => if nm == "id" then some fSemIdMut else none)
 
@@ -522,7 +522,7 @@ private theorem idMut_hbc :
   borrowChecksSafeNested_of_genDeriv_flat_expand_with mutComposeLoanOf
     (noReorgHint idGenDecl.tyParams) (noRelHint idGenDecl.tyParams)
     mainIdTwiceMutIntLP.toSymbolicProg mainIdTwiceMutIntLP.fnEnv
-    (θ_mutInt 2) [] [] mutComposeLoanOf_inj idMutInt_wf idGenDeriv idFinalHint
+    (θ_mutInt 2) mutComposeLoanOf_inj idMutInt_wf idGenDeriv idFinalHint
     (fun σ => by dsimp only [GenDeriv.Ω₀Of, idGenDeriv, GState.FreshLoan, GState.containsLoan, id_Ω₀]; conv => lhs; whnf)
     (by dsimp only [GenDeriv.hevalOf, idGenDeriv]; repeat' constructor; all_goals first | rfl | trivial)
     idMutInt_exit_valid
@@ -533,7 +533,7 @@ private theorem applyIdTwiceMut_hbc :
   have hbc0 : BorrowChecksSafeNested mainIdTwiceMutIntProg (fun nm => if nm == "id" then some fSemIdMut else none)
       applyIdTwiceMutIntSafeDecl.toSymbolicFunDecl fSemApplyIdTwiceMut :=
     borrowChecksSafeNested_of_genDeriv_flat_expand_call_with mutComposeLoanOf applyIdTwiceReorgHint applyIdTwiceRelHint
-      mainIdTwiceMutIntProg _ (θ_mutInt 2) [] [] mutComposeLoanOf_inj applyIdTwiceMutInt_wf
+      mainIdTwiceMutIntProg _ (θ_mutInt 2) mutComposeLoanOf_inj applyIdTwiceMutInt_wf
       applyIdTwiceGenDeriv applyIdTwiceFinalHint
       (fun σ => by dsimp only [GenDeriv.Ω₀Of, applyIdTwiceGenDeriv, GState.FreshLoan, GState.containsLoan, applyIdTwice_Ω₀]; conv => lhs; whnf)
       applyIdTwice_mutInt_eval_valid applyIdTwiceMutInt_exit_valid

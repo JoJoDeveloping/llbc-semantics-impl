@@ -446,11 +446,11 @@ theorem swap_via_guards_int_adequate :
   · refine svg_borrowChecksSafeNested .int validTySubst_swapViaGuards_int rfl rfl (fun _ => rfl)
       (swapViaGuardsExternsOf .int rfl) _ _ rfl rfl rfl rfl ?_ ?_
     · intro fn hfn
-      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .int) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .int) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
           f = "mutex_lock" ∨ f = "guard_deref_mut" ∨ f = "mem_swap" ∨ f = "guard_drop" := by decide
       rcases hmem fn hfn with rfl | rfl | rfl | rfl <;> rfl
     · intro fn hfn
-      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .int) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .int) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
           f = "mutex_lock" ∨ f = "guard_deref_mut" ∨ f = "mem_swap" ∨ f = "guard_drop" := by decide
       rcases hmem fn hfn with rfl | rfl | rfl | rfl <;> rfl
   · intro _ _ _ _ _ γt mid1 mid2 v1 v2
@@ -472,11 +472,11 @@ theorem swap_via_guards_cell_adequate :
   · refine svg_borrowChecksSafeNested (.adt (cellSpec .int)) validTySubst_swapViaGuards_cellInt
       rfl rfl (fun _ => rfl) swapViaGuardsCellExterns _ _ rfl rfl rfl rfl ?_ ?_
     · intro fn hfn
-      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (cellSpec .int)) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (cellSpec .int)) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
           f = "mutex_lock" ∨ f = "guard_deref_mut" ∨ f = "mem_swap" ∨ f = "guard_drop" := by decide
       rcases hmem fn hfn with rfl | rfl | rfl | rfl <;> rfl
     · intro fn hfn
-      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (cellSpec .int)) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (cellSpec .int)) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
           f = "mutex_lock" ∨ f = "guard_deref_mut" ∨ f = "mem_swap" ∨ f = "guard_drop" := by decide
       rcases hmem fn hfn with rfl | rfl | rfl | rfl <;> rfl
   · intro _ _ _ _ _ γt mid1 mid2 cid1 cid2
@@ -499,11 +499,11 @@ theorem swap_via_guards_mutex_adequate :
   · refine svg_borrowChecksSafeNested (.adt (mutexSpec .int)) validTySubst_swapViaGuards_mutexInt
       rfl rfl (fun _ => rfl) swapViaGuardsMutexExterns _ _ rfl rfl rfl rfl ?_ ?_
     · intro fn hfn
-      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (mutexSpec .int)) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (mutexSpec .int)) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
           f = "mutex_lock" ∨ f = "guard_deref_mut" ∨ f = "mem_swap" ∨ f = "guard_drop" := by decide
       rcases hmem fn hfn with rfl | rfl | rfl | rfl <;> rfl
     · intro fn hfn
-      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (mutexSpec .int)) swapViaGuardsGenDecl [] []).toSymbolicFunDecl.body.calledFuns,
+      have hmem : ∀ f ∈ (substGFunDecl (fun _ => .adt (mutexSpec .int)) swapViaGuardsGenDecl).toSymbolicFunDecl.body.calledFuns,
           f = "mutex_lock" ∨ f = "guard_deref_mut" ∨ f = "mem_swap" ∨ f = "guard_drop" := by decide
       rcases hmem fn hfn with rfl | rfl | rfl | rfl <;> rfl
   · intro _ _ _ _ _ γt mid1 mid2 in1 in2

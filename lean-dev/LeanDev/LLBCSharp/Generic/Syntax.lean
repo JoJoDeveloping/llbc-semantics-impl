@@ -933,7 +933,8 @@ structure GFunSig where
   pureShrOk : Bool := true
   deriving DecidableEq, Repr, Inhabited
 
-/-- Generic function declaration with type parameters, generic body, and optional slot hints. -/
+/-- Generic function declaration with type parameters and generic body
+    (residual borrow slots are inferred purely from the instantiated signature). -/
 structure GFunDecl where
   name : LLBC.FunName
   tyParams : List TyParamDecl := []
@@ -944,8 +945,6 @@ structure GFunDecl where
   retTy : GTy
   body : GStmt
   outlives : List (LLBC.RegionVar × LLBC.RegionVar) := []
-  remSlotTys : List (LLBC.RegionVar × List GTy) := []
-  remEdgeSlotTys : List ((LLBC.RegionVar × LLBC.RegionVar) × List GTy) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- Generic program (`List GFunDecl`). -/
@@ -1231,11 +1230,9 @@ def substGFunSig (θ : TySubst) (gsig : GFunSig) : LLBC.FunSig :=
     outlives := instOutlives gsig.tyParams gsig.outlives θ
     pureShrOk := gsig.pureShrOk }
 
-/-- Instantiate a `GFunDecl` under `θ` into a non-TCB `LLBCSharp.SafeFunDecl`. -/
-def substGFunDecl (θ : TySubst) (gfd : GFunDecl)
-    (remSlotTys : List (LLBC.RegionVar × List LLBC.Ty) := [])
-    (remEdgeSlotTys : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty) := []) :
-    LLBCSharp.SafeFunDecl :=
+/-- Instantiate a `GFunDecl` under `θ` into a `LLBCSharp.SafeFunDecl` (residual slots are
+    inferred automatically from the instantiated signature). -/
+def substGFunDecl (θ : TySubst) (gfd : GFunDecl) : LLBCSharp.SafeFunDecl :=
   { decl :=
       { name := gfd.name
         regions := instRegions gfd.tyParams gfd.regions θ
@@ -1244,9 +1241,7 @@ def substGFunDecl (θ : TySubst) (gfd : GFunDecl)
         retVar := gfd.retVar
         retTy := substGTy θ gfd.retTy
         body := substGStmt θ gfd.body
-        outlives := instOutlives gfd.tyParams gfd.outlives θ }
-    remSlotTys := gfd.remSlotTys.map (fun (ρ, τs) => (ρ, τs.map (substGTy θ))) ++ remSlotTys
-    remEdgeSlotTys := gfd.remEdgeSlotTys.map (fun (e, τs) => (e, τs.map (substGTy θ))) ++ remEdgeSlotTys }
+        outlives := instOutlives gfd.tyParams gfd.outlives θ } }
 
 /-- Instantiate a `GProg` under `θ` into a `LLBCSharp.SafeProg`. -/
 def substGProg (θ : TySubst) (gprog : GProg) : LLBCSharp.SafeProg :=

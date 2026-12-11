@@ -589,8 +589,8 @@ private theorem mem_collectNestedOuterRegions_of_containsTvar {tps : List TyPara
     cases hf.symm.trans hct
 
 theorem fd_outerRegionsOfInner_eq_nested2 {gfd : GFunDecl} {θ : TySubst}
-    (hwf : FunDeclNested2SubstWF gfd θ) (rem remE) :
-    let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    (hwf : FunDeclNested2SubstWF gfd θ) :
+    let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     ∀ r : LLBC.RegionVar,
       fd.outerRegionsOfInner r =
         match gfd.tyParams.find? (fun tp =>
@@ -707,16 +707,16 @@ theorem fd_outerRegionsOfInner_eq_nested2 {gfd : GFunDecl} {θ : TySubst}
         rw [hrest]
 
 theorem fd_nestedInnerRegions_eq_nested2 {gfd : GFunDecl} {θ : TySubst}
-    (hwf : FunDeclNested2SubstWF gfd θ) (rem remE) :
-    (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.nestedInnerRegions =
+    (hwf : FunDeclNested2SubstWF gfd θ) :
+    (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegions =
       gfd.tyParams.flatMap (tpNested2InnerRegions θ) := by
-  let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+  let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   have hval := hwf.1
   have hnd := hwf.2.1
   have hreg_eq : fd.regions = gfd.regions ++ gfd.tyParams.flatMap (tpNested2Regions θ) := by
     change instRegions gfd.tyParams gfd.regions θ = _
     exact instRegions_eq_nested2 hval hnd
-  have hout := fd_outerRegionsOfInner_eq_nested2 hwf rem remE
+  have hout := fd_outerRegionsOfInner_eq_nested2 hwf
   have hfilter : ∀ r, LLBCSharp.isNestedInnerRegion fd.params fd.retTy r =
       (gfd.tyParams.any fun tp => match LLBCSharp.toSymbolicTy (θ tp.id) with
         | .refMut _ τ_in => τ_in.hasBorrows && (τ_in.allRegions.eraseDups == [r])
@@ -826,17 +826,13 @@ theorem fd_nestedInnerRegions_eq_nested2 {gfd : GFunDecl} {θ : TySubst}
   exact hsub gfd.tyParams (fun _ h => h)
 
 theorem fd_nestedInnerRegions_ne_substGFunDecl {gfd : GFunDecl} {θ : TySubst}
-    (hwf : FunDeclNested2SubstWF gfd θ) (rem remE) :
-    (substGFunDecl θ gfd rem remE).toSymbolicFunDecl.nestedInnerRegions ≠ [] := by
-  have hne := hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have h1 := fd_nestedInnerRegions_eq_nested2 hwf [] []
-  have h2 := fd_nestedInnerRegions_eq_nested2 hwf rem remE
-  rw [h2, ← h1]
-  exact hne
+    (hwf : FunDeclNested2SubstWF gfd θ) :
+    (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegions ≠ [] :=
+  hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 theorem fd_wellShapedNested2_substGFunDecl {gfd : GFunDecl} {θ : TySubst}
-    (hwf : FunDeclNested2SubstWF gfd θ) (rem remE) :
-    let fd := (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+    (hwf : FunDeclNested2SubstWF gfd θ) :
+    let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = true :=
   hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 

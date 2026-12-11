@@ -19,20 +19,18 @@ open LeanDev.ITree (Effect ITree BaseE EmptyE)
 open LeanDev.ITree.Iris (MagicSpecs HasMagicSpecs wpPure wpMWith wpWith_bind_eq wpWith_ret wpWith_wand)
 open LeanDev.LLBCSharp.IrisWP
 
-/-! ## 1. `ExternFunNested` with Signature-Inferred `remSlotTys` -/
+/-! ## 1. `ExternFunNested` Constructors -/
 
-/-- Build an `ExternFunNested Eff` from `(sig, plDecl, fSem)`, populating `remSlotTys`
-    deterministically via `LLBCSharp.inferRemSlotTysFunSig sig`. -/
-def ExternFunNested.inferOf {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
+/-- Build an `ExternFunNested Eff` from `(sig, plDecl, fSem)` (residual slots are inferred
+    automatically from `sig` in `ExternFunNested.toSymbolicStub`). -/
+abbrev ExternFunNested.inferOf {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
     (fSem : LLBCSharp.FnSem Eff) : ExternFunNested Eff :=
-  { sig := sig, plDecl := plDecl, fSem := fSem
-    remSlotTys := LLBCSharp.inferRemSlotTysFunSig sig }
+  { sig := sig, plDecl := plDecl, fSem := fSem }
 
-/-- Build an `ExternFunNested Eff` from a typed Stage 1b model `fLean : FnLeanNested`,
-    populating `remSlotTys` via `LLBCSharp.inferRemSlotTysFunSig sig`. -/
-def ExternFunNested.inferOfFnLeanNested {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
+/-- Build an `ExternFunNested Eff` from a typed Stage 1b model `fLean : FnLeanNested`. -/
+abbrev ExternFunNested.inferOfFnLeanNested {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
     (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) : ExternFunNested Eff :=
-  ExternFunNested.ofFnLeanNested sig plDecl fLean (LLBCSharp.inferRemSlotTysFunSig sig)
+  ExternFunNested.ofFnLeanNested sig plDecl fLean
 
 @[simp] theorem ExternFunNested.inferOf_sig {Eff : Effect} (sig : LLBC.FunSig)
     (plDecl : PL.FunDecl) (fSem : LLBCSharp.FnSem Eff) :
@@ -43,10 +41,6 @@ def ExternFunNested.inferOfFnLeanNested {Eff : Effect} (sig : LLBC.FunSig) (plDe
 @[simp] theorem ExternFunNested.inferOf_fSem {Eff : Effect} (sig : LLBC.FunSig)
     (plDecl : PL.FunDecl) (fSem : LLBCSharp.FnSem Eff) :
     (ExternFunNested.inferOf sig plDecl fSem).fSem = fSem := rfl
-@[simp] theorem ExternFunNested.inferOf_remSlotTys {Eff : Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fSem : LLBCSharp.FnSem Eff) :
-    (ExternFunNested.inferOf sig plDecl fSem).remSlotTys =
-      LLBCSharp.inferRemSlotTysFunSig sig := rfl
 
 /-! ## 2. Pure Borrow-Checking & Soundness Bridges for `LLBC.Prog` -/
 
@@ -305,15 +299,18 @@ private theorem boolArg_flat_lwp
       arg_hvs := [.lit (.bool c)], shrArgs := [],
       hlen_pls := by simp [sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, hparams],
       Φ_panic := iprop(False), Ψ_itree := fun r => iprop(⌜r.1 = .lit (.int n)⌝) }
-  have hsfd_eq : sfd.toSymbolicFunDecl = LLBCSharp.toSymbolicFunDecl fd := by
-    simp [sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl]
   have hparam_sym : idx.fd.params = [("c", .bool)] := by
-    simp [idx, hsfd_eq, LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy,
-      hparams, LLBCSharp.toSymbolicTy]
+    simp [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
+      LLBCSharp.toSymbolicVarTy, hparams, LLBCSharp.toSymbolicTy]
   have hret_sym : idx.fd.retTy = .int := by
-    simp [idx, hsfd_eq, LLBCSharp.toSymbolicFunDecl, hret, LLBCSharp.toSymbolicTy]
-  have hflat_sym : idx.fd.isStage1aFlatSig = Bool.true := by simpa [idx, hsfd_eq] using hflat
-  have hnoMut_sym : idx.fd.hasMutSignature = Bool.false := by simpa [idx, hsfd_eq] using hnoMut
+    simp [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
+      hret, LLBCSharp.toSymbolicTy]
+  have hflat_sym : idx.fd.isStage1aFlatSig = Bool.true := by
+    simpa [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
+      LLBCSharp.FunDecl.isStage1aFlatSig, LLBCSharp.FunDecl.nestedInnerRegionsDag] using hflat
+  have hnoMut_sym : idx.fd.hasMutSignature = Bool.false := by
+    simpa [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
+      LLBCSharp.FunDecl.hasMutSignature] using hnoMut
   iintro #Hall
   ihave Hpre : @funSpecPreNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤
       lp.toSymbolicProg lp.fnEnv idx $$ []
@@ -383,16 +380,14 @@ theorem pl_adequate_int_boolArg_of_llbc_flat_itree_wp
       funDeclNestedSigWF d.toSymbolicFunDecl = Bool.true := by decide)
     (hflat : (LLBCSharp.toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true := by decide)
     (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasMutSignature = Bool.false := by decide)
-    (hparams : fd.params = [("c", .bool)] := by rfl) (hret : fd.retTy = .int := by rfl) :
+    (hparams : fd.params = [("c", .bool)] := by rfl) (hret : fd.retTy = .int := by rfl)
+    (hsym_sprog : LLBCSharp.SafeProg.toSymbolicProg (prog.map LLBCSharp.SafeFunDecl.ofDecl) =
+      LLBCSharp.toSymbolicProg prog := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
       (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) := by
   let sprog := ofDeclProg prog
   let lp := pureSafeLp sprog fnEnv
-  have hsym_sprog : sprog.toSymbolicProg = LLBCSharp.toSymbolicProg prog := by
-    simp [sprog, ofDeclProg, LLBCSharp.SafeProg.toSymbolicProg, LLBCSharp.SafeFunDecl.toSymbolicFunDecl,
-      LLBCSharp.SafeFunDecl.ofDecl, LLBCSharp.toSymbolicProg, LLBCSharp.toSymbolicFunDecl,
-      List.map_map, Function.comp_def]
   have hllbc_sprog : sprog.toLLBCProg = prog := by
     simp [sprog, ofDeclProg, LLBCSharp.SafeProg.toLLBCProg, LLBCSharp.SafeFunDecl.ofDecl, Function.comp_def]
   have hnodup_s : (sprog.map fun s => s.decl.name).Nodup := by

@@ -9,6 +9,7 @@
 -/
 import LeanDev.LLBC.Holes
 import LeanDev.LLBCSharp.Basic.Holes
+import LeanDev.LLBCSharp.Basic.SemanticsDagBase
 
 namespace LeanDev.LLBCSharp
 
@@ -378,28 +379,176 @@ theorem toSymbolicProg_findFun? (prog : LeanDev.LLBC.Prog) (f : FunName) :
     (toSymbolicProg prog).findFun? f = (prog.findFun? f).map toSymbolicFunDecl := by
   simp [toSymbolicProg, Prog.findFun?, LeanDev.LLBC.Prog.findFun?, List.find?_map, Function.comp_def, toSymbolicFunDecl]
 
-/-- Non-TCB safe `LLBC` function declaration paired with borrow-checker/ITree
-    `remSlotTys` annotations (kept strictly outside TCB `LLBC.FunDecl`). -/
+/-! ## 2. Signature-Only Inference of Residual Slot Types (`remSlotTys` and `remEdgeSlotTys`) -/
+
+/-- Canonical `LLBC.Ty` representative whose erased `DataTy` equals `dt`. -/
+def dataTyToDummyLLBCTy : LLBC.DataTy → LLBC.Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair a b => .pair (dataTyToDummyLLBCTy a) (dataTyToDummyLLBCTy b)
+  | .sum a b => .sum (dataTyToDummyLLBCTy a) (dataTyToDummyLLBCTy b)
+  | .ptr => .rawPtr .unit
+  | .cellId => .unsafeCell .unit
+  | .adt nm model =>
+    .adt (.mk nm .nil 0 model { isFreeze := true, isSend := true, isSync := true } [] [])
+
+@[simp] theorem eraseTyData_toSymbolicTy_dataTyToDummyLLBCTy (dt : LLBC.DataTy) :
+    LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy (dataTyToDummyLLBCTy dt)) = dt := by
+  induction dt <;> simp [dataTyToDummyLLBCTy, toSymbolicTy, *] <;> constructor <;> rfl
+
+private def eraseFirstDataTyOpt (d : DataTy) : List DataTy → Option (List DataTy)
+  | [] => none
+  | x :: xs => if x == d then some xs else (eraseFirstDataTyOpt d xs).map (x :: ·)
+
+/-- Remove every `d ∈ retSlots` left-to-right from `paramSlots` by exact whole-slot match. -/
+def eraseAllExact? (paramSlots : List DataTy) : List DataTy → Option (List DataTy)
+  | [] => some paramSlots
+  | d :: ds => (eraseFirstDataTyOpt d paramSlots).bind (fun rest => eraseAllExact? rest ds)
+
+/-- Decompose `.pair` nodes into leaf `DataTy`s while keeping `.adt` and `.sum` atomic. -/
+def flattenPairDataTy : DataTy → List DataTy
+  | .pair a b => flattenPairDataTy a ++ flattenPairDataTy b
+  | d => [d]
+
+private def eraseFirstDataTy (d : DataTy) : List DataTy → List DataTy
+  | [] => []
+  | x :: xs => if x == d then xs else x :: eraseFirstDataTy d xs
+
+/-- Whole-slot-first multiset subtraction `paramSlots \ retSlots`, falling back to `.pair`
+    leaf decomposition only when `eraseAllExact? paramSlots retSlots = none`. -/
+def subtractSlotDataTys (paramSlots retSlots : List DataTy) : List DataTy :=
+  match eraseAllExact? paramSlots retSlots with
+  | some rem => rem
+  | none =>
+    let paramLeaves := paramSlots.flatMap flattenPairDataTy
+    let retLeaves := retSlots.flatMap flattenPairDataTy
+    retLeaves.foldl (fun acc d => eraseFirstDataTy d acc) paramLeaves
+
+/-- Infer nested inner `pipe_ρ → main_ρ` residual slot types (`remSlotTys`) purely from
+    `(regions, paramTys, retTy)`. -/
+def inferRemSlotTysSig (regions : List LLBC.RegionVar) (paramTys : List Ty) (retTy : Ty) :
+    List (LLBC.RegionVar × List LLBC.Ty) :=
+  let nestedInner := nestedInnerRegionsDagOf regions paramTys retTy
+  nestedInner.filterMap fun ρ =>
+    let paramNest := paramTys.flatMap (Ty.nestedMutInnerDataTysAtDag ρ)
+    let retNest := retTy.nestedMutInnerDataTysAtDag ρ
+    let rem := subtractSlotDataTys paramNest retNest
+    if rem.isEmpty then none else some (ρ, rem.map dataTyToDummyLLBCTy)
+
+/-- Flat/moveable direct mutable borrow pointee `DataTy`s at region `r` (excluding nested
+    `&^r mut τ_in` layers and symbolic-projector heads). -/
+def Ty.flatDirectMutDataTysAt (r : RegionVar) : Ty → List DataTy
+  | .pair τ₀ τ₁ => τ₀.flatDirectMutDataTysAt r ++ τ₁.flatDirectMutDataTysAt r
+  | .refMut ρ' τ_in =>
+    if ρ' == r && !(τ_in.hasBorrows && τ_in.nestedMutShapeOk) then [eraseTyData τ_in]
+    else []
+  | _ => []
+
+private def outlReachableAux (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar) :
+    Nat → RegionVar → Bool
+  | 0, r_from => r_from == r_to
+  | n + 1, r_from =>
+    r_from == r_to || (outlChildren r_from).any (outlReachableAux outlChildren r_to n)
+
+private def lookupEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
+    (rs rl : RegionVar) : List DataTy :=
+  ((acc.find? (fun p => p.1 == (rs, rl))).map Prod.snd).getD []
+
+private def setEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
+    (rs rl : RegionVar) (slots : List DataTy) : List ((RegionVar × RegionVar) × List DataTy) :=
+  if slots.isEmpty then acc else ((rs, rl), slots) :: acc
+
+private def peelOutlOne (outlChildren : RegionVar → List RegionVar)
+    (reachesLocalMutSink : RegionVar → Bool) (paramTys : List Ty) (retTy : Ty)
+    (regs : List RegionVar) (fuel : Nat)
+    (acc : List ((RegionVar × RegionVar) × List DataTy)) (r_long : RegionVar) :
+    List ((RegionVar × RegionVar) × List DataTy) :=
+  let activeShorts := (outlChildren r_long).filter reachesLocalMutSink
+  let immediateActiveShorts := activeShorts.filter fun r_t =>
+    activeShorts.all fun r_s => outlReachableAux outlChildren r_s fuel r_t
+  match immediateActiveShorts with
+  | [r_target] =>
+    let ownIn := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long)
+    let relayedIn := regs.flatMap fun r_anc =>
+      if (outlChildren r_anc).contains r_long then lookupEdgeSlots acc r_long r_anc else []
+    let unretLong := subtractSlotDataTys (ownIn ++ relayedIn) (retTy.flatDirectMutDataTysAt r_long)
+    setEdgeSlots acc r_target r_long unretLong
+  | _ => acc
+
+private def peelOutlEdges (outlChildren : RegionVar → List RegionVar)
+    (reachesLocalMutSink : RegionVar → Bool) (paramTys : List Ty) (retTy : Ty)
+    (regs : List RegionVar) (reachFuel : Nat) :
+    Nat → List RegionVar → List ((RegionVar × RegionVar) × List DataTy) →
+    List ((RegionVar × RegionVar) × List DataTy)
+  | 0, _, acc => acc
+  | n + 1, rem, acc =>
+    if rem.isEmpty then acc
+    else
+      let ready := rem.filter fun u => rem.all fun anc => !(outlChildren anc).contains u
+      let blocked := rem.filter fun u => rem.any fun anc => (outlChildren anc).contains u
+      if ready.isEmpty then acc
+      else
+        let acc' := ready.foldl
+          (peelOutlOne outlChildren reachesLocalMutSink paramTys retTy regs reachFuel) acc
+        peelOutlEdges outlChildren reachesLocalMutSink paramTys retTy regs reachFuel n blocked acc'
+
+/-- Infer sibling `outlives` edge residual slot types (`remEdgeSlotTys`) purely from
+    `(regions, paramTys, retTy, outlives)`. Returns `[]` definitionally when `outlives.isEmpty`. -/
+def inferRemEdgeSlotTysSig (regions : List LLBC.RegionVar) (paramTys : List Ty) (retTy : Ty)
+    (outlives : List (LLBC.RegionVar × LLBC.RegionVar)) :
+    List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty) :=
+  if outlives.isEmpty then []
+  else
+    let regs := regions.eraseDups
+    let fuel := regions.length
+    let nestedInner := nestedInnerRegionsDagOf regions paramTys retTy
+    let outerOf := outerRegionsOfInnerDagTys paramTys retTy
+    let outlChildren := outlivesChildrenFor regions nestedInner outerOf outlives
+    let hasLocalMutSink (r : RegionVar) : Bool :=
+      !(retTy.flatDirectMutDataTysAt r).isEmpty ||
+      !(paramTys.flatMap (Ty.nestedMutInnerDataTysAtDag r)).isEmpty
+    let reachesLocalMutSink (r : RegionVar) : Bool :=
+      regs.any fun r' => outlReachableAux outlChildren r' fuel r && hasLocalMutSink r'
+    let edgeAcc := peelOutlEdges outlChildren reachesLocalMutSink paramTys retTy regs fuel fuel regs []
+    let remSlotsOf := inferRemSlotTysSig regions paramTys retTy
+    regs.flatMap fun r_long =>
+      (outlChildren r_long).filterMap fun r_short =>
+        let slots := lookupEdgeSlots edgeAcc r_short r_long
+        if !slots.isEmpty || remSlotsOf.any (fun p => p.1 == r_short) then
+          some ((r_short, r_long), slots.map dataTyToDummyLLBCTy)
+        else
+          none
+
+/-- Infer `remSlotTys` from an `LLBC.FunDecl` signature. -/
+def inferRemSlotTysDecl (fd : LeanDev.LLBC.FunDecl) : List (LLBC.RegionVar × List LLBC.Ty) :=
+  inferRemSlotTysSig fd.regions (fd.params.map (toSymbolicTy ∘ Prod.snd)) (toSymbolicTy fd.retTy)
+
+/-- Infer `remEdgeSlotTys` from an `LLBC.FunDecl` signature. -/
+def inferRemEdgeSlotTysDecl (fd : LeanDev.LLBC.FunDecl) :
+    List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty) :=
+  inferRemEdgeSlotTysSig fd.regions (fd.params.map (toSymbolicTy ∘ Prod.snd))
+    (toSymbolicTy fd.retTy) fd.outlives
+
+/-- Safe `LLBC` function declaration wrapper (residual borrow slots are inferred purely from
+    `decl`'s signature during `toSymbolicFunDecl`, with zero slot fields on `SafeFunDecl`). -/
 structure SafeFunDecl where
-  decl           : LeanDev.LLBC.FunDecl
-  remSlotTys     : List (RegionVar × List LeanDev.LLBC.Ty) := []
-  remEdgeSlotTys : List ((RegionVar × RegionVar) × List LeanDev.LLBC.Ty) := []
+  decl : LeanDev.LLBC.FunDecl
   deriving DecidableEq, Repr, Inhabited
 
-/-- Wrap a plain `LLBC.FunDecl` as a `SafeFunDecl` with optional `remSlotTys` / `remEdgeSlotTys`. -/
-abbrev SafeFunDecl.ofDecl (decl : LeanDev.LLBC.FunDecl)
-    (remSlotTys : List (RegionVar × List LeanDev.LLBC.Ty) := [])
-    (remEdgeSlotTys : List ((RegionVar × RegionVar) × List LeanDev.LLBC.Ty) := []) : SafeFunDecl :=
-  { decl, remSlotTys, remEdgeSlotTys }
+/-- Wrap a plain `LLBC.FunDecl` as a `SafeFunDecl`. -/
+abbrev SafeFunDecl.ofDecl (decl : LeanDev.LLBC.FunDecl) : SafeFunDecl :=
+  { decl }
 
-/-- A non-TCB safe program carrying `remSlotTys` annotations outside `LLBC.Prog`. -/
+/-- A safe program (`List SafeFunDecl`). -/
 abbrev SafeProg := List SafeFunDecl
 
-/-- Convert a `SafeFunDecl` to `LeanDev.LLBCSharp.FunDecl`, preserving `remSlotTys` and `remEdgeSlotTys`. -/
+/-- Convert a `SafeFunDecl` to `LeanDev.LLBCSharp.FunDecl`, populating internal `remSlotTys`
+    and `remEdgeSlotTys` purely from `sfd.decl`'s signature. -/
 def SafeFunDecl.toSymbolicFunDecl (sfd : SafeFunDecl) : LeanDev.LLBCSharp.FunDecl :=
   { LeanDev.LLBCSharp.toSymbolicFunDecl sfd.decl with
-    remSlotTys := sfd.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map toSymbolicTy))
-    remEdgeSlotTys := sfd.remEdgeSlotTys.map (fun (e, tys) => (e, tys.map toSymbolicTy)) }
+    remSlotTys := (inferRemSlotTysDecl sfd.decl).map (fun (ρ, tys) => (ρ, tys.map toSymbolicTy))
+    remEdgeSlotTys := (inferRemEdgeSlotTysDecl sfd.decl).map (fun (e, tys) => (e, tys.map toSymbolicTy)) }
 
 @[simp] theorem SafeFunDecl.toSymbolicFunDecl_name (sfd : SafeFunDecl) :
     sfd.toSymbolicFunDecl.name = sfd.decl.name := rfl

@@ -660,13 +660,13 @@ def mainIdTwiceOptShrIntProg : LLBCSharp.Prog :=
 
 noncomputable def fSemIdOptShrInt : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    (θ_optShrInt 2) [] [] Decls.idGenDeriv Decls.idFinalHint
+    (θ_optShrInt 2) Decls.idGenDeriv Decls.idFinalHint
 
 noncomputable def fSemApplyIdTwiceOptShrInt : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat applyIdTwiceReorgHint applyIdTwiceRelHint
     mainIdTwiceOptShrIntProg
     (fun nm => if nm == "id" then some fSemIdOptShrInt else none)
-    (θ_optShrInt 2) [] [] applyIdTwiceGenDeriv applyIdTwiceFinalHint
+    (θ_optShrInt 2) applyIdTwiceGenDeriv applyIdTwiceFinalHint
 
 def mainIdTwiceOptShrIntSem (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   (synthesizeFunSemITree? noPol mainIdTwiceOptShrIntProg fnEnv
@@ -685,7 +685,7 @@ private theorem idOptShrInt_hbc :
   refine borrowChecksSafeNested_of_genDeriv_flat_with
     (fun _ _ => none) (fun _ _ => none)
     mainIdTwiceOptShrIntLP.toSymbolicProg mainIdTwiceOptShrIntLP.fnEnv
-    (θ_optShrInt 2) [] []
+    (θ_optShrInt 2)
     (funDeclFlatSubstWF_of_bool validTySubst_id_optShrInt)
     Decls.idGenDeriv Decls.idFinalHint
     ⟨rfl, trivial, trivial⟩ ?_
@@ -710,7 +710,7 @@ private theorem applyIdTwiceOptShrInt_hbc :
       applyIdTwiceReorgHint applyIdTwiceRelHint
       mainIdTwiceOptShrIntProg
       (fun nm => if nm == "id" then some fSemIdOptShrInt else none)
-      (θ_optShrInt 2) [] []
+      (θ_optShrInt 2)
       (funDeclFlatSubstWF_of_bool validTySubst_applyIdTwice_optShrInt)
       applyIdTwiceGenDeriv applyIdTwiceFinalHint
       (applyIdTwice_eval_valid mainIdTwiceOptShrIntProg (θ_optShrInt 2)) ?_
@@ -819,13 +819,13 @@ def mainIdTwiceCellProg : LLBCSharp.Prog :=
 
 noncomputable def fSemIdCell : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    Decls.θ_cellInt [] [] Decls.idGenDeriv Decls.idFinalHint
+    Decls.θ_cellInt Decls.idGenDeriv Decls.idFinalHint
 
 noncomputable def fSemApplyIdTwiceCell : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat applyIdTwiceReorgHint applyIdTwiceRelHint
     mainIdTwiceCellProg
     (fun nm => if nm == "id" then some fSemIdCell else none)
-    Decls.θ_cellInt [] [] applyIdTwiceGenDeriv applyIdTwiceFinalHint
+    Decls.θ_cellInt applyIdTwiceGenDeriv applyIdTwiceFinalHint
 
 def mainIdTwiceCellSem (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   (synthesizeFunSemITree? noPol mainIdTwiceCellProg fnEnv
@@ -849,7 +849,7 @@ private theorem idCell_hbc :
   refine borrowChecksSafeNested_of_genDeriv_flat_with
     (fun _ _ => none) (fun _ _ => none)
     mainIdTwiceCellLP.toSymbolicProg mainIdTwiceCellLP.fnEnv
-    Decls.θ_cellInt [] []
+    Decls.θ_cellInt
     (funDeclFlatSubstWF_of_bool Decls.validTySubst_id_cellInt)
     Decls.idGenDeriv Decls.idFinalHint
     ⟨rfl, trivial, trivial⟩ ?_
@@ -871,7 +871,7 @@ private theorem applyIdTwiceCell_hbc :
       applyIdTwiceReorgHint applyIdTwiceRelHint
       mainIdTwiceCellProg
       (fun nm => if nm == "id" then some fSemIdCell else none)
-      Decls.θ_cellInt [] []
+      Decls.θ_cellInt
       (funDeclFlatSubstWF_of_bool validTySubst_applyIdTwice_cellInt)
       applyIdTwiceGenDeriv applyIdTwiceFinalHint
       (applyIdTwice_eval_valid mainIdTwiceCellProg Decls.θ_cellInt) ?_
@@ -1023,13 +1023,13 @@ def mainIdTwiceMutexGuardProg : LLBCSharp.Prog :=
 
 noncomputable def fSemIdMutexGuard : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    (Decls.θ_mutexGuardInt 2) [] [] Decls.idGenDeriv Decls.idFinalHint
+    (Decls.θ_mutexGuardInt 2) Decls.idGenDeriv Decls.idFinalHint
 
 noncomputable def fSemApplyIdTwiceMutexGuard : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat applyIdTwiceReorgHint applyIdTwiceRelHint
     mainIdTwiceMutexGuardProg
     (fun nm => if nm == "id" then some fSemIdMutexGuard else none)
-    (Decls.θ_mutexGuardInt 2) [] [] applyIdTwiceGenDeriv applyIdTwiceFinalHint
+    (Decls.θ_mutexGuardInt 2) applyIdTwiceGenDeriv applyIdTwiceFinalHint
 
 def mainIdTwiceMutexGuardSem (fnEnv : FnEnv SpecE) : FnSem SpecE :=
   (synthesizeFunSemITree? noPol mainIdTwiceMutexGuardProg fnEnv
@@ -1054,7 +1054,7 @@ private theorem idMutexGuard_hbc :
   refine borrowChecksSafeNested_of_genDeriv_flat_with
     (fun _ _ => none) (fun _ _ => none)
     mainIdTwiceMutexGuardLP.toSymbolicProg mainIdTwiceMutexGuardLP.fnEnv
-    (Decls.θ_mutexGuardInt 2) [] []
+    (Decls.θ_mutexGuardInt 2)
     (funDeclFlatSubstWF_of_bool Decls.validTySubst_id_mutexGuardInt)
     Decls.idGenDeriv Decls.idFinalHint
     ⟨rfl, trivial, trivial⟩ ?_
@@ -1076,7 +1076,7 @@ private theorem applyIdTwiceMutexGuard_hbc :
       applyIdTwiceReorgHint applyIdTwiceRelHint
       mainIdTwiceMutexGuardProg
       (fun nm => if nm == "id" then some fSemIdMutexGuard else none)
-      (Decls.θ_mutexGuardInt 2) [] []
+      (Decls.θ_mutexGuardInt 2)
       (funDeclFlatSubstWF_of_bool validTySubst_applyIdTwice_mutexGuardInt)
       applyIdTwiceGenDeriv applyIdTwiceFinalHint
       (applyIdTwice_eval_valid mainIdTwiceMutexGuardProg (Decls.θ_mutexGuardInt 2)) ?_

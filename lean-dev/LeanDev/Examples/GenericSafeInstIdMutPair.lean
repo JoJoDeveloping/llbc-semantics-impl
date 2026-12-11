@@ -399,7 +399,7 @@ private theorem idMutPair_exit_valid :
 noncomputable def idMutPairSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
   synthGenFnSemFlatExpandFanout idMutPairLoanOf idMutPairSymOf
     (noReorgHintEF idGenDecl.tyParams) (noRelHintEF idGenDecl.tyParams)
-    prog fnEnv (θ_mutPair 2 3) [] [] idGenDeriv idFinalHint
+    prog fnEnv (θ_mutPair 2 3) idGenDeriv idFinalHint
 
 noncomputable def f_sem_id_mut_pair : FnSem EmptyE :=
   idMutPairSem [] (fun _ => none)
@@ -407,12 +407,12 @@ noncomputable def f_sem_id_mut_pair : FnSem EmptyE :=
 theorem idMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv idMutPairSafeDecl.toSymbolicFunDecl f_sem_id_mut_pair := by
   change BorrowChecksSafeNested prog fnEnv
-    (substGFunDecl (θ_mutPair 2 3) idGenDecl [] []).toSymbolicFunDecl
+    (substGFunDecl (θ_mutPair 2 3) idGenDecl).toSymbolicFunDecl
     (synthGenFnSemFlatExpandFanout idMutPairLoanOf idMutPairSymOf
       (noReorgHintEF idGenDecl.tyParams) (noRelHintEF idGenDecl.tyParams)
-      prog fnEnv (θ_mutPair 2 3) [] [] idGenDeriv idFinalHint)
+      prog fnEnv (θ_mutPair 2 3) idGenDeriv idFinalHint)
   exact borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with
-    idMutPairLoanOf idMutPairSymOf _ _ prog fnEnv (θ_mutPair 2 3) [] []
+    idMutPairLoanOf idMutPairSymOf _ _ prog fnEnv (θ_mutPair 2 3)
     idMutPairLoanOf_inj idMutPairSymOf_inj idMutPair_wf idGenDeriv idFinalHint
     (fun σ pt => id_Ω₀_freshLoan _)
     (fun σ pt => id_Ω₀_freshSym (idMutPairSymOf_ge σ pt))

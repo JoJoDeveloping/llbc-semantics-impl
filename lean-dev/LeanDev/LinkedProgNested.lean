@@ -3,6 +3,7 @@ import LeanDev.LLBCSharp.Extern
 import LeanDev.LLBCSharp.IrisWP.Stage1bSound
 import LeanDev.PL.Compilation
 import LeanDev.LinkedProg
+import LeanDev.Translation.InferRemSlots
 
 /-!
 # Stage 1b Nested Safe + Unsafe Program Linking & Adequacy (`LeanDev/LinkedProgNested.lean`)
@@ -31,18 +32,20 @@ open _root_.Iris.ProofMode
 /-! ## 1. `ExternFunNested` & `LinkedProgNested` -/
 
 /-- Specification, `ITree` semantic stub (`fSem : LLBCSharp.FnSem Eff`), and low-level `PL`
-    implementation (`plDecl`) of a Stage 1b external (`PL`-verified) function. -/
+    implementation (`plDecl`) of a Stage 1b/2b external (`PL`-verified) function.
+    Residual borrow slots are inferred purely from `sig` in `toSymbolicStub`. -/
 structure ExternFunNested (Eff : LeanDev.ITree.Effect) where
-  sig        : LLBC.FunSig
-  plDecl     : PL.FunDecl
-  fSem       : LLBCSharp.FnSem Eff
-  remSlotTys : List (LLBCSharp.RegionVar × List LLBC.Ty) := []
+  sig    : LLBC.FunSig
+  plDecl : PL.FunDecl
+  fSem   : LLBCSharp.FnSem Eff
 
-/-- Symbolic declaration stub for a Stage 1b external function, preserving non-TCB `remSlotTys`. -/
+/-- Symbolic declaration stub for a Stage 1b/2b external function with signature-inferred
+    residual slots. -/
 def ExternFunNested.toSymbolicStub {Eff : LeanDev.ITree.Effect} (ef : ExternFunNested Eff) :
     LLBCSharp.FunDecl :=
   { ef.sig.toSymbolicStub with
-    remSlotTys := ef.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy)) }
+    remSlotTys := (LLBCSharp.inferRemSlotTysFunSig ef.sig).map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy))
+    remEdgeSlotTys := (LLBCSharp.inferRemEdgeSlotTysFunSig ef.sig).map (fun (e, tys) => (e, tys.map LLBCSharp.toSymbolicTy)) }
 
 @[simp] theorem ExternFunNested.toSymbolicStub_name {Eff : LeanDev.ITree.Effect}
     (ef : ExternFunNested Eff) : ef.toSymbolicStub.name = ef.sig.name := rfl
@@ -60,13 +63,11 @@ def ExternFunNested.toSymbolicStub {Eff : LeanDev.ITree.Effect} (ef : ExternFunN
 /-- Build an `ExternFunNested Eff` directly from a Stage 1b nested Lean model
     `fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub`. -/
 def ExternFunNested.ofFnLeanNested {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub)
-    (remSlotTys : List (LLBCSharp.RegionVar × List LLBC.Ty) := []) :
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
     ExternFunNested Eff :=
   { sig := sig
     plDecl := plDecl
-    fSem := LLBCSharp.wrapFnToSemNested sig.toSymbolicStub fLean
-    remSlotTys := remSlotTys }
+    fSem := LLBCSharp.wrapFnToSemNested sig.toSymbolicStub fLean }
 
 @[simp] theorem ExternFunNested.ofFnLeanNested_sig {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
     (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
@@ -1031,10 +1032,9 @@ private theorem safeFnBodySoundNestedProp_core {hlc : HasLC} {st : Stuckness}
     intro hflat hout hbc_flat
     obtain ⟨hrem_nil_sym, hrem_edge_nil_sym⟩ :=
       hflat_rem fd hmem (by rw [LLBCSharp.IrisWP.nestedInnerRegionsOf_eq]; exact hflat) hout
-    have hrem_nil : fd.remSlotTys = [] := List.map_eq_nil_iff.mp hrem_nil_sym
-    have hrem_edge_nil : fd.remEdgeSlotTys = [] := List.map_eq_nil_iff.mp hrem_edge_nil_sym
     have hsym_eq : fd.toSymbolicFunDecl = LLBCSharp.toSymbolicFunDecl fd.decl := by
-      simp [LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl, hrem_nil, hrem_edge_nil]
+      dsimp only [LLBCSharp.SafeFunDecl.toSymbolicFunDecl] at hrem_nil_sym hrem_edge_nil_sym ⊢
+      rw [hrem_nil_sym, hrem_edge_nil_sym]; rfl
     have hi_fd' := hi_fd
     rw [hsym_eq] at hi_fd' hflat hbc_flat
     exact LLBCSharp.IrisWP.fn_body_sound_sym_flat_in_nested hsub

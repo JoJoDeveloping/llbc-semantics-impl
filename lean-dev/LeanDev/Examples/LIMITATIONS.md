@@ -349,15 +349,15 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
         -   **Option 3 Half B**: `paramKeyPreserving` and `AbsProj.keyPres` are
             completely removed across the entire repository; projection-loan
             tracking uses `containsProjsLoan`.
-        -   **`remSlotTys` moved out of TCB `LLBC/*`**: `LLBC.FunDecl` and
-            `LLBC.FunSig` carry no `remSlotTys` field. Borrow-checker / ITree
-            `remSlotTys` slot-ordering hints live strictly in non-TCB
-            [`LLBCSharp.SafeFunDecl` / `SafeProg`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean)
+        -   **Zero `remSlotTys` / `remEdgeSlotTys` on input, generic, and
+            linking ASTs**: `LLBC.FunDecl`, `LLBC.FunSig`, `GFunDecl`,
+            `SafeFunDecl`, and `ExternFunNested` carry no `remSlotTys` or
+            `remEdgeSlotTys` fields; residual borrow slots on internal
+            `LLBCSharp.FunDecl` are inferred purely from the function signature
+            in
+            [`Translation/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean)
             and
-            [`ExternFunNested.remSlotTys`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean);
-            [`LinkedProgNested.toPLProg`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean)
-            erases them via `lp.safeFuns.toLLBCProg` before invoking TCB
-            `PL.compileProg`.
+            [`LinkedProgNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LinkedProgNested.lean).
 -   **Stage 2a Status (Layer 0a + All 3 Mandatory Carryovers Complete)**:
     -   **`rebor_pair_swap`**
         (`&'b mut (&'a mut Int, &'a mut Int) -> &'b mut &'a mut Int`):
@@ -607,15 +607,16 @@ tracked below:
     [`SemanticsDagBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsDagBase.lean).
 -   **`FinalSym.mkNested` / `FinalSymDag.mk` link-ordering & signature-inferred
     `remSlotTys` / `remEdgeSlotTys`** — ***Signature-Only Inference Implemented
-    ([`Translation/InferRemSlots.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/InferRemSlots.lean))***:
-    `#compile_llbc_prog` and `#compile_llbc` now infer both `remSlotTys` and
-    `remEdgeSlotTys` deterministically from `(regions, params, retTy, outlives)`
-    alone (`inferRemSlotTysSig` whole-slot-first + `.pair` leaf fallback, and
-    `inferRemEdgeSlotTysSig` Kahn topological peeling over `outlivesChildrenFor`
-    with `immediateActiveShorts`), compiling plain `LLBC.Prog`s (`DagBorrows`,
-    `NestedMutSwap`, `SplitProj`) with zero manual residual-slot inputs and
-    uniform backward-closure signatures across functions sharing an `outlives`
-    clause (`choose_outlives` and `id_second_outlives`). Two structural
+    ([`Translation/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/Syntax.lean),
+    [`Translation/InferRemSlots.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/InferRemSlots.lean))***:
+    `SafeFunDecl.toSymbolicFunDecl`, `ExternFunNested.toSymbolicStub`,
+    `substGFunDecl`, `#compile_llbc_prog`, and `#compile_llbc` infer both
+    `remSlotTys` and `remEdgeSlotTys` deterministically from
+    `(regions, params, retTy, outlives)` alone (`inferRemSlotTysSig`
+    whole-slot-first + `.pair` leaf fallback, and `inferRemEdgeSlotTysSig` Kahn
+    topological peeling over `outlivesChildrenFor` with `immediateActiveShorts`),
+    with `remSlotTys` / `remEdgeSlotTys` fields deleted from `SafeFunDecl`,
+    `ExternFunNested`, and `GFunDecl`. Two structural
     boundaries remain in the underlying `FinalSymDag` / `EraseBackRegion*`
     representation: (1) bodies that internally overwrite/reborrow a returned
     nested borrow when `paramNest = retNest` (`dup_rebor` / `rebor_id_nested`),

@@ -155,20 +155,19 @@ private theorem validTySubstMulti_choose_r2 (θ : TySubst)
     exact absurd rfl hne
 
 private theorem choose_dagSubstWF_common (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
     (hm : ValidTySubstMulti Decls.chooseGenDecl.tyParams Decls.chooseGenDecl.regions θ)
     (htvar : ∀ p ∈ Decls.chooseGenDecl.params,
       SubstInitFinalDagFanout.tvarSymProjOk Decls.chooseGenDecl.tyParams θ p.2 = true)
     (htvarRet : SubstInitFinalDagFanout.tvarSymProjOk Decls.chooseGenDecl.tyParams θ
       Decls.chooseGenDecl.retTy = true)
-    (hsig1 : ¬ ((substGFunDecl θ Decls.chooseGenDecl rem []).toSymbolicFunDecl.nestedInnerRegionsDag = [] ∧
-      (substGFunDecl θ Decls.chooseGenDecl rem []).toSymbolicFunDecl.outlives = []))
-    (hsig2 : let fd := (substGFunDecl θ Decls.chooseGenDecl rem []).toSymbolicFunDecl
+    (hsig1 : ¬ ((substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl.nestedInnerRegionsDag = [] ∧
+      (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl.outlives = []))
+    (hsig2 : let fd := (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true)
-    (hsig3 : let fd := (substGFunDecl θ Decls.chooseGenDecl rem []).toSymbolicFunDecl
+    (hsig3 : let fd := (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl
       fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = [])
-    (hsig4 : (substGFunDecl θ Decls.chooseGenDecl rem []).toSymbolicFunDecl.isStage1bNested2Sig = false) :
-    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ rem [] := by
+    (hsig4 : (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl.isStage1bNested2Sig = false) :
+    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ := by
   refine ⟨hm, by decide, ?_, ?_, ?_, ?_, ?_,
     by simp [Decls.chooseGenDecl, SubstInitFinalDagFanout.tvarIn], ?_,
     by simp [Decls.chooseGenDecl, SubstInitFinalDagFanout.explicitRegsIn], ?_,
@@ -197,10 +196,8 @@ private theorem choose_dagSubstWF_common (θ : TySubst)
     decide
 
 private theorem chooseMixedSameReg_dagSubstWF :
-    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_mixedSameReg
-      (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) [] := by
+    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_mixedSameReg := by
   apply choose_dagSubstWF_common θ_mixedSameReg
-    (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl)
   · exact validTySubstMulti_choose_r2 θ_mixedSameReg (by decide) rfl rfl rfl rfl
   · intro p hp; simp only [Decls.chooseGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
@@ -211,10 +208,8 @@ private theorem chooseMixedSameReg_dagSubstWF :
   · decide
 
 private theorem chooseSameShrPair_dagSubstWF :
-    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_sameShrPair
-      (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) [] := by
+    FunDeclDagSubstWFFanout Decls.chooseGenDecl θ_sameShrPair := by
   apply choose_dagSubstWF_common θ_sameShrPair
-    (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl)
   · exact validTySubstMulti_choose_r2 θ_sameShrPair (by decide) rfl rfl rfl rfl
   · intro p hp; simp only [Decls.chooseGenDecl, List.mem_cons, List.not_mem_nil, _root_.or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
@@ -534,13 +529,11 @@ local macro "solve_choose_exit_valid" : tactic => `(tactic|
 
 private theorem chooseMixedSameReg_exit_valid :
     GenDerivDagExitValidFanout Decls.chooseFinalHint θ_mixedSameReg
-      (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) []
       Decls.chooseGenDeriv.hinitOf Decls.chooseGenDeriv.hexitOf := by
   solve_choose_exit_valid
 
 private theorem chooseSameShrPair_exit_valid :
     GenDerivDagExitValidFanout Decls.chooseFinalHint θ_sameShrPair
-      (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) []
       Decls.chooseGenDeriv.hinitOf Decls.chooseGenDeriv.hexitOf := by
   solve_choose_exit_valid
 
@@ -643,10 +636,9 @@ private theorem choose_eval_taint_common :
 theorem chooseMixedSameReg_borrowChecksSafeNested
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseMixedSameRegSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout θ_mixedSameReg
-        (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) prog fnEnv) :=
+      (chooseSemDagFanout θ_mixedSameReg prog fnEnv) :=
   borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) Decls.chooseRelHint
-    prog fnEnv θ_mixedSameReg (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) []
+    prog fnEnv θ_mixedSameReg
     chooseMixedSameReg_dagSubstWF Decls.chooseGenDeriv Decls.chooseFinalHint
     chooseMixedSameReg_eval_valid chooseMixedSameReg_exit_valid
     (by exact choose_eval_taint_common) (by solve_choose_exit_taint) (by solve_choose_split_taint)
@@ -654,10 +646,9 @@ theorem chooseMixedSameReg_borrowChecksSafeNested
 theorem chooseSameShrPair_borrowChecksSafeNested
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     BorrowChecksSafeNested prog fnEnv chooseSameShrPairSafeDecl.toSymbolicFunDecl
-      (chooseSemDagFanout θ_sameShrPair
-        (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) prog fnEnv) :=
+      (chooseSemDagFanout θ_sameShrPair prog fnEnv) :=
   borrowChecksSafeNested_of_genDeriv_dag_fanout_with (fun _ _ => none) Decls.chooseRelHint
-    prog fnEnv θ_sameShrPair (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) []
+    prog fnEnv θ_sameShrPair
     chooseSameShrPair_dagSubstWF Decls.chooseGenDeriv Decls.chooseFinalHint
     chooseSameShrPair_eval_valid chooseSameShrPair_exit_valid
     (by exact choose_eval_taint_common) (by solve_choose_exit_taint) (by solve_choose_split_taint)
@@ -851,13 +842,12 @@ theorem mainChooseSameShrPair_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
   exact borrowChecksSafeNested_of_flat_compiled ⟨_, _, [], mainShrΩ₀, mainShrBLastRes.1, mainShrK, _,
     initSym_of_initStateAuto? hinit, he_0, hlen, (fun _ h => by cases h), (fun _ h => by cases h), (fun _ => rfl), hbranches, rfl⟩
 
-private theorem chooseSemDagFanout_indep (θ : TySubst) (rem : List (RegionVar × List Ty))
+private theorem chooseSemDagFanout_indep (θ : TySubst)
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
-    chooseSemDagFanout θ rem prog fnEnv = chooseSemDagFanout θ rem [] (fun _ => none) := rfl
+    chooseSemDagFanout θ prog fnEnv = chooseSemDagFanout θ [] (fun _ => none) := rfl
 
 noncomputable def f_sem_choose_mixed_same_reg : FnSem EmptyE :=
-  chooseSemDagFanout θ_mixedSameReg (inferSubstRemSlotTys θ_mixedSameReg Decls.chooseGenDecl) []
-    (fun _ => none)
+  chooseSemDagFanout θ_mixedSameReg [] (fun _ => none)
 
 private abbrev chooseMixedSameRegSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (m₁ s₁ m₂ s₂ : Int) :
@@ -988,8 +978,7 @@ theorem choose_mixed_same_reg_adequate :
 /-! ## Section 3: `choose_same_shr_pair_adequate` (`choose<'0, (&'2 Int, &'2 Int)>`, `99`) -/
 
 noncomputable def f_sem_choose_same_shr_pair : FnSem EmptyE :=
-  chooseSemDagFanout θ_sameShrPair (inferSubstRemSlotTys θ_sameShrPair Decls.chooseGenDecl) []
-    (fun _ => none)
+  chooseSemDagFanout θ_sameShrPair [] (fun _ => none)
 
 private abbrev chooseSameShrPairSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (a b c d : Int) :

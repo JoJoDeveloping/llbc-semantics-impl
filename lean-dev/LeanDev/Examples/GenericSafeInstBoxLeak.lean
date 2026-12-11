@@ -718,11 +718,11 @@ private theorem las_borrowChecksSafeNested (τ : LLBC.Ty)
     (hbox : prog.findFun? "box_leak_val" = some (boxLeakValSigOf τ "box_leak_val").toSymbolicStub)
     (hswap : prog.findFun? "mem_swap" = some (memSwapSigOf τ "mem_swap").toSymbolicStub) :
     BorrowChecksSafeNested prog fnEnv
-      (substGFunDecl (fun _ => τ) leakAndSwapGenDecl [] []).toSymbolicFunDecl
+      (substGFunDecl (fun _ => τ) leakAndSwapGenDecl).toSymbolicFunDecl
       (synthGenFnSemFlat leakAndSwapReorgHint leakAndSwapRelHint prog fnEnv
-        (fun _ => τ) [] [] leakAndSwapGenDeriv leakAndSwapFinalHint) :=
+        (fun _ => τ) leakAndSwapGenDeriv leakAndSwapFinalHint) :=
   borrowChecksSafeNested_of_genDeriv_flat_nc_with leakAndSwapReorgHint leakAndSwapRelHint
-    prog fnEnv (fun _ => τ) [] [] (las_flatSubstWF τ hval)
+    prog fnEnv (fun _ => τ) (las_flatSubstWF τ hval)
     leakAndSwapGenDeriv leakAndSwapFinalHint
     (las_valid τ hnb ht_hb ht_cor prog hbox hswap)
     (las_exitValid τ)
@@ -732,7 +732,7 @@ private theorem las_borrowChecksSafeNested (τ : LLBC.Ty)
 private noncomputable def lasSynthFnSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE)
     (τ : LLBC.Ty) : FnSem SpecE :=
   synthGenFnSemFlat leakAndSwapReorgHint leakAndSwapRelHint prog fnEnv
-    (fun _ => τ) [] [] leakAndSwapGenDeriv leakAndSwapFinalHint
+    (fun _ => τ) leakAndSwapGenDeriv leakAndSwapFinalHint
 
 private theorem synthSymEvalStmtGenITree_seq_consUnit_singleton {E : Effect} {R : Type}
     {tps : List TyParamDecl} {gprog : GProg} {gexterns : List GFunSig}
@@ -795,9 +795,9 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
       Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))
     {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω_e Ω_f}
     (hopt : finalHint Ω_e = some ⟨Ω_f, hf⟩) :
-    synthExitContsFlat (E := E) finalHint θ [] [] hinit hexit =
+    synthExitContsFlat (E := E) finalHint θ hinit hexit =
       [synthStateRelGenITree false (fun _ => 0) gfd.tyParams θ (finalSymRelOf hf)
-        (LLBCSharp.finalContITree (substGFunDecl θ gfd [] []).toSymbolicFunDecl
+        (LLBCSharp.finalContITree (substGFunDecl θ gfd).toSymbolicFunDecl
           (SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)))] := by
   dsimp only [synthExitContsFlat, List.attach, List.attachWith, List.map_pmap, List.pmap,
     pickFinalRet, pickFinal]

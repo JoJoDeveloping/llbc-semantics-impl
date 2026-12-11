@@ -22,12 +22,9 @@ open LeanDev.LLBC.GenericSafeExterns
 
 /-! ## Section 1: `&'2 Int` Callee `SafeFunDecl`s & Helpers -/
 
-theorem remSlotTysForSubst_choose_shrInt :
-    remSlotTysForSubst chooseGenDecl (θ_shrInt 2) chooseGImpLinks = [] := by decide
-
-def swapShrIntSafeDecl : SafeFunDecl := substGFunDecl (θ_shrInt 2) swapGenDecl [] []
-def chooseShrIntSafeDecl : SafeFunDecl := substGFunDecl (θ_shrInt 2) chooseGenDecl [] []
-def fMut2ShrIntSafeDecl : SafeFunDecl := substGFunDecl (θ_shrInt 2) fMut2GenDecl [] []
+def swapShrIntSafeDecl : SafeFunDecl := substGFunDecl (θ_shrInt 2) swapGenDecl
+def chooseShrIntSafeDecl : SafeFunDecl := substGFunDecl (θ_shrInt 2) chooseGenDecl
+def fMut2ShrIntSafeDecl : SafeFunDecl := substGFunDecl (θ_shrInt 2) fMut2GenDecl
 
 abbrev swapShrIntDecl : LLBC.FunDecl := swapShrIntSafeDecl.decl
 abbrev chooseShrIntDecl : LLBC.FunDecl := chooseShrIntSafeDecl.decl

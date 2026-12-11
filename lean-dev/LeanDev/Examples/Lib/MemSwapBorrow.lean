@@ -44,23 +44,6 @@ section Defs
 @[reducible] def memSwapBorrowInnerRegs (τ : LLBC.Ty) : List LLBC.RegionVar :=
   ((LLBCSharp.toSymbolicTy τ).allRegions.filter (fun c => c != 0 && c != 1)).eraseDups
 
-private def dataTyToDummyLLBCTy : LLBC.DataTy → LLBC.Ty
-  | .bool => .bool
-  | .int => .int
-  | .unit => .unit
-  | .pair t₀ t₁ => .pair (dataTyToDummyLLBCTy t₀) (dataTyToDummyLLBCTy t₁)
-  | .sum t₀ t₁ => .sum (dataTyToDummyLLBCTy t₀) (dataTyToDummyLLBCTy t₁)
-  | .ptr => .rawPtr .unit
-  | .cellId => .unsafeCell .unit
-  | .adt name model => .adt (.mk name .nil 0 model { isFreeze := true, isSend := true, isSync := true } [] [])
-
-/-- Pipe→main residual slot types `[(c, [dt, dt])]` for inner regions `c` with mutable give-back. -/
-@[reducible] def memSwapBorrowRemSlotTys (τ : LLBC.Ty) : List (LLBCSharp.RegionVar × List LLBC.Ty) :=
-  (memSwapBorrowInnerRegs τ).filterMap fun c =>
-    (LLBCSharp.giveBackDataTy? [c] (LLBCSharp.toSymbolicTy τ)).map fun dt =>
-      let t := dataTyToDummyLLBCTy dt
-      (c, [t, t])
-
 /-- Stage 2b DAG-compatible signature for `core::mem::swap<T>` over `τ`. -/
 @[reducible] def memSwapBorrowSigOf (τ : LLBC.Ty) (name : String := "mem_swap") : LLBC.FunSig :=
   let inner := memSwapBorrowInnerRegs τ
@@ -84,14 +67,12 @@ def memSwapBorrowSem (τ : LLBC.Ty) {Eff : LeanDev.ITree.Effect} : LLBCSharp.FnS
     ITree.ret (.lit .unit, [b0, b1] ++ innerBacks)
   | _ => ITree.panic
 
-/-- Package `mem_swap` for borrow-bearing `τ` as an `ExternFunNested Eff` with
-    signature-inferred `remSlotTys`. -/
+/-- Package `mem_swap` for borrow-bearing `τ` as an `ExternFunNested Eff`. -/
 @[reducible] def memSwapBorrowExternOf {Eff : LeanDev.ITree.Effect}
     (τ : LLBC.Ty) (name : String := "mem_swap") : ExternFunNested Eff :=
   { sig := memSwapBorrowSigOf τ name
     plDecl := memSwapPLDeclOf τ name
-    fSem := memSwapBorrowSem τ
-    remSlotTys := LLBCSharp.inferRemSlotTysFunSig (memSwapBorrowSigOf τ name) }
+    fSem := memSwapBorrowSem τ }
 
 end Defs
 
@@ -144,15 +125,6 @@ theorem memSwapBorrowExternOf_regions_nodup {Eff : LeanDev.ITree.Effect}
     · exact absurd h0 (by decide)
     · exact (memSwapBorrowInnerRegs_mem_ne hc).1 rfl
   · intro hc; exact (memSwapBorrowInnerRegs_mem_ne hc).2 rfl
-
-private theorem eraseTyData_dataTyToDummyLLBCTy (dt : LLBC.DataTy) :
-    LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy (dataTyToDummyLLBCTy dt)) = dt := by
-  induction dt with
-  | bool | int | unit | ptr | cellId | adt _ _ => rfl
-  | pair _ _ ih₀ ih₁ =>
-    simp [dataTyToDummyLLBCTy, LLBCSharp.toSymbolicTy, ih₀, ih₁]
-  | sum _ _ ih₀ ih₁ =>
-    simp [dataTyToDummyLLBCTy, LLBCSharp.toSymbolicTy, ih₀, ih₁]
 
 theorem memSwapBorrowInnerRegs_eq_nil_of_noRegions {τ : LLBC.Ty}
     (hregs : (LLBCSharp.toSymbolicTy τ).allRegions = []) :

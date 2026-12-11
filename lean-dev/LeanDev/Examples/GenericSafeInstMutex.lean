@@ -351,16 +351,14 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
     {paramVals : List GVal} {Ω₀ Ω' Ω₁ : GState}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
-    (rem : List (LLBC.RegionVar × List LLBC.Ty))
-    (remE : List ((LLBC.RegionVar × LLBC.RegionVar) × List LLBC.Ty))
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
     (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')], p.1 = .panic ∨ ∃ Ω₁', p.1 = .ret ∧
       Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
     {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁}
     (hopt : finalHint Ω' = some ⟨Ω₁, hf⟩) :
-    synthExitContsFlat (E := E) finalHint θ rem remE hinit hexit =
+    synthExitContsFlat (E := E) finalHint θ hinit hexit =
       [synthStateRelGenITree false (fun _ => 0) gfd.tyParams θ (finalSymRelOf hf)
-        (LLBCSharp.finalContITree (substGFunDecl θ gfd rem remE).toSymbolicFunDecl
+        (LLBCSharp.finalContITree (substGFunDecl θ gfd).toSymbolicFunDecl
           (SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)))] := by
   dsimp only [synthExitContsFlat, pickFinalRet]
   simp only [List.attach_cons, List.attach_nil, List.map_cons, List.map_nil]
@@ -518,7 +516,7 @@ section IdMutex
 
 noncomputable def fSemIdMutex : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    θ_mutexInt [] [] idGenDeriv idFinalHint
+    θ_mutexInt idGenDeriv idFinalHint
 
 private theorem idMutex_hbc :
     let lp := mainIdMutexLP fSemIdMutex
@@ -526,7 +524,7 @@ private theorem idMutex_hbc :
       idMutexIntSafeDecl.toSymbolicFunDecl fSemIdMutex := by
   intro lp
   refine borrowChecksSafeNested_of_genDeriv_flat_with
-    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt [] []
+    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_id_mutexInt) idGenDeriv idFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
   intro p hp hret
@@ -550,7 +548,7 @@ private theorem fSemIdMutex_wp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [idGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
     GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton idFinalHint θ_mutexInt [] [] _ _ idFinalHint_exit]
+  erw [synthExitContsFlat_singleton idFinalHint θ_mutexInt _ _ idFinalHint_exit]
   dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
     finalSymRelOf, synthStateRelGenITree]
   step_wp_itree
@@ -575,7 +573,7 @@ section IdMutexGuard
 
 noncomputable def fSemIdMutexGuard : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    (θ_mutexGuardInt 2) [] [] idGenDeriv idFinalHint
+    (θ_mutexGuardInt 2) idGenDeriv idFinalHint
 
 private theorem idMutexGuard_hbc :
     let lp := mainIdMutexGuardLP fSemIdMutexGuard
@@ -583,7 +581,7 @@ private theorem idMutexGuard_hbc :
       idMutexGuardIntSafeDecl.toSymbolicFunDecl fSemIdMutexGuard := by
   intro lp
   refine borrowChecksSafeNested_of_genDeriv_flat_with
-    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv (θ_mutexGuardInt 2) [] []
+    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv (θ_mutexGuardInt 2)
     (funDeclFlatSubstWF_of_bool validTySubst_id_mutexGuardInt) idGenDeriv idFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
   intro p hp hret
@@ -608,7 +606,7 @@ private theorem fSemIdMutexGuard_wp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [idGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
     GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton idFinalHint (θ_mutexGuardInt 2) [] [] _ _ idFinalHint_exit]
+  erw [synthExitContsFlat_singleton idFinalHint (θ_mutexGuardInt 2) _ _ idFinalHint_exit]
   dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
     finalSymRelOf, synthStateRelGenITree]
   step_wp_itree
@@ -634,7 +632,7 @@ section SwapMutex
 
 noncomputable def fSemSwapMutex : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    θ_mutexInt [] [] swapGenDeriv swapFinalHint
+    θ_mutexInt swapGenDeriv swapFinalHint
 
 private theorem swapMutex_hbc :
     let lp := mainSwapMutexLP fSemSwapMutex
@@ -642,7 +640,7 @@ private theorem swapMutex_hbc :
       swapMutexIntSafeDecl.toSymbolicFunDecl fSemSwapMutex := by
   intro lp
   refine borrowChecksSafeNested_of_genDeriv_flat_with
-    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt [] []
+    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_swap_mutexInt) swapGenDeriv swapFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
   intro p hp hret
@@ -672,7 +670,7 @@ private theorem fSemSwapMutex_wp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [swapGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
     GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton swapFinalHint θ_mutexInt [] [] _ _ swapFinalHint_exit]
+  erw [synthExitContsFlat_singleton swapFinalHint θ_mutexInt _ _ swapFinalHint_exit]
   dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
     finalSymRelOf, synthStateRelGenITree]
   step_wp_itree
@@ -705,7 +703,7 @@ section FMut2Mutex
 
 noncomputable def fSemFMut2Mutex : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) (fun _ _ => none) ([] : LLBCSharp.Prog) (fun _ => none)
-    θ_mutexInt [] [] fMut2GenDeriv fMut2FinalHint
+    θ_mutexInt fMut2GenDeriv fMut2FinalHint
 
 private theorem fMut2Mutex_hbc :
     let lp := mainFMut2MutexLP fSemFMut2Mutex
@@ -713,7 +711,7 @@ private theorem fMut2Mutex_hbc :
       fMut2MutexIntSafeDecl.toSymbolicFunDecl fSemFMut2Mutex := by
   intro lp
   refine borrowChecksSafeNested_of_genDeriv_flat_with
-    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt [] []
+    (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_fMut2_mutexInt) fMut2GenDeriv fMut2FinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
   intro p hp hret
@@ -745,7 +743,7 @@ private theorem fSemFMut2Mutex_wp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [fMut2GenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
     GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton fMut2FinalHint θ_mutexInt [] [] _ _ fMut2FinalHint_exit]
+  erw [synthExitContsFlat_singleton fMut2FinalHint θ_mutexInt _ _ fMut2FinalHint_exit]
   dsimp only [synthSymEvalStmtGenITree, synthSymEvalContGenITree,
     finalSymRelOf, synthStateRelGenITree]
   step_wp_itree
@@ -781,7 +779,7 @@ section ChooseMutex
 
 noncomputable def fSemChooseMutex : LLBCSharp.FnSem SpecE :=
   synthGenFnSemFlat (fun _ _ => none) chooseRelHint ([] : LLBCSharp.Prog) (fun _ => none)
-    θ_mutexInt [] [] chooseGenDeriv chooseFinalHint
+    θ_mutexInt chooseGenDeriv chooseFinalHint
 
 private theorem chooseMutex_hbc :
     let lp := mainChooseMutexLP fSemChooseMutex
@@ -789,7 +787,7 @@ private theorem chooseMutex_hbc :
       chooseMutexIntSafeDecl.toSymbolicFunDecl fSemChooseMutex := by
   intro lp
   refine borrowChecksSafeNested_of_genDeriv_flat_with
-    (fun _ _ => none) chooseRelHint lp.toSymbolicProg lp.fnEnv θ_mutexInt [] []
+    (fun _ _ => none) chooseRelHint lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_choose_mutexInt) chooseGenDeriv chooseFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
   intro p hp hret
@@ -818,7 +816,7 @@ private theorem fSemChooseMutex_wp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [chooseGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
     GenDeriv.M_extOf, GenDeriv.hinitOf, GenDeriv.hexitOf, GenDeriv.hevalOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf]
-  erw [synthExitContsFlat_singleton chooseFinalHint θ_mutexInt [] [] _ _ chooseFinalHint_exit]
+  erw [synthExitContsFlat_singleton chooseFinalHint θ_mutexInt _ _ chooseFinalHint_exit]
   conv => arg 2; arg 4; congr; · whnf
   step_wp_itree
   imodintro

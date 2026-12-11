@@ -234,7 +234,7 @@ def FunDeclNested2SubstWF (gfd : GFunDecl) (θ : TySubst) : Prop :=
   gfd.outlives = [] ∧
   (∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.outlivesRegions = []) ∧
   (∀ p ∈ gfd.implicitRegions, gfd.outerRegionsOfImplicit p.2 = []) ∧
-  gfd.remSlotTys = [] ∧
+  (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTys = [] ∧
   (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
    fd.nestedInnerRegions ≠ [] ∧
    LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = true)
@@ -265,7 +265,7 @@ def funDeclNested2SubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
   gfd.outlives.isEmpty &&
   gfd.tyParams.all (fun tp => tp.noBorrows || tp.outlivesRegions.isEmpty) &&
   gfd.implicitRegions.all (fun p => (gfd.outerRegionsOfImplicit p.2).isEmpty) &&
-  gfd.remSlotTys.isEmpty &&
+  (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTys.isEmpty &&
   (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
    !fd.nestedInnerRegions.isEmpty &&
    LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy)
