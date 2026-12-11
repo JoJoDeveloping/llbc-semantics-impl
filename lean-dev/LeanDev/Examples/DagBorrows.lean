@@ -981,4 +981,76 @@ theorem idMut3OnlyProg_fnSpecs_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st : _
 
 end Adequacy
 
+/-! ## Section 8: Multi-Hop Outlives Relay & Nested-Inner Sink Routing -/
+
+section OutlivesRelayAndNestedSink
+
+def r2_hop : RegionVar := 2
+
+def X_R2   : TypedVar := Var.of "x" (.refMut r0 .int)
+def Y_R2   : TypedVar := Var.of "y" (.refMut r1 .int)
+def Z_R2   : TypedVar := Var.of "z" (.refMut r2_hop .int)
+def RET_R2 : TypedVar := Var.of "ret" (.refMut r2_hop .int)
+
+/-- 2-hop `outlives` chain (`'0 : '1, '1 : '2`) with un-reborrowed `x` and `y`,
+    exercising `hasOutgoingRelay` + `reborrowAndMergeIntoShort?` in `TranslateITreeDag`. -/
+def relay2HopDecl : LLBC.FunDecl :=
+  { name := "relay_2hop_outlives"
+    regions := [r0, r1, r2_hop]
+    params := [X_R2.decl, Y_R2.decl, Z_R2.decl]
+    locals := []
+    retVar := RET_R2
+    retTy := .refMut r2_hop .int
+    outlives := [(r0, r1), (r1, r2_hop)]
+    body := seq [
+      X_R2.deref.assign_to (X_R2.deref.copied.add (i 1)),
+      Y_R2.deref.assign_to (Y_R2.deref.copied.add (i 2)),
+      RET_R2.assign_to Z_R2.moved,
+      ret
+    ] }
+
+def W_NS   : TypedVar := Var.of "w" (.refMut r0 (.refMut r1 .int))
+def X_NS   : TypedVar := Var.of "x" (.refMut r2_hop .int)
+def RET_NS : TypedVar := Var.of "ret" .unit
+
+/-- Reborrowing an `outlives` parameter `x : &'2 mut Int` into a nested parameter
+    `w : &'0 mut (&'1 mut Int)` (`'2 : '1`, `*w = &mut *x`), exercising
+    `findPipeRegionForLoan?` in `absorbReborrowChainStep?` and `satisfyOneOutlSlot?`. -/
+def nestedSinkOutlivesDecl : LLBC.FunDecl :=
+  { name := "nested_sink_outlives"
+    regions := [r0, r1, r2_hop]
+    params := [W_NS.decl, X_NS.decl]
+    locals := []
+    retVar := RET_NS
+    retTy := .unit
+    outlives := [(r2_hop, r1)]
+    body := seq [
+      W_NS.deref.assign_to (X_NS.deref.borrowed Mut),
+      RET_NS.assign_to u,
+      ret
+    ] }
+
+def relayAndNestedSinkProg : LLBC.Prog :=
+  [relay2HopDecl, nestedSinkOutlivesDecl]
+
+#compile_llbc_prog relayAndNestedSinkProg
+
+def relayAndNestedSinkLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := LLBCSharp.SafeProg.inferOfProg relayAndNestedSinkProg,
+    safeFnEnv := relayAndNestedSinkProg_fnEnv }
+
+theorem relayAndNestedSinkProg_fnSpecs_sound {hlc : HasLC} {γt : LLBC.ThreadId}
+    {st : _root_.Iris.Stuckness} {E : CoPset} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] (hsub : ↑LLBC.Iris.syncN ⊆ E)
+    [instM : LeanDev.ITree.Iris.HasMagicSpecs GF EmptyE] :
+    let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS relayAndNestedSinkLinkedProg;
+    ⊢@{IProp GF}
+      LLBC.Iris.ownPLProg relayAndNestedSinkLinkedProg.toPLProg -∗
+      □ @LLBCSharp.IrisWP.ProgFnSpecsNested hlc GF _ EmptyE
+          { mspecs := instM.mspecs, pureShr := instM.pureShr } γt st E
+          relayAndNestedSinkLinkedProg.toSymbolicProg relayAndNestedSinkLinkedProg.fnEnv :=
+  progFnSpecsNested_sound_of_llbc_dag relayAndNestedSinkProg_borrow_checks hsub
+
+end OutlivesRelayAndNestedSink
+
 end LeanDev.LLBC.DagBorrows
