@@ -105,40 +105,58 @@ private def inferValTyWithAbs (Ω : State) : Val → Ty
   | .borrowShr ℓ τ => .ref ((inferLoanRegion? Ω ℓ).getD 0) τ
   | .borrowRes ℓ τ => .refMut ((inferLoanRegion? Ω ℓ).getD 0) τ
 
-private def mergeInferredValTy (Ω_l Ω_r : State) : Val → Val → Ty
-  | .symB _ τ₀, _ => τ₀
-  | _, .symB _ τ₁ => τ₁
-  | .left w₀ τ_r, .left w₁ _ => .sum (mergeInferredValTy Ω_l Ω_r w₀ w₁) τ_r
-  | .right w₀ τ_l, .right w₁ _ => .sum τ_l (mergeInferredValTy Ω_l Ω_r w₀ w₁)
-  | .pair a₀ b₀, .pair a₁ b₁ =>
-    .pair (mergeInferredValTy Ω_l Ω_r a₀ a₁) (mergeInferredValTy Ω_l Ω_r b₀ b₁)
-  | .borrowMut ℓ₀ w₀, .borrowMut ℓ₁ w₁ =>
-    let r := ((inferLoanRegion? Ω_l ℓ₀).orElse (fun _ => inferLoanRegion? Ω_r ℓ₁)).getD 0
-    .refMut r (mergeInferredValTy Ω_l Ω_r w₀ w₁)
-  | .borrowShr ℓ₀ τ₀, .borrowShr ℓ₁ _ =>
-    let r := ((inferLoanRegion? Ω_l ℓ₀).orElse (fun _ => inferLoanRegion? Ω_r ℓ₁)).getD 0
-    .ref r τ₀
-  | .borrowRes ℓ₀ τ₀, .borrowRes ℓ₁ _ =>
-    let r := ((inferLoanRegion? Ω_l ℓ₀).orElse (fun _ => inferLoanRegion? Ω_r ℓ₁)).getD 0
-    .refMut r τ₀
-  | .loanShr _ w₀, .loanShr _ w₁ => mergeInferredValTy Ω_l Ω_r w₀ w₁
-  | .loanShr _ w₀, v₁ => mergeInferredValTy Ω_l Ω_r w₀ v₁
-  | v₀, .loanShr _ w₁ => mergeInferredValTy Ω_l Ω_r v₀ w₁
-  | v₀, _ => inferValTyWithAbs Ω_l v₀
+private def inferValTyWithFallback (Ω : State) : Val → Ty → Ty
+  | .borrowMut ℓ v, .refMut ρ_fb τ_fb =>
+    .refMut ((inferLoanRegion? Ω ℓ).getD ρ_fb) (inferValTyWithFallback Ω v τ_fb)
+  | .borrowShr ℓ τ, .ref ρ_fb _ =>
+    .ref ((inferLoanRegion? Ω ℓ).getD ρ_fb) τ
+  | .borrowRes ℓ τ, .refMut ρ_fb _ =>
+    .refMut ((inferLoanRegion? Ω ℓ).getD ρ_fb) τ
+  | .pair a b, .pair τ_a τ_b =>
+    .pair (inferValTyWithFallback Ω a τ_a) (inferValTyWithFallback Ω b τ_b)
+  | .left v τ_r, .sum τ_a _ =>
+    .sum (inferValTyWithFallback Ω v τ_a) τ_r
+  | .right v τ_l, .sum _ τ_b =>
+    .sum τ_l (inferValTyWithFallback Ω v τ_b)
+  | .loanShr _ v, τ_fb => inferValTyWithFallback Ω v τ_fb
+  | v, _ => inferValTyWithAbs Ω v
 
-private def inferJoinSymBTy (Ω_l Ω_r : State) (v₀ v₁ : Val) : Ty :=
-  match v₀, v₁ with
-  | .symB _ τ₀, _ => τ₀
-  | _, .symB _ τ₁ => τ₁
-  | .left _ τ_r, .right _ τ_l => .sum τ_l τ_r
-  | .right _ τ_l, .left _ τ_r => .sum τ_l τ_r
-  | _, _ => mergeInferredValTy Ω_l Ω_r v₀ v₁
+private def mergeInferredValTyAux (Ω_l Ω_r : State) : Nat → Val → Val → Ty
+  | 0, v₀, _ => inferValTyWithAbs Ω_l v₀
+  | fuel + 1, v₀, v₁ =>
+    match v₀, v₁ with
+    | .symB _ τ₀, _ => τ₀
+    | _, .symB _ τ₁ => τ₁
+    | .loanShr _ w₀, .loanShr _ w₁ => mergeInferredValTyAux Ω_l Ω_r fuel w₀ w₁
+    | .loanShr _ w₀, _ => mergeInferredValTyAux Ω_l Ω_r fuel w₀ v₁
+    | _, .loanShr _ w₁ => mergeInferredValTyAux Ω_l Ω_r fuel v₀ w₁
+    | .left w₀ τ_r, .left w₁ _ => .sum (mergeInferredValTyAux Ω_l Ω_r fuel w₀ w₁) τ_r
+    | .right w₀ τ_l, .right w₁ _ => .sum τ_l (mergeInferredValTyAux Ω_l Ω_r fuel w₀ w₁)
+    | .left w₀ τ_r, .right w₁ τ_l =>
+      .sum (inferValTyWithFallback Ω_l w₀ τ_l) (inferValTyWithFallback Ω_r w₁ τ_r)
+    | .right w₀ τ_l, .left w₁ τ_r =>
+      .sum (inferValTyWithFallback Ω_r w₁ τ_l) (inferValTyWithFallback Ω_l w₀ τ_r)
+    | .pair a₀ b₀, .pair a₁ b₁ =>
+      .pair (mergeInferredValTyAux Ω_l Ω_r fuel a₀ a₁) (mergeInferredValTyAux Ω_l Ω_r fuel b₀ b₁)
+    | .borrowMut ℓ₀ w₀, .borrowMut ℓ₁ w₁ =>
+      let r := ((inferLoanRegion? Ω_l ℓ₀).orElse (fun _ => inferLoanRegion? Ω_r ℓ₁)).getD 0
+      .refMut r (mergeInferredValTyAux Ω_l Ω_r fuel w₀ w₁)
+    | .borrowShr ℓ₀ τ₀, .borrowShr ℓ₁ _ =>
+      let r := ((inferLoanRegion? Ω_l ℓ₀).orElse (fun _ => inferLoanRegion? Ω_r ℓ₁)).getD 0
+      .ref r τ₀
+    | .borrowRes ℓ₀ τ₀, .borrowRes ℓ₁ _ =>
+      let r := ((inferLoanRegion? Ω_l ℓ₀).orElse (fun _ => inferLoanRegion? Ω_r ℓ₁)).getD 0
+      .refMut r τ₀
+    | _, _ => inferValTyWithAbs Ω_l v₀
+
+private def mergeInferredValTy (Ω_l Ω_r : State) (v₀ v₁ : Val) : Ty :=
+  mergeInferredValTyAux Ω_l Ω_r 16 v₀ v₁
 
 /-- Coarsen two compatible borrow-bearing values `(v₀, v₁)` into a fresh `.symB σ_j τ`
     with an unmarked `projLoans σ_j τ [r]` abstraction carrying marked `ToAbs` inputs. -/
 private def joinValSymB? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
     Option (Val × List MarkedRegionAbs) :=
-  let τ := inferJoinSymBTy Ω_l Ω_r v₀ v₁
+  let τ := mergeInferredValTy Ω_l Ω_r v₀ v₁
   if τ.hasBorrows && τ.flatMut && τ.noRefInRef && τ.noRawPtrRegions &&
      (v₀.isSymB || v₀.hasNoSymB) && (v₁.isSymB || v₁.hasNoSymB) &&
      v₀.canMove && v₀.mutBorrowPayloadsPlain &&

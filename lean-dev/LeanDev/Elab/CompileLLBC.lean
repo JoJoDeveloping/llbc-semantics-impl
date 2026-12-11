@@ -5707,12 +5707,13 @@ private def elabCommonOpts (p : ParsedCompileOpts) :
   return (← instantiateMVars eff, ← instantiateMVars fuel, ← instantiateMVars policy,
     ← instantiateMVars baseFnEnv, ← recTerm?.mapM instantiateMVars, ← reorgTerm?.mapM instantiateMVars)
 
-private def resolveSymProgWithMode (progStx : Syntax) : TermElabM (Expr × Bool) := do
-  let progRaw ← Term.elabTerm progStx none
-  Term.synthesizeSyntheticMVarsNoPostponing
+private inductive ProgInputKind
+  | llbc | safe | sym
+
+private def resolveSymProgAs (kind : ProgInputKind) (progRaw : Expr) : TermElabM (Expr × Bool) := do
   let progRaw ← instantiateMVars progRaw
-  let progTy ← whnf (← inferType progRaw)
-  if ← isDefEq progTy (mkConst ``LeanDev.LLBC.Prog) then
+  match kind with
+  | .llbc =>
     let needsE ← stage1Whnf {}
       (← mkAppM ``LeanDev.LLBCSharp.progNeedsRemSlotInference #[progRaw])
     if needsE.isConstOf ``Bool.true then
@@ -5720,22 +5721,63 @@ private def resolveSymProgWithMode (progStx : Syntax) : TermElabM (Expr × Bool)
       return (← mkAppM ``LeanDev.LLBCSharp.SafeProg.toSymbolicProg #[sp], true)
     else
       return (← mkAppM ``LeanDev.LLBCSharp.toSymbolicProg #[progRaw], false)
-  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.SafeProg) then
+  | .safe =>
     return (← mkAppM ``LeanDev.LLBCSharp.SafeProg.toSymbolicProg #[progRaw], true)
-  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.Prog) then
+  | .sym =>
     return (progRaw, false)
+
+private def progKindExpectedTy : ProgInputKind → Expr
+  | .llbc => mkConst ``LeanDev.LLBC.Prog
+  | .safe => mkConst ``LeanDev.LLBCSharp.SafeProg
+  | .sym  => mkConst ``LeanDev.LLBCSharp.Prog
+
+private def resolveSymProgWithMode (cmdName : String) (defaultKind : ProgInputKind := .llbc)
+    (progStx : Syntax) : TermElabM (Expr × Bool) := do
+  let progRaw ← Term.elabTerm progStx none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let progRaw ← instantiateMVars progRaw
+  let progTy ← whnf (← inferType progRaw)
+  if progTy.hasExprMVar then
+    if ← isDefEq progTy (progKindExpectedTy defaultKind) then
+      resolveSymProgAs defaultKind progRaw
+    else if ← isDefEq progTy (mkConst ``LeanDev.LLBC.Prog) then
+      resolveSymProgAs .llbc progRaw
+    else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.SafeProg) then
+      resolveSymProgAs .safe progRaw
+    else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.Prog) then
+      resolveSymProgAs .sym progRaw
+    else
+      throwError "{cmdName}: expected `LLBC.Prog`, `LLBCSharp.SafeProg`, or `LLBCSharp.Prog`, got {progTy}"
+  else if ← isDefEq progTy (mkConst ``LeanDev.LLBC.Prog) then
+    resolveSymProgAs .llbc progRaw
+  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.SafeProg) then
+    resolveSymProgAs .safe progRaw
+  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.Prog) then
+    resolveSymProgAs .sym progRaw
   else
-    throwError "compile_llbc_prog: expected `LLBC.Prog`, `LLBCSharp.SafeProg`, or `LLBCSharp.Prog`, got {progTy}"
+    throwError "{cmdName}: expected `LLBC.Prog`, `LLBCSharp.SafeProg`, or `LLBCSharp.Prog`, got {progTy}"
 
 private def resolveSymProg (progStx : Syntax) : TermElabM Expr := do
-  return (← resolveSymProgWithMode progStx).1
+  return (← resolveSymProgWithMode "compile_llbc_prog" .llbc progStx).1
 
-private def resolveSymFunDecl (fdStx : Syntax) (progUsesInfer : Bool) : TermElabM Expr := do
+private def elabRawFunDeclWithKind (fdStx : Syntax) : TermElabM (Expr × ProgInputKind) := do
   let fdRaw ← Term.elabTerm fdStx none
   Term.synthesizeSyntheticMVarsNoPostponing
   let fdRaw ← instantiateMVars fdRaw
   let fdTy ← whnf (← inferType fdRaw)
   if ← isDefEq fdTy (mkConst ``LeanDev.LLBC.FunDecl) then
+    return (← instantiateMVars fdRaw, .llbc)
+  else if ← isDefEq fdTy (mkConst ``LeanDev.LLBCSharp.SafeFunDecl) then
+    return (← instantiateMVars fdRaw, .safe)
+  else if ← isDefEq fdTy (mkConst ``LeanDev.LLBCSharp.FunDecl) then
+    return (← instantiateMVars fdRaw, .sym)
+  else
+    throwError "compile_llbc: expected `LLBC.FunDecl`, `LLBCSharp.SafeFunDecl`, or `LLBCSharp.FunDecl`, got {fdTy}"
+
+private def finalizeSymFunDecl (fdRaw : Expr) (kind : ProgInputKind) (progUsesInfer : Bool) :
+    TermElabM Expr := do
+  match kind with
+  | .llbc =>
     let singleList ← mkListLit (mkConst ``LeanDev.LLBC.FunDecl) [fdRaw]
     let fdNeedsE ← stage1Whnf {}
       (← mkAppM ``LeanDev.LLBCSharp.progNeedsRemSlotInference #[singleList])
@@ -5744,12 +5786,10 @@ private def resolveSymFunDecl (fdStx : Syntax) (progUsesInfer : Bool) : TermElab
       mkAppM ``LeanDev.LLBCSharp.SafeFunDecl.toSymbolicFunDecl #[sfd]
     else
       mkAppM ``LeanDev.LLBCSharp.toSymbolicFunDecl #[fdRaw]
-  else if ← isDefEq fdTy (mkConst ``LeanDev.LLBCSharp.SafeFunDecl) then
+  | .safe =>
     mkAppM ``LeanDev.LLBCSharp.SafeFunDecl.toSymbolicFunDecl #[fdRaw]
-  else if ← isDefEq fdTy (mkConst ``LeanDev.LLBCSharp.FunDecl) then
+  | .sym =>
     return fdRaw
-  else
-    throwError "compile_llbc: expected `LLBC.FunDecl`, `LLBCSharp.SafeFunDecl`, or `LLBCSharp.FunDecl`, got {fdTy}"
 
 @[command_elab compileLLBCCmd]
 def elabCompileLLBC : CommandElab := fun stx => do
@@ -5758,8 +5798,9 @@ def elabCompileLLBC : CommandElab := fun stx => do
   let parsed ← liftMacroM <| parseCompileOpts opts
   liftTermElabM do
     let (eff, fuel, policy, baseFnEnv, recTerm?, reorgTerm?) ← elabCommonOpts parsed
-    let (prog, progUsesInfer) ← resolveSymProgWithMode progStx
-    let fd ← resolveSymFunDecl fdStx progUsesInfer
+    let (fdRaw, fdKind) ← elabRawFunDeclWithKind fdStx
+    let (prog, progUsesInfer) ← resolveSymProgWithMode "compile_llbc" fdKind progStx
+    let fd ← finalizeSymFunDecl fdRaw fdKind progUsesInfer
     let _ ← compileOneFun parsed.nameOpt eff policy prog baseFnEnv fd fuel recTerm? reorgTerm?
 
 private partial def topoSortFunIndices (names : Array String) (called : Array (List String)) :
@@ -5885,8 +5926,11 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
               #[some eff, some symProg, some progFnEnvConst, some fd, some fSem]
             let bcN ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSemNested
               #[some eff, some symProg, some progFnEnvConst, some fd, some fSem]
-            let bcD ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSemDag
+            let notN2 ← mkEq (← mkAppM ``LeanDev.LLBCSharp.FunDecl.isNested2SigBool #[fd])
+              (mkConst ``Bool.false)
+            let bcDRaw ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSemDag
               #[some eff, some symProg, some progFnEnvConst, some fd, some fSem]
+            let bcD ← mkAppM ``And #[notN2, bcDRaw]
             mkAppM ``Or #[bcF, ← mkAppM ``Or #[bcN, bcD]]
           else
             let bcProgPredName := if hasAnyNested then ``LeanDev.LLBCSharp.BorrowChecksSemNested else ``LeanDev.LLBCSharp.BorrowChecksSem
@@ -5914,16 +5958,21 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
             #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!]
           let bcN ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSemNested
             #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!]
-          let bcD ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSemDag
+          let notN2 ← mkEq (← mkAppM ``LeanDev.LLBCSharp.FunDecl.isNested2SigBool #[fdExprs[i]!])
+            (mkConst ``Bool.false)
+          let bcDRaw ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSemDag
             #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!]
+          let bcD ← mkAppM ``And #[notN2, bcDRaw]
           let bcND ← mkAppM ``Or #[bcN, bcD]
           match modeArr[i]! with
           | .dag =>
             let bcLifted ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITreeDag.congr_fnEnv_called
               #[some eff, some symProg, some localEnvs[i]!, some progFnEnvConst,
                 some fdExprs[i]!, some fConsts[i]!, some hForall, some bcConsts[i]!]
-            let semBcD ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITreeDag.to_borrowChecksSemDag
+            let semBcDRaw ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITreeDag.to_borrowChecksSemDag
               #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some fConsts[i]!, some bcLifted]
+            let hNotN2 ← mkEqRefl (mkConst ``Bool.false)
+            let semBcD ← mkAppM ``And.intro #[hNotN2, semBcDRaw]
             mkAppOptM ``Or.inr #[some bcF, some bcND,
               some (← mkAppOptM ``Or.inr #[some bcN, some bcD, some semBcD])]
           | .nested =>

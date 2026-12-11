@@ -78,7 +78,7 @@ private theorem borrowChecksSafeNested_of_llbc_dag_core {Eff : Effect} {prog : L
       fnEnv d.name = some f_sem ∧
       (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
        LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       (d.isStage1bNested2Sig = Bool.false ∧
+       (d.isNested2SigBool = Bool.false ∧
         LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem))) :
     ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog, ∃ f_sem, fnEnv d.decl.name = some f_sem ∧
       BorrowChecksSafeNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv
@@ -88,26 +88,6 @@ private theorem borrowChecksSafeNested_of_llbc_dag_core {Eff : Effect} {prog : L
   · exact ⟨f_sem, hfind, borrowChecksSafeNested_of_flat_compiled h1⟩
   · exact ⟨f_sem, hfind, borrowChecksSafeNested_of_nested_compiled h2⟩
   · exact ⟨f_sem, hfind, borrowChecksSafeNested_of_dag_compiled hnot1b h3⟩
-
-private theorem borrowChecksSafeNested_of_llbc_dag_prog {Eff : Effect} {prog : LLBC.Prog}
-    {fnEnv : LLBCSharp.FnEnv Eff}
-    (hnot1b : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
-      d.toSymbolicFunDecl.isStage1bNested2Sig = Bool.false)
-    (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
-      fnEnv d.name = some f_sem ∧
-      (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)) :
-    ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog, ∃ f_sem, fnEnv d.decl.name = some f_sem ∧
-      BorrowChecksSafeNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv
-        d.toSymbolicFunDecl f_sem := by
-  refine borrowChecksSafeNested_of_llbc_dag_core ?_
-  intro d hd
-  rcases List.mem_map.mp hd with ⟨s, hs, rfl⟩
-  obtain ⟨f_sem, hfind, h1 | h2 | h3⟩ := hbc s.toSymbolicFunDecl hd
-  · exact ⟨f_sem, hfind, .inl h1⟩
-  · exact ⟨f_sem, hfind, .inr (.inl h2)⟩
-  · exact ⟨f_sem, hfind, .inr (.inr ⟨hnot1b s hs, h3⟩)⟩
 
 private theorem borrowChecksSafeNested_of_llbc_nested_prog {Eff : Effect} {prog : LLBC.Prog}
     {fnEnv : LLBCSharp.FnEnv Eff}
@@ -152,17 +132,18 @@ private theorem safeFnBodySound_of_safeProg_stage1b
 
 /-! ## 3. Whole-Program `LLBC.Prog` Adequacy & `ProgFnSpecsNested` Wrappers -/
 
-/-- Whole-program `LLBC.Prog` Stage 2b DAG `.NotStuck` adequacy allowing mixed Stage 1a + 1b + 2b
-    declarations by guarding `d.isStage1bNested2Sig = Bool.false` strictly on the
-    `BorrowChecksSemDag` disjunct. -/
-theorem pl_adequate_int_of_llbc_dag_guarded_itree_wp
+/-- Whole-program `LLBC.Prog` Stage 2b DAG `.NotStuck` adequacy consuming `#compile_llbc_prog`'s
+    `BorrowChecksSem ∨ BorrowChecksSemNested ∨ (isNested2SigBool = false ∧ BorrowChecksSemDag)`
+    directly over `(SafeProg.inferOfProg prog).toSymbolicProg` (allowing mixed Stage 1a + 1b + 2b
+    declarations in a single `LLBC.Prog`). -/
+theorem pl_adequate_int_of_llbc_dag_itree_wp
     {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv EmptyE} {fd : LLBC.FunDecl} (n : Int)
     (f_main : Unit → ITree (BaseE ⊕ₑ EmptyE) Int)
     (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
       fnEnv d.name = some f_sem ∧
       (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
        LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       (d.isStage1bNested2Sig = Bool.false ∧
+       (d.isNested2SigBool = Bool.false ∧
         LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)))
     (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
     (hsem_eq : f_sem [] = ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
@@ -181,39 +162,6 @@ theorem pl_adequate_int_of_llbc_dag_guarded_itree_wp
     (prog := LLBCSharp.SafeProg.inferOfProg prog) (fd := LLBCSharp.SafeFunDecl.inferOfDecl fd)
     n f_main (nodup_inferOfProg hnodup) hbc_safe (safeFnBodySound_of_safeProg_dag hsig hbc_safe)
     (List.mem_map_of_mem hmem) hparams hret hfind_sem hsem_eq hwp hout
-
-/-- Whole-program `LLBC.Prog` Stage 2b DAG `.NotStuck` adequacy consuming `#compile_llbc_prog`'s
-    `BorrowChecksSem ∨ BorrowChecksSemNested ∨ BorrowChecksSemDag` directly over
-    `(SafeProg.inferOfProg prog).toSymbolicProg`. -/
-theorem pl_adequate_int_of_llbc_dag_itree_wp
-    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv EmptyE} {fd : LLBC.FunDecl} (n : Int)
-    (f_main : Unit → ITree (BaseE ⊕ₑ EmptyE) Int)
-    (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
-      fnEnv d.name = some f_sem ∧
-      (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem))
-    (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
-    (hsem_eq : f_sem [] = ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
-    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
-      ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
-      funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
-    (hnot1b : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
-      d.toSymbolicFunDecl.isStage1bNested2Sig = Bool.false := by decide)
-    (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl)
-    (hout : fd.outlives = [] := by rfl) :
-    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
-      (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) := by
-  refine pl_adequate_int_of_llbc_dag_guarded_itree_wp n f_main ?_ hmem
-    hfind_sem hsem_eq hwp hnodup hsig hparams hret hout
-  intro d hd
-  rcases List.mem_map.mp hd with ⟨s, hs, rfl⟩
-  obtain ⟨f_sem, hfind, h1 | h2 | h3⟩ := hbc s.toSymbolicFunDecl hd
-  · exact ⟨f_sem, hfind, .inl h1⟩
-  · exact ⟨f_sem, hfind, .inr (.inl h2)⟩
-  · exact ⟨f_sem, hfind, .inr (.inr ⟨hnot1b s hs, h3⟩)⟩
 
 /-- Whole-program `LLBC.Prog` Stage 1b Nested `.NotStuck` adequacy consuming
     `BorrowChecksSemNested` over `(SafeProg.inferOfProg prog).toSymbolicProg`. -/
@@ -465,21 +413,21 @@ theorem pl_adequate_int_boolArg_of_llbc_flat_itree_wp
   simp only []; iframe Hσ; iapply _root_.Iris.wp_wand $$ Hwp'; iintro %v ⟨_, %hv⟩; ipureintro; exact hv
 
 /-- Soundness of `ProgFnSpecsNested` for all callees in a Stage 2b DAG `LLBC.Prog` under
-    signature-inferred `SafeProg.inferOfProg prog`. -/
+    signature-inferred `SafeProg.inferOfProg prog` (allowing mixed Stage 1a + 1b + 2b
+    declarations in a single `LLBC.Prog`). -/
 theorem progFnSpecsNested_sound_of_llbc_dag
     {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv EmptyE}
     (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
       fnEnv d.name = some f_sem ∧
       (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
        LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
-       LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem))
+       (d.isNested2SigBool = Bool.false ∧
+        LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)))
     {hlc : HasLC} {γt : LLBC.ThreadId} {st : _root_.Iris.Stuckness} {E : CoPset} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] (hsub : ↑LLBC.Iris.syncN ⊆ E) [instM : HasMagicSpecs GF EmptyE]
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
     (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
-      funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
-    (hnot1b : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
-      d.toSymbolicFunDecl.isStage1bNested2Sig = Bool.false := by decide) :
+      funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide) :
     let lp := pureSafeLp (LLBCSharp.SafeProg.inferOfProg prog) fnEnv;
     let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
     ⊢@{IProp GF}
@@ -496,7 +444,7 @@ theorem progFnSpecsNested_sound_of_llbc_dag
     intro d hd
     have hsym : lp.toSymbolicProg = (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg := by
       simp [lp, LinkedProgNested.toSymbolicProg]
-    rw [hsym]; exact borrowChecksSafeNested_of_llbc_dag_prog hnot1b hbc d hd
+    rw [hsym]; exact borrowChecksSafeNested_of_llbc_dag_core hbc d hd
   have hsafe : SafeFnBodySoundNestedProp st GF lp (fun _ => instM.mspecs) :=
     safeFnBodySoundNestedProp_of_dag (fun _ => instM.mspecs) (fun _ h => nomatch h) hsig hbc_lp
   exact linkedProgNested_fnSpecs_sound hsub hnodup_lp (fun _ h => nomatch h) hbc_lp hsafe

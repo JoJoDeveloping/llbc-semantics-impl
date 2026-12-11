@@ -38,6 +38,15 @@ def SafeProg.inferOfProg (prog : LLBC.Prog) : SafeProg :=
   unfold SafeProg.toLLBCProg SafeProg.inferOfProg
   simp [Function.comp_def]
 
+/-- Syntactic Stage 1b depth-2 nested signature predicate (definitionally equal to
+    `FunDecl.isStage1bNested2Sig` without importing `IrisWP`). -/
+abbrev FunDecl.isNested2SigBool (fd : FunDecl) : Bool :=
+  !(nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty &&
+  fd.outlives.isEmpty &&
+  wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy &&
+  (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy ==
+    nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+
 /-- Whether any declaration in `prog` needs Stage 1b/2b residual-slot inference (`nestedInner` or
     `outlives` non-empty). -/
 def progNeedsRemSlotInference (prog : LLBC.Prog) : Bool :=

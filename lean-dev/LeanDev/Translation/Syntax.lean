@@ -416,7 +416,10 @@ private def eraseFirstDataTy (d : DataTy) : List DataTy → List DataTy
   | x :: xs => if x == d then xs else x :: eraseFirstDataTy d xs
 
 /-- Whole-slot-first multiset subtraction `paramSlots \ retSlots`, falling back to `.pair`
-    leaf decomposition only when `eraseAllExact? paramSlots retSlots = none`. -/
+    leaf decomposition only when `eraseAllExact? paramSlots retSlots = none`.
+    Note: whole-slot-first preservation is required for generic `T = (&'a mut U, &'a mut V)`
+    lowering (`SubstInitFinalDag`); concrete field-splitting bodies with `retSlots = []`
+    are documented in `Examples/LIMITATIONS.md` §3.2. -/
 def subtractSlotDataTys (paramSlots retSlots : List DataTy) : List DataTy :=
   match eraseAllExact? paramSlots retSlots with
   | some rem => rem
@@ -445,11 +448,20 @@ def Ty.flatDirectMutDataTysAt (r : RegionVar) : Ty → List DataTy
     else []
   | _ => []
 
-private def outlReachableAux (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar) :
-    Nat → RegionVar → Bool
-  | 0, r_from => r_from == r_to
-  | n + 1, r_from =>
-    r_from == r_to || (outlChildren r_from).any (outlReachableAux outlChildren r_to n)
+private def outlReachableBfs (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar) :
+    Nat → List RegionVar → List RegionVar → Bool
+  | 0, frontier, _ => frontier.contains r_to
+  | n + 1, frontier, visited =>
+    if frontier.contains r_to then Bool.true
+    else
+      let visited' := visited ++ frontier
+      let next := (frontier.flatMap outlChildren).eraseDups.filter (!visited'.contains ·)
+      if next.isEmpty then Bool.false
+      else outlReachableBfs outlChildren r_to n next visited'
+
+private def outlReachableAux (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar)
+    (fuel : Nat) (r_from : RegionVar) : Bool :=
+  outlReachableBfs outlChildren r_to fuel [r_from] []
 
 private def lookupEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
     (rs rl : RegionVar) : List DataTy :=
@@ -501,7 +513,7 @@ def inferRemEdgeSlotTysSig (regions : List LLBC.RegionVar) (paramTys : List Ty) 
   if outlives.isEmpty then []
   else
     let regs := regions.eraseDups
-    let fuel := regions.length
+    let fuel := regs.length
     let nestedInner := nestedInnerRegionsDagOf regions paramTys retTy
     let outerOf := outerRegionsOfInnerDagTys paramTys retTy
     let outlChildren := outlivesChildrenFor regions nestedInner outerOf outlives
@@ -509,7 +521,7 @@ def inferRemEdgeSlotTysSig (regions : List LLBC.RegionVar) (paramTys : List Ty) 
       !(retTy.flatDirectMutDataTysAt r).isEmpty ||
       !(paramTys.flatMap (Ty.nestedMutInnerDataTysAtDag r)).isEmpty
     let reachesLocalMutSink (r : RegionVar) : Bool :=
-      regs.any fun r' => outlReachableAux outlChildren r' fuel r && hasLocalMutSink r'
+      regs.any fun r' => hasLocalMutSink r' && outlReachableAux outlChildren r' fuel r
     let edgeAcc := peelOutlEdges outlChildren reachesLocalMutSink paramTys retTy regs fuel fuel regs []
     let remSlotsOf := inferRemSlotTysSig regions paramTys retTy
     regs.flatMap fun r_long =>

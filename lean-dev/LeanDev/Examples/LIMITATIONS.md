@@ -621,16 +621,23 @@ tracked below:
     whole-slot-first + `.pair` leaf fallback, and `inferRemEdgeSlotTysSig` Kahn
     topological peeling over `outlivesChildrenFor` with
     `immediateActiveShorts`), with `remSlotTys` / `remEdgeSlotTys` fields
-    deleted from `SafeFunDecl`, `ExternFunNested`, and `GFunDecl`. Two
-    structural boundaries remain in the underlying `FinalSymDag` /
+    deleted from `SafeFunDecl`, `ExternFunNested`, and `GFunDecl`. Three
+    structural boundaries remain in the underlying `FinalSym*` /
     `EraseBackRegion*` representation: (1) bodies that internally
     overwrite/reborrow a returned nested borrow when `paramNest = retNest`
     (`dup_rebor` / `rebor_id_nested`), which would require fusing
     `(back_pipe_ρ, back_main_ρ)` into a single per-region backward closure
-    across `EraseBackRegion*` and `IrisWP`; and (2) branching multi-target
-    outlives (`'0 : '1, '0 : '2` where one `'0` loan dynamically flows to `'1`
-    on one branch and `'2` on another), which would require `Option`/tagged
-    dynamic edge payloads in `FinalSymDag`. Lives in
+    across `EraseBackRegion*` and `IrisWP`; (2) branching multi-target outlives
+    (`'0 : '1, '0 : '2` where one `'0` loan dynamically flows to `'1` on one
+    branch and `'2` on another), which would require `Option`/tagged dynamic
+    edge payloads in `FinalSymDag`; and (3) field-splitting mutations on a
+    nested same-region mutable-borrow pair `s : &'b mut (&'a mut T, &'a mut U)`
+    when `retNest = []` (`(*s).0 = move y`, emitting leaf `[T, U]`
+    `InternalLink`s vs. whole-slot `[.pair T U]` preserved by
+    `subtractSlotDataTys` for generic `T = (&'a mut T, &'a mut U)` lowering),
+    which would require `.pair` residual-slot normalization in `FinalSym*` /
+    `EraseBackRegion*` (raw `LLBCSharp.FunDecl` declarations via `#compile_llbc`
+    can still set explicit leaf `remSlotTys`). Lives in
     [`InferRemSlots.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Translation/InferRemSlots.lean),
     [`SemanticsBase.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsBase.lean),
     and
