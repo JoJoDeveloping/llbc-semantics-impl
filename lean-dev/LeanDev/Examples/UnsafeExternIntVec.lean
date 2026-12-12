@@ -2473,7 +2473,7 @@ private theorem vecIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E 
   isplit_half Hcell_q with Hcell_1 Hcell_2
   imod (LLBC.Iris.loanAddrTok_alloc ⟨bi, idx.toNat⟩) with ⟨%ℓ_out, #Haddr_out⟩
   imodintro
-  have hno_mut : i.fd.hasMutSignature = false := by rw [hfd]; rfl
+  have hno_mut : i.fd.hasNonStaticMutSignature = false := by rw [hfd]; decide
   have hno_proj : i.fd.hasProjSig = false := by rw [hfd]; rfl
   unfold funSpecPost; rw [hno_mut, hno_proj]; simp only [Bool.false_eq_true, ↓reduceIte]; rw [hfd]
   dsimp only [vecIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]

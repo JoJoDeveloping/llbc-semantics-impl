@@ -1935,7 +1935,7 @@ theorem OwnStateNested.set_fresh_symVar {Eff : LeanDev.ITree.Effect} [LeanDev.IT
       have hne : VarKey.sym σ' ≠ VarKey.sym σ₀ := fun he => hnf (by cases he; exact hfr)
       rw [SemEnv.getVar_setVar, ite_eq_right (fun h => absurd h hne)])
     (fun id _ _ _ => by cases id <;> simp [identKey, SemEnv.getVar_setVar])
-    (fun _ _ => rfl)
+    (fun _ _ => by split <;> rfl)
 
 private theorem valHasSymTy_pair_drv {σ : SymId} {τ_σ : Ty} {v₀ v₁ : Val}
     (h : ValHasSymTy σ τ_σ (.pair v₀ v₁)) :
@@ -2501,6 +2501,7 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
     {fracsEnv loanFracsEnv : Ident → FracMap} {fracsAbsReq fracsAbsOut : AbsId → FracMap}
     {f_pool qTargets : FracMap} {ls_pool : List Loan} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     {Ω : State} {ρ : SemEnv Eff} {σ : SymId} {w : Val} {τ_σ : Ty} {dv_σ : DataVal}
+    (hw_plain : w.isPlainVal = Bool.true)
     (hw_bot : w.isBot = Bool.false) (hw_nob : valHasNoBorrowMutAndLoans w = Bool.true)
     (hw_mut : activeLoanMutTys w = []) (hw_bor : activeBorrowMutTys w = [])
     (hw_bshr : ∀ ℓ, w.containsBorrowShrRes ℓ = Bool.false)
@@ -2612,23 +2613,11 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
     rw [habs_map, BI.BigSepL.bigSepL_map]
     iapply (BI.BigSepL.bigSepL_mono fun {k A} hlook => ?_) $$ Habs
     have hA := List.mem_of_getElem? hlook
-    unfold OwnAbsEntryNested
-    iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-      ⟨%hlu, %hreq, %hdisj, %hext⟩, Hraw, Hps, Hpm, Hres, Hint⟩
-    have hcon := OwnAbsEntryNested.congr_abs (GF := GF) (γt := γt) (M := E) (L := L) (S := S) (S_sym := S_sym) (ρ := ρ)
-      (ctx := ctx) (q_req := fracsAbsReq A.absId) (f_out := fracsAbsOut A.absId)
-      (A := A) (A' := A.substSym σ w)
-      (extraOuts := edgesExtraOuts edges A.absId) (extraIn := edgesExtraIns edges A.absId)
-      (extraShrOuts := edgesExtraShrOuts edges A.absId) (extraShrIn := edgesExtraShrIns edges A.absId)
-      rfl ?_ ?_ ?_ ?_ rfl rfl ?_
-    · rw [show (A.substSym σ w).absId = A.absId from rfl]
-      unfold OwnAbsEntryNested at hcon
-      rw [show (A.substSym σ w).absId = A.absId from rfl] at hcon
-      iapply hcon
-      isplitl []; · iexact Hag
-      iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-      isplitl []; · ipureintro; exact ⟨hlu, hreq, hdisj, hext⟩
-      · iframe Hraw Hps Hpm Hres Hint
+    iintro HA
+    icases OwnAbsEntryNested.extract_dom $$ HA with ⟨HA, ⟨%hreq, _⟩⟩
+    rw [show (A.substSym σ w).absId = A.absId from rfl]
+    iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A.substSym σ w)
+      rfl ?_ ?_ ?_ ?_ rfl rfl ?_ rfl rfl ?_) $$ HA
     · simp only [regionAbsLoanMutTys, RegionAbs.substSym, List.flatMap_map]
       congr 1; funext v; exact val_substSym_activeLoanMutTys_drv hw_mut v
     · simp only [regionAbsBorrowMutTys, RegionAbs.substSym]
@@ -2663,6 +2652,12 @@ private theorem OwnStateNested.substSym_plain {Eff : LeanDev.ITree.Effect} [Lean
       have : ∃ x ∈ A.vals, x.containsLoanShr ℓ = Bool.true := List.any_eq_true.mp (hreq ℓ hq)
       simpa [Function.comp_def, (hvp _).2.2.2.1] using this
     · exact NestedShrTriple.map_of_le (ShrSkelLe.substSym (valHasNoLoanShr_of_valHasNoBorrowMutAndLoans hw_nob))
+    · intro _ hst
+      obtain ⟨hp, hw, he, hn, hv⟩ := (IrisWP.RegionAbs.staticWFExt_iff A).mp hst
+      refine (IrisWP.RegionAbs.staticWFExt_iff (A.substSym σ w)).mpr ⟨hp, hw, he, hn, ?_⟩
+      intro v' hv'
+      obtain ⟨v, hv_mem, rfl⟩ := List.mem_map.mp hv'
+      exact IrisWP.Val.isStaticAbsValExt_substSym σ hw_plain (hv v hv_mem)
   isplitl [Hpool]; · iexact Hpool
   · rw [hsb_eq]; iexact Hsb
 
@@ -2678,7 +2673,7 @@ theorem OwnStateNested.substSym_bool {Eff : LeanDev.ITree.Effect} [LeanDev.ITree
       f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
       OwnStateNested γt E L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool qTargets ls_pool L_ext S_ext (Ω.substSym σ (.lit (.bool b))) ρ := by
-  refine OwnStateNested.substSym_plain (dv_σ := .lit (.bool b)) rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
+  refine OwnStateNested.substSym_plain (dv_σ := .lit (.bool b)) rfl rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) rfl rfl rfl hρ (.lit (.bool b)) ?_ ?_ ?_ hsym_ty hnsymB
   · intro v_llbc hpt; rcases ShrPlainValTy.inv_bool hpt with ⟨b', rfl, heq⟩; cases heq; exact ⟨rfl, rfl⟩
   · intro q_amb a v_llbc hpt; rcases ShrPlainValTy.inv_bool hpt with ⟨b', rfl, heq⟩; cases heq
@@ -2700,7 +2695,7 @@ theorem OwnStateNested.substSym_sum_left {Eff : LeanDev.ITree.Effect} [LeanDev.I
         f_pool qTargets ls_pool L_ext S_ext (Ω.substSym σ ((Val.sym σ₀ τ₀).left τ₁))
         (ρ.setVar (.sym σ₀) dv₀) := by
   refine (OwnStateNested.set_fresh_symVar dv₀ hfr).trans ?_
-  refine OwnStateNested.substSym_plain (dv_σ := dv₀.inl) rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
+  refine OwnStateNested.substSym_plain (dv_σ := dv₀.inl) rfl rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) rfl (by simp [Val.sizeof]) rfl ?_ ?_ ?_ ?_ ?_ hsym_ty hnsymB
   · have hne_key : VarKey.sym σ ≠ VarKey.sym σ₀ := fun he => hne (by cases he; rfl)
     rw [SemEnv.getVar_setVar, ite_eq_right (fun he => absurd he hne_key)]; exact hρ
@@ -2735,7 +2730,7 @@ theorem OwnStateNested.substSym_sum_right {Eff : LeanDev.ITree.Effect} [LeanDev.
         f_pool qTargets ls_pool L_ext S_ext (Ω.substSym σ ((Val.sym σ₁ τ₁).right τ₀))
         (ρ.setVar (.sym σ₁) dv₁) := by
   refine (OwnStateNested.set_fresh_symVar dv₁ hfr).trans ?_
-  refine OwnStateNested.substSym_plain (dv_σ := dv₁.inr) rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
+  refine OwnStateNested.substSym_plain (dv_σ := dv₁.inr) rfl rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) rfl (by simp [Val.sizeof]) rfl ?_ ?_ ?_ ?_ ?_ hsym_ty hnsymB
   · have hne_key : VarKey.sym σ ≠ VarKey.sym σ₁ := fun he => hne (by cases he; rfl)
     rw [SemEnv.getVar_setVar, ite_eq_right (fun he => absurd he hne_key)]; exact hρ
@@ -2827,7 +2822,8 @@ theorem NestedReorgBaseWF.of_frame_and_abs {Eff : LeanDev.ITree.Effect} [LeanDev
       ∃ hv, ρ.getVar (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ))
     (hproj : StateProjWF Ω) (hwaits : Ω.WaitsOnWF) (hpend : Ω.PendingProjWF)
     (hslot : Ω.PendingProjSlotWF)
-    (habs_nr : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true) :
+    (habs_nr : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
+    (hstatic : Ω.StaticRegionsWF) :
     OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       ⌜NestedReorgBaseWF Ω ρ⌝ ∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext := by
@@ -2835,7 +2831,7 @@ theorem NestedReorgBaseWF.of_frame_and_abs {Eff : LeanDev.ITree.Effect} [LeanDev
   icases OwnStateNestedBaseFrameAt.extract_envSymWT $$ Hfr with ⟨⟨%henvWT, _, %hbor_from_qt⟩, Hfr'⟩
   isplitl []
   · ipureintro
-    refine ⟨hwf, hu, hclean, henv_bor.elim hbor_from_qt id, hshr_bor, ?_, hproj, hwaits, hpend, hslot, habs_nr⟩
+    refine ⟨hwf, hu, hclean, henv_bor.elim hbor_from_qt id, hshr_bor, ?_, hproj, hwaits, hpend, hslot, habs_nr, hstatic⟩
     intro σ τ hcon
     rcases hcon with ⟨id, v, hg, hc⟩ | hA
     · exact (henvWT id v hg) σ τ hc
@@ -2868,13 +2864,19 @@ theorem OwnStateNestedBaseFrameAt.extract_semWF {Eff : LeanDev.ITree.Effect} [Le
             (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId)
             (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) := by
       intro A; dsimp only [OwnAbsEntryNested]
-      iintro ⟨Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-        ⟨%hback, %hq, %hdisj, %hext⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
-      isplitl []; · ipureintro; exact ⟨v_back, hback⟩
-      · iframe Hag
-        iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-        isplitl []; · ipureintro; exact ⟨hback, hq, hdisj, hext⟩
-        · iframe Hraw Hpsh Hpmut Hres Hboth
+      cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+      · iintro ⟨Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+          ⟨%hback, %hq, %hdisj, %hext⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
+        isplitl []; · ipureintro; exact ⟨v_back, hback⟩
+        · iframe Hag
+          iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+          isplitl []; · ipureintro; exact ⟨hback, hq, hdisj, hext⟩
+          · iframe Hraw Hpsh Hpmut Hres Hboth
+      · iintro ⟨Hag, %v_back, %hback, %hrest⟩
+        isplitl []; · ipureintro; exact ⟨v_back, hback⟩
+        · iframe Hag
+          iexists v_back
+          ipureintro; exact ⟨hback, hrest⟩
     dsimp only [OwnAbsListNested]
     refine (BI.BigSepL.bigSepL_mono fun {_ _} _ => hent).trans ?_
     refine BI.BigSepL.bigSepL_sep_eqv.1.trans (BI.sep_mono_left ?_)
@@ -2903,7 +2905,10 @@ theorem OwnStateNestedBaseFrameAt.restrictToState {Eff : LeanDev.ITree.Effect} [
   · iapply (OwnStateNested.congr_env
       (fun _ hnf => SemEnv.getVar_restrictToState_sym Ω ρ (Classical.not_not.mp hnf))
       (fun _ _ hid hnb => SemEnv.getVar_restrictToState_ident Ω ρ hid hnb)
-      (fun _ hA => SemEnv.getBack_restrictToState Ω ρ hA))
+      (fun A hA => by
+        cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+        · exact SemEnv.getBack_restrictToState_of_unique Ω ρ hA (hwf.wf.allUniqueAbs.uniqueAbsAt A.absId) hs
+        · exact SemEnv.getBack_restrictToState_isSome Ω ρ hA))
     iexact Hown
   ihave Hfr' := (OwnStateNestedBaseFrameAt.mk_drv hpin) $$ Hown'
   iapply (NestedReorgBaseWF.of_frame_and_abs hwf.wf hwf.uniqueLoanShr hwf.loanShrClean
@@ -2915,7 +2920,7 @@ theorem OwnStateNestedBaseFrameAt.restrictToState {Eff : LeanDev.ITree.Effect} [
           exact .inl ⟨w, hw, val_containsSym_of_valContainsSymWithTy_drv hct⟩⟩)
       rw [SemEnv.getVar_restrictToState_sym Ω ρ (Classical.not_not.mp hnf)]
       exact hwf.symWT σ τ (Or.inr ⟨A, hA, w, hw, hct⟩))
-    hwf.projWF hwf.waitsOnWF hwf.pendingProjWF hwf.pendingProjSlotWF hwf.absNoNestedRef) $$ Hfr'
+    hwf.projWF hwf.waitsOnWF hwf.pendingProjWF hwf.pendingProjSlotWF hwf.absNoNestedRef hwf.staticRegionsWF) $$ Hfr'
 
 private theorem stmt_val_containsSym_of_stripLoans_sym_drv {σ : SymId} {τ : LLBCSharp.Ty} :
     ∀ (v : Val), v.stripLoans = .sym σ τ → v.containsSym σ = Bool.true
@@ -3371,12 +3376,15 @@ def CallNestedSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     Ω_abs = Ω_n.pushAbsList As → ResolvePlace Ω_abs .mut dest h → Ω_abs.lookup h = some v_p →
     v_p.canOverwriteInAssign = Bool.true → Ω_abs.update h v_out = some Ω' → Ω' (.unnamed u) = none →
     v_p.sizeof = dest.ty.sizeof → v_out.sizeof = dest.ty.sizeof → Ω₀.envTypesPreserved Ω_n = Bool.true →
-    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
+    (∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions) →
     EqUpToRegions (stateValTy Ω_abs v_out) dest.ty →
     ((v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty) →
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
-    As.map RegionAbs.childOutTys = fd.callExpectedChildTys →
-    (∀ A ∈ As, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee))) →
+    (As.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTys →
+    (∀ A ∈ As, A.noPureShr =
+      (if A.isStatic then Bool.false
+       else if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+       else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee))) →
     fd.outlives = [] →
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
@@ -3397,13 +3405,13 @@ def CallDagSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     Ω_abs = Ω_n.pushAbsList As → ResolvePlace Ω_abs .mut dest h → Ω_abs.lookup h = some v_p →
     v_p.canOverwriteInAssign = Bool.true → Ω_abs.update h v_out = some Ω' → Ω' (.unnamed u) = none →
     v_p.sizeof = dest.ty.sizeof → v_out.sizeof = dest.ty.sizeof → Ω₀.envTypesPreserved Ω_n = Bool.true →
-    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
+    (∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions) →
     EqUpToRegions (stateValTy Ω_abs v_out) dest.ty →
     ((v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty) →
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
-    As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
-    As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
-    (∀ A ∈ As, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) →
+    (As.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
+    (As.filter (!·.isStatic)).map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
+    (∀ A ∈ As, A.noPureShr = (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee))) →
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
@@ -4067,7 +4075,8 @@ private theorem case_ite_concrete_nested {R : Type} {CtxWF : NestedResCtx GF →
     fun A hA w hw => hwf.absNoNestedRef A (habs_eq ▸ hA) w hw
   icases (NestedReorgBaseWF.of_frame_and_abs hpwf' hu' hclean' (Or.inr henv_bor') hshr_bor'
     (fun σ τ ⟨A, hA, w, hw, hct⟩ => hwf.symWT σ τ (Or.inr ⟨A, habs_eq ▸ hA, w, hw, hct⟩))
-    hproj' hwaits' hpend' hslot' habs_nr') $$ Hfr' with ⟨%hwf', Hfr'⟩
+    hproj' hwaits' hpend' hslot' habs_nr'
+    (hcond.preserves_staticRegionsWFExt hwf.staticRegionsWF)) $$ Hfr' with ⟨%hwf', Hfr'⟩
   rw [show (if b = true then ofSymbolicStmt s₀ else ofSymbolicStmt s₁) =
     ofSymbolicStmt (if b = true then s₀ else s₁) from (apply_ite ofSymbolicStmt _ _ _).symm]
   iapply ih $$ HAll %ρ %ctx %Φ_panic %Ψ %(⟨hwf', hctx⟩) Hfr' Hwp
@@ -4132,7 +4141,8 @@ private theorem case_ifSymbolic_nested {R : Type} {CtxWF : NestedResCtx GF → P
     rw [habs_s, EvalOp.abs_eq hcond] at hA; exact hwf.absNoNestedRef A hA w hw
   icases (NestedReorgBaseWF.of_frame_and_abs hpwf_s hu_s hclean_s (Or.inr henv_bor_s) hshr_bor_s
     (fun σ' τ' ⟨A, hA, w, hw, hct⟩ => by rw [habs_s, EvalOp.abs_eq hcond] at hA; exact hwf.symWT σ' τ' (Or.inr ⟨A, hA, w, hw, hct⟩))
-    hproj_s hwaits_s hpend_s hslot_s habs_nr_s) $$ Hfr_s with ⟨%hwf_s, Hfr_s⟩
+    hproj_s hwaits_s hpend_s hslot_s habs_nr_s
+    ((hcond.preserves_staticRegionsWFExt hwf.staticRegionsWF).substSym σ rfl)) $$ Hfr_s with ⟨%hwf_s, Hfr_s⟩
   rw [show (if b = true then ofSymbolicStmt s₀ else ofSymbolicStmt s₁) =
     ofSymbolicStmt (if b = true then s₀ else s₁) from (apply_ite ofSymbolicStmt _ _ _).symm]
   irevert Hwp; rw [hwp_ite, LeanDev.ITree.bind_ret]; iintro Hwp
@@ -4237,7 +4247,8 @@ private theorem case_matchSymbolic_nested {R : Type} {CtxWF : NestedResCtx GF �
         (by simp only [State.substSym, RegionAbs.substSym, List.map_map, Function.comp_def])
     icases (NestedReorgBaseWF.of_frame_and_abs hpwf hu hclean (Or.inr henv_bor) hshr_bor
       (absSymWT_substSym_left_drv hwf.symWT hρσ hfresh₀ hsym_ty) hproj₀ hwaits₀ hpend₀
-      hslot₀ (habs_nr_imp hwf.absNoNestedRef)) $$ Hfr' with ⟨%hwf₀, Hfr'⟩
+      hslot₀ (habs_nr_imp hwf.absNoNestedRef)
+      (hwf.staticRegionsWF.substSym σ rfl)) $$ Hfr' with ⟨%hwf₀, Hfr'⟩
     irevert Hwp; rw [hwp_eq, LeanDev.ITree.bind_ret]; dsimp only; iintro Hwp
     ihave Hw := ih₀ $$ HAll %ρ₀ %ctx %Φ_panic %Ψ %(⟨hwf₀, hctx⟩) Hfr' Hwp
     iapply LLBC.Iris.lwp_wand $$ Hw; iintro %w Hbr; iapply BranchPostNested.mono_append_left; iexact Hbr
@@ -4265,7 +4276,8 @@ private theorem case_matchSymbolic_nested {R : Type} {CtxWF : NestedResCtx GF �
         (by simp only [State.substSym, RegionAbs.substSym, List.map_map, Function.comp_def])
     icases (NestedReorgBaseWF.of_frame_and_abs hpwf hu hclean (Or.inr henv_bor) hshr_bor
       (absSymWT_substSym_right_drv hwf.symWT hρσ hfresh₁ hsym_ty) hproj₁ hwaits₁ hpend₁
-      hslot₁ (habs_nr_imp hwf.absNoNestedRef)) $$ Hfr' with ⟨%hwf₁, Hfr'⟩
+      hslot₁ (habs_nr_imp hwf.absNoNestedRef)
+      (hwf.staticRegionsWF.substSym σ rfl)) $$ Hfr' with ⟨%hwf₁, Hfr'⟩
     irevert Hwp; rw [hwp_eq, LeanDev.ITree.bind_ret]; dsimp only; iintro Hwp
     ihave Hw := ih₁ $$ HAll %ρ₁ %ctx %Φ_panic %Ψ %(⟨hwf₁, hctx⟩) Hfr' Hwp
     iapply LLBC.Iris.lwp_wand $$ Hw; iintro %w Hbr; iapply (BranchPostNested.mono_append_right heval₀.length_eq); iexact Hbr

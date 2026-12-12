@@ -1288,7 +1288,8 @@ theorem expandSymRefMutNested_preserves_nestedReorgBaseWF
       · rfl
     · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hw
       exact han₁ B hB w hw
-  exact ⟨hpwf, hu', hclean', hebl', hshr', hsym', hproj', hwaits', hpp', hpps', han_out⟩
+  exact ⟨hpwf, hu', hclean', hebl', hshr', hsym', hproj', hwaits', hpp', hpps', han_out,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
 
 end ExpandSymRefMutNestedWF
 
@@ -3249,6 +3250,7 @@ theorem splitPendingMutBorrowMulti_preserves_nestedReorgBaseWF
       hloan hloanAbs hbor hnotInAbs hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend hwf.pendingProjWF
     pendingProjSlotWF := hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF
     absNoNestedRef := han_out
+    staticRegionsWF := hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF
   }
 
 end SplitPendingMutBorrowMultiWF

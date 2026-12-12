@@ -7,6 +7,7 @@ import LeanDev.LLBCSharp.IrisWP.StateRelSoundMergeParentChild
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundNestedLift6
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundSplitProj
 import LeanDev.LLBCSharp.IrisWP.ReborrowLoanNestedLift
+import LeanDev.LLBCSharp.IrisWP.StateRelSoundStatic
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
 
 /-!
@@ -668,7 +669,7 @@ private theorem toAbs_vals_mem_props {v : Val} {As : List RegionAbs} (hto : ToAb
       exact (List.mem_append.mp hB).elim
         (fun h => .inl (ihl.2 B h w hw σ hc))
         (fun h => .inr (ihr.2 B h w hw σ hc))
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     refine ⟨fun B hB w hw σ τ hc => ?_, fun B hB w hw σ hc => ?_⟩
     · rcases List.mem_singleton.mp hB with rfl
       rcases List.mem_cons.mp hw with rfl | hm
@@ -972,7 +973,7 @@ private theorem stateProjWF_joinNestedMutBor {Ω_l Ω_mid : State} {h : Hole} {�
       intro w Bs htw hm hn hmp
       induction htw with
       | empty | sharedBorrow => rfl
-      | @plain absId regions _ hw => exact go_plain (.plain absId regions hw) hw
+      | @plain absId regions _ hw hno => exact go_plain (.plain absId regions hw hno) hw
       | sumLeft _ ih | sumRight _ ih => exact ih hm hn hmp
       | pair _ _ _ ihl ihr =>
         simp only [Val.canMove, Val.canTakeMutBor, Bool.and_eq_true] at hm
@@ -1015,8 +1016,8 @@ private theorem stateProjWF_joinNestedMutBor {Ω_l Ω_mid : State} {h : Hole} {�
       intro w Bs htw hm hn hmp ℓ
       induction htw with
       | empty | sharedBorrow => simp [Val.activeBorrowsMutData, Val.countBorrowMut]
-      | @plain absId regions _ hw =>
-        have hp_nil := go_plain (.plain absId regions hw) hw
+      | @plain absId regions _ hw hno =>
+        have hp_nil := go_plain (.plain absId regions hw hno) hw
         simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at hp_nil
         simp [hp_nil]
       | sumLeft _ ih | sumRight _ ih => exact ih hm hn hmp
@@ -1124,7 +1125,7 @@ private theorem stateProjWF_joinNestedMutBor {Ω_l Ω_mid : State} {h : Hole} {�
       intro u Bs htu hm hn hmp
       induction htu with
       | empty => intro B hB; cases hB
-      | @plain absId regions _ hpw => exact hplain_sb (.plain absId regions hpw) hpw
+      | @plain absId regions _ hpw hno => exact hplain_sb (.plain absId regions hpw hno) hpw
       | sharedBorrow =>
         intro B hB w hw
         rcases List.mem_singleton.mp hB with rfl
@@ -1890,7 +1891,9 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
     (hnoSymB : v₀.hasNoSymB = Bool.true)
     (haddr : h.hasLLBCAddr = Bool.true)
     (hnr : τ_in.noRawPtrRegions = Bool.true)
-    (hmove : v₀.canMove = Bool.true) :
+    (hmove : v₀.canMove = Bool.true)
+    (hnoStaticReg : regions_outer.contains staticRegion = Bool.false)
+    (hnoStaticTy : τ_in.containsRegion staticRegion = Bool.false) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
         (synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer v₀ As f_v k_r ρ) Φ -∗
@@ -1938,6 +1941,7 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
       k_r (synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer v₀ As f_v k_r) :=
     .joinNestedMutBor hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym hupd htoAbs he
       hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove
+      hnoStaticReg hnoStaticTy
   iintro Hfr Hwp
   iapply LLBC.Iris.fupd_LUpd
   icases OwnStateNestedBaseFrameAt.destr $$ Hfr with
@@ -1957,6 +1961,7 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
       hwf.loanShrClean hwf.envBorrowsHaveLoan hwf.waitsOnWF hwf.pendingProjWF hctx
       hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym hupd htoAbs he
       hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove
+      hnoStaticReg hnoStaticTy
   ihave Hj := hj $$ Hst Hwp
   imod Hj with
     ⟨%L', %S_sym', %ctx', %ρ', %fracsEnv', %fracsReq', %fracsOut', %f_pool',
@@ -2019,7 +2024,7 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
         intro u Bs hu hu_no
         induction hu with
         | empty => intro _ hE; cases hE
-        | plain _ _ hpl =>
+        | plain _ _ hpl _ =>
           intro E hE x hx
           rcases List.mem_singleton.mp hE with rfl
           rcases List.mem_singleton.mp hx with rfl
@@ -2036,7 +2041,7 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
           intro E hE; rcases List.mem_append.mp hE with hl | hr
           · exact ihl hu_no.1 E hl
           · exact ihr hu_no.2 E hr
-        | @mutBorrow ℓ₁ v₁ As₀ _ _ τ₀ hnb hinner _ _ _ _ =>
+        | @mutBorrow ℓ₁ v₁ As₀ _ _ τ₀ hnb hinner _ _ _ _ _ =>
           have hnn_noBor : ∀ {z : Val} {Zs : List RegionAbs}, ToAbs z Zs → z.hasNoBorrowsOrBot = Bool.true →
               ∀ E ∈ Zs, ∀ x ∈ E.vals, absValNoNestedRef x = Bool.true := by
             have hnb_abs : ∀ z : Val, z.hasNoBorrowsOrBot = Bool.true → absValNoNestedRef z = Bool.true := fun z hz => by
@@ -2044,7 +2049,7 @@ private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E
             intro z Zs hz hzb
             induction hz with
             | empty => intro _ hE; cases hE
-            | plain _ _ hpl =>
+            | plain _ _ hpl _ =>
               intro E hE x hx
               rcases List.mem_singleton.mp hE with rfl
               rcases List.mem_singleton.mp hx with rfl
@@ -2100,6 +2105,7 @@ private theorem stateRel_absTaintNoPureShr_nested_frame_sound {γt : LLBC.Thread
     (hfalse : A.noPureShr = Bool.false)
     (huniq : Ω_l.UniqueAbsAt A.absId)
     (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true)
+    (hnotStatic : A.isStatic = Bool.false)
     {S_sym_ext : SymCtx} :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext ⊢
       ⌜NestedReorgBaseWF (Ω_l.updateAbsNoPureShr A.absId Bool.true) ρ⌝ ∗
@@ -2119,7 +2125,8 @@ private theorem stateRel_absTaintNoPureShr_nested_frame_sound {γt : LLBC.Thread
       fracsReq fracsOut f_pool qTargets ls_pool L_ext S_ext Ω_l ρ $$ [Henv Habs Hpool Hsb]
   · unfold OwnStateNested; iexists edges; isplitl []; · ipureintro; exact hmeta
     · iframe Henv Habs Hpool Hsb
-  ihave Hst' := (stateRel_absTaintNoPureShr_nested_sound (A := A) hwf.waitsOnWF hwf.pendingProjWF) $$ Hst
+  ihave Hst' := (stateRel_absTaintNoPureShr_nested_sound (A := A) hwf.waitsOnWF hwf.pendingProjWF
+    hA huniq hnotStatic) $$ Hst
   icases Hst' with ⟨⟨%hwf_wo', %hwf_pp'⟩, Hst'⟩
   have hpin' : ExtSymCtxPin S_sym_ext S_sym Ω_r := by
     intro σ sr hs
@@ -2170,7 +2177,7 @@ private theorem stateRel_absTaintNoPureShr_nested_frame_sound {γt : LLBC.Thread
     exact hwf.absNoNestedRef B₀ hB₀ w (hupd_vals B₀ ▸ hw)
   have hwf' := nestedReorgBaseWF_of_stateRel hwf
     (.absTaintNoPureShr (R := Unit) (k_r := fun _ => LeanDev.ITree.ITree.ret ())
-      hA hfalse huniq hnoPureWaiter) hsym' hproj' hwf_wo' hwf_pp' habs'
+      hA hfalse huniq hnoPureWaiter hnotStatic) hsym' hproj' hwf_wo' hwf_pp' habs'
   isplitl []; · ipureintro; exact hwf'
   unfold OwnStateNestedBaseFrameAt
   iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
@@ -2358,9 +2365,9 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
       hnoPending₀ hnoPending₁ hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc
       hnoUncancProj hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits
       hnoReach₁₀ hnoCancelBorrow hnoCancelLoan
-  | @absTaintNoPureShr Ω_l A k_r hA hfalse huniq hnoPureWaiter =>
+  | @absTaintNoPureShr Ω_l A k_r hA hfalse huniq hnoPureWaiter hnotStatic =>
     exact frame_ent_to_wp_nested hctx
-      (stateRel_absTaintNoPureShr_nested_frame_sound hwf hA hfalse huniq hnoPureWaiter)
+      (stateRel_absTaintNoPureShr_nested_frame_sound hwf hA hfalse huniq hnoPureWaiter hnotStatic)
   | @clearAbs Ω_l A k_r hA hempty hwaits hnoWaiter huniq =>
     exact frame_ent_to_wp_nested hctx
       (stateRel_clearAbs_nested_frame_sound hwf hA hempty hwaits hnoWaiter huniq)
@@ -2384,16 +2391,16 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
       (stateRel_freshSharedBorrow_nested_sound hwf hfreshAnon hlook he hty)
   | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions k_r f_v
       hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner huniqInner huniq
-      hfreshSplits hneSplits hnodupSplits hrewSplits =>
+      hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg =>
     exact lift_LUpd_rbFresh hctx absId
       (stateRel_reborrowLoan_nested_sound (γt := γt) (M := E) (R := R) (bMap := bMap)
         (qTargets := qTargets) (L_ext := L_ext) (S_ext := S_ext) (S_sym_ext := S_sym_ext)
         (regions := regions) (k_r := k_r) (Φ_panic := Φ_panic) (Φ := Φ)
         hwf hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner huniqInner huniq
-        hfreshSplits hneSplits hnodupSplits hrewSplits)
-  | @absEndSharedLoan Ω_l Ω_r h ℓ v k_r hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr =>
+        hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg)
+  | @absEndSharedLoan Ω_l Ω_r h ℓ v k_r hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotTopStatic =>
     exact frame_fupd_to_wp_nested hctx
-      (stateRel_absEndSharedLoan_nested_sound hwf hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr)
+      (stateRel_absEndSharedLoan_nested_sound hwf hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotTopStatic)
   | @absEndSharedLoanDrop Ω_l A ℓ v pre suf k_r hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan =>
     exact frame_fupd_to_wp_nested hctx
       (stateRel_absEndSharedLoanDrop_nested_sound hwf hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan)
@@ -2402,13 +2409,13 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
       (stateRel_absEndDupSharedBorrow_nested_sound hwf hA hvals hloan huniq)
   | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions k_r f_v
       hloan hpart hfreshLoan hfreshAbs hupd hrew he hnodupInner huniqInner huniq hfreshSplits hneSplits
-      hnodupSplits hrewSplits =>
+      hnodupSplits hrewSplits hnoStaticReg =>
     exact lift_LUpd_rbFresh hctx absId
       (stateRel_reborrowBorrow_nested_sound (γt := γt) (M := E) (R := R) (bMap := bMap)
         (qTargets := qTargets) (L_ext := L_ext) (S_ext := S_ext) (S_sym_ext := S_sym_ext)
         (regions := regions) (k_r := k_r) (Φ_panic := Φ_panic) (Φ := Φ)
         hwf hloan hpart hfreshLoan hfreshAbs hupd hrew he hnodupInner huniqInner huniq
-        hfreshSplits hneSplits hnodupSplits hrewSplits)
+        hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg)
   | @absClearValue Ω_l A v pre suf k_r hA hplain hvals huniq =>
     exact frame_ent_to_wp_nested hctx
       (stateRel_absClearValue_nested_sound hwf hA hplain hvals huniq)
@@ -2440,26 +2447,44 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
     exact frame_fupd_to_wp_nested hctx
       (stateRel_borrowCongr_nested_sound hwf hv hlook hupd hty huniq hnotInBor)
   | @toSymbolicWithBorrows Ω_l Ω_mid h v σ τ absId regions As k_r f_v hlook hmove hmutPlain hflat hhb
-      hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs he hsize hty huniq hnoRefInRef hnoSymB haddr hnr =>
+      hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs he hsize hty huniq hnoRefInRef hnoSymB haddr hnr
+      hnoStaticReg hnoStaticTy =>
     exact lift_ent_ex_fresh hctx hwf.waitsOnWF hfreshAbs
       (stateRel_toSymbolicWithBorrows_nested_sound hwf hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs
         hfreshSym hfreshAbs hupd htoAbs he hsize hty huniq hnoRefInRef hnoSymB haddr hnr
-        ⟨by simp, by simp⟩)
+        hnoStaticReg hnoStaticTy ⟨by simp, by simp⟩)
   | @substSymB Ω_l σ_new σ_old k_r hbound hfresh hvals =>
     exact lift_ent_ex_sameCtx hctx
       (stateRel_substSymB_nested_sound hwf hbound hfresh hvals hctx.loanChildSlot_isChildOut)
   | @joinNestedMutBor Ω_l Ω_mid h ℓ₀ ℓ_pp v₀ σ_pp τ_in id_outer id_pipe id_main regions_outer As
       k_r f_v hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym hupd htoAbs he
-      hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove =>
+      hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove
+      hnoStaticReg hnoStaticTy =>
     exact stateRel_joinNestedMutBor_nested_bridge hctx hwf hlook hbor hflat hnotInBor hnotInAbs hmutPlain
       hfreshLoan hfreshSym hupd htoAbs he hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm
-      hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove
+      hsize hty huniq hnoRefInRef hnoSymB haddr hnr hmove hnoStaticReg hnoStaticTy
   | @splitProjLoans Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal =>
     exact lift_fupd_sameCtx hctx
       (stateRel_splitProjLoans_nested_sound hctx hwf hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal)
   | @splitProjBorrows Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh =>
     exact lift_fupd_sameCtx hctx
       (stateRel_splitProjBorrows_nested_sound hwf hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh)
+  | @dropStaticMut Ω_l Ω_r h_bor ℓ v_plain A τ k_r hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd =>
+    exact frame_LUpd_to_wp_nested hctx
+      (stateRel_dropStaticMut_nested_sound hwf hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd)
+  | @dropStaticLoanMut Ω_l A ℓ τ pre suf k_r hA hstatic hvals hnoBor hfreshLoan huniq =>
+    exact frame_ent_to_wp_nested hctx
+      (stateRel_dropStaticLoanMut_nested_sound hwf hA hstatic hvals hnoBor hfreshLoan huniq)
+  | @dropStaticShr Ω_l Ω_r h ℓ_s τ A k_r hlook hnotInBor hnotInAbs hA hstatic hloan hupd =>
+    exact frame_LUpd_to_wp_nested hctx
+      (stateRel_dropStaticShr_nested_sound hwf hlook hnotInBor hnotInAbs hA hstatic hloan hupd)
+  | @introEmptyAbs Ω_l absId regions k_r hfresh hstaticReg =>
+    iintro Hfr Hwp
+    icases (stateRel_introEmptyAbs_nested_sound hwf hfresh hstaticReg) $$ Hfr with ⟨%hwf', Hfr'⟩
+    iapply LLBC.Iris.LUpd_intro
+    iexists (ρ.setBack absId (fun _ => LeanDev.ITree.ITree.ret [])), (rbFreshCtx ctx absId)
+    isplitl []; · ipureintro; exact ⟨hwf', hctx.rbFreshCtx absId⟩
+    · iframe Hfr' Hwp
   | @congr Ω_l Ω_r k_r k_l k_l' hrel heq ih =>
     rw [heq ρ]
     exact ih hwf hctx

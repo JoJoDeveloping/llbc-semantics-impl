@@ -550,7 +550,7 @@ private theorem toAbs_basic_props_lift {v : Val} {As : List RegionAbs} (h : ToAb
     · intro _ h; cases h
     · intro ℓ hc; rw [hno.1 ℓ] at hc; cases hc
     · intro ℓ hc; rw [hno.2 ℓ] at hc; cases hc
-  | @plain absId regions w hw =>
+  | @plain absId regions w hw _ =>
     have hno := noLoanMut_noBorrowMut_of_isPlainVal_lift hw
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA; rcases List.mem_singleton.mp hA with rfl; rfl
@@ -585,7 +585,7 @@ private theorem toAbs_basic_props_lift {v : Val} {As : List RegionAbs} (h : ToAb
         rcases hc with h | h
         · obtain ⟨A, hA, ha⟩ := bml ℓ h; exact ⟨A, List.mem_append_left _ hA, ha⟩
         · obtain ⟨A, hA, ha⟩ := bmr ℓ h; exact ⟨A, List.mem_append_right _ hA, ha⟩⟩
-  | sharedBorrow absId regions ℓ τ =>
+  | sharedBorrow absId regions ℓ τ _ =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA; rcases List.mem_singleton.mp hA with rfl; rfl
     · intro A hA p hp; rcases List.mem_singleton.mp hA with rfl; cases hp
@@ -593,7 +593,7 @@ private theorem toAbs_basic_props_lift {v : Val} {As : List RegionAbs} (h : ToAb
     · intro A hA x hx σ hc; rcases List.mem_singleton.mp hA with rfl; rcases List.mem_singleton.mp hx with rfl; exact hc
     · intro ℓ' hc; simp [Val.containsLoanMut] at hc
     · intro ℓ' hc; simp [Val.containsBorrowMut] at hc
-  | sharedLoan absId regions ℓ v =>
+  | sharedLoan absId regions ℓ v _ =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA; rcases List.mem_singleton.mp hA with rfl; rfl
     · intro A hA p hp; rcases List.mem_singleton.mp hA with rfl; cases hp
@@ -601,7 +601,7 @@ private theorem toAbs_basic_props_lift {v : Val} {As : List RegionAbs} (h : ToAb
     · intro A hA x hx σ hc; rcases List.mem_singleton.mp hA with rfl; rcases List.mem_singleton.mp hx with rfl; exact hc
     · intro ℓ' hc; exact ⟨_, List.mem_cons_self, by simp [RegionAbs.containsLoanMut, hc]⟩
     · intro ℓ' hc; exact ⟨_, List.mem_cons_self, by simp [RegionAbs.containsBorrowMut, hc]⟩
-  | mutLoan absId regions ℓ τ =>
+  | mutLoan absId regions ℓ τ _ =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA; rcases List.mem_singleton.mp hA with rfl; rfl
     · intro A hA p hp; rcases List.mem_singleton.mp hA with rfl; cases hp
@@ -609,7 +609,7 @@ private theorem toAbs_basic_props_lift {v : Val} {As : List RegionAbs} (h : ToAb
     · intro A hA x hx σ hc; rcases List.mem_singleton.mp hA with rfl; rcases List.mem_singleton.mp hx with rfl; exact hc
     · intro ℓ' hc; exact ⟨_, List.mem_cons_self, by simp [RegionAbs.containsLoanMut, hc]⟩
     · intro ℓ' hc; simp [Val.containsBorrowMut] at hc
-  | @mutBorrow ℓ₀ v₀ As₀ absId₀ reg₀ τ₀ hnb hinner _ _ _ ih =>
+  | @mutBorrow ℓ₀ v₀ As₀ absId₀ reg₀ τ₀ hnb hinner _ _ _ _ ih =>
     obtain ⟨wi, npi, csi, cs1i, lmi, bmi⟩ := ih
     refine ⟨fun A hA => by rcases List.mem_singleton.mp hA with rfl; rfl,
       fun A hA p hp => by
@@ -648,7 +648,7 @@ private theorem toAbs_basic_props_lift {v : Val} {As : List RegionAbs} (h : ToAb
           exact ⟨_, List.mem_cons_self, by
             simp only [RegionAbs.containsBorrowMut, List.any_eq_true]
             exact ⟨w, List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨B, hB, hw⟩), hcw⟩⟩⟩
-  | symB absId regions σ τ _ _ =>
+  | symB absId regions σ τ _ _ _ _ =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA; rcases List.mem_singleton.mp hA with rfl; rfl
     · intro A hA p hp
@@ -994,6 +994,8 @@ theorem NestedReorgBaseWF.preserves_toSymbolicWithBorrows {Eff : LeanDev.ITree.E
     (huniq : h.UniqueAbsIn Ω_l) (hnoRefInRef : τ.noRefInRef = Bool.true)
     (hnoSymB : v.hasNoSymB = Bool.true) (haddr : h.hasLLBCAddr = Bool.true)
     (hnr : τ.noRawPtrRegions = Bool.true)
+    (hnoStaticReg : regions.contains staticRegion = Bool.false)
+    (hnoStaticTy : τ.containsRegion staticRegion = Bool.false)
     {dv : DataVal} (hdv : DataValHasTy dv (eraseTyData τ))
     (back : BackClosure Eff) :
     NestedReorgBaseWF (Ω_mid.pushAbs
@@ -1018,7 +1020,7 @@ theorem NestedReorgBaseWF.preserves_toSymbolicWithBorrows {Eff : LeanDev.ITree.E
   refine nestedReorgBaseWF_of_stateRel hwf
     (.toSymbolicWithBorrows (R := Unit) (k_r := fun _ => LeanDev.ITree.ITree.ret ())
       hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs
-      hupd hto he hsize hty huniq hnoRefInRef hnoSymB haddr hnr)
+      hupd hto he hsize hty huniq hnoRefInRef hnoSymB haddr hnr hnoStaticReg hnoStaticTy)
     (fun s τ' hc => by
       by_cases hs : s = σ
       · subst hs
@@ -1335,10 +1337,12 @@ private theorem ownAbsEntry_of_ownAbsEntryNested_noTail {hlc : HasLC} {GF : Bund
     (hnolm : ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.false)
     (hnobm : ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.false)
     (hchild : ctx.childTys A.absId = [])
-    (hnoPure : A.noPureShr = Bool.false) :
+    (hnoPure : A.noPureShr = Bool.false)
+    (hnotStatic : A.isStatic = Bool.false) :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn [] [] ⊢
       OwnAbsEntry γt M L S S_sym ρ q_req f_out A := by
   dsimp only [OwnAbsEntryNested, OwnAbsEntry]
+  rw [hnotStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hb, %hq, _, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
   have hexIn_nil : extraIn = [] := List.eq_nil_iff_forall_not_mem.mpr fun p hp => by
@@ -4354,7 +4358,19 @@ private theorem ownAbsEntryNested_absPermProjs_lift {hlc : HasLC} {GF : BundledG
     simp [RegionAbs.numLoansMut, RegionAbs.numLoansMutI, RegionAbs.loansMutI, List.length_flatMap]
   have hnumBorrows_eq : A.numBorrowsMut = A.numBorrowsMutI := by
     simp [RegionAbs.numBorrowsMut, RegionAbs.numBorrowsMutI, RegionAbs.borrowsMutI, List.length_flatMap]
+  have hisStatic : A'.isStatic = A.isStatic := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [hisStatic]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#HagA, %v_back₀, %hvb, %hq, %hf, %hwfA, %heo, %hei, %heso, %hesi⟩
+    isplitl []; · iexact HagA
+    iexists v_back'
+    ipureintro
+    obtain ⟨hpA, hwA, heA, hnA, hvA⟩ := (RegionAbs.staticWF_iff A).mp hwfA
+    exact ⟨by simp [A', ρ'], hq, hf,
+      (RegionAbs.staticWF_iff A').mpr ⟨(hpA ▸ hperm).nil_eq.symm, hwA, heA, hnA, hvA⟩,
+      heo, hei, heso, hesi⟩
   iintro ⟨#HagA, %v_back₀, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hvb, %hq_req, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmh, Hres, %hf_out, Hboth⟩
   have hvb_eq : v_back₀ = v_back := Option.some.inj (hvb.symm.trans hvb_look)
@@ -4794,8 +4810,12 @@ theorem stateRel_absPermProjs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) ∗
       ⌜∃ v_back, ρ.getBack A.absId = some v_back⌝ := by
     refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
-    dsimp only [OwnAbsEntryNested]; iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨%hvb, _⟩, _⟩
-    ipureintro; exact ⟨vb, hvb⟩
+    dsimp only [OwnAbsEntryNested]
+    cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨%hvb, _⟩, _⟩
+      ipureintro; exact ⟨vb, hvb⟩
+    · iintro ⟨_, %vb, %hvb, _⟩
+      ipureintro; exact ⟨vb, hvb⟩
   icases hvb_ex $$ HA with ⟨HA, %⟨v_back, hvb_look⟩⟩
   let inSlots := A.inSlotData ++ A.pendingProjLoansData
   let inSlots' := A'.inSlotData ++ A'.pendingProjLoansData
@@ -5621,7 +5641,21 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
   have hnoPure : (A.substSymB σ_new σ_old).noPureShr = A.noPureShr := rfl
   have htrip : ∀ ℓ_s p ℓ, NestedShrTriple (A.substSymB σ_new σ_old).vals ℓ_s p ℓ →
       NestedShrTriple A.vals ℓ_s p ℓ := fun _ _ _ h => nestedShrTriple_substSymB σ_new σ_old h
+  have hisStatic : (A.substSymB σ_new σ_old).isStatic = A.isStatic := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [hisStatic]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#Hag, %v_back, %hlook, %hq, %hf, %hwfA, %heo, %hei, %heso, %hesi⟩
+    isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag
+    iexists v_back
+    ipureintro
+    obtain ⟨hpA, hwA, heA, hnA, hvA⟩ := (RegionAbs.staticWF_iff A).mp hwfA
+    refine ⟨hlook, hq, hf,
+      (RegionAbs.staticWF_iff _).mpr ⟨by simp [RegionAbs.substSymB, hpA], hwA, heA, hnA, fun v' hv' => by
+        obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hv'
+        rw [Val.isStaticAbsVal_substSymB]; exact hvA v hv⟩,
+      heo, hei, heso, hesi⟩
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hlook, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut_h, Hres, %hfout, Hboth⟩
   isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag

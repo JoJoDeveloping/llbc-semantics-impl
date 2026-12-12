@@ -1261,7 +1261,7 @@ theorem pair2NewExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {GF : Bu
   imodintro
   unfold funSpecPostNested
   have hflat : pair2NewSig.toSymbolicStub.isStage1aFlatSig = Bool.true := by decide
-  have hhas_mut : pair2NewSig.toSymbolicStub.hasMutSignature = Bool.true := rfl
+  have hhas_mut : pair2NewSig.toSymbolicStub.hasNonStaticMutSignature = Bool.true := rfl
   have hhas_proj : pair2NewSig.toSymbolicStub.hasProjSig = Bool.true := rfl
   dsimp only; rw [hflat, hhas_mut, hhas_proj]
   simp only [↓reduceIte]
@@ -1503,7 +1503,7 @@ theorem pair2WriteSplitExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {
   imodintro
   unfold funSpecPostNested
   have hflat : pair2WriteSplitSig.toSymbolicStub.isStage1aFlatSig = Bool.true := by decide
-  have hhas_mut : pair2WriteSplitSig.toSymbolicStub.hasMutSignature = Bool.true := rfl
+  have hhas_mut : pair2WriteSplitSig.toSymbolicStub.hasNonStaticMutSignature = Bool.true := rfl
   have hhas_proj : pair2WriteSplitSig.toSymbolicStub.hasProjSig = Bool.true := rfl
   dsimp only; rw [hflat, hhas_mut, hhas_proj]
   simp only [↓reduceIte]
@@ -1662,8 +1662,8 @@ private theorem mainPair2Split_wrap_eq :
     LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainPair2SplitDecl) main_pair2_split [] =
       ITree.bind (main_pair2_split ()) (fun m => .ret (.lit (.int m), [])) := by
   dsimp only [LLBCSharp.wrapFnToSem, mainPair2SplitDecl, LLBCSharp.toSymbolicFunDecl,
-    LLBCSharp.ofDataTuple, LLBCSharp.wrapReturnData, LLBCSharp.FunDecl.hasMutSignature,
-    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.toDataVal]
+    LLBCSharp.ofDataTuple, LLBCSharp.wrapReturnData, LLBCSharp.FunDecl.hasNonStaticMutSignature,
+    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, LLBCSharp.toDataVal]
   congr 1
 
 /-- End-to-end Stage 1b `PL.Iris` `.NotStuck` adequacy for `main_pair2_split` (`300`), linking

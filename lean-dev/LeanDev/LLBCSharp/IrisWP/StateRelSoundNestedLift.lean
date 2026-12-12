@@ -60,7 +60,8 @@ theorem nestedReorgBaseWF_of_stateRel {Eff : LeanDev.ITree.Effect} {R : Type}
     pendingProjWF := hpending
     pendingProjSlotWF := hrel.preserves_pendingProjSlotWF hwf.wf.allUniqueAbs
       hwf.waitsOnWF hwf.pendingProjWF hwf.wf.uniqueBorrowMut hwf.pendingProjSlotWF
-    absNoNestedRef := habs }
+    absNoNestedRef := habs
+    staticRegionsWF := hrel.preserves_staticRegionsWF hwf.staticRegionsWF }
 
 theorem absNoNestedRef_updateAbsVals_lift {Ω : State}
     (habs : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
@@ -1163,11 +1164,12 @@ theorem NestedReorgBaseWF.preserves_absEndSharedLoan {Eff : LeanDev.ITree.Effect
     (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
     (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
     (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l)
-    (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false) :
+    (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false)
+    (hnotTopStatic : h.insideStaticAbs Ω_l = Bool.true → h.insideSharedValue = Bool.true) :
     NestedReorgBaseWF Ω_r ρ := by
   refine nestedReorgBaseWF_of_stateRel hwf
     (.absEndSharedLoan (E := Eff) (k_r := fun _ => LeanDev.ITree.ITree.ret ())
-      hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr)
+      hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotTopStatic)
     (fun σ τ hc => ?_)
     (StateProjWF.preserves_endSharedLoan hwf.wf.allUniqueAbs hwf.projWF hlook hupd)
     (hwf.waitsOnWF.of_update hupd)
@@ -2247,7 +2249,9 @@ theorem stateRel_updateAbsVals_agree_nested_sound {γt : LLBC.ThreadId} {M : CoP
       A' (edgesExtraOuts edges' A.absId) (edgesExtraIns edges' A.absId)
       (edgesExtraShrOuts edges' A.absId) (edgesExtraShrIns edges' A.absId) $$ [HA]
   · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hmut hbor hbshrTop
-      (fun ℓ hs => by rw [hlshr ℓ]; exact hq_req ℓ hs) rfl rfl htrip) $$ HA
+      (fun ℓ hs => by rw [hlshr ℓ]; exact hq_req ℓ hs) rfl rfl htrip rfl rfl
+      (fun hs _ => hwf'.staticRegionsWF.staticWF_of_isStatic
+        (List.mem_map.mpr ⟨A, hmem, by simp [A']⟩) hs)) $$ HA
   dsimp only [OwnStateNestedBaseFrameAt]
   isplitl []; · ipureintro; exact hwf'
   iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv,
@@ -2743,7 +2747,9 @@ theorem stateRel_absClearSymB_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       iapply (OwnAbsListNested.updateAbsVals (vals' := pre ++ suf) hnd hmemA).mpr
       isplitl [HA]
       · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hmut hbor hbshrTop
-          (fun ℓ hs => by rw [hlshr ℓ]; exact hq_req ℓ hs) rfl rfl htrip) $$ HA
+          (fun ℓ hs => by rw [hlshr ℓ]; exact hq_req ℓ hs) rfl rfl htrip rfl rfl
+          (fun hs _ => hwf'.staticRegionsWF.staticWF_of_isStatic
+            (List.mem_map.mpr ⟨A, hmemA, by simp [A']⟩) hs)) $$ HA
       · iexact Hrest
     isplitl [Hpool]
     · iexact Hpool
@@ -3311,7 +3317,19 @@ private theorem ownAbsEntryNested_absPerm_lift {γt : LLBC.ThreadId} {M : CoPset
   have hmap_out_bor : ∀ B : RegionAbs,
       B.outSlotData = (regionAbsBorrowMutTys B).map (fun q => (SlotKey.loan q.1, eraseTyData q.2)) ++ B.projBorrowsData := by
     intro B; rw [RegionAbs.outSlotData, borrowsMutData_eq_map_lift B, List.map_map]; rfl
+  have hisStatic : A'.isStatic = A.isStatic := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [hisStatic]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#HagA, %v_back₀, %hvb, %hq, %hf, %hwfA, %heo, %hei, %heso, %hesi⟩
+    isplitl []; · iapply (TriplesAddrAgree.mono (NestedShrTriple.perm hperm)) $$ HagA
+    iexists v_back'
+    ipureintro
+    obtain ⟨hpA, hwA, heA, hnA, hvA⟩ := (RegionAbs.staticWF_iff A).mp hwfA
+    refine ⟨by simp [A', ρ'], hq, hf,
+      (RegionAbs.staticWF_iff A').mpr ⟨hpA, hwA, heA, hnA, fun v hv => hvA v (hperm.mem_iff.mpr hv)⟩,
+      heo, hei, heso, hesi⟩
   iintro ⟨#HagA, %v_back₀, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hvb, %hq_req, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, %hf_out, Hboth⟩
   have hvb_eq : v_back₀ = v_back := Option.some.inj (hvb.symm.trans hvb_look)
@@ -3670,8 +3688,11 @@ theorem stateRel_absPerm_nested_sound {γt : LLBC.ThreadId} {R : Type} {M : CoPs
       ⌜∃ v_back, ρ.getBack A.absId = some v_back⌝ := by
     refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
     dsimp only [OwnAbsEntryNested]
-    iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨%hvb, _⟩, _⟩
-    ipureintro; exact ⟨vb, hvb⟩
+    cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨%hvb, _⟩, _⟩
+      ipureintro; exact ⟨vb, hvb⟩
+    · iintro ⟨_, %vb, %hvb, _⟩
+      ipureintro; exact ⟨vb, hvb⟩
   icases hvb_ex $$ HA with ⟨HA, %⟨v_back, hvb_look⟩⟩
   let v_back' : BackClosure Eff := fun inVals' =>
     let inTable' := A'.inSlotData.zip inVals'

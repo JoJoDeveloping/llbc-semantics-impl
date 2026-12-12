@@ -43,7 +43,7 @@ def gtyDagShapeOk (tps : List TyParamDecl) : GTy → Bool
   | .pair τ₀ τ₁ => gtyDagShapeOk tps τ₀ && gtyDagShapeOk tps τ₁
   | .sum τ₀ τ₁ => !τ₀.hasBorrowsOf tps && !τ₁.hasBorrowsOf tps
   | .ref _ τ | .unsafeCell τ => !τ.hasBorrowsOf tps
-  | .refMut _ τ_in => gtyDagShapeOk tps τ_in
+  | .refMut ρ τ_in => (ρ != LLBCSharp.staticRegion || !τ_in.hasBorrowsOf tps) && gtyDagShapeOk tps τ_in
 
 /-- Check that no explicit region `ρ ∈ gfd.regions` appears nested inside `&^ρ' mut ...`
     in `gfd.params` or `gfd.retTy`. -/
@@ -586,6 +586,46 @@ end PureDagHelpers
 
 section ProjAndExternDag
 
+private theorem not_mem_allRegions_of_explicit {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
+    {tp : TyParamDecl} (htp : tp ∈ tps) {ρ : LLBC.RegionVar}
+    (hexp : (ρ == LLBCSharp.staticRegion || fnRegs.contains ρ) = true) :
+    ρ ∉ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions := by
+  intro hmem
+  rcases Bool.or_eq_true_iff.mp hexp with hst | hfn
+  · rw [beq_iff_eq.mp hst] at hmem
+    have hcr := (containsRegion_iff_mem_allRegions LLBCSharp.staticRegion _).mpr hmem
+    rw [hval.not_containsStatic htp] at hcr; cases hcr
+  · exact (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 ρ hmem (List.contains_iff_mem.mp hfn)
+
+private theorem noMutStaticBorrows_of_hasBorrowsOf_false_dag {tps : List TyParamDecl} :
+    ∀ {τ : GTy}, τ.hasBorrowsOf tps = false → noMutStaticBorrows tps τ = true
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .tvar _, _ | .adt _, _ => rfl
+  | .pair _ _, h | .sum _ _, h => by
+    simp only [GTy.hasBorrowsOf, Bool.or_eq_false_iff] at h
+    simp [noMutStaticBorrows, noMutStaticBorrows_of_hasBorrowsOf_false_dag h.1,
+      noMutStaticBorrows_of_hasBorrowsOf_false_dag h.2]
+  | .unsafeCell τ, h => noMutStaticBorrows_of_hasBorrowsOf_false_dag (τ := τ) h
+  | .ref _ _, h | .refMut _ _, h => by simp [GTy.hasBorrowsOf] at h
+
+private theorem noMutStaticBorrows_of_gtyDagShapeOk {tps : List TyParamDecl} :
+    ∀ {τ : GTy}, SubstInitFinalDag.gtyDagShapeOk tps τ = true → noMutStaticBorrows tps τ = true
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .tvar _, _ | .adt _, _ => rfl
+  | .pair _ _, h => by
+    simp only [SubstInitFinalDag.gtyDagShapeOk, Bool.and_eq_true] at h
+    simp [noMutStaticBorrows, noMutStaticBorrows_of_gtyDagShapeOk h.1,
+      noMutStaticBorrows_of_gtyDagShapeOk h.2]
+  | .sum _ _, h => by
+    simp only [SubstInitFinalDag.gtyDagShapeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [noMutStaticBorrows, noMutStaticBorrows_of_hasBorrowsOf_false_dag h.1,
+      noMutStaticBorrows_of_hasBorrowsOf_false_dag h.2]
+  | .ref _ τ, h | .unsafeCell τ, h => by
+    simp only [SubstInitFinalDag.gtyDagShapeOk, Bool.not_eq_true'] at h
+    exact noMutStaticBorrows_of_hasBorrowsOf_false_dag (τ := τ) h
+  | .refMut _ _, h => by
+    simp only [SubstInitFinalDag.gtyDagShapeOk, Bool.and_eq_true] at h
+    simp [noMutStaticBorrows, h.1, noMutStaticBorrows_of_gtyDagShapeOk h.2]
+
 private theorem projOutputGen_subst_dag
     (tps : List TyParamDecl) (fnRegs : List LLBC.RegionVar) (θ : TySubst)
     (hval : ValidTySubst tps fnRegs θ)
@@ -623,7 +663,7 @@ private theorem projOutputGen_subst_dag
     exact .pair ih₀ ih₁ (disjProjOutputDag_lowerDag tps θ hdisj)
   | Ω, _, _, _, _, _, .shared (ρ := ρ) (τ := τ) (σ := σ) (ℓ := ℓ) hnoBor hfreshSym hfreshLoan,
       htv, hexp, _, _ => by
-    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at htv hexp
+    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true] at htv hexp
     have hb : (substGTySym θ τ).hasBorrows = false :=
       SubstInitFinal.hasBorrows_substGTySym_false hval htv hnoBor
     have hfl : (substGTySym θ τ).flatMut = true := flatMut_of_hasBorrows_false hb
@@ -649,13 +689,13 @@ private theorem projOutputGen_subst_dag
         have hsat := SubstInitFinal.find?_sat hfind
         simp only [Bool.and_eq_true, beq_iff_eq] at hsat
         have hne : (r == ρ) = false := beq_false_of_ne (fun h =>
-          (hval tp hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+          not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
         cases hreg : tp.implicitRegion <;> simp [hreg, hne]
     rw [hA, lowerDagPipeMap_empty]
     exact .shared hfl hfs hfln hnr hnt
   | Ω, _, _, _, _, _, .mutPlain (ρ := ρ) (τ := τ) (σ := σ) (ℓ := ℓ) hnoBor hfreshSym hfreshLoan,
       htv, hexp, _, _ => by
-    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at htv hexp
+    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true] at htv hexp
     have hb : (substGTySym θ τ).hasBorrows = false :=
       SubstInitFinal.hasBorrows_substGTySym_false hval htv hnoBor
     have hfs : (substGState tps θ Ω).FreshSym σ :=
@@ -676,7 +716,7 @@ private theorem projOutputGen_subst_dag
         have hsat := SubstInitFinal.find?_sat hfind
         simp only [Bool.and_eq_true, beq_iff_eq] at hsat
         have hne : (r == ρ) = false := beq_false_of_ne (fun h =>
-          (hval tp hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+          not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
         cases hreg : tp.implicitRegion <;> simp [hreg, hne]
     rw [hA, lowerDagPipeMap_empty]
     exact .mut hb hfs hfln
@@ -684,7 +724,7 @@ private theorem projOutputGen_subst_dag
       .mutNestedTvar (ρ := ρ) (tp := tp) (r_tp := r_tp) (ℓ := ℓ) (σ := σ)
         htp hnb hreg hnoSelf hfreshSym hfreshLoan,
       _, hexp, _, _ => by
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone (List.nodup_append.mp hnodupRegs).2.1
     have hval_tp := hval tp htp
     have hfs : (substGState tps θ Ω).FreshSym σ :=
@@ -715,7 +755,7 @@ private theorem projOutputGen_subst_dag
           have hsat := SubstInitFinal.find?_sat hfind
           simp only [Bool.and_eq_true, beq_iff_eq] at hsat
           have hne_ρ : (r == ρ) = false := beq_false_of_ne (fun h =>
-            (hval tp' hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+            not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
           have hne_id : tp'.id ≠ tp.id := fun h => by
             rw [h, hregs_nil] at hsat; cases hsat.2.2
           cases hreg' : tp'.implicitRegion with
@@ -761,7 +801,7 @@ private theorem projOutputGen_subst_dag
         cases hc : τ'.containsRegion ρ
         · rfl
         · exact absurd ((containsRegion_iff_mem_allRegions ρ τ').mp hc)
-            (hval_tp.2.2.2.2.2.2.2.2.2.2.1 ρ · hexp.1)
+            (not_mem_allRegions_of_explicit hval htp hexp.1)
       have hmap_r : mapRegion tps θ r_tp = [c] := by
         rw [SubstInitFinal.mapRegion_implicit θ hnd_id himp_uniq htp hreg, hregs_c]
       have hcr : ∀ r, τ'.containsRegion r = (r == c) := fun r => by
@@ -784,7 +824,7 @@ private theorem projOutputGen_subst_dag
         · rw [hrc]
           have hfind_c := SubstInitFinal.find?_allRegions_eq hval hnd_id htp hnb hregs_c
           have hne_ρ : (c == ρ) = false := beq_false_of_ne (fun h =>
-            hval_tp.2.2.2.2.2.2.2.2.2.2.1 c (by rw [hregs_c]; exact List.mem_cons_self) (h ▸ hexp.1))
+            not_mem_allRegions_of_explicit hval htp hexp.1 (by rw [← h, hregs_c]; exact List.mem_cons_self))
           simp [hfind_c, hreg, hne_ρ, substGAbsProj?, hmap_r, hτ'_eq]
         · have hrc_b : (r == c) = false := beq_false_of_ne hrc
           simp only [hrc_b, Bool.false_eq_true, ↓reduceIte]
@@ -797,7 +837,7 @@ private theorem projOutputGen_subst_dag
             have hsat := SubstInitFinal.find?_sat hfind
             simp only [Bool.and_eq_true, beq_iff_eq] at hsat
             have hne_ρ : (r == ρ) = false := beq_false_of_ne (fun h =>
-              (hval tp' hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+              not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
             have hne_id : tp'.id ≠ tp.id := fun h => by
               rw [h, hregs_c, List.singleton_inj] at hsat; exact hrc hsat.2.2.symm
             cases hreg' : tp'.implicitRegion with
@@ -945,10 +985,8 @@ private theorem projOutputGen_subst_dag
       exact .symProj hb hval_tp.2.1 hfs hhead hval_tp.1
   | Ω, .adt s, .symB σ _, _, _, _, .symProjAdt hbor hregs hfreshSym, htv, hexp, _, hadt => by
     have htv_args : tvarInList tps s.typeArgs = true := by cases s; exact htv
-    have hexp_rs : ∀ r ∈ s.regionArgs, r ∈ fnRegs := by
-      intro r hr
-      exact SubstInitFinal.explicitRegsInAdt_iff.mp hexp r (by
-        cases s; simp [GAdtSpec.allExplicitRegions]; exact .inl hr)
+    have hexp_rs : ∀ r ∈ s.regionArgs, r ∈ fnRegs :=
+      SubstInitFinal.explicitRegsInAdt_regionArgs hexp
     have hadt_args : GTyList.hasBorrowsOf tps s.typeArgs = false := by
       cases s
       simp only [adtTyArgsNoBorrows, adtTyArgsNoBorrowsAdt, Bool.and_eq_true, Bool.not_eq_true'] at hadt
@@ -1078,7 +1116,7 @@ private theorem initExternGen_subst_dag
     rw [lowerFlatAbsMap_append, lowerDagPipeMap_append]
     exact .pair ih₀ ih₁ (disjAbsDagLoan_lowerDag tps θ hdisjLoan) (disjAbsDagSym_lowerDag tps θ hdisjSym)
   | Ω, .ref ρ τ, _, _, _, .shared (ℓ := ℓ) hnoBor hfreshLoan, htv, hexp, _, _ => by
-    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at htv hexp
+    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true] at htv hexp
     have hb : (substGTySym θ τ).hasBorrows = false :=
       SubstInitFinal.hasBorrows_substGTySym_false hval htv hnoBor
     have hfln : (substGState tps θ Ω).FreshLoan ℓ :=
@@ -1097,12 +1135,12 @@ private theorem initExternGen_subst_dag
         have hsat := SubstInitFinal.find?_sat hfind
         simp only [Bool.and_eq_true, beq_iff_eq] at hsat
         have hne : (r == ρ) = false := beq_false_of_ne (fun h =>
-          (hval tp hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+          not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
         cases hreg : tp.implicitRegion <;> simp [hreg, hne]
     rw [hA, lowerDagPipeMap_empty]
     exact .shared hb hfln
   | Ω, .refMut ρ τ, _, _, _, .mutPlain (ℓ := ℓ) hnoBor hfreshLoan, htv, hexp, _, _ => by
-    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at htv hexp
+    simp only [tvarIn, explicitRegsIn, Bool.and_eq_true] at htv hexp
     have hb : (substGTySym θ τ).hasBorrows = false :=
       SubstInitFinal.hasBorrows_substGTySym_false hval htv hnoBor
     have hfln : (substGState tps θ Ω).FreshLoan ℓ :=
@@ -1121,14 +1159,14 @@ private theorem initExternGen_subst_dag
         have hsat := SubstInitFinal.find?_sat hfind
         simp only [Bool.and_eq_true, beq_iff_eq] at hsat
         have hne : (r == ρ) = false := beq_false_of_ne (fun h =>
-          (hval tp hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+          not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
         cases hreg : tp.implicitRegion <;> simp [hreg, hne]
     rw [hA, lowerDagPipeMap_empty]
     exact .mut hb hfln
   | Ω, _, _, _, _,
       .mutNestedTvar (ρ := ρ) (tp := tp) (r_tp := r_tp) (ℓ_ext := ℓ_ext) (σ_ext := σ_ext)
         htp hnb hreg hnoSelf hfreshLoan hfreshSym, _, hexp, _, _ => by
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone (List.nodup_append.mp hnodupRegs).2.1
     have hval_tp := hval tp htp
     have hfln : (substGState tps θ Ω).FreshLoan ℓ_ext :=
@@ -1154,7 +1192,7 @@ private theorem initExternGen_subst_dag
           have hsat := SubstInitFinal.find?_sat hfind
           simp only [Bool.and_eq_true, beq_iff_eq] at hsat
           have hne_ρ : (r == ρ) = false := beq_false_of_ne (fun h =>
-            (hval tp' hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+            not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
           have hne_id : tp'.id ≠ tp.id := fun h => by
             rw [h, hregs_nil] at hsat; cases hsat.2.2
           cases hreg' : tp'.implicitRegion with
@@ -1189,7 +1227,7 @@ private theorem initExternGen_subst_dag
         cases hc : τ'.containsRegion ρ
         · rfl
         · exact absurd ((containsRegion_iff_mem_allRegions ρ τ').mp hc)
-            (hval_tp.2.2.2.2.2.2.2.2.2.2.1 ρ · hexp.1)
+            (not_mem_allRegions_of_explicit hval htp hexp.1)
       have hmap_r : mapRegion tps θ r_tp = [c] := by
         rw [SubstInitFinal.mapRegion_implicit θ hnd_id himp_uniq htp hreg, hregs_c]
       have hcr : ∀ r, τ'.containsRegion r = (r == c) := fun r => by
@@ -1212,7 +1250,7 @@ private theorem initExternGen_subst_dag
         · rw [hrc]
           have hfind_c := SubstInitFinal.find?_allRegions_eq hval hnd_id htp hnb hregs_c
           have hne_ρ : (c == ρ) = false := beq_false_of_ne (fun h =>
-            hval_tp.2.2.2.2.2.2.2.2.2.2.1 c (by rw [hregs_c]; exact List.mem_cons_self) (h ▸ hexp.1))
+            not_mem_allRegions_of_explicit hval htp hexp.1 (by rw [← h, hregs_c]; exact List.mem_cons_self))
           simp [hfind_c, hreg, hne_ρ, substGAbsProj?, hmap_r, hτ'_eq]
         · have hrc_b : (r == c) = false := beq_false_of_ne hrc
           simp only [hrc_b, Bool.false_eq_true, ↓reduceIte]
@@ -1225,7 +1263,7 @@ private theorem initExternGen_subst_dag
             have hsat := SubstInitFinal.find?_sat hfind
             simp only [Bool.and_eq_true, beq_iff_eq] at hsat
             have hne_ρ : (r == ρ) = false := beq_false_of_ne (fun h =>
-              (hval tp' hsat.1).2.2.2.2.2.2.2.2.2.2.1 r (by rw [hsat.2.2]; exact List.mem_cons_self) (h ▸ hexp.1))
+              not_mem_allRegions_of_explicit hval hsat.1 hexp.1 (by rw [← h, hsat.2.2]; exact List.mem_cons_self))
             have hne_id : tp'.id ≠ tp.id := fun h => by
               rw [h, hregs_c, List.singleton_inj] at hsat; exact hrc hsat.2.2.symm
             cases hreg' : tp'.implicitRegion with
@@ -1349,10 +1387,8 @@ private theorem initExternGen_subst_dag
       exact .symProj hb hval_tp.2.1 hfs hhead hval_tp.1
   | Ω, .adt s, _, _, _, .symProjAdt (σ_ext := σ_ext) hbor hregs hfreshSym, htv, hexp, _, hadt => by
     have htv_args : tvarInList tps s.typeArgs = true := by cases s; exact htv
-    have hexp_rs : ∀ r ∈ s.regionArgs, r ∈ fnRegs := by
-      intro r hr
-      exact SubstInitFinal.explicitRegsInAdt_iff.mp hexp r (by
-        cases s; simp [GAdtSpec.allExplicitRegions]; exact .inl hr)
+    have hexp_rs : ∀ r ∈ s.regionArgs, r ∈ fnRegs :=
+      SubstInitFinal.explicitRegsInAdt_regionArgs hexp
     have hadt_args : GTyList.hasBorrowsOf tps s.typeArgs = false := by
       cases s
       simp only [adtTyArgsNoBorrows, adtTyArgsNoBorrowsAdt, Bool.and_eq_true, Bool.not_eq_true'] at hadt
@@ -1496,8 +1532,8 @@ private theorem nestedMutShapeOk_substGTySym_of_gtyDagShapeOk
     change !(substGTySym θ τ).hasBorrows = true
     rw [h0]; rfl
   | refMut _ τ_in ih =>
-    simp only [tvarIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows] at htv hdg hadt
-    exact ih htv hdg hadt
+    simp only [tvarIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows, Bool.and_eq_true] at htv hdg hadt
+    exact ih htv hdg.2 hadt
 
 private theorem collectNestedOuterRegionsDag_eq_nil_of_flatMut (c : LLBC.RegionVar) :
     ∀ {τ : LLBCSharp.Ty}, τ.flatMut = true → τ.collectNestedOuterRegionsDag c = [] := by
@@ -1566,7 +1602,7 @@ private theorem collectNestedOuterRegionsDag_substGTySym_implicit
     {tp : TyParamDecl} (htp : tp ∈ tps) {r_tp c : LLBC.RegionVar}
     (hreg : tp.implicitRegion = some r_tp)
     (hc : c ∈ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)
-    (hr_disj : r_tp ∉ fnRegs) :
+    (hr_disj : r_tp ∉ fnRegs) (hr_ne_st : r_tp ≠ LLBCSharp.staticRegion) :
     ∀ (τ : GTy), tvarIn tps τ = true →
       explicitRegsIn fnRegs τ = true →
       SubstInitFinalDag.gtyDagShapeOk tps τ = true →
@@ -1581,9 +1617,9 @@ private theorem collectNestedOuterRegionsDag_substGTySym_implicit
   | .pair τ₀ τ₁, htv, hexp, hdg, hadt => by
     simp only [tvarIn, explicitRegsIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows,
       Bool.and_eq_true] at htv hexp hdg hadt
-    have ih₀ := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj
+    have ih₀ := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj hr_ne_st
       τ₀ htv.1 hexp.1 hdg.1 hadt.1
-    have ih₁ := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj
+    have ih₁ := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj hr_ne_st
       τ₁ htv.2 hexp.2 hdg.2 hadt.2
     simp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, Ty.collectNestedOuterRegionsDag,
       GTy.collectOuterOfImplicit] at ih₀ ih₁ ⊢
@@ -1615,18 +1651,20 @@ private theorem collectNestedOuterRegionsDag_substGTySym_implicit
     rw [collectNestedOuterRegionsDag_eq_nil_of_flatMut c (flatMut_of_hasBorrows_false h0),
       collectOuterOfImplicit_eq_nil_of_hasBorrowsOf_false r_tp tps hdg]
   | .refMut ρ₀ τ_in, htv, hexp, hdg, hadt => by
-    simp only [tvarIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows] at htv hdg hadt
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
-    have ih := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj
-      τ_in htv hexp.2 hdg hadt
-    have hshape := nestedMutShapeOk_substGTySym_of_gtyDagShapeOk hval htv hdg hadt
+    simp only [tvarIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows, Bool.and_eq_true] at htv hdg hadt
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
+    have ih := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj hr_ne_st
+      τ_in htv hexp.2 hdg.2 hadt
+    have hshape := nestedMutShapeOk_substGTySym_of_gtyDagShapeOk hval htv hdg.2 hadt
     have hcr := SubstInitFinal.containsRegion_substGTySym_implicit hval hnd_id himp_uniq
-      htp hreg hc hr_disj τ_in htv hexp.2
-    have hc_not_fn : c ∉ fnRegs := (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 c hc
+      htp hreg hc hr_disj hr_ne_st τ_in htv hexp.2
     have hne_c : (ρ₀ != c) = true := by
-      rw [bne_iff_ne]; intro he; subst he; exact hc_not_fn hexp.1
+      rw [bne_iff_ne]; intro he; subst he; exact not_mem_allRegions_of_explicit hval htp hexp.1 hc
     have hne_r : (ρ₀ != r_tp) = true := by
-      rw [bne_iff_ne]; intro he; subst he; exact hr_disj hexp.1
+      rw [bne_iff_ne]; intro he; subst he
+      rcases Bool.or_eq_true_iff.mp hexp.1 with hst | hfn
+      · exact hr_ne_st (beq_iff_eq.mp hst)
+      · exact hr_disj (List.contains_iff_mem.mp hfn)
     change (let rest := (substGTySym θ τ_in).collectNestedOuterRegionsDag c
         if (ρ₀ != c) && (substGTySym θ τ_in).hasBorrows &&
             (substGTySym θ τ_in).nestedMutShapeOk && (substGTySym θ τ_in).containsRegion c then
@@ -1691,8 +1729,8 @@ private theorem collectNestedOuterRegionsDag_substGTySym_explicit
     change (substGTySym θ τ).collectNestedOuterRegionsDag ρ = []
     exact collectNestedOuterRegionsDag_eq_nil_of_flatMut ρ (flatMut_of_hasBorrows_false h0)
   | .refMut ρ₀ τ_in, htv, hexp, hdg, hadt, hnil => by
-    simp only [tvarIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows] at htv hdg hadt
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [tvarIn, SubstInitFinalDag.gtyDagShapeOk, adtTyArgsNoBorrows, Bool.and_eq_true] at htv hdg hadt
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have hcond_f : ((ρ₀ != ρ) && τ_in.containsRegion tps ρ) = false := by
       cases hc : (ρ₀ != ρ) && τ_in.containsRegion tps ρ
       · rfl
@@ -1707,7 +1745,7 @@ private theorem collectNestedOuterRegionsDag_substGTySym_explicit
       simp only [hcond_f, Bool.false_eq_true, ↓reduceIte] at hnil
       exact hnil
     have ih := collectNestedOuterRegionsDag_substGTySym_explicit hval himp_disj hρ
-      τ_in htv hexp.2 hdg hadt hrest_nil
+      τ_in htv hexp.2 hdg.2 hadt hrest_nil
     have hcr := SubstInitFinal.containsRegion_substGTySym_explicit hval himp_disj hρ τ_in htv
     change (let rest := (substGTySym θ τ_in).collectNestedOuterRegionsDag ρ
         if (ρ₀ != ρ) && (substGTySym θ τ_in).hasBorrows &&
@@ -1728,6 +1766,7 @@ private theorem dagOuterRegionsOfInner_substGFunDecl_eq_implicit
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hparamTvars : ∀ p ∈ gfd.params, tvarIn gfd.tyParams p.2 = true)
     (hretTvars : tvarIn gfd.tyParams gfd.retTy = true)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
@@ -1743,11 +1782,13 @@ private theorem dagOuterRegionsOfInner_substGFunDecl_eq_implicit
       gfd.outerRegionsOfImplicit r_tp := by
   have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone (List.nodup_append.mp hnodupRegs).2.1
   have hr_disj := SubstInitFinal.explicit_not_implicit hnone hnodupRegs htp hreg
+  have hr_ne_st : r_tp ≠ LLBCSharp.staticRegion := fun heq => by
+    subst heq; exact (bne_iff_ne.mp (List.all_eq_true.mp hnoImpStatic tp htp)) hreg
   simp only [FunDecl.outerRegionsOfInnerDag, outerRegionsOfInnerDag,
     SubstInitFinal.toSymbolicFunDecl_substGFunDecl_params,
     SubstInitFinal.toSymbolicFunDecl_substGFunDecl_retTy,
     GFunDecl.outerRegionsOfImplicit]
-  have hret := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj
+  have hret := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj hr_ne_st
     gfd.retTy hretTvars hretExp hretDag hretAdt
   have hpars_gen : ∀ (ps : List (LLBC.Var × GTy)),
       (∀ p ∈ ps, tvarIn gfd.tyParams p.2 = true) →
@@ -1763,7 +1804,7 @@ private theorem dagOuterRegionsOfInner_substGFunDecl_eq_implicit
     | cons p rest ih =>
       cases p with
       | mk x τ =>
-        have h1 := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj
+        have h1 := collectNestedOuterRegionsDag_substGTySym_implicit hval hnd_id himp_uniq htp hreg hc hr_disj hr_ne_st
           τ (hpt (x, τ) List.mem_cons_self) (hpe (x, τ) List.mem_cons_self)
           (hpd (x, τ) List.mem_cons_self) (hpa (x, τ) List.mem_cons_self)
         have ih' := ih
@@ -1820,6 +1861,7 @@ private theorem dagNestedInner_substGFunDecl_eq
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hparamTvars : ∀ p ∈ gfd.params, tvarIn gfd.tyParams p.2 = true)
     (hretTvars : tvarIn gfd.tyParams gfd.retTy = true)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
@@ -1889,7 +1931,7 @@ private theorem dagNestedInner_substGFunDecl_eq
           hval_tp.2.2.1 with ⟨_, hnil⟩ | ⟨c, _, hregs_c⟩
       · rw [hnil]
         cases hne : (gfd.outerRegionsOfImplicit r_tp).isEmpty <;> simp [hne, hnil]
-      · have houter := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs
+      · have houter := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs hnoImpStatic
           hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
           htp_in.1 htp_in.2.2 (by rw [hregs_c]; exact List.mem_cons_self)
         simp only [FunDecl.outerRegionsOfInnerDag, outerRegionsOfInnerDag] at houter
@@ -1910,6 +1952,7 @@ private theorem outlivesChildrenFor_substGFunDecl_eq_nil
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hparamTvars : ∀ p ∈ gfd.params, tvarIn gfd.tyParams p.2 = true)
     (hretTvars : tvarIn gfd.tyParams gfd.retTy = true)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
@@ -1926,7 +1969,7 @@ private theorem outlivesChildrenFor_substGFunDecl_eq_nil
     let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     ∀ r_long, outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives r_long = [] := by
   intro fd r_long
-  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs
+  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
     hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   dsimp only [outlivesChildrenFor]
   rw [SubstInitFinal.eraseDups_eq_nil_iff, List.filterMap_eq_nil_iff]
@@ -1936,6 +1979,7 @@ private theorem outlivesChildrenFor_substGFunDecl_eq_nil
   rcases hrs_mem with ⟨tp, htp, hpair⟩
   rw [List.mem_flatMap] at hpair
   rcases hpair with ⟨c, hc_er, hrs_tp⟩
+  rw [LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hval.not_containsStatic htp)] at hc_er
   have hc : c ∈ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions := List.mem_eraseDups.mp hc_er
   rw [List.mem_map] at hrs_tp
   rcases hrs_tp with ⟨rs', hrs', heq⟩
@@ -1952,7 +1996,7 @@ private theorem outlivesChildrenFor_substGFunDecl_eq_nil
   rw [Option.isSome_iff_exists] at hreg_some
   rcases hreg_some with ⟨r_tp, hreg⟩
   have hrs_out := htpOut tp htp hnb r_tp hreg hbor rs hrs'
-  have houter := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs
+  have houter := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs hnoImpStatic
     hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt htp hreg hc
   have hrl_nest : rl ∈ fd.nestedInnerRegionsDag := by
     rw [hnest_eq, List.mem_flatMap]
@@ -2117,6 +2161,7 @@ private theorem length_keptPipeIds_eq
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hparamTvars : ∀ p ∈ gfd.params, tvarIn gfd.tyParams p.2 = true)
     (hretTvars : tvarIn gfd.tyParams gfd.retTy = true)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
@@ -2128,7 +2173,7 @@ private theorem length_keptPipeIds_eq
     (hexpNoNest : SubstInitFinalDag.explicitNotNestedInMut gfd = true) :
     (SubstInitFinalDag.keptPipeIds gfd θ pipeIds).length =
       (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegionsDag.length := by
-  rw [dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs
+  rw [dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
     hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest]
   have hgen : ∀ (ps : List LLBCSharp.AbsId) (imps : List (TyParamDecl × LLBC.RegionVar)),
       ps.length = imps.length →
@@ -2534,6 +2579,8 @@ private theorem keptIds_buildGenAbsList_eq_dagAllAbsIds
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
     (hretExp : explicitRegsIn gfd.regions gfd.retTy = true)
+    (hparamDag : ∀ p ∈ gfd.params, SubstInitFinalDag.gtyDagShapeOk gfd.tyParams p.2 = true)
+    (hretDag : SubstInitFinalDag.gtyDagShapeOk gfd.tyParams gfd.retTy = true)
     (A_main : LLBC.RegionVar → List GVal × List GAbsProj)
     (P_pipe M_imp : LLBC.RegionVar → List GAbsProj)
     (pipeVals : LLBC.RegionVar → List GVal)
@@ -2544,6 +2591,10 @@ private theorem keptIds_buildGenAbsList_eq_dagAllAbsIds
   have hnd_regs := (List.nodup_append.mp hnodupRegs).1
   have hnd_imps := (List.nodup_append.mp hnodupRegs).2.1
   have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone hnd_imps
+  have hparamNst : ∀ p ∈ gfd.params, noMutStaticBorrows gfd.tyParams p.2 = true :=
+    fun p hp => noMutStaticBorrows_of_gtyDagShapeOk (hparamDag p hp)
+  have hretNst : noMutStaticBorrows gfd.tyParams gfd.retTy = true :=
+    noMutStaticBorrows_of_gtyDagShapeOk hretDag
   have hexp_eq :
       ((((absIds.zip gfd.regions).map fun (aid, ρ) =>
         ({ absId := aid, regions := [ρ], vals := (A_main ρ).1, projs := (A_main ρ).2,
@@ -2578,17 +2629,17 @@ private theorem keptIds_buildGenAbsList_eq_dagAllAbsIds
                 isImplicit := false, isPipe := false } = false := rfl
           simp only [her, Bool.not_false, ↓reduceIte, List.map_cons, ih]
     rw [hfl, List.map_fst_zip (by omega)]
-  have houters_empty : ∀ r_tp,
+  have houters_empty : ∀ r_tp, (∃ tp ∈ gfd.tyParams, tp.implicitRegion = some r_tp) →
       ((gfd.outerRegionsOfImplicit r_tp).filterMap fun ρ =>
         ((absIds.zip gfd.regions).find? (fun p => p.2 == ρ)).map Prod.fst).isEmpty =
       (gfd.outerRegionsOfImplicit r_tp).isEmpty := by
-    intro r_tp
+    intro r_tp hex_imp
     cases h0 : gfd.outerRegionsOfImplicit r_tp with
     | nil => rfl
     | cons ρ rest =>
       have hρ : ρ ∈ gfd.regions :=
-        SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp hparamExp hretExp ρ
-          (by rw [h0]; exact List.mem_cons_self)
+        SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp hnone hex_imp hparamExp hretExp
+          hparamNst hretNst ρ (by rw [h0]; exact List.mem_cons_self)
       obtain ⟨i, hi, hri⟩ := List.mem_iff_getElem.mp hρ
       have hlk := lookup_zip_eq_some_of_nodup hlenAbs hnd_regs hi hri
       simp [hlk]
@@ -2652,7 +2703,7 @@ private theorem keptIds_buildGenAbsList_eq_dagAllAbsIds
             simp only [List.map_cons, List.flatMap_cons, List.filter_append, List.map_append,
               List.zip_cons_cons]
             rw [ih']
-            simp only [houters_empty, hlk_main, hlk_pipe]
+            simp only [houters_empty r_tp ⟨tp, htp_in.1, htp_in.2.2⟩, hlk_main, hlk_pipe]
             congr 1
             have hval_tp := hval tp htp_in.1
             rcases SubstInitFinal.allRegions_len_le_one_cases hval_tp.2.2.2.2.1 hval_tp.2.1
@@ -2708,6 +2759,7 @@ private theorem explicitAbs_edgeOutTys_eq
     (hlenImp : mainImpIds.length = gfd.implicitRegions.length)
     (hnodupAll : (absIds ++ pipeIds ++ mainImpIds).Nodup)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hval : ValidTySubst gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
@@ -2736,14 +2788,14 @@ private theorem explicitAbs_edgeOutTys_eq
   have hdisj_ap := (List.nodup_append.mp hnd1).2.2
   have hdisj_am := (List.nodup_append.mp hnodupAll).2.2
   have hnd_imps := (List.nodup_append.mp hnodupRegs).2.1
-  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs
+  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
     hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   have houter_imp : ∀ {tp r_tp c}, (tp, r_tp) ∈ gfd.implicitRegions →
       c ∈ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions →
       fd.outerRegionsOfInnerDag c = gfd.outerRegionsOfImplicit r_tp := by
     intro tp r_tp c hm hc
     have htp := mem_implicitRegions_unpack hm
-    exact dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs
+    exact dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs hnoImpStatic
       hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt htp.1 htp.2.2 hc
   have hzip_fst_inj : ∀ {xs : List LLBCSharp.AbsId} {ys : List (TyParamDecl × LLBC.RegionVar)}
       {a : LLBCSharp.AbsId} {b₁ b₂ : TyParamDecl × LLBC.RegionVar},
@@ -2882,7 +2934,7 @@ private theorem explicitAbs_edgeOutTys_eq
                 exact hnd_i.1 hmem'
               cases he' : (gfd.outerRegionsOfImplicit r_tp').isEmpty
               · simp only [he', Bool.not_false, ↓reduceIte] at hsub'
-                exact hval_tp.2.2.2.2.2.2.2.2.2.2.2 tp' htp'.1 hid_ne.symm c
+                exact hval_tp.2.2.2.2.2.2.2.2.2.2.2.1 tp' htp'.1 hid_ne.symm c
                   (by rw [hregs_c]; exact List.mem_cons_self) hsub'
               · simp [he'] at hsub'
             have hcongr_tl : ∀ (pipePairs : List (LLBCSharp.AbsId × LLBC.RegionVar)) (xs : List LLBC.RegionVar),
@@ -3028,6 +3080,7 @@ private theorem buildGenAbsList_subst_dag
     (hlenImp : mainImpIds.length = gfd.implicitRegions.length)
     (hnodupAll : (absIds ++ pipeIds ++ mainImpIds).Nodup)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hnd_fdRegs : (substGFunDecl θ gfd).toSymbolicFunDecl.regions.Nodup)
     (hval : ValidTySubst gfd.tyParams gfd.regions θ)
     (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
@@ -3071,9 +3124,13 @@ private theorem buildGenAbsList_subst_dag
   have hnd_regs := (List.nodup_append.mp hnodupRegs).1
   have hnd_imps := (List.nodup_append.mp hnodupRegs).2.1
   have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone hnd_imps
+  have hparamNst : ∀ p ∈ gfd.params, noMutStaticBorrows gfd.tyParams p.2 = true :=
+    fun p hp => noMutStaticBorrows_of_gtyDagShapeOk (hparamDag p hp)
+  have hretNst : noMutStaticBorrows gfd.tyParams gfd.retTy = true :=
+    noMutStaticBorrows_of_gtyDagShapeOk hretDag
   have hkept : keptIds = SubstInitFinalDag.dagAllAbsIds gfd θ absIds pipeIds mainImpIds :=
     keptIds_buildGenAbsList_eq_dagAllAbsIds gfd θ hval hlenAbs hlenPipe hlenImp hnodupRegs
-      hnd_id hnone hparamExp hretExp A_main P_pipe M_imp (fun _ => []) impLinks
+      hnd_id hnone hparamExp hretExp hparamDag hretDag A_main P_pipe M_imp (fun _ => []) impLinks
   have hfd_regs : fd.regions =
       gfd.regions ++ gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions) := by
     rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_regions]
@@ -3082,9 +3139,9 @@ private theorem buildGenAbsList_subst_dag
     dsimp only [fd]
     rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_isPureShrCallee]; rfl
   have houtl_nil := outlivesChildrenFor_substGFunDecl_eq_nil hval hnd_id hnone himp_complete
-    hnodupRegs hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
+    hnodupRegs hnoImpStatic hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
     hexpNoNest hout htpOut
-  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs
+  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
     hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   have hnest_not_exp : ∀ ρ ∈ gfd.regions, fd.nestedInnerRegionsDag.contains ρ = false := by
     intro ρ hρ
@@ -3110,11 +3167,12 @@ private theorem buildGenAbsList_subst_dag
     cases he' : (gfd.outerRegionsOfImplicit r_tp').isEmpty
     · simp only [he', Bool.not_false, ↓reduceIte] at hsub'
       have htp' := mem_implicitRegions_unpack hm'
-      have hout' := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs
+      have hout' := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone hnodupRegs hnoImpStatic
         hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt htp'.1 htp'.2.2 hsub'
       intro hc_in
       rw [List.contains_iff_mem, hout'] at hc_in
-      exact hc_not (SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp' hparamExp hretExp c hc_in)
+      exact hc_not (SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp' hnone
+        ⟨tp', htp'.1, htp'.2.2⟩ hparamExp hretExp hparamNst hretNst c hc_in)
     · simp [he'] at hsub'
   have hlen_kept_imp : (SubstInitFinal.keptImpMainIds gfd θ mainImpIds).length =
       (gfd.implicitRegions.flatMap (fun p => (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions)).length :=
@@ -3126,7 +3184,7 @@ private theorem buildGenAbsList_subst_dag
         rcases hopt with ⟨_, _, heq⟩; cases heq; exact htp'
       · simp [hnb] at hopt) (by simpa using hlenImp) (fun p hp => (mem_implicitRegions_unpack hp).1)
   have hlen_kept_pipe := length_keptPipeIds_eq hlenPipe hval hnd_id hnone himp_complete
-    hnodupRegs hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
+    hnodupRegs hnoImpStatic hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   have hnd_fd_nest : fd.nestedInnerRegionsDag.Nodup :=
     List.Pairwise.filter _ hnd_fdRegs
   have hmain_pairs_exp_lk : ∀ {ρ : LLBC.RegionVar}, ρ ∈ gfd.regions →
@@ -3241,7 +3299,7 @@ private theorem buildGenAbsList_subst_dag
               exact (hval tp hsat.1).2.2.2.2.2.2.2.2.2.2.1 ρ (by rw [hsat.2.2]; exact List.mem_cons_self) hρ
           have hlk_main : lookupDagAbsId? ((SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds).zip fd.regions) ρ = some aid := by
             rw [hmain_pairs_exp_lk hρ, lookup_zip_eq_some_of_nodup hlenAbs hnd_regs hi hri, hai]
-          have hedge := explicitAbs_edgeOutTys_eq gfd θ hlenPipe hlenImp hnodupAll hnodupRegs
+          have hedge := explicitAbs_edgeOutTys_eq gfd θ hlenPipe hlenImp hnodupAll hnodupRegs hnoImpStatic
             hval hnd_id hnone himp_complete hparamTvars hretTvars hparamExp hretExp hparamDag hretDag
             hparamAdt hretAdt hexpNoNest (ρ := ρ)
           dsimp only at hedge
@@ -3370,7 +3428,8 @@ private theorem buildGenAbsList_subst_dag
               cases h0 : gfd.outerRegionsOfImplicit r_tp with
               | nil => rfl
               | cons ρ _ =>
-                have hρ := SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp hparamExp hretExp ρ
+                have hρ := SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp hnone
+                  ⟨tp, htp.1, htp.2.2⟩ hparamExp hretExp hparamNst hretNst ρ
                   (by rw [h0]; exact List.mem_cons_self)
                 obtain ⟨i, hi, hri⟩ := List.mem_iff_getElem.mp hρ
                 simp [lookup_zip_eq_some_of_nodup hlenAbs hnd_regs hi hri]
@@ -3390,7 +3449,7 @@ private theorem buildGenAbsList_subst_dag
               have hfind_c := SubstInitFinal.find?_allRegions_eq hval hnd_id htp.1 htp.2.1 hregs_c
               have hpl_c := lowerPipeLinks_implicit_eq hval hnd_id impLinks htp.1 htp.2.1 htp.2.2 hregs_c
               have houter_c := dagOuterRegionsOfInner_substGFunDecl_eq_implicit hval hnd_id hnone
-                hnodupRegs hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
+                hnodupRegs hnoImpStatic hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
                 htp.1 htp.2.2 hc_mem
               have hnest_c := hnest_edges_imp_nil himp_mem hc_mem
               have hsub_id_m : (SubstInitFinalDag.dagAllAbsIds gfd θ absIds pipeIds mainImpIds).contains id_m = true := by
@@ -3420,7 +3479,7 @@ private theorem buildGenAbsList_subst_dag
                   intro ρ hρ
                   rw [List.contains_iff_mem, hfd_regs]
                   exact List.mem_append_left _ (SubstInitFinal.outerRegionsOfImplicit_subset_regions
-                    gfd r_tp hparamExp hretExp ρ hρ)
+                    gfd r_tp hnone ⟨tp, htp.1, htp.2.2⟩ hparamExp hretExp hparamNst hretNst ρ hρ)
                 rw [hfilt]
                 have hwaits_gen : ∀ xs : List LLBC.RegionVar, (∀ ρ ∈ xs, ρ ∈ gfd.regions) →
                     xs.filterMap (lookupDagAbsId? ((SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds).zip fd.regions)) =
@@ -3433,7 +3492,8 @@ private theorem buildGenAbsList_subst_dag
                     rw [List.filterMap_cons, List.filterMap_cons, hmain_pairs_exp_lk hρ,
                       ihr (fun q hq => hxs q (List.mem_cons_of_mem _ hq))]
                 exact hwaits_gen (gfd.outerRegionsOfImplicit r_tp) (fun ρ hρ =>
-                  SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp hparamExp hretExp ρ hρ)
+                  SubstInitFinal.outerRegionsOfImplicit_subset_regions gfd r_tp hnone
+                    ⟨tp, htp.1, htp.2.2⟩ hparamExp hretExp hparamNst hretNst ρ hρ)
               cases he : (gfd.outerRegionsOfImplicit r_tp).isEmpty
               · have hne : (gfd.outerRegionsOfImplicit r_tp).isEmpty = false := he
                 have hnest_t : fd.nestedInnerRegionsDag.contains c = true := by
@@ -3491,7 +3551,7 @@ private theorem buildGenAbsList_subst_dag
                     simp [he] at hsub'
                   · cases he' : (gfd.outerRegionsOfImplicit r_tp').isEmpty
                     · simp only [he', Bool.not_false, ↓reduceIte] at hsub'
-                      exact hval_tp.2.2.2.2.2.2.2.2.2.2.2 tp' htp'.1 hid c hc_mem hsub'
+                      exact hval_tp.2.2.2.2.2.2.2.2.2.2.2.1 tp' htp'.1 hid c hc_mem hsub'
                     · simp [he'] at hsub'
                 have hlinks_nil : impLinks r_tp = [] := houter_links r_tp (.inr (List.isEmpty_iff.mp he))
                 have houters_nil : (gfd.outerRegionsOfImplicit r_tp).filterMap (fun ρ =>
@@ -3834,16 +3894,53 @@ private theorem buildDagAbsList_map_taintAbsNoPureShr
     (mainProjs : LLBC.RegionVar → List LLBCSharp.AbsProj)
     (pipeChildTys : LLBC.RegionVar → List LLBCSharp.DataTy)
     (outerEdgeTys outlivesEdgeTys : LLBC.RegionVar → LLBC.RegionVar → List LLBCSharp.DataTy)
-    (nps b : Bool) :
+    (nps b : Bool)
+    (hnoStatic : regions.contains LLBCSharp.staticRegion = false) :
     (LLBCSharp.buildDagAbsList regions nestedInner absIds pipeIds outerOf outlives
         pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys nps).map
         (taintAbsNoPureShr b) =
       LLBCSharp.buildDagAbsList regions nestedInner absIds pipeIds outerOf outlives
         pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys (nps || b) := by
-  simp only [LLBCSharp.buildDagAbsList, List.map_flatMap]
-  congr 1
-  funext ρ
-  cases nestedInner.contains ρ <;> simp [taintAbsNoPureShr]
+  have htaint_one : ∀ (id : LLBCSharp.AbsId) (ρ : LLBC.RegionVar) (vs : List LLBCSharp.Val)
+      (ps : List LLBCSharp.AbsProj) (ws : List LLBCSharp.AbsId)
+      (es : List (LLBCSharp.AbsId × List LLBCSharp.DataTy)),
+      ρ ∈ regions →
+      taintAbsNoPureShr b
+        { absId := id, regions := [ρ], vals := vs, projs := ps,
+          waitsOn := ws, edgeOutTys := es, noPureShr := nps } =
+      { absId := id, regions := [ρ], vals := vs, projs := ps,
+        waitsOn := ws, edgeOutTys := es, noPureShr := nps || b } := by
+    intro id ρ vs ps ws es hρ
+    have hne : ([ρ] : List LLBC.RegionVar).contains LLBCSharp.staticRegion = false := by
+      rw [Bool.eq_false_iff]; intro hc
+      simp only [List.contains_iff_mem, List.mem_singleton] at hc
+      rw [hc, List.contains_iff_mem.mpr hρ] at hnoStatic; cases hnoStatic
+    dsimp only [taintAbsNoPureShr]
+    rw [hne]; simp only [Bool.not_false, Bool.and_true]
+  have hfl : ∀ (xs : List LLBC.RegionVar) (f g : LLBC.RegionVar → List LLBCSharp.RegionAbs),
+      (∀ x ∈ xs, f x = g x) → xs.flatMap f = xs.flatMap g := by
+    intro xs f g hfg
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      simp only [List.flatMap_cons, hfg x List.mem_cons_self,
+        ih (fun y hy => hfg y (List.mem_cons_of_mem _ hy))]
+  dsimp only [LLBCSharp.buildDagAbsList]
+  rw [List.map_flatMap]
+  refine hfl regions _ _ (fun ρ hρ => ?_)
+  split <;> simp only [List.map_cons, List.map_nil, htaint_one _ ρ _ _ _ _ hρ]
+
+private theorem staticId_not_mem_flatAbsIds_keptPipeIds {gfd : GFunDecl} {θ : TySubst}
+    {absIds pipeIds mainImpIds : List LLBCSharp.AbsId} {staticId : LLBCSharp.AbsId}
+    (hdisj : staticId ∉ absIds ++ pipeIds ++ mainImpIds) :
+    staticId ∉ SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds ++
+      SubstInitFinalDag.keptPipeIds gfd θ pipeIds := by
+  intro hm
+  rcases List.mem_append.mp hm with hf | hp
+  · exact SubstInitFinal.staticId_not_mem_flatAbsIds hdisj hf
+  · simp only [SubstInitFinalDag.keptPipeIds, List.mem_map, List.mem_filter] at hp
+    rcases hp with ⟨⟨a, _⟩, ⟨hz, _⟩, rfl⟩
+    exact hdisj (List.mem_append_left _ (List.mem_append_right _ (List.of_mem_zip hz).1))
 
 /-- Lower an `InitSymGen` derivation under `ValidTySubst` into concrete Stage 2b DAG `LLBCSharp.InitSymDag.mk`. -/
 theorem initSymGen_subst_dag
@@ -3880,15 +3977,21 @@ theorem initSymGen_subst_dag
       (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_ext M_ext)
       (paramVals.map (substGVal θ))
       (taintAllNoPureShr
-        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature ||
+        ((substGFunDecl θ gfd).toSymbolicFunDecl.hasNonStaticMutSignature ||
           !(substGFunDecl θ gfd).toSymbolicFunDecl.isPureShrCallee)
         (substGState gfd.tyParams θ Ω₀)) := by
-  rcases hinit with ⟨hlenAbs, hlenPipe, hlenImp, hnodupAll, hnodupVars, hnodupRegs,
-    hext, hparams, hdisjExtParams, hdisjExtParamsSym, hA_in, hΩ⟩
-  rename_i pipeIds mainImpIds A_out P_out M_out A_in
+  cases hinit with
+  | @mk pipeIds mainImpIds A_out P_out M_out A_in staticId
+      hlenAbs hlenPipe hlenImp hnodupAll hnodupVars hnodupRegs
+      hext hparams hdisjExtParams hdisjExtParamsSym hA_in hΩ
+      hstaticDisj hnoStaticReg hnoImpStatic _ hparamShape =>
   change LLBCSharp.InitSymDag _ (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds) _ _ _
   have hnd_regs := (List.nodup_append.mp hnodupRegs).1
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
+  have hnoStaticReg_c : fd.regions.contains LLBCSharp.staticRegion = false := by
+    dsimp only [fd]
+    rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_regions]
+    exact SubstInitFinal.instRegions_contains_staticRegion_false θ hnoStaticReg
   have hdag_unf : ¬ (LLBCSharp.nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] ∧
       fd.outlives = []) := hdag
   have hwsUnf := LLBCSharp.wellShapedDagSig_unfold_ne hdag_unf hwsDag
@@ -3909,7 +4012,7 @@ theorem initSymGen_subst_dag
         rcases hopt with ⟨_, _, heq⟩; cases heq; exact htp'
       · simp [hnb] at hopt) (by simpa using hlenImp) (fun p hp => (mem_implicitRegions_unpack hp).1)
   have hlenPipe' : (SubstInitFinalDag.keptPipeIds gfd θ pipeIds).length = fd.nestedInnerRegionsDag.length :=
-    length_keptPipeIds_eq hlenPipe hval hnd_id hnone himp_complete hnodupRegs
+    length_keptPipeIds_eq hlenPipe hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
       hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   have hnodupAbs' : (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds ++
       SubstInitFinalDag.keptPipeIds gfd θ pipeIds).Nodup :=
@@ -3985,13 +4088,27 @@ theorem initSymGen_subst_dag
     rw [SubstInitFinal.containsSym_substGValWith] at hws
     have hbt : paramVals.any (fun v => v.containsSym σ) = true := List.any_eq_true.mpr ⟨gv, hgv, hws⟩
     rw [hd.1] at hbt; cases hbt
-  have hA_in_c := buildGenAbsList_subst_dag gfd θ hlenAbs hlenPipe hlenImp hnodupAll hnodupRegs
+  have hA_base := buildGenAbsList_subst_dag gfd θ hlenAbs hlenPipe hlenImp hnodupAll hnodupRegs hnoImpStatic
     hnd_fdRegs hval hnd_id hnone himp_complete hparamTvars hretTvars hparamExp hretExp
     hparamDag hretDag hparamAdt hretAdt hexpNoNest hout htpOut
     (A_main := fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2))
     (P_pipe := fun r => P_ext r ++ P_out r) (M_imp := fun r => M_ext r ++ M_out r)
     (impLinks := fun _ => []) (fun _ _ => rfl)
+  dsimp only at hA_base
+  unfold substGRegionAbs? at hA_base
+  have ⟨hnoW, hnoE⟩ := SubstInitFinal.buildGenAbsList_noWait_noEdge
+    (gfd := gfd) (absIds := absIds) (pipeIds := pipeIds) (mainImpIds := mainImpIds)
+    (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2))
+    (fun r => P_ext r ++ P_out r) (fun r => M_ext r ++ M_out r) (fun _ => []) (fun _ => [])
+    hlenPipe hlenImp hnodupRegs hstaticDisj
+  have hA_in_c := SubstInitFinal.filterMap_substGRegionAbsWith?_append_mkStaticOutGAbs
+    false (fun _ => 0) θ hnoImpStatic
+    (buildGenAbsList gfd absIds pipeIds mainImpIds
+      (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2))
+      (fun r => P_ext r ++ P_out r) (fun r => M_ext r ++ M_out r))
+    staticId (A_out LLBCSharp.staticRegion).1 hnoW hnoE
   dsimp only at hA_in_c
+  rw [hA_base, ← SubstInitFinal.lowerFlatAbsMap_staticRegion false (fun _ => 0) hval A_out M_out] at hA_in_c
   rw [← hA_in] at hA_in_c
   have hΩ_eq := SubstInitFinal.substGStateWith_initSymState false (fun _ => 0) gfd θ
     paramVals A_in _ hA_in_c
@@ -4033,18 +4150,59 @@ theorem initSymGen_subst_dag
     simp only [lowerPipeLinks_empty, List.flatMap_nil, List.append_nil,
       lowerDagPipeMap_append, lowerFlatAbsMap_append]
   dsimp only [fd] at hA_in_dag
-  have hA_in_dag' := congrArg
-    (List.map (taintAbsNoPureShr (fd.hasMutSignature || !fd.isPureShrCallee))) hA_in_dag
-  conv at hA_in_dag' =>
-    rhs
-    rw [buildDagAbsList_map_taintAbsNoPureShr,
-      show (!fd.isPureShrCallee || (fd.hasMutSignature || !fd.isPureShrCallee)) =
-          (fd.hasMutSignature || !fd.isPureShrCallee) by
-        cases fd.hasMutSignature <;> cases fd.isPureShrCallee <;> rfl]
-  exact LLBCSharp.InitSymDag.mk hdag hself hlenAbs' hlenPipe' hnodupAbs'
+  have hA_in_dag' :
+      List.map (taintAbsNoPureShr (fd.hasNonStaticMutSignature || !fd.isPureShrCallee))
+        (buildDagAbsList fd.regions fd.nestedInnerRegionsDag
+          (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds)
+          (SubstInitFinalDag.keptPipeIds gfd θ pipeIds)
+          fd.outerRegionsOfInnerDag fd.outlives
+          (fun ρ => (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ (fun _ => []) ρ).flatMap LLBCSharp.InternalLink.pipeVals)
+          (fun ρ => SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ (fun r => P_ext r ++ P_out r) ρ ++
+            (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ (fun _ => []) ρ).flatMap (LLBCSharp.InternalLink.pipeProjs ρ))
+          (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ
+              (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2)) (fun r => M_ext r ++ M_out r) ρ).1 ++
+            (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ (fun _ => []) ρ).flatMap LLBCSharp.InternalLink.mainVals)
+          (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ
+              (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2)) (fun r => M_ext r ++ M_out r) ρ).2 ++
+            (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ (fun _ => []) ρ).flatMap (LLBCSharp.InternalLink.mainProjs ρ))
+          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee) ++
+        LLBCSharp.mkStaticOutAbs staticId
+          (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out LLBCSharp.staticRegion).1) =
+      buildDagAbsList fd.regions fd.nestedInnerRegionsDag
+        (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds)
+        (SubstInitFinalDag.keptPipeIds gfd θ pipeIds)
+        fd.outerRegionsOfInnerDag fd.outlives
+        (fun _ => [])
+        (fun ρ => SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ P_ext ρ ++
+          SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ P_out ρ)
+        (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_ext M_ext ρ).1 ++
+          (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out ρ).1)
+        (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_ext M_ext ρ).2 ++
+          (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out ρ).2)
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+      LLBCSharp.mkStaticOutAbs staticId
+        (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out LLBCSharp.staticRegion).1 := by
+    rw [List.map_append, map_taintAbsNoPureShr_mkStaticOutAbs]
+    congr 1
+    rw [hA_in_dag, buildDagAbsList_map_taintAbsNoPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStaticReg_c]
+    have hb : (!fd.isPureShrCallee || (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) =
+        (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) := by
+      cases fd.hasNonStaticMutSignature <;> cases fd.isPureShrCallee <;> rfl
+    rw [hb]
+  have hstaticDisj_c := staticId_not_mem_flatAbsIds_keptPipeIds (gfd := gfd) (θ := θ) hstaticDisj
+  have hparamShape_c : (fd.params.map Prod.snd).all LLBCSharp.Ty.staticShapeOk = true := by
+    rw [List.all_eq_true]
+    intro τ hτ
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ
+    rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_params] at hp
+    obtain ⟨⟨x, gτ⟩, hg, rfl⟩ := List.mem_map.mp hp
+    exact substGTySym_staticShapeOk_of_validTySubst hval
+      (List.all_eq_true.mp hparamShape gτ (List.mem_map.mpr ⟨(x, gτ), hg, rfl⟩))
+  exact LLBCSharp.InitSymDag.mk (staticId := staticId) hdag hself hlenAbs' hlenPipe' hnodupAbs'
     hext_c' hparams_c' hdisj_loan_c hdisj_sym_c hA_in_dag' hndVars_c hnd_fdRegs hwsDag
+    hstaticDisj_c hnoStaticReg_c hparamShape_c
 
-/-- Exact `allAbsIds` list on `substGState gfd.tyParams θ Ω₀` in DAG mode. -/
+/-- Exact non-static `allAbsIds` list on `substGState gfd.tyParams θ Ω₀` in DAG mode. -/
 theorem initSymGen_absIds_dag
     (gfd : GFunDecl) (θ : TySubst)
     {absIds : List LLBCSharp.AbsId}
@@ -4057,14 +4215,16 @@ theorem initSymGen_absIds_dag
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
-    (hretExp : explicitRegsIn gfd.regions gfd.retTy = true) :
-    (substGState gfd.tyParams θ Ω₀).abs.map LLBCSharp.RegionAbs.absId =
+    (hretExp : explicitRegsIn gfd.regions gfd.retTy = true)
+    (hparamDag : ∀ p ∈ gfd.params, SubstInitFinalDag.gtyDagShapeOk gfd.tyParams p.2 = true)
+    (hretDag : SubstInitFinalDag.gtyDagShapeOk gfd.tyParams gfd.retTy = true) :
+    ((substGState gfd.tyParams θ Ω₀).abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId =
       SubstInitFinalDag.dagAllAbsIds gfd θ absIds
         (SubstInitFinalDag.initPipeIdsOf hinit) (SubstInitFinal.initMainImpIdsOf hinit) := by
   cases hinit with
-  | @mk pipeIds mainImpIds A_out P_out M_out A_in hlenAbs hlenPipe hlenImp hnodupAll _
-      _ _ _ _ _ hA_in hΩ =>
-  change (substGState gfd.tyParams θ Ω₀).abs.map LLBCSharp.RegionAbs.absId =
+  | @mk pipeIds mainImpIds A_out P_out M_out A_in staticId hlenAbs hlenPipe hlenImp hnodupAll _
+      _ _ _ _ _ hA_in hΩ hstaticDisj hnoStaticReg hnoImpStatic _ _ =>
+  change ((substGState gfd.tyParams θ Ω₀).abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId =
     SubstInitFinalDag.dagAllAbsIds gfd θ absIds pipeIds mainImpIds
   rw [hΩ]
   dsimp only [substGState, substGStateWith, GState.pushAbsList, GState.setIdent, GState.bindBotVars, GState.bindVars]
@@ -4081,13 +4241,71 @@ theorem initSymGen_absIds_dag
   have hbase : ((({ } : GState).bindVars ((gfd.params.map Prod.fst).zip paramVals)).bindBotVars gfd.locals).abs = [] :=
     hbot_nil (habs_nil rfl)
   rw [hbase, List.nil_append]
-  change (A_in.filterMap (substGRegionAbs? gfd.tyParams θ
-    ((A_in.filter (fun A => !A.isErased gfd.tyParams θ)).map GRegionAbs.absId))).map
-      LLBCSharp.RegionAbs.absId =
-    SubstInitFinalDag.dagAllAbsIds gfd θ absIds pipeIds mainImpIds
-  rw [absId_map_filterMap_substGRegionAbs?, hA_in]
+  have ⟨hnoW, hnoE⟩ := SubstInitFinal.buildGenAbsList_noWait_noEdge
+    (gfd := gfd) (absIds := absIds) (pipeIds := pipeIds) (mainImpIds := mainImpIds)
+    (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2))
+    (fun r => P_ext r ++ P_out r) (fun r => M_ext r ++ M_out r) (fun _ => []) (fun _ => [])
+    hlenPipe hlenImp hnodupRegs hstaticDisj
+  have hA_in_c := SubstInitFinal.filterMap_substGRegionAbsWith?_append_mkStaticOutGAbs
+    false (fun _ => 0) θ hnoImpStatic
+    (buildGenAbsList gfd absIds pipeIds mainImpIds
+      (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2))
+      (fun r => P_ext r ++ P_out r) (fun r => M_ext r ++ M_out r))
+    staticId (A_out LLBCSharp.staticRegion).1 hnoW hnoE
+  dsimp only at hA_in_c
+  rw [← hA_in] at hA_in_c
+  rw [hA_in_c, List.filter_append, LLBCSharp.filter_not_isStatic_mkStaticOutAbs, List.append_nil]
+  let As := buildGenAbsList gfd absIds pipeIds mainImpIds
+    (fun r => ((A_ext r).1 ++ (A_out r).1, (A_ext r).2 ++ (A_out r).2))
+    (fun r => P_ext r ++ P_out r) (fun r => M_ext r ++ M_out r)
+  have hfilt_self :
+      (As.filterMap (substGRegionAbsWith? false (fun _ => 0) gfd.tyParams θ
+        ((As.filter (fun A => !A.isErased gfd.tyParams θ)).map GRegionAbs.absId))).filter (!·.isStatic) =
+      As.filterMap (substGRegionAbsWith? false (fun _ => 0) gfd.tyParams θ
+        ((As.filter (fun A => !A.isErased gfd.tyParams θ)).map GRegionAbs.absId)) := by
+    rw [List.filter_eq_self]
+    intro C hC
+    obtain ⟨B, hB, hsub⟩ := List.mem_filterMap.mp hC
+    dsimp only [substGRegionAbsWith?] at hsub
+    by_cases her : B.isErased gfd.tyParams θ
+    · simp [her] at hsub
+    · simp only [her, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hsub
+      subst hsub
+      have hB_ns : LLBCSharp.staticRegion ∉ B.regions.flatMap (mapRegion gfd.tyParams θ) := by
+        intro hm
+        obtain ⟨r0, hr0, hmr⟩ := List.mem_flatMap.mp hm
+        dsimp only [As, buildGenAbsList] at hB
+        rcases List.mem_append.mp hB with hexp | himp
+        · obtain ⟨⟨_, ρ⟩, hz, rfl⟩ := List.mem_map.mp hexp
+          simp only [List.mem_singleton] at hr0; subst hr0
+          rw [SubstInitFinal.mapRegion_explicit θ hnone hnodupRegs (List.of_mem_zip hz).2,
+            List.mem_singleton] at hmr
+          subst hmr
+          rw [List.contains_iff_mem.mpr (List.of_mem_zip hz).2] at hnoStaticReg; cases hnoStaticReg
+        · obtain ⟨r_tp, hr_mem, hmem⟩ := List.mem_flatMap.mp himp
+          obtain ⟨⟨tp, r_tp⟩, htp_mem, rfl⟩ := List.mem_map.mp hr_mem
+          have htp := mem_implicitRegions_unpack htp_mem
+          have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone (List.nodup_append.mp hnodupRegs).2.1
+          have hr_eq : r0 = r_tp := by
+            split at hmem
+            · simp only [List.mem_singleton] at hmem; subst hmem; simpa using hr0
+            · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+              rcases hmem with rfl | rfl <;> simpa using hr0
+          subst hr_eq
+          rw [SubstInitFinal.mapRegion_implicit θ hnd_id himp_uniq htp.1 htp.2.2] at hmr
+          have hcr := (containsRegion_iff_mem_allRegions LLBCSharp.staticRegion _).mpr hmr
+          rw [hval.not_containsStatic htp.1] at hcr; cases hcr
+      have his : ((B.regions.flatMap (mapRegion gfd.tyParams θ)) == [LLBCSharp.staticRegion]) = false := by
+        rw [beq_eq_false_iff_ne]; intro heq
+        exact hB_ns (by rw [heq]; exact List.mem_cons_self)
+      simp [LLBCSharp.RegionAbs.isStatic, his]
+  rw [hfilt_self]
+  change (As.filterMap (substGRegionAbs? gfd.tyParams θ
+    ((As.filter (fun A => !A.isErased gfd.tyParams θ)).map GRegionAbs.absId))).map
+      LLBCSharp.RegionAbs.absId = _
+  rw [absId_map_filterMap_substGRegionAbs?]
   exact keptIds_buildGenAbsList_eq_dagAllAbsIds gfd θ hval hlenAbs hlenPipe hlenImp hnodupRegs
-    hnd_id hnone hparamExp hretExp _ _ _ (fun _ => []) (fun _ => [])
+    hnd_id hnone hparamExp hretExp hparamDag hretDag _ _ _ (fun _ => []) (fun _ => [])
 
 /-- Lower a `FinalSymGen` derivation under `ValidTySubst` into concrete Stage 2b DAG `LLBCSharp.FinalSymDag.mk`. -/
 theorem finalSymGen_subst_dag
@@ -4126,7 +4344,7 @@ theorem finalSymGen_subst_dag
       (LLBCSharp.toSymbolicTy (θ p.1.id)).allRegions = [c] →
       gfd.outerRegionsOfImplicit p.2 ≠ [] →
       ∀ l ∈ SubstInitFinalDag.finalImpLinksOf hfin p.2,
-        (substGFunDecl θ gfd).toSymbolicFunDecl.hasMutSignature = true ∨
+        (substGFunDecl θ gfd).toSymbolicFunDecl.hasNonStaticMutSignature = true ∨
         (SubstInitFinal.gLinkLLBCTy? θ c l).isSome = true)
     (himpLinksTvar : ∀ p ∈ gfd.implicitRegions,
       ∀ l ∈ SubstInitFinalDag.finalImpLinksOf hfin p.2,
@@ -4138,9 +4356,9 @@ theorem finalSymGen_subst_dag
         ((SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ
           (SubstInitFinalDag.finalImpLinksOf hfin) c).filterMap (LLBCSharp.InternalLink.dataTy c)))
     (hnoMutRem : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
-      fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) :
+      fd.hasNonStaticMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) :
     let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
-    let b := fd.hasMutSignature || !fd.isPureShrCallee
+    let b := fd.hasNonStaticMutSignature || !fd.isPureShrCallee
     LLBCSharp.FinalSymDag fd
       (SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.finalMainImpIdsOf hfin))
       (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_ext M_ext)
@@ -4148,10 +4366,15 @@ theorem finalSymGen_subst_dag
       (taintAbsIds ids b (substGState gfd.tyParams θ Ω'))
       (taintAllNoPureShr b (substGState gfd.tyParams θ Ω₁)) := by
   cases hfin with
-  | @mk pipeIds mainImpIds A_out P_out M_out impLinks v_out A_sig hlenPipe hlenImp hnodupAll
-      hpipe₀ hret₀ hret' hlinksOrder houter_links hA_sig hΩ₁ _ =>
+  | @mk pipeIds mainImpIds A_out P_out M_out impLinks v_out A_sig staticId
+      hlenPipe hlenImp hnodupAll hpipe₀ hret₀ hret' hlinksOrder houter_links hA_sig hΩ₁ _
+      hstaticDisj hnoStaticReg hnoImpStatic hretShape =>
   change LLBCSharp.FinalSymDag _ (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds) _ _ _ _
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
+  have hnoStaticReg_c : fd.regions.contains LLBCSharp.staticRegion = false := by
+    dsimp only [fd]
+    rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_regions]
+    exact SubstInitFinal.instRegions_contains_staticRegion_false θ hnoStaticReg
   have hdag_unf : ¬ (LLBCSharp.nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] ∧
       fd.outlives = []) := hdag
   have hwsUnf := LLBCSharp.wellShapedDagSig_unfold_ne hdag_unf hwsDag
@@ -4160,10 +4383,10 @@ theorem finalSymGen_subst_dag
     rw [← hasSelfNestedMutDagTys_eq_hasSelfNestedMut]; exact hwsUnf.2.1
   have hnd_imps := (List.nodup_append.mp hnodupRegs).2.1
   have himp_uniq := SubstInitFinal.imp_uniq_of_nodup_regs hnd_id hnone hnd_imps
-  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs
+  have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
     hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   have hlenPipe' : (SubstInitFinalDag.keptPipeIds gfd θ pipeIds).length = fd.nestedInnerRegionsDag.length :=
-    length_keptPipeIds_eq hlenPipe hval hnd_id hnone himp_complete hnodupRegs
+    length_keptPipeIds_eq hlenPipe hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
       hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
   have hnodupAll' : (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds ++
       SubstInitFinalDag.keptPipeIds gfd θ pipeIds).Nodup :=
@@ -4206,24 +4429,24 @@ theorem finalSymGen_subst_dag
       have hf := SubstInitFinal.find?_allRegions_eq hval hnd_id htp.1 htp.2.1 hregs_c
       simp [SubstInitFinalDag.lowerDagPipeMap, hf, htp.2.2]
   have hpipe₀_c' : ∀ p ∈ (SubstInitFinalDag.keptPipeIds gfd θ pipeIds).zip fd.nestedInnerRegionsDag,
-      ∃ A ∈ (taintAbsIds ids (fd.hasMutSignature || !fd.isPureShrCallee) (substGState gfd.tyParams θ Ω₀)).abs,
+      ∃ A ∈ (taintAbsIds ids (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) (substGState gfd.tyParams θ Ω₀)).abs,
         A.absId = p.1 ∧ A.regions = [p.2] ∧
         A.projs.filter LLBCSharp.AbsProj.isPendingProjLoans =
           SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ P_ext p.2 := by
     intro p hp
     obtain ⟨A, hA, hAid, hAregs, hAprojs⟩ := hpipe₀_c p hp
-    refine ⟨taintAbsOf ids (fd.hasMutSignature || !fd.isPureShrCallee) A, ?_, ?_, ?_, ?_⟩
+    refine ⟨taintAbsOf ids (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) A, ?_, ?_, ?_, ?_⟩
     · rw [taintAbsIds_abs]
       exact List.mem_map_of_mem hA
-    · simp only [taintAbsOf]; split <;> exact hAid
-    · simp only [taintAbsOf]; split <;> exact hAregs
-    · simp only [taintAbsOf]; split <;> exact hAprojs
+    · simp only [taintAbsOf, taintAbsNoPureShr]; split <;> exact hAid
+    · simp only [taintAbsOf, taintAbsNoPureShr]; split <;> exact hAregs
+    · simp only [taintAbsOf, taintAbsNoPureShr]; split <;> exact hAprojs
   have hret₀_c := projOutputGen_subst_dag gfd.tyParams gfd.regions θ hval hnd_id hnone hnodupRegs
     hret₀ hretTvars hretExp htvarSymRet hretAdt
-  have hret₀_c' := taintAbsIds_projOutputDag ids (fd.hasMutSignature || !fd.isPureShrCallee) hret₀_c
+  have hret₀_c' := taintAbsIds_projOutputDag ids (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) hret₀_c
   have hret'_c := projOutputGen_subst_dag gfd.tyParams gfd.regions θ hval hnd_id hnone hnodupRegs
     hret' hretTvars hretExp htvarSymRet hretAdt
-  have hret'_c' := taintAbsIds_projOutputDag ids (fd.hasMutSignature || !fd.isPureShrCallee) hret'_c
+  have hret'_c' := taintAbsIds_projOutputDag ids (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) hret'_c
   have hnested_unfold : ∀ ρ ∈ fd.nestedInnerRegionsDag,
       ∃ tp r_tp, (tp, r_tp) ∈ gfd.implicitRegions ∧ tp ∈ gfd.tyParams ∧ tp.noBorrows = false ∧
         tp.implicitRegion = some r_tp ∧ gfd.outerRegionsOfImplicit r_tp ≠ [] ∧
@@ -4246,7 +4469,7 @@ theorem finalSymGen_subst_dag
       exact ⟨tp, r_tp, hm, htp.1, htp.2.1, htp.2.2, hne_l, hregs_c⟩
   have hlinksValid : ∀ ρ ∈ fd.nestedInnerRegionsDag,
       ∀ l ∈ SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ,
-        fd.hasMutSignature = true ∨ (l.dataTy ρ).isSome = true := by
+        fd.hasNonStaticMutSignature = true ∨ (l.dataTy ρ).isSome = true := by
     intro ρ hρ l hl
     obtain ⟨tp, r_tp, hm, htp, hnb, hreg, hne, hregs_c⟩ := hnested_unfold ρ hρ
     rw [lowerPipeLinks_implicit_eq hval hnd_id impLinks htp hnb hreg hregs_c, List.mem_map] at hl
@@ -4290,7 +4513,7 @@ theorem finalSymGen_subst_dag
     exact mutBeforeSymProjDag_substGInternalLink hval hnoBorShr
       (himpLinksTvar (tp, r_tp) hm) (hlinksOrder (tp, r_tp) hm)
   have houtl_nil := outlivesChildrenFor_substGFunDecl_eq_nil hval hnd_id hnone himp_complete
-    hnodupRegs hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
+    hnodupRegs hnoImpStatic hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt
     hexpNoNest hout htpOut
   have houtlLinksValid : ∀ r_long ∈ fd.regions,
       ∀ r_short ∈ LLBCSharp.outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
@@ -4340,13 +4563,27 @@ theorem finalSymGen_subst_dag
     dsimp only
     rw [hfl]
     rfl
-  have hA_sig_c := buildGenAbsList_subst_dag gfd θ hlenAbs hlenPipe hlenImp hnodupAll hnodupRegs
+  have hA_base := buildGenAbsList_subst_dag gfd θ hlenAbs hlenPipe hlenImp hnodupAll hnodupRegs hnoImpStatic
     hnd_fdRegs hval hnd_id hnone himp_complete hparamTvars hretTvars hparamExp hretExp
     hparamDag hretDag hparamAdt hretAdt hexpNoNest hout htpOut
     (A_main := fun r => ((A_out r).1 ++ (A_ext r).1, (A_out r).2 ++ (A_ext r).2))
     (P_pipe := fun r => P_out r ++ P_ext r) (M_imp := fun r => M_out r ++ M_ext r)
     (impLinks := impLinks) houter_links
+  dsimp only at hA_base
+  unfold substGRegionAbs? at hA_base
+  have ⟨hnoW, hnoE⟩ := SubstInitFinal.buildGenAbsList_noWait_noEdge
+    (gfd := gfd) (absIds := absIds) (pipeIds := pipeIds) (mainImpIds := mainImpIds)
+    (fun r => ((A_out r).1 ++ (A_ext r).1, (A_out r).2 ++ (A_ext r).2))
+    (fun r => P_out r ++ P_ext r) (fun r => M_out r ++ M_ext r) (fun _ => []) impLinks
+    hlenPipe hlenImp hnodupRegs hstaticDisj
+  have hA_sig_c := SubstInitFinal.filterMap_substGRegionAbsWith?_append_mkStaticOutGAbs
+    false (fun _ => 0) θ hnoImpStatic
+    (buildGenAbsList gfd absIds pipeIds mainImpIds
+      (fun r => ((A_out r).1 ++ (A_ext r).1, (A_out r).2 ++ (A_ext r).2))
+      (fun r => P_out r ++ P_ext r) (fun r => M_out r ++ M_ext r) (fun _ => []) impLinks)
+    staticId (A_out LLBCSharp.staticRegion).1 hnoW hnoE
   dsimp only at hA_sig_c
+  rw [hA_base, ← SubstInitFinal.lowerFlatAbsMap_staticRegion false (fun _ => 0) hval A_out M_out] at hA_sig_c
   rw [← hA_sig] at hA_sig_c
   have hΩ₁_eq := SubstInitFinal.substGStateWith_finalSymState false (fun _ => 0) gfd θ
     v_out A_sig _ hA_sig_c
@@ -4426,52 +4663,106 @@ theorem finalSymGen_subst_dag
       simp only [List.append_nil]
     rw [hfn1, hfn2]
   dsimp only [fd] at hA_sig_dag
-  have hA_sig_dag' := congrArg
-    (List.map (taintAbsNoPureShr (fd.hasMutSignature || !fd.isPureShrCallee))) hA_sig_dag
-  conv at hA_sig_dag' =>
-    rhs
-    rw [buildDagAbsList_map_taintAbsNoPureShr,
-      show (!fd.isPureShrCallee || (fd.hasMutSignature || !fd.isPureShrCallee)) =
-          (fd.hasMutSignature || !fd.isPureShrCallee) by
-        cases fd.hasMutSignature <;> cases fd.isPureShrCallee <;> rfl]
-  exact LLBCSharp.FinalSymDag.mk (outlLinks := fun _ => []) hdag hself hlenPipe' hnodupAll'
+  have hA_sig_dag' :
+      List.map (taintAbsNoPureShr (fd.hasNonStaticMutSignature || !fd.isPureShrCallee))
+        (buildDagAbsList fd.regions fd.nestedInnerRegionsDag
+          (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds)
+          (SubstInitFinalDag.keptPipeIds gfd θ pipeIds)
+          fd.outerRegionsOfInnerDag fd.outlives
+          (fun ρ => (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap LLBCSharp.InternalLink.pipeVals)
+          (fun ρ => SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ (fun r => P_out r ++ P_ext r) ρ ++
+            (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap (LLBCSharp.InternalLink.pipeProjs ρ))
+          (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ
+              (fun r => ((A_out r).1 ++ (A_ext r).1, (A_out r).2 ++ (A_ext r).2)) (fun r => M_out r ++ M_ext r) ρ).1 ++
+            (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap LLBCSharp.InternalLink.mainVals)
+          (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ
+              (fun r => ((A_out r).1 ++ (A_ext r).1, (A_out r).2 ++ (A_ext r).2)) (fun r => M_out r ++ M_ext r) ρ).2 ++
+            (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap (LLBCSharp.InternalLink.mainProjs ρ))
+          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (!fd.isPureShrCallee) ++
+        LLBCSharp.mkStaticOutAbs staticId
+          (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out LLBCSharp.staticRegion).1) =
+      let outlChildren := LLBCSharp.outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
+        fd.outerRegionsOfInnerDag fd.outlives
+      buildDagAbsList fd.regions fd.nestedInnerRegionsDag
+        (SubstInitFinal.flatAbsIds gfd θ absIds mainImpIds)
+        (SubstInitFinalDag.keptPipeIds gfd θ pipeIds)
+        fd.outerRegionsOfInnerDag fd.outlives
+        (fun ρ => (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap LLBCSharp.InternalLink.pipeVals)
+        (fun ρ => SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ P_out ρ ++
+          SubstInitFinalDag.lowerDagPipeMap gfd.tyParams θ P_ext ρ ++
+          (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap (LLBCSharp.InternalLink.pipeProjs ρ))
+        (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out ρ).1 ++
+          (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_ext M_ext ρ).1 ++
+          (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap LLBCSharp.InternalLink.mainVals ++
+          (outlChildren ρ).flatMap (fun _ => ([] : List LLBCSharp.InternalLink).flatMap LLBCSharp.InternalLink.mainVals) ++
+          (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
+            (fun _ => ([] : List LLBCSharp.InternalLink).flatMap LLBCSharp.InternalLink.pipeVals))
+        (fun ρ => (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out ρ).2 ++
+          (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_ext M_ext ρ).2 ++
+          (SubstInitFinalDag.lowerPipeLinks gfd.tyParams θ impLinks ρ).flatMap (LLBCSharp.InternalLink.mainProjs ρ) ++
+          (outlChildren ρ).flatMap (fun rs => ([] : List LLBCSharp.InternalLink).flatMap (LLBCSharp.InternalLink.mainProjs rs)) ++
+          (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
+            (fun _ => ([] : List LLBCSharp.InternalLink).flatMap (LLBCSharp.InternalLink.pipeProjs ρ)))
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+      LLBCSharp.mkStaticOutAbs staticId
+        (lowerFlatAbsMap false (fun _ => 0) gfd.tyParams θ A_out M_out LLBCSharp.staticRegion).1 := by
+    rw [List.map_append, map_taintAbsNoPureShr_mkStaticOutAbs]
+    congr 1
+    rw [hA_sig_dag, buildDagAbsList_map_taintAbsNoPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStaticReg_c]
+    have hb : (!fd.isPureShrCallee || (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) =
+        (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) := by
+      cases fd.hasNonStaticMutSignature <;> cases fd.isPureShrCallee <;> rfl
+    rw [hb]
+  have hstaticDisj_c := staticId_not_mem_flatAbsIds_keptPipeIds (gfd := gfd) (θ := θ) hstaticDisj
+  have hretShape_c : fd.retTy.staticShapeOk = true := by
+    dsimp only [fd]
+    rw [SubstInitFinal.toSymbolicFunDecl_substGFunDecl_retTy]
+    exact substGTySym_staticShapeOk_of_validTySubst hval hretShape
+  exact LLBCSharp.FinalSymDag.mk (outlLinks := fun _ => []) (staticId := staticId)
+    hdag hself hlenPipe' hnodupAll'
     hpipe₀_c' hret₀_c' hret'_c' hlinksValid hlinkTys houter_links_c hlinksOrder_c
     houtlLinksValid houtlLinkTys houtlLinksOther houtlLinksOrder
     houtlOutLinksOrder houtlInLinksOrder hnoMutRem hA_sig_dag'
+    hstaticDisj_c hnoStaticReg_c hretShape_c
 
-/-- Every abstraction id in a DAG final state `Ω₁` already belongs to `Ω₀.abs.map RegionAbs.absId`. -/
+/-- Every non-`'static` abstraction id in a DAG final state `Ω₁` already belongs to `Ω₀.abs.map RegionAbs.absId`. -/
 theorem finalSymDag_absIds_subset_init {fd : LLBCSharp.FunDecl} {absIds : List LLBCSharp.AbsId}
     {A_ext₀ A_ext₁ : LLBCSharp.RegionVar → List LLBCSharp.Val × List LLBCSharp.AbsProj}
     {paramVals : List LLBCSharp.Val} {Ω₀ Ω' Ω₁ : LLBCSharp.State}
     (hinit : LLBCSharp.InitSymDag fd absIds A_ext₀ paramVals Ω₀)
     (hfin : LLBCSharp.FinalSymDag fd absIds A_ext₁ Ω₀ Ω' Ω₁) :
-    ∀ A ∈ Ω₁.abs, A.absId ∈ Ω₀.abs.map LLBCSharp.RegionAbs.absId := by
+    ∀ A ∈ Ω₁.abs, A.isStatic = false → A.absId ∈ Ω₀.abs.map LLBCSharp.RegionAbs.absId := by
   cases hinit with
-  | @mk pipeIds₀ A_out₀ P_ext₀ P_out₀ _ A_in₀ _ _ _ _ _ _ _ _ _ hA_in _ hndReg _ =>
+  | @mk pipeIds₀ A_out₀ P_ext₀ P_out₀ _ A_in₀ _ _ _ _ _ _ _ _ _ _ hA_in _ hndReg _ _ _ _ =>
   cases hfin with
-  | @mk pipeIds₁ _ _ _ _ _ _ _ _ _ hlenPipe₁ _ hpipe₀ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
-  intro A hA
+  | @mk pipeIds₁ _ _ _ _ _ _ _ _ _ _ hlenPipe₁ _ hpipe₀ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig _ _ _ =>
+  intro A hA hnotSt
   rw [LLBCSharp.FunDecl.finalSymState_abs, hA_sig] at hA
-  rcases LLBCSharp.buildDagAbsList_mem_cases hA with ⟨ρ, _, hρ_ni, rfl⟩ | ⟨ρ, hρ, rfl⟩
-  · have hndNi : fd.nestedInnerRegionsDag.Nodup := hndReg.filter _
-    obtain ⟨id_p, _, hlk⟩ := LLBCSharp.lookupDagAbsId?_mem hlenPipe₁ hndNi hρ_ni
-    obtain ⟨i, hi, hρ_eq, hid_eq⟩ := (LLBCSharp.lookupDagAbsId?_some_iff hlenPipe₁ hndNi).mp hlk
-    have hzip : (id_p, ρ) ∈ pipeIds₁.zip fd.nestedInnerRegionsDag :=
-      List.mem_iff_getElem.mpr ⟨i, by simp [hlenPipe₁, hi], by simp [List.getElem_zip, hid_eq, hρ_eq]⟩
-    obtain ⟨B, hB_mem, hB_id, _⟩ := hpipe₀ (id_p, ρ) hzip
-    refine List.mem_map.mpr ⟨B, hB_mem, ?_⟩
-    dsimp only
-    rw [hlk, Option.getD_some, hB_id]
-  · have hm := LLBCSharp.buildDagAbsList_mem_main (pipeVals := fun _ => [])
-      (pipeProjs := fun ρ => P_ext₀ ρ ++ P_out₀ ρ)
-      (mainVals := fun ρ => (A_ext₀ ρ).1 ++ (A_out₀ ρ).1)
-      (mainProjs := fun ρ => (A_ext₀ ρ).2 ++ (A_out₀ ρ).2)
-      (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-      (outerOf := fd.outerRegionsOfInnerDag) (outlives := fd.outlives)
-      (nestedInner := fd.nestedInnerRegionsDag) (absIds := absIds) (pipeIds := pipeIds₀)
-      (noPureShr := (fd.hasMutSignature || !fd.isPureShrCallee)) hρ
-    rw [← hA_in, ← LLBCSharp.FunDecl.initSymState_abs fd paramVals A_in₀] at hm
-    exact List.mem_map.mpr ⟨_, hm, rfl⟩
+  rcases List.mem_append.mp hA with hA_dag | hA_st
+  · rcases LLBCSharp.buildDagAbsList_mem_cases hA_dag with ⟨ρ, _, hρ_ni, rfl⟩ | ⟨ρ, hρ, rfl⟩
+    · have hndNi : fd.nestedInnerRegionsDag.Nodup := hndReg.filter _
+      obtain ⟨id_p, _, hlk⟩ := LLBCSharp.lookupDagAbsId?_mem hlenPipe₁ hndNi hρ_ni
+      obtain ⟨i, hi, hρ_eq, hid_eq⟩ := (LLBCSharp.lookupDagAbsId?_some_iff hlenPipe₁ hndNi).mp hlk
+      have hzip : (id_p, ρ) ∈ pipeIds₁.zip fd.nestedInnerRegionsDag :=
+        List.mem_iff_getElem.mpr ⟨i, by simp [hlenPipe₁, hi], by simp [List.getElem_zip, hid_eq, hρ_eq]⟩
+      obtain ⟨B, hB_mem, hB_id, _⟩ := hpipe₀ (id_p, ρ) hzip
+      refine List.mem_map.mpr ⟨B, hB_mem, ?_⟩
+      dsimp only
+      rw [hlk, Option.getD_some, hB_id]
+    · have hm := LLBCSharp.buildDagAbsList_mem_main (pipeVals := fun _ => [])
+        (pipeProjs := fun ρ => P_ext₀ ρ ++ P_out₀ ρ)
+        (mainVals := fun ρ => (A_ext₀ ρ).1 ++ (A_out₀ ρ).1)
+        (mainProjs := fun ρ => (A_ext₀ ρ).2 ++ (A_out₀ ρ).2)
+        (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
+        (outerOf := fd.outerRegionsOfInnerDag) (outlives := fd.outlives)
+        (nestedInner := fd.nestedInnerRegionsDag) (absIds := absIds) (pipeIds := pipeIds₀)
+        (noPureShr := (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) hρ
+      have hm' : _ ∈ A_in₀ := hA_in ▸ List.mem_append_left _ hm
+      rw [← LLBCSharp.FunDecl.initSymState_abs fd paramVals A_in₀] at hm'
+      exact List.mem_map.mpr ⟨_, hm', rfl⟩
+  · obtain ⟨_, rfl⟩ := LLBCSharp.mem_mkStaticOutAbs hA_st
+    rw [(LLBCSharp.RegionAbs.isStatic_iff _).mpr rfl] at hnotSt
+    cases hnotSt
 
 /-- Whenever some borrow-bearing instantiated `tp` has `tp.outlivesRegions ≠ []`,
     the instantiated concrete `fd.outlives` is non-empty. -/
@@ -4490,7 +4781,9 @@ theorem SubstInitFinalDag.outlives_substGFunDecl_ne_nil
   rcases SubstInitFinal.allRegions_len_le_one_cases hval_tp.2.2.2.2.1 hval_tp.2.1
       hval_tp.2.2.1 with ⟨hb, _⟩ | ⟨ρ_in, _, hregs_in⟩
   · rw [hb] at hbor; cases hbor
-  · have hm := h0.2 tp htp ρ_in (by rw [hregs_in]; exact List.mem_cons_self)
+  · have hm := h0.2 tp htp ρ_in (by
+      rw [LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hval.not_containsStatic htp)]
+      exact List.mem_eraseDups.mpr (by rw [hregs_in]; exact List.mem_cons_self))
     cases ho : tp.outlivesRegions with
     | nil => exact hne ho
     | cons _ _ => simp [ho] at hm
@@ -4504,6 +4797,7 @@ theorem SubstInitFinalDag.dag_nonempty_of_substGFunDecl
     (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
     (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true)
     (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
     (hparamTvars : ∀ p ∈ gfd.params, tvarIn gfd.tyParams p.2 = true)
     (hretTvars : tvarIn gfd.tyParams gfd.retTy = true)
     (hparamExp : ∀ p ∈ gfd.params, explicitRegsIn gfd.regions p.2 = true)
@@ -4521,7 +4815,7 @@ theorem SubstInitFinalDag.dag_nonempty_of_substGFunDecl
   intro fd hboth
   rcases hact with hout | ⟨⟨tp, r_tp⟩, hm, houter, hbor⟩
   · exact hout hboth.2
-  · have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs
+  · have hnest_eq := dagNestedInner_substGFunDecl_eq hval hnd_id hnone himp_complete hnodupRegs hnoImpStatic
       hparamTvars hretTvars hparamExp hretExp hparamDag hretDag hparamAdt hretAdt hexpNoNest
     have htp := mem_implicitRegions_unpack hm
     have hval_tp := hval tp htp.1
@@ -4568,6 +4862,100 @@ theorem SubstInitFinalDag.hasMutSignature_substGFunDecl_true_of_nestedInner
         exact hpar (List.any_eq_true.mpr ⟨(x, τ'), hmem,
           hasMutBorrows_true_of_collectNestedOuterRegionsDag_ne_nil c (by simp [hne_τ])⟩)
   · exact .inr (hasMutBorrows_true_of_collectNestedOuterRegionsDag_ne_nil c hret)
+
+private theorem collectNestedOuterRegionsDag_nil_of_hasBorrows_false_dag (c : LLBC.RegionVar) :
+    ∀ {τ : LLBCSharp.Ty}, τ.hasBorrows = false → τ.collectNestedOuterRegionsDag c = [] := by
+  intro τ h
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | ref _ _ _ | refMut _ _ _ => simp [LLBCSharp.Ty.hasBorrows] at h
+  | unsafeCell _ ih => exact ih h
+  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.collectNestedOuterRegionsDag, ih₀ h.1, ih₁ h.2]
+
+private theorem hasNonStaticMutBorrows_true_of_collectNestedOuterRegionsDag_ne_nil_dag (c : LLBC.RegionVar)
+    {τ : LLBCSharp.Ty} (hshape : τ.staticShapeOk = true)
+    (h : τ.collectNestedOuterRegionsDag c ≠ []) :
+    τ.hasNonStaticMutBorrows = true := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ =>
+    simp [LLBCSharp.Ty.collectNestedOuterRegionsDag] at h
+  | ref ρ τ ih =>
+    dsimp only [LLBCSharp.Ty.staticShapeOk] at hshape
+    dsimp only [LLBCSharp.Ty.collectNestedOuterRegionsDag] at h
+    split at hshape
+    · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hshape
+      exact False.elim (h (collectNestedOuterRegionsDag_nil_of_hasBorrows_false_dag c hshape.1))
+    · simp only [Bool.and_eq_true] at hshape
+      exact ih hshape.2 h
+  | unsafeCell τ ih =>
+    simp only [LLBCSharp.Ty.staticShapeOk, Bool.and_eq_true] at hshape
+    exact ih hshape.2 h
+  | refMut ρ τ _ =>
+    dsimp only [LLBCSharp.Ty.staticShapeOk] at hshape
+    by_cases hst : (ρ == LLBCSharp.staticRegion) = true
+    · rw [hst] at hshape
+      simp only [↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at hshape
+      exfalso
+      apply h
+      dsimp only [LLBCSharp.Ty.collectNestedOuterRegionsDag]
+      rw [hshape.1, collectNestedOuterRegionsDag_nil_of_hasBorrows_false_dag c hshape.1]
+      simp
+    · have hne : (ρ != LLBCSharp.staticRegion) = true := by
+        cases h0 : ρ == LLBCSharp.staticRegion
+        · simp [bne, h0]
+        · exact absurd h0 hst
+      simp [LLBCSharp.Ty.hasNonStaticMutBorrows, hne]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.staticShapeOk, Bool.and_eq_true] at hshape
+    by_cases h0 : τ₀.collectNestedOuterRegionsDag c = []
+    · have h1 : τ₁.collectNestedOuterRegionsDag c ≠ [] := fun h1 => h (by
+        simp [LLBCSharp.Ty.collectNestedOuterRegionsDag, h0, h1])
+      simp [LLBCSharp.Ty.hasNonStaticMutBorrows, ih₁ hshape.2 h1]
+    · simp [LLBCSharp.Ty.hasNonStaticMutBorrows, ih₀ hshape.1 h0]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.staticShapeOk, Bool.and_eq_true] at hshape
+    by_cases h0 : τ₀.collectNestedOuterRegionsDag c = []
+    · have h1 : τ₁.collectNestedOuterRegionsDag c ≠ [] := fun h1 => h (by
+        simp [LLBCSharp.Ty.collectNestedOuterRegionsDag, h0, h1])
+      simp [LLBCSharp.Ty.hasNonStaticMutBorrows, ih₁ hshape.2 h1]
+    · simp [LLBCSharp.Ty.hasNonStaticMutBorrows, ih₀ hshape.1.2 h0]
+
+/-- Whenever `fd.nestedInnerRegionsDag` is non-empty and `fd`'s signature types satisfy
+    `Ty.staticShapeOk`, `fd.hasNonStaticMutSignature = true`. -/
+theorem SubstInitFinalDag.hasNonStaticMutSignature_substGFunDecl_true_of_nestedInner
+    {fd : LLBCSharp.FunDecl} {c : LLBC.RegionVar}
+    (hc : c ∈ fd.nestedInnerRegionsDag)
+    (hparamShape : ∀ p ∈ fd.params, p.2.staticShapeOk = true)
+    (hretShape : fd.retTy.staticShapeOk = true) :
+    fd.hasNonStaticMutSignature = true := by
+  have hne : LLBCSharp.outerRegionsOfInnerDag ((fd.params.map Prod.snd).map (fun τ => ("", τ))) fd.retTy c ≠ [] := by
+    intro h0
+    have hf := (List.mem_filter.mp hc).2
+    simp only [LLBCSharp.isNestedInnerRegionDag, List.map_map, Function.comp_def] at hf
+    simp only [List.map_map, Function.comp_def] at h0
+    simp [h0] at hf
+  simp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, Bool.or_eq_true, List.any_eq_true]
+  by_cases hret : fd.retTy.collectNestedOuterRegionsDag c = []
+  · by_cases hpar : fd.params.any (fun (_, τ) => τ.hasNonStaticMutBorrows) = true
+    · exact .inl (.inr (List.any_eq_true.mp hpar))
+    · exfalso; apply hne
+      rw [LLBCSharp.outerRegionsOfInnerDag, SubstInitFinal.eraseDups_eq_nil_iff,
+        List.append_eq_nil_iff, List.flatMap_eq_nil_iff]
+      refine ⟨fun p hp => ?_, hret⟩
+      rw [List.mem_map] at hp
+      obtain ⟨τ, hτ, rfl⟩ := hp
+      rw [List.mem_map] at hτ
+      obtain ⟨⟨x, τ'⟩, hmem, rfl⟩ := hτ
+      cases hne_τ : τ'.collectNestedOuterRegionsDag c with
+      | nil => simp [hne_τ]
+      | cons _ _ =>
+        exfalso
+        exact hpar (List.any_eq_true.mpr ⟨(x, τ'), hmem,
+          hasNonStaticMutBorrows_true_of_collectNestedOuterRegionsDag_ne_nil_dag c
+            (hparamShape (x, τ') hmem) (by simp [hne_τ])⟩)
+  · exact .inr (hasNonStaticMutBorrows_true_of_collectNestedOuterRegionsDag_ne_nil_dag c hretShape hret)
 
 /-- Assemble `BorrowChecksSafeNested` from instantiated Stage 2b `BorrowChecksSemDag`
     whenever `fd.outlives ≠ []` (or `fd.isStage1bNested2Sig = false`). -/

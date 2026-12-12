@@ -146,6 +146,13 @@ private def isSemEnvNormConst (n : Lean.Name) : Bool :=
   n == ``LLBCSharp.applyReorgEndShrLoanITree ||
   n == ``LLBCSharp.applyAssignITree ||
   n == ``LLBCSharp.applyCallSymbolicITree ||
+  n == ``LLBCSharp.bindDefaultCallBacks ||
+  n == ``LLBCSharp.bindCallBacks ||
+  n == ``LLBCSharp.bindCallBacksNestedAux ||
+  n == ``LLBCSharp.bindStaticCallBacks ||
+  n == ``LLBCSharp.bindCallBacksFor ||
+  n == ``LLBCSharp.bindCallBacksDagAux ||
+  n == ``LLBCSharp.bindCallBacksDagFor ||
   n == ``LLBCSharp.evalHoleITree ||
   n == ``LLBCSharp.holeUpdateITree ||
   n == ``LLBCSharp.holeToITreeState ||

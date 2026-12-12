@@ -133,20 +133,23 @@ theorem allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false :
 theorem substGFunSig_gMutexLockSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = false) :
     substGFunSig (fun _ => τ) gMutexLockSig = LLBC.MutexGuardLib.mutexLockSigOf τ := by
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
-  simp [substGFunSig, gMutexLockSig, instRegions, instOutlives, dedupRegionsAux, har,
+  simp [substGFunSig, gMutexLockSig, instRegions, instOutlives, dedupRegionsAux,
+    LLBCSharp.Ty.nonStaticRegions, har,
     substGTy, substGAdtSpec_gMutexSpec, substGAdtSpec_gMutexGuardSpec,
     LLBC.MutexGuardLib.mutexLockSigOf]
 
 theorem substGFunSig_gGuardDerefMutSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = false) :
     substGFunSig (fun _ => τ) gGuardDerefMutSig = LLBC.MutexGuardLib.guardDerefMutSigOf τ := by
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
-  simp [substGFunSig, gGuardDerefMutSig, instRegions, instOutlives, dedupRegionsAux, har,
+  simp [substGFunSig, gGuardDerefMutSig, instRegions, instOutlives, dedupRegionsAux,
+    LLBCSharp.Ty.nonStaticRegions, har,
     substGTy, substGAdtSpec_gMutexGuardSpec, LLBC.MutexGuardLib.guardDerefMutSigOf]
 
 theorem substGFunSig_gGuardDropSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = false) :
     substGFunSig (fun _ => τ) gGuardDropSig = LLBC.MutexGuardLib.guardDropSigOf τ := by
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
-  simp [substGFunSig, gGuardDropSig, instRegions, instOutlives, dedupRegionsAux, har,
+  simp [substGFunSig, gGuardDropSig, instRegions, instOutlives, dedupRegionsAux,
+    LLBCSharp.Ty.nonStaticRegions, har,
     substGTy, substGAdtSpec_gMutexGuardSpec, LLBC.MutexGuardLib.guardDropSigOf]
 
 /-! ## Section 3: The 5 Flagship Generic `GFunDecl`s -/

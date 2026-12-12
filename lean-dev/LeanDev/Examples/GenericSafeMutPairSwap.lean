@@ -196,7 +196,7 @@ private theorem pairSwapWF_of_bool (θ : TySubst)
     (hnoMutOut : noMutAroundBorrowsEF pairSwapGenDecl.tyParams θ pairSwap_outTy = true) :
     FunDeclFlatSubstWFExpandFanout pairSwapGenDecl θ := by
   refine ⟨validTySubstMultiBool_sound hval, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, rfl, ?_⟩
+    ?_, ?_, ?_, ?_, rfl, ?_, rfl, rfl, by decide, by decide, rfl, by decide⟩
   · intro tp htp _; simp only [pairSwapGenDecl, List.mem_cons, List.not_mem_nil, or_false] at htp
     rcases htp with rfl | rfl <;> rfl
   · intro tp htp hnb; simp only [pairSwapGenDecl, List.mem_cons, List.not_mem_nil, or_false] at htp

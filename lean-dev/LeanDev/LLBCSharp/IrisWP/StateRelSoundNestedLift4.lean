@@ -1076,7 +1076,35 @@ private theorem ownAbsEntryNested_substLoan_lift {γt : LLBC.ThreadId} {M : CoPs
     induction (ctx.consumers A.absId) with
     | nil => rfl
     | cons _ _ ih => dsimp only [absChildOutShrOutputs]; rw [ih]; rfl
+  have hisStatic : (A.substLoan ℓ_new ℓ_old).isStatic = A.isStatic := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [hisStatic]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#HagA, %v_back, %hvb, %hq, %hf, %hwfA, %heo, %hei, %heso, %hesi⟩
+    isplitl []
+    · iapply (TriplesAddrAgree.transfer fun ℓs p ℓ hT => by
+        obtain ⟨z', hz', hT'⟩ := hT
+        obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hz'
+        obtain ⟨ℓs₀, ℓ₀, h₀, rfl, rfl⟩ := valShrTriples_substLoan z hT'
+        have hns : ∀ ℓ', z.containsLoanShr ℓ' = Bool.true → ℓ' ≠ ℓ_new := fun ℓ' hc he => by
+          subst he; have := hno_vals z hz; rw [Val.containsLoan_of_containsLoanShr hc] at this; cases this
+        have hsw : ∀ ℓ', ℓ' ≠ ℓ_new → σ (if ℓ' == ℓ_old then ℓ_new else ℓ') = ℓ' := fun ℓ' hne => by
+          by_cases ho : ℓ' = ℓ_old
+          · subst ho; simp [σ, swapLoan_lift]
+          · simp [σ, swapLoan_lift, ho, hne]
+        refine ⟨ℓs₀, ℓ₀, ⟨z, hz, h₀⟩, ?_, ?_, ?_⟩
+        · show L (σ _) = L ℓs₀; rw [hsw ℓs₀ (hns ℓs₀ (valShrTriples_containsLoanShr h₀).1)]
+        · show L (σ _) = L ℓ₀; rw [hsw ℓ₀ (hns ℓ₀ (valShrTriples_containsLoanShr h₀).2)]
+        · show S (σ _) = S ℓs₀; rw [hsw ℓs₀ (hns ℓs₀ (valShrTriples_containsLoanShr h₀).1)]) $$ HagA
+    iexists v_back
+    ipureintro
+    obtain ⟨hpA, hwA, heA, hnA, hvA⟩ := (RegionAbs.staticWF_iff A).mp hwfA
+    refine ⟨hvb, fun ℓ => hq _, fun ℓ => hf _,
+      (RegionAbs.staticWF_iff _).mpr ⟨by simp [RegionAbs.substLoan, hpA], hwA, heA, hnA, fun v' hv' => by
+        obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hv'
+        rw [Val.isStaticAbsVal_substLoan]; exact hvA v hv⟩,
+      heo, hei, heso, hesi⟩
   iintro ⟨#HagA, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hvb, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmh, Hres, %hf, Hboth⟩
   isplitl []
@@ -1706,11 +1734,13 @@ private theorem ownAbsEntry_of_ownAbsEntryNested_noTail_lift
     (hnobm : ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.false)
     (hnoPure : A.noPureShr = Bool.false)
     (hchild : ctx.childTys A.absId = [])
-    (hextraShrIn : extraShrIn = []) :
+    (hextraShrIn : extraShrIn = [])
+    (hnotStatic : A.isStatic = Bool.false) :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn
         extraShrOuts extraShrIn ⊢
       OwnAbsEntry γt M L S S_sym ρ q_req f_out A := by
   dsimp only [OwnAbsEntryNested, OwnAbsEntry]
+  rw [hnotStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hb, %hq, _, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
   have hexIn_nil : extraIn = [] := List.eq_nil_iff_forall_not_mem.mpr fun p hp => by
@@ -2623,8 +2653,11 @@ private theorem ownAbsEntryNested_getBack_lift
       ⌜(ρ.getBack A.absId).isSome = Bool.true⌝ := by
   refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld, ⟨%hl, _⟩, _⟩
-  ipureintro; simp [hl]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld, ⟨%hl, _⟩, _⟩
+    ipureintro; simp [hl]
+  · iintro ⟨_, %v_back, %hl, _⟩
+    ipureintro; simp [hl]
 
 private def listZipSep_lift4 {α β : Type _} (P : α → β → IProp GF) : List α → List β → IProp GF
   | a :: xs, b :: ys => iprop(P a b ∗ listZipSep_lift4 P xs ys)
@@ -3099,7 +3132,34 @@ private theorem ownAbsEntryNested_mergeAbs_lift
     have h1 : B.numBorrowsMut = B.numBorrowsMutI := by
       simp [RegionAbs.numBorrowsMut, RegionAbs.numBorrowsMutI, RegionAbs.borrowsMutI, List.length_flatMap]
     rw [RegionAbs.numOutSlots_eq, RegionAbs.outSlotData_length, h1]; rfl
+  obtain ⟨his₀, his₁⟩ := hm.isStatic_eq
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [← his₀, ← his₁]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#Hag₀, %vb₀, %hb₀, %hq₀, %hf₀, %hwf₀, _⟩ ⟨#Hag₁, %vb₁, %hb₁, %hq₁, %hf₁, %hwf₁, _⟩
+    isplitl []
+    · iapply (TriplesAddrAgree.union (R₁ := NestedShrTriple A₀.vals) (R₂ := NestedShrTriple A₁.vals)
+        fun ℓs p ℓ ⟨z, hz, hT⟩ => (MergeAbs.vals_mem_lift hm z hz).imp (fun h => ⟨z, h, hT⟩) (fun h => ⟨z, h, hT⟩))
+      iframe Hag₀ Hag₁
+    iexists back
+    ipureintro
+    obtain ⟨hp₀, _, he₀, hn₀, hv₀⟩ := (RegionAbs.staticWF_iff A₀).mp hwf₀
+    obtain ⟨hp₁, _, he₁, hn₁, hv₁⟩ := (RegionAbs.staticWF_iff A₁).mp hwf₁
+    have hwfA : A.staticWF = Bool.true := by
+      refine (RegionAbs.staticWF_iff A).mpr ⟨?_, hwaits_A,
+        by simp [hm.edgeOutTys_eq, he₀, he₁], by simp [hm.noPureShr_eq, hn₀, hn₁], fun v hv => ?_⟩
+      · exact List.eq_nil_iff_forall_not_mem.mpr fun p hp => by
+          rcases MergeAbs.projs_mem_imp_lift hm hp with h0 | h1
+          · rw [hp₀] at h0; cases h0
+          · rw [hp₁] at h1; cases h1
+      · rcases MergeAbs.vals_mem_lift hm v hv with h0 | h1
+        · exact hv₀ v h0
+        · exact hv₁ v h1
+    refine ⟨by simp [ρ', SemEnv.getBack, SemEnv.setBack], fun ℓ => ?_, fun ℓ => ?_,
+      hwfA, trivial, trivial, trivial, trivial⟩
+    · simp [FracMap.add, hq₀ ℓ, hq₁ ℓ, optQpSub, optQpAdd]
+    · dsimp only [FracMap.add, keep₁]; rw [hf₀ ℓ, hf₁ ℓ]; split <;> rfl
   iintro ⟨#Hag₀, %f₀', %raw₀, %tbl₀, %psh₀, %pmh₀, %res₀, ⟨%hf₀_eq, %hq_req₀, _⟩, Hraw₀, Hpsh₀, Hpmh₀, Hres₀, ⟨%hf_out₀, Hboth₀⟩⟩
     ⟨#Hag₁, %f₁', %raw₁, %tbl₁, %psh₁, %pmh₁, %res₁, ⟨%hf₁_eq, %hq_req₁, _⟩, Hraw₁, Hpsh₁, Hpmh₁, Hres₁, ⟨%hf_out₁, Hboth₁⟩⟩
   rw [hget₀] at hf₀_eq; cases hf₀_eq
@@ -4349,11 +4409,8 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q f B [] [] [] [] ⊢
           OwnAbsEntryNested γt M L S S_sym ρ ctx q f B [] [] [] [] ∗
           ⌜(∀ ℓ, (q ℓ).isSome = Bool.true → B.containsLoanShr ℓ = Bool.true) ∧
-           (∀ ℓ, (f ℓ).isSome = B.containsTopBorrowShrRes ℓ)⌝ := fun B f q => by
-      refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
-      dsimp only [OwnAbsEntryNested, InterpAbsNested]
-      iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨_, %hq, _⟩, _, _, _, _, ⟨%hf, _⟩⟩
-      ipureintro; exact ⟨hq, hf⟩
+           (∀ ℓ, (f ℓ).isSome = B.containsTopBorrowShrRes ℓ)⌝ := fun _ _ _ =>
+      OwnAbsEntryNested.extract_dom
     irevert HA₀ HA₁
     rw [hedges0_nil.1, hedges0_nil.2.1, hedges0_nil.2.2.1, hedges0_nil.2.2.2,
         hedges1_nil.1, hedges1_nil.2.1, hedges1_nil.2.2.1, hedges1_nil.2.2.2]

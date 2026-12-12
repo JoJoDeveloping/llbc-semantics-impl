@@ -104,13 +104,20 @@ private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
-      (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧ fd.isStage1bNested2Sig = false) :
+      (fd.hasNonStaticMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧ fd.isStage1bNested2Sig = false)
+    (hstatic : gfd.regions.contains LLBCSharp.staticRegion = false ∧
+      gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true ∧
+      (∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+      (∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+      gfd.retTy.staticShapeOkOf gfd.tyParams = true ∧
+      gfd.body.staticShapeOkOf gfd.tyParams = true := by decide) :
     FunDeclDagSubstWFFanout gfd θ := by
   refine ⟨validTySubstMultiBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.2,
-    ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2⟩
+    ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2,
+    hstatic.1, hstatic.2.1, hstatic.2.2.1, hstatic.2.2.2.1, hstatic.2.2.2.2.1, hstatic.2.2.2.2.2⟩
   · intro tp htp _; rw [htps, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; rw [htps, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; rw [htps, List.mem_singleton] at htp; subst htp
@@ -195,7 +202,7 @@ private def rseq : List LLBC.Stmt → LLBC.Stmt
 local elab "cbv_norm_val " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
   let g ← Lean.Elab.Tactic.getMainGoal
   let tm ← Lean.Elab.Term.elabTerm stx none
-  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 1000000) do
+  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 250000) do
     match ← Lean.Meta.Tactic.Cbv.cbvEntry tm with
     | .step e' _ _ _ => g.assign e'
     | .rfl _ _ => g.assign tm
@@ -598,7 +605,7 @@ theorem mainChooseSameMutPair_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
       (SafeFunDecl.ofDecl mainChooseSameMutPairDecl).toSymbolicFunDecl.extAbs,
       [], mainChooseΩ₀, mainChooseBLastRes.1, mainChooseK, _,
       initSym_of_initStateAuto? hinit, he_0, hlen,
-      (fun _ h => by cases h), (fun _ h => by cases h), (fun _ => rfl), hbranches, rfl⟩
+      (by decide), (fun _ => rfl), hbranches, rfl⟩
 
 private def chooseSameBody (f_sem_choose : FnSem EmptyE) :
     ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
@@ -966,7 +973,7 @@ theorem mainSwapMixedSameReg_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
       (SafeFunDecl.ofDecl mainSwapMixedSameRegDecl).toSymbolicFunDecl.extAbs,
       [], mainSwapMixedΩ₀, mainSwapMixedBLastRes.1, mainSwapMixedK, _,
       initSym_of_initStateAuto? hinit, he_0, hlen,
-      (fun _ h => by cases h), (fun _ h => by cases h), (fun _ => rfl), hbranches, rfl⟩
+      (by decide), (fun _ => rfl), hbranches, rfl⟩
 
 private def swapMixedBody (f_sem_swap : FnSem EmptyE) :
     ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by

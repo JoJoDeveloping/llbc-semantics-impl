@@ -836,7 +836,7 @@ private theorem absProjShr_merge_step_core {γt : LLBC.ThreadId} {S_sym : SymCtx
       (absProjShrInputs (GF := GF) γt S_sym A.projs ⊢ U_in₀ ∗ absProjShrInputs γt S_sym A₁.projs) ∧
       (U_in₀ ∗ absProjShrOutputs γt S_sym A₁.projs ⊢ absProjShrInputs γt S_sym A₀.projs ∗ U_out₁) ∧
       (absProjShrOutputs γt S_sym A₀.projs ∗ U_out₁ ⊢ absProjShrOutputs γt S_sym A.projs)
-  | _, _, _, .union A₀ A₁ _ _ =>
+  | _, _, _, .union A₀ A₁ _ _ _ =>
     ⟨_, _, (absProjShrInputs_append (GF := GF) (γt := γt) (S_sym := S_sym) A₀.projs A₁.projs).mp, .rfl,
       (absProjShrOutputs_append (GF := GF) (γt := γt) (S_sym := S_sym) A₀.projs A₁.projs).mpr⟩
   | _, _, _, .mutCancel _ _ hm | _, _, _, .sharedCancel _ _ hm => by
@@ -2071,7 +2071,14 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
   have hnd_out₁ : A₁.outSlotData.Nodup := (List.nodup_append.mp hnd_allOut₁).1
   have hnd_proj₀ : A₀.projLoansData.Nodup :=
     (List.nodup_append.mp (List.nodup_append.mp (List.nodup_append.mp hnd_allIn₀).1).1).2.1
+  have hisA : A.isStatic = A₀.isStatic := hm.isStatic_eq.1
+  have his₁ : A₁.isStatic = A₀.isStatic := hm.isStatic_eq.2.symm.trans hm.isStatic_eq.1
   dsimp only [OwnAbsEntryNested]
+  rw [hisA, his₁]
+  cases hs₀ : A₀.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨⟨_, %vb₀, _, _, _, %hwf₀, _⟩, _⟩
+    exfalso; rw [((LLBCSharp.RegionAbs.staticWF_iff A₀).mp hwf₀).2.1] at hchild; cases hchild
   iintro ⟨⟨#Hag₀, %vb₀, %raw₀, %tbl₀, %psh₀, %pmh₀, %res₀, ⟨%hb₀, %hq₀, %hdisj₀, %hin₀⟩,
       Hraw₀, Hpsh₀, Hpmh₀, Hres₀, Hinter₀⟩,
     ⟨#Hag₁, %vb₁, %raw₁, %tbl₁, %psh₁, %pmh₁, %res₁, ⟨%hb₁, %hq₁, %hdisj₁, %hin₁⟩,
@@ -3438,8 +3445,26 @@ theorem OwnAbsEntryNested.remapParentMergedChildOut {γt : LLBC.ThreadId} {M : C
       · rw [rwMergeId_other h0 h1]
         have hcA : c ≠ A.absId := hnotA_cons c hc h0 h1
         dsimp only [ctx', mergeParentChildCtx]; simp [hCA, hcA, h0, h1]
+  have hC_isStatic : C_after.isStatic = C.isStatic := by rw [hC_eq]; rfl
+  cases hsC : C.isStatic
+  rotate_left
+  · dsimp only [OwnAbsEntryNested]
+    rw [hC_isStatic, hsC]
+    simp only [↓reduceIte]
+    iintro ⟨#Hag, %v_back, %hback, %hq, %hf, %hwfC, %heo, %hei, %heso, %hesi⟩
+    obtain ⟨_, hCw, hCe, _, _⟩ := (LLBCSharp.RegionAbs.staticWF_iff C).mp hwfC
+    have hC_self : C_after = C := by
+      rw [hC_eq]; cases C; dsimp only [LLBCSharp.RegionAbs.rewriteWaitsOn] at hCw hCe ⊢
+      subst hCw hCe; rfl
+    have hback' := hback_rel v_back hback
+    simp only [hCw, List.contains_nil, Bool.false_eq_true, ↓reduceIte] at hback'
+    rw [hC_self, heo, hei]
+    isplitl []; · iexact Hag
+    iexists v_back; ipureintro; exact ⟨hback', hq, hf, hwfC, rfl, rfl, heso, hesi⟩
   by_cases hwait : C.waitsOn.contains A₀.absId = true
   · dsimp only [OwnAbsEntryNested]
+    rw [hC_isStatic, hsC]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
       ⟨%hback, %hqreq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
     have hback' := hback_rel v_back hback
@@ -3650,6 +3675,8 @@ theorem OwnAbsEntryNested.remapParentMergedChildOut {γt : LLBC.ThreadId} {M : C
         have hne0 : w ≠ A₀.absId := fun he => hno₀ (he ▸ hw)
         simp [beq_false_of_ne hne0]).trans (List.map_id _)
     dsimp only [OwnAbsEntryNested]
+    rw [hC_isStatic, hsC]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
       ⟨%hback, %hqreq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
     have hexIn_id : extraIn.map (remapParentExtraIn A.absId A₀.absId) = extraIn :=

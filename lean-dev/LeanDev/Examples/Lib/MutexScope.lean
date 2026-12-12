@@ -1008,8 +1008,9 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                             (fun _ => .ret (hv_ret, []))
                         | _ => ITree.panic)
                     | [] => ITree.panic)
-            have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false :=
-              hasMutBorrows_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ_Env).trans henv_nb)
+            have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false :=
+              hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+                (hasMutBorrows_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ_Env).trans henv_nb))
             irevert Hcont_acq
             simp only [henv_mut_sym, Bool.false_eq_true, ↓reduceIte]
             iintro Hcont_acq
@@ -1038,8 +1039,9 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
               with ⟨%hlen_v_chk, Hsl_v, Hfrag_none, Hpark_v_keep, Hown_v_half⟩
             imod (LLBC.Iris.loanAddrTok_alloc (a.shift 1)) with ⟨%ℓ_v, #Haddr_v⟩
             imodintro
-            have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false :=
-              hasMutBorrows_false_of_hasBorrows_false henv_nb_sym
+            have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false :=
+              hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+                (hasMutBorrows_false_of_hasBorrows_false henv_nb_sym)
             let idx_cb : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg :=
               { fnName := cbName
                 fd := { (mutexCallbackSig τ [] τ_Env τ_R cbName).toSymbolicStub with
@@ -1155,10 +1157,10 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
               iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %shrRets,
                 ⟨%hlen_ret, %hll_ret, %hol_ret, %hsz_ret, %htm_ret, %hlen_b, %hsm_ret⟩,
                 Hown_ret, Hraw_ret, Hfupd_tup, Hconc_list⟩
-              have hcb_mut : idx_cb.fd.hasMutSignature = Bool.true := by
-                dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-                  List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
-                simp only [Bool.true_or, Bool.false_or]
+              have hcb_mut : idx_cb.fd.hasNonStaticMutSignature = Bool.true := by
+                simp [idx_cb, LLBC.FunSig.toSymbolicStub,
+                  LLBCSharp.FunDecl.hasNonStaticMutSignature,
+                  LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows]
               rw [hcb_mut] at hlen_b
               dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, List.length] at hlen_b
               rcases backHVs with _ | ⟨back_0, tl_b⟩
@@ -1354,13 +1356,14 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                     mutexSpec_hasMutBorrows τ hnb
                   have hm_bor : (mutexSpec τ).hasBorrows = Bool.false := by
                     rw [mutexSpec_hasBorrows_eq, hnb]
-                  have hmut_wl : (mutexWithLockSig τ [] τ_Env τ_R name).toSymbolicStub.hasMutSignature =
-                      Bool.false := by
-                    dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-                      List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
-                    rw [hm_mut, hasMutBorrows_false_of_hasBorrows_false hret_nb_sym,
-                        hasMutBorrows_false_of_hasBorrows_false henv_nb_sym]
-                    rfl
+                  have hmut_wl : (mutexWithLockSig τ [] τ_Env τ_R name).toSymbolicStub.hasNonStaticMutSignature =
+                      Bool.false :=
+                    hasNonStaticMutSignature_false_of_hasMutSignature_false (by
+                      dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+                        List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+                      rw [hm_mut, hasMutBorrows_false_of_hasBorrows_false hret_nb_sym,
+                          hasMutBorrows_false_of_hasBorrows_false henv_nb_sym]
+                      rfl)
                   have hnoproj_wl : (mutexWithLockSig τ [] τ_Env τ_R name).toSymbolicStub.hasProjSig =
                       Bool.false := by
                     dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,

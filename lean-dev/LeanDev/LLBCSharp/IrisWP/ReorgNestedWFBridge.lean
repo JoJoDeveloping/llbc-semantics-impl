@@ -1708,6 +1708,7 @@ theorem endAbstractionNested_preserves_nestedReorgBaseWF
     (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.isStatic = Bool.false)
     (hresolved : ∀ ℓ τ R, (∃ C ∈ (Ω.removeAbs A.absId).abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
       Val.borrowMut ℓ (.ignored τ) ∈ A.vals → ∃ u σ_new τ', (u, ℓ, σ_new, τ') ∈ nestedPairs)
     (hsym_pairs : ∀ p ∈ pairs, ∃ hv, ρ_out.getVar (.sym p.2.1) = some hv ∧
@@ -1719,7 +1720,7 @@ theorem endAbstractionNested_preserves_nestedReorgBaseWF
     NestedReorgBaseWF (Ω_p.removeWaitsOnAll A.absId) ρ_out := by
   have hreorg : ReorgITreeM (E := Eff) (R := R) m Ω (Ω_p.removeWaitsOnAll A.absId) k
       (applyReorgEndAbsNestedITree A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr) :=
-    .endAbstractionNested hm hA hnoLoans hwaits hrel hrelProjs hshr huniq
+    .endAbstractionNested hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hnotStatic
   obtain ⟨_, hu', hclean'⟩ := hreorg.preserves_loanShr hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   obtain ⟨hebl', hshr'⟩ := hreorg.preserves_borrowsHaveLoan hwf.uniqueLoanShr
     hwf.envBorrowsHaveLoan hwf.sharedLoansBorrowsHaveLoan
@@ -1764,6 +1765,7 @@ theorem endAbstractionNested_preserves_nestedReorgBaseWF
       obtain ⟨Bm, hBm, _, _, hvals_m⟩ := (ReleaseAbsProjsI.abs_vals_mem hrelProjs).1 Bp hBp
       obtain ⟨Br, hBr, _, hvals_r, _⟩ := releaseAbsValsNested_abs_orig hrel hBm
       exact hwf.absNoNestedRef Br (hrem_mem.mp hBr).1 w (hvals_r ▸ hvals_m ▸ hw)
+    staticRegionsWF := hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF
   }
 
 end EndAbsNestedProjWF
@@ -3566,6 +3568,7 @@ theorem splitPendingMutBorrow_preserves_nestedReorgBaseWF
       hloan hloanAbs hbor hnotInAbs hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwf.pendingProjWF
     pendingProjSlotWF := hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF
     absNoNestedRef := han_out'
+    staticRegionsWF := hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF
   }
 
 end SplitPendingMutBorrowWF

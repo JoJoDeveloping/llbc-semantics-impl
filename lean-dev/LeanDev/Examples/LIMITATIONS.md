@@ -47,7 +47,7 @@ semantically, classifying each by whether it is a limitation of:
     [`MultiContinueLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/MultiContinueLoop.lean).
 -   **2.1 — Flat heterogeneous sum variants with borrows (`Left(&mut x)` /
     `Left(&x)` / `Either<&mut A, &mut B>`) across a loop header** (**Theory &
-    Checker, Resolved for flat `!τ.flatMut`-free sums; Nested `&mut` in sums
+    Checker, Resolved for flat (`τ.flatMut = true`) sums; Nested `&mut` in sums
     Open**): Resolved in Stages 1–3 via
     [`Val.symB`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Val.lean),
     [`SymEvalStmtITree.expandSymSum`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/SemanticsITree.lean),
@@ -92,12 +92,18 @@ semantically, classifying each by whether it is a limitation of:
     `(&'2 Int, &'2 Int)`, and `((&'2 mut Int, &'3 mut Int), &'2 mut Int)`),
     `&mut`-in-`T` generic composition (`apply_id_twice<&'2 mut Int>` via
     `SubstTopExpandCall`) and 2-tier nested `&'2 mut (&'3 mut Int)` inside `T`
-    (`SubstNestedTvarTop`), and polymorphic `box_leak_val` / `leak_and_swap`.
-    All closed adequacy entry points in
+    (`SubstNestedTvarTop`), polymorphic regionless `box_leak_val<T: 'static>` /
+    `leak_and_swap<T: 'static>`, and first-class `'static` lifetimes
+    (`staticRegion := 0xFFFFFFFF`, `0`-backward-closure `'static`-only ABI,
+    `'static ↦ 'a` call coercion, `freezeStatic`, polymorphic `T: 'static` at
+    `&'static Int` / `&'static mut Int` via `Generic/SubstStatic.lean`, and
+    detached `spawn_detached` capturing `'static` references via
+    `SpawnStaticSound.lean` — verified in `StaticLifetimes.lean`). All closed
+    adequacy entry points in
     [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
     verify with `[propext, Classical.choice, Quot.sound]`, zero `sorry`, and
-    zero `LLBC/*` TCB edits. Residual structural guards and generic boundaries
-    are tracked in §3.2 and §3.3.
+    zero `LLBC/*` TCB edits. Residual structural guards, generic boundaries, and
+    `'static` scope boundaries are tracked in §3.2, §3.3, and §5.
 -   **4.1 — Multi-variable / multi-borrow loop accumulators and multi-region
     backward functions in HLLC** (**Theory (`HLLC` translation, historical)**):
     Single-`x_acc` `.loop` in historical `HLLC/Semantics.lean` & hardcoded
@@ -521,19 +527,42 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
         [`Multi2`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeAdequacyMulti2.lean)
         /
         [`Multi3`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeAdequacyMulti3.lean)).
--   **Stage 4 Status (Polymorphic Safe+Unsafe `box_leak_val` / `leak_and_swap`
-    Complete)**:
-    -   Verified polymorphic `box_leak_val<'0, T: 'static>` + `leak_and_swap`
-        ([`BoxLeakGenDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BoxLeakGenDeriv.lean),
+-   **Stage 4 & First-Class `'static` Lifetimes Status (Regionless
+    `box_leak_val` / `leak_and_swap`, `freezeStatic`, Polymorphic `T: 'static`,
+    & `'static` `spawn_detached` Complete)**:
+    -   Upgraded polymorphic `box_leak_val<T: 'static> -> &'static mut T` and
+        `leak_and_swap<T: 'static>(x: T, y: T) -> &'static mut T` to true
+        regionless `'static` signatures (`regions := []`, `0` backward closures)
+        across
+        [`BoxLeakVal.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/BoxLeakVal.lean),
+        [`BoxLeakGenDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BoxLeakGenDeriv.lean),
         [`GenericSafeInstBoxLeak.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeInstBoxLeak.lean),
-        [`GenericSafeAdequacyBoxLeak.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeAdequacyBoxLeak.lean)),
+        and
+        [`GenericSafeAdequacyBoxLeak.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeAdequacyBoxLeak.lean),
         closing `leak_and_swap_int_adequate` and `leak_and_swap_cell_adequate`.
--   **Adequacy status**: All **125** closed adequacy entry points in
+    -   Added first-class `'static` lifetimes (`staticRegion := 0xFFFFFFFF`,
+        `Ty.staticShapeOk`, `FunDecl.hasNonStaticMutSignature`,
+        `ReorgCoreI.{freezeStatic, dropStaticMut, dropStaticLoanMut,
+        clearStaticAbs}`, persistent static-abstraction ownership
+        (`OwnAbsEntryNested`'s `A.isStatic = true` branch) in
+        [`OwnStateNested.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/OwnStateNested.lean),
+        polymorphic borrow-bearing `'static` instantiation in
+        [`Generic/SubstStatic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstStatic.lean),
+        and `'static`-capturing `spawn_detached` soundness in
+        [`SpawnStaticSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnStaticSound.lean)),
+        verified across 4 closed `.NotStuck` adequacy theorems and 12 negative
+        `by decide` tests in
+        [`StaticLifetimes.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/StaticLifetimes.lean)
+        (`static_box_leak_mut_adequate`, `static_mutex_freeze_adequate`,
+        `static_spawn_detached_adequate`, `static_poly_id_pair_swap_adequate`).
+        See §5 for the full `'static` scope inventory.
+-   **Adequacy status**: All **147** closed adequacy entry points in
     [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
-    (**124** borrow-checked compiled `LLBC` programs — `59` Stage 1a + `25`
-    Stage 1b/2a/2b + `40` Stage 3 / Stage 3b / Stage 4 generic &
-    borrow-generalized `LLBC` programs — plus **1** direct `PL`-level Iris
-    adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate`) are closed
+    (**146** borrow-checked compiled `LLBC` programs — `63` Stage 1a + `27`
+    Stage 1b/2a/2b + `50` Stage 3 / Stage 3b / Stage 4 generic adequacy + `2`
+    Stage 3b-2 borrow-generalized `mem::swap` adequacy + `4` first-class
+    `'static` lifetime adequacy — plus **1** direct `PL`-level Iris adequacy
+    client `MutexBorrowAdequacy.mutex_borrow_swap_adequate`) are closed
     `_root_.Iris.ProgramLogic.adequate .NotStuck` theorems with strictly
     standard axioms (`[propext, Classical.choice, Quot.sound]`), zero `sorry`s,
     and zero `LLBC/*` TCB edits.
@@ -707,12 +736,13 @@ tracked below:
     [`TranslateITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/TranslateITree.lean))
     pin `noPureShr := !fd.isPureShrCallee`, whereas nested/DAG
     `InitSym.mkNested`/`FinalSym.mkNested`/`InitSymDag`/`FinalSymDag` pin
-    `noPureShr := fd.hasMutSignature || !fd.isPureShrCallee`, `MergeAbs` ORs
-    `noPureShr`, `splitPendingMutBorrow{,Multi}` ORs `!noShrPipeSymB`, and taint
-    only goes `false → true`, so a `SafeFunDecl` (`pureShrOk = true`) cannot
-    exit with a signature abstraction that absorbed an `emitBack = true`
-    callee's abstraction (e.g., returning `guard_deref_mut(g)` directly without
-    extending `SafeFunDecl` with a `pureShrOk` field). Lives in
+    `noPureShr := fd.hasNonStaticMutSignature || !fd.isPureShrCallee` (with
+    `noPureShr := false` on `'static` abstractions), `MergeAbs` ORs `noPureShr`,
+    `splitPendingMutBorrow{,Multi}` ORs `!noShrPipeSymB`, and taint only goes
+    `false → true`, so a `SafeFunDecl` (`pureShrOk = true`) cannot exit with a
+    signature abstraction that absorbed an `emitBack = true` callee's
+    abstraction (e.g., returning `guard_deref_mut(g)` directly without extending
+    `SafeFunDecl` with a `pureShrOk` field). Lives in
     [`State.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/State.lean).
 -   **`mergeAbsWaits` (`hnoBoth`, `hdisjWaits`, `hnoReach`) &
     `mergeParentChildWaits` (`hnoPending₀/₁`, `hnoOtherWaiter₁`, `hdisjWaits`,
@@ -847,23 +877,25 @@ retains eight explicit architectural boundaries:
 6.  **Remaining `ValidTySubst` / `ValidTySubstMulti` / `ValidTySubstNested2` /
     `ValidTyInstGen` conjuncts**:
     -   [`ValidTySubst`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/Syntax.lean)
-        (`12` conjuncts) and
+        (`14` conjuncts) and
         [`ValidTySubstMulti`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstCoreFanout.lean)
-        (`11` conjuncts — `τs.allRegions.Nodup` is lifted, supporting repeated
+        (`13` conjuncts — `τs.allRegions.Nodup` is lifted, supporting repeated
         lifetimes inside a single `T` via `mapRegionDedup`,
         `substGAbsProjDedup?`, and `SubstTopExpandFanoutMerge`, verified in
         [`GenericSafeRepeatedLifetimes.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeRepeatedLifetimes.lean))
         require `noRefInRef`, `flatMut`, `isFlatSymForget`, `noRawPtrRegions`,
         `allRegions.length ≤ 1` (`ValidTySubst` only), trait bounds (`isCopy`,
         `isFreeze`, `isSend`, `isSync`, `noBorrows`), disjointness of
-        `τs.allRegions` from `fnRegions`, and pairwise region disjointness
-        across distinct type parameters;
+        `τs.allRegions` from `fnRegions`, pairwise region disjointness across
+        distinct type parameters, `τs.containsRegion staticRegion = false`, and
+        `tp.isStatic = true → τs.nonStaticRegions = []`;
         [`ValidTySubstNested2`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstNestedTvarCore.lean)
         relaxes `flatMut` on top-level `.tvar`s to 2-tier `.refMut ρ_out τ_in`
         (`τ_in.flatMut = true`); generic call-site
         [`ValidTyInstGen`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BorrowCheck.lean)
-        (`13` conjuncts) additionally enforces
-        `tp.outlivesRegions ≠ [] → τ.hasBorrowsOf tps = false` on outlives-free
+        (`17` conjuncts) additionally enforces
+        `tp.outlivesRegions ≠ [] → τ.hasBorrowsOf tps = false` and `'static`
+        shape / non-escalation invariants on outlives-free
         `SymEvalStmtGen.callSymbolic` callees.
 7.  **Per-instantiation `θ` lowering validation premises**:
     -   Lowering theorems (`borrowChecksSafeNested_of_genDeriv_*` in
@@ -922,3 +954,119 @@ ITree semantics in
         `SymEvalCallSymbolicHLLC` pattern-match on a fixed set of
         region/parameter shapes (0/1/2 mutable borrows, 1/2 regions) when
         constructing HLLC backward lambda expressions.
+
+--------------------------------------------------------------------------------
+
+## 5. First-Class `'static` Lifetimes: Supported Fragment & Explicit Boundaries
+
+### 5.1 Supported & Verified `'static` Fragment
+
+First-class `'static` lifetimes are represented by the reserved sentinel region
+`staticRegion : LLBC.RegionVar := 0xFFFFFFFF`
+([`Basic/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Syntax.lean))
+and verified end-to-end with zero `LLBC/*`, `PL/*`, `ITree/*`, or
+`Translation/*` TCB edits:
+
+-   **Zero-backward-closure ABI (`FunDecl.hasNonStaticMutSignature`)**:
+    Functions whose signatures mention only `'static` borrows (`regions = []`,
+    `hasNonStaticMutSignature = false`) emit **`0` backward closures** in ITree
+    semantics (`EraseReturn*`, `wrapReturnData*`, `finalCont*ITree`,
+    `applyCallSymbolic*ITree`) and Iris postconditions (`funSpecPost*`), while
+    internal `SemEnv.backs` binds a no-op stub (`fun _ => .ret []`) for static
+    abstraction IDs.
+-   **Call-argument `'static ↦ 'a` coercion without `'a ↦ 'static` escalation**:
+    `WellTypedArg{,Nested,Dag}` permits `'static` shared and mutable borrows to
+    satisfy finite callee lifetime parameters `'a ∈ fd.regions`, while rejecting
+    any finite `'a` or stack loan from satisfying `&'static U` or
+    `&'static mut U` (verified positively and negatively in
+    [`StaticLifetimes.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/StaticLifetimes.lean)).
+-   **Demand-driven mutable-to-shared freezing & static teardown**:
+    `ReorgCoreI.freezeStatic` freezes an unaliased `&'static mut U` (`loanMut ℓ`
+    inside a static abstraction + shared loan `loanShr ℓ v` in the environment)
+    into persistent shared `'static` ownership (`OwnAbsEntryNested`'s
+    `A.isStatic = true` branch), and `dropStaticMut` / `dropStaticLoanMut` /
+    `clearStaticAbs` tear down leaked `'static` mutable borrows at statement or
+    branch exit (including pre-join `substLoan` + `toSymbolic` alignment across
+    `if/else` branches).
+-   **Regionless `box_leak_val` / `leak_and_swap<T: 'static>`, polymorphic
+    `T: 'static`, and `'static` `spawn_detached`**:
+    -   [`BoxLeakVal.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/BoxLeakVal.lean)
+        and
+        [`BoxLeakGenDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BoxLeakGenDeriv.lean)
+        verify `box_leak_val<T: 'static>(x: T) -> &'static mut T` and
+        `leak_and_swap<T: 'static>(x: T, y: T) -> &'static mut T` with
+        `regions = []` (`leak_and_swap_int_adequate`,
+        `leak_and_swap_cell_adequate` in
+        [`GenericSafeInstBoxLeak.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/GenericSafeInstBoxLeak.lean)).
+    -   [`Generic/SubstStatic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstStatic.lean)
+        lowers `TyParamDecl.isStatic = true` generics (`id_static<T: 'static>`,
+        `pair_swap_static<T: 'static, U: 'static>`) at borrow-bearing `'static`
+        types (`&'static Int`, `&'static mut Int`) via
+        `static_poly_id_pair_swap_adequate`.
+    -   [`SpawnStaticSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnStaticSound.lean)
+        proves `spawnDetachedStatic_sound`, allowing `spawn_detached` worker
+        environments to capture `Send` `'static` references
+        (`&'static AtomicI32`, `&'static Mutex<Int>`, and pairs thereof) by
+        re-indexing shared-loan tokens across thread generation IDs
+        (`shrTokMatch_send`), verified end to end in
+        `static_spawn_detached_adequate`.
+
+### 5.2 Intentional `'static` Non-Goals & Residual Boundaries
+
+1.  **Flat-pointee top-level/pair `'static` discipline (`Ty.staticShapeOk` &
+    `FunDecl.regionsStaticWF`)**:
+    -   Directly under `&'static U` or `&'static mut U`, the pointee `U` must be
+        borrow-free (`!U.hasBorrows && U.noRawPtrRegions`, e.g. `Int`,
+        `(Int, Bool)`, `Option<Int>`, `Cell<Int>`, `Mutex<Int>`, `AtomicI32`),
+        and `staticRegion` is forbidden inside `.sum`
+        (`Option<&'static mut U>`), `.adt` (`MutexGuard<'static, U>`),
+        `.unsafeCell`, nested references (`&'static (&'a U)`,
+        `&'a mut (&'static U)`, `&'static mut (&'static U)`), explicit
+        `fd.regions`, and `fd.outlives`. This guarantees no `.symB` or `AbsProj`
+        ever mentions `staticRegion` and every static abstraction has
+        `projs = []`.
+2.  **Global `static S: T = ...` item declarations**:
+    -   `LLBC.Prog` does not model static global item declarations; `'static`
+        references are dynamically created via `box_leak_val` (or received as
+        function parameters).
+3.  **Reborrowing `&'static mut` into a new `'static` mutable reference
+    outliving `p`, and return-position `'static ↦ 'a` coercion**:
+    -   Finite `'a` reborrows (`let q: &'0 mut _ = &mut *p`) and call-argument
+        `'static ↦ 'a` coercion work directly via `Reorg.endMutBorrow` and
+        `WellTypedArg`, whereas reborrowing `&mut *p` or `&mut (*p).0` into a
+        new `&'static mut` reference outliving `p`, or returning
+        `p: &'static [mut] U` directly at return type `&'0 [mut] U`, is out of
+        scope.
+4.  **Live inner shared sub-borrows, duplicated returned `'static` shared
+    borrows, and heterogeneous `'static` branch joins**:
+    -   Passing an outer `&'static U` reference `q` to a call (or freezing `p`
+        via `freezeStatic`) requires any inner shared sub-borrows
+        `sub = &((*q).0)` to have ended first via `Reorg.endSharedLoan`.
+    -   Returning duplicated `'static` shared references `(p, p)` aliasing the
+        same loan ID, returning `'static` shared sub-borrows
+        `&((*q).0) -> &'static V`, retaining `'static` typing across
+        `if c { p1 } else { p2 }` joins of two pre-existing simultaneously live
+        `&'static U` borrows, or joining a branch-local `box_leak_val` borrow
+        with a stack borrow remain out of scope (branch-local newly leaked
+        `&'static mut U` allocations on both sides of `if/else` join cleanly via
+        pre-join `substLoan` + `toSymbolic`, verified in
+        `static_box_leak_mut_adequate`).
+5.  **Scope of generic `TyParamDecl.isStatic` lowering**:
+    -   Borrow-bearing `'static` instantiations (`&'static U`, `&'static mut U`,
+        and pairs thereof) lower through
+        [`Generic/SubstStatic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstStatic.lean)
+        for regionless pure-routing generics (`regions = []`, e.g., `id_static`
+        and `pair_swap_static`), while borrow-free `T: NoBorrows + 'static`
+        generics calling `box_leak_val` lower through
+        [`BoxLeakGenDeriv.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/BoxLeakGenDeriv.lean)
+        and `SubstTop.lean`. Generalizing `SubstTop{,Fanout,Expand,NestedTvar}`
+        to mix borrow-bearing `'static` type arguments with finite lifetime
+        parameters in the same generic function remains future work.
+6.  **Joinable `spawn_joinable` with `'static` captures (vs.
+    `spawn_detached`)**:
+    -   [`SpawnStaticSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnStaticSound.lean)
+        extends `spawn_detached` to worker environments capturing `Send`
+        `'static` references, whereas `spawn_joinable` (and scoped
+        region-polymorphic thread spawning) in
+        [`SpawnSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnSound.lean)
+        remains scoped to borrow-free `τ_Env` / `τ_Ret`.

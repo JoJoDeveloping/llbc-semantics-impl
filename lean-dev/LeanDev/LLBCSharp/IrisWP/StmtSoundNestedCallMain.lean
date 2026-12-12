@@ -1,4 +1,4 @@
-import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallExec
+import LeanDev.LLBCSharp.IrisWP.FnCallSoundStatic
 
 /-!
 # Stage 1b Nested Call Soundness Assembly (`StmtSoundNestedCallMain`)
@@ -350,7 +350,7 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hwf : Ω.PendingProjWF)
-    (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
+    (hret_regs : ∀ ρ ∈ retTy.nonStaticRegions, ρ ∈ regions)
     (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
     (Ω.pushAbsList As).PendingProjWF := by
   have hkeep_lm : ∀ {ℓ}, Ω.containsLoanMut ℓ → (Ω.pushAbsList As).containsLoanMut ℓ := by
@@ -387,24 +387,27 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
       · obtain ⟨B, hB, hc⟩ := (hmem A hAs ℓ τ R).2 hp |>.2
         exact .inr ⟨B, List.mem_append_right _ hB, hc⟩ }
   cases hinst with
-  | @mk A_in A_out absIds _ _ _ _ _ hin hout _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ _ _ _ _ hin hout _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     refine hpush_wf fun A hA ℓ τ R => ?_
-    obtain ⟨⟨_, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hA
-    have hρ := (List.of_mem_zip hp_mem).2
-    constructor
-    · intro hp
-      rcases List.mem_append.mp hp with h₁ | h₂
-      · exfalso; have hnp := ProjInputs.no_pending_nl (hin ρ hρ) _ h₁
-        simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
-      · have hnp := ProjOutput.no_pending_nl hout ρ _ h₂
-        simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
-    · intro hp
-      rcases List.mem_append.mp hp with h₁ | h₂
-      · exfalso; have hnp := ProjInputs.no_pending_nl (hin ρ hρ) _ h₁
-        simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
-      · have hnp := ProjOutput.no_pending_nl hout ρ _ h₂
-        simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
-  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys mainChildTys noPureShr =>
+    rcases List.mem_append.mp hA with hA | hst
+    · obtain ⟨⟨_, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hA
+      have hρ := (List.of_mem_zip hp_mem).2
+      constructor
+      · intro hp
+        rcases List.mem_append.mp hp with h₁ | h₂
+        · exfalso; have hnp := ProjInputs.no_pending_nl (hin ρ hρ) _ h₁
+          simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
+        · have hnp := ProjOutput.no_pending_nl hout ρ _ h₂
+          simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
+      · intro hp
+        rcases List.mem_append.mp hp with h₁ | h₂
+        · exfalso; have hnp := ProjInputs.no_pending_nl (hin ρ hρ) _ h₁
+          simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
+        · have hnp := ProjOutput.no_pending_nl hout ρ _ h₂
+          simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+      exact ⟨(fun hp => by cases hp), (fun hp => by cases hp)⟩
+  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys mainChildTys noPureShr _ _ _ _ _ hretShape =>
     let As' := buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
       (outerRegionsOfInnerTys paramTys retTy) (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
       (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
@@ -426,43 +429,62 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
       simp only [outerRegionsOfInnerTys, outerRegionsOfInner, List.mem_eraseDups, List.mem_append]
       exact .inl (List.mem_flatMap.mpr ⟨("", τ₀), List.mem_map.mpr ⟨τ₀, hτ₀, rfl⟩, hmem⟩)
     refine hpush_wf fun A hA ℓ τ R => ?_
-    dsimp only [buildNestedAbsList] at hA
-    rw [List.mem_flatMap] at hA
-    obtain ⟨ρ, hρ, hmem⟩ := hA
-    split at hmem
-    · rename_i hni
-      simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
-      rcases hmem with rfl | rfl
-      · constructor
-        · intro hp
-          rcases List.mem_append.mp hp with hp_in | hp_out
-          · obtain ⟨hb, hf, τ₀, hτ₀, ρ', hcol, hwit⟩ :=
-              ProjInputsNested.pendingProjLoans_outer_nl (hin ρ hρ) hp_in
-            have hcol' := hcol_outer τ₀ hτ₀ hcol
-            have hρ_ni : ρ ∈ nestedInnerRegionsOf regions paramTys retTy :=
-              List.contains_iff_mem.mp hni
-            have hne : nestedInnerRegionsOf regions paramTys retTy ≠ [] :=
-              fun h => by rw [h] at hρ_ni; cases hρ_ni
-            have hρ'_reg : ρ' ∈ regions :=
-              List.contains_iff_mem.mp (wellShapedNested2Sig_outer_closed hne hws2 hρ_ni ρ' hcol').1
-            obtain ⟨B, hB, hBid, hBvals⟩ := hmain_mem ρ' hρ'_reg
-            obtain ⟨id_m, _, hget_m, heq_m⟩ := lookupRegionAbsId?_mem_getD hndReg hlen hρ'_reg
-            refine ⟨⟨hb, hf⟩, B, hB,
-              hBvals ▸ List.mem_append_left _ (hA_in_vals ρ' hρ'_reg ▸ hwit (hin ρ' hρ'_reg)), ?_⟩
-            dsimp only; rw [List.mem_filterMap]
-            exact ⟨ρ', hcol', by rw [hBid, hget_m, heq_m]⟩
-          · have hpb := ProjOutputNested.pipe_pendingProjBorrows_only_nl hout ρ _ hp_out
-            simp [AbsProj.isPendingProjBorrows] at hpb
-        · intro hp
-          rcases List.mem_append.mp hp with hp_in | hp_out
-          · have hpl := ProjInputsNested.pipe_pendingProjLoans_only_nl (hin ρ hρ) _ hp_in
-            simp [AbsProj.isPendingProjLoans] at hpl
-          · obtain ⟨hb, hf, ρ', hρ', hm⟩ := ProjOutputNested.pendingProjBorrows_witness_nl hout hp_out
-            have hρ'_reg := hret_regs ρ' hρ'
-            obtain ⟨B, hB, _, hBvals⟩ := hmain_mem ρ' hρ'_reg
-            exact ⟨⟨hb, hf⟩, B, hB, List.any_eq_true.mpr
-              ⟨.loanMut ℓ τ, hBvals ▸ List.mem_append_right _ hm, by simp [Val.containsLoanMut]⟩⟩
-      · constructor
+    rcases List.mem_append.mp hA with hA | hst
+    · dsimp only [buildNestedAbsList] at hA
+      rw [List.mem_flatMap] at hA
+      obtain ⟨ρ, hρ, hmem⟩ := hA
+      split at hmem
+      · rename_i hni
+        simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
+        rcases hmem with rfl | rfl
+        · constructor
+          · intro hp
+            rcases List.mem_append.mp hp with hp_in | hp_out
+            · obtain ⟨hb, hf, τ₀, hτ₀, ρ', hcol, hwit⟩ :=
+                ProjInputsNested.pendingProjLoans_outer_nl (hin ρ hρ) hp_in
+              have hcol' := hcol_outer τ₀ hτ₀ hcol
+              have hρ_ni : ρ ∈ nestedInnerRegionsOf regions paramTys retTy :=
+                List.contains_iff_mem.mp hni
+              have hne : nestedInnerRegionsOf regions paramTys retTy ≠ [] :=
+                fun h => by rw [h] at hρ_ni; cases hρ_ni
+              have hρ'_reg : ρ' ∈ regions :=
+                List.contains_iff_mem.mp (wellShapedNested2Sig_outer_closed hne hws2 hρ_ni ρ' hcol').1
+              obtain ⟨B, hB, hBid, hBvals⟩ := hmain_mem ρ' hρ'_reg
+              obtain ⟨id_m, _, hget_m, heq_m⟩ := lookupRegionAbsId?_mem_getD hndReg hlen hρ'_reg
+              refine ⟨⟨hb, hf⟩, B, List.mem_append_left _ hB,
+                hBvals ▸ List.mem_append_left _ (hA_in_vals ρ' hρ'_reg ▸ hwit (hin ρ' hρ'_reg)), ?_⟩
+              dsimp only; rw [List.mem_filterMap]
+              exact ⟨ρ', hcol', by rw [hBid, hget_m, heq_m]⟩
+            · have hpb := ProjOutputNested.pipe_pendingProjBorrows_only_nl hout ρ _ hp_out
+              simp [AbsProj.isPendingProjBorrows] at hpb
+          · intro hp
+            rcases List.mem_append.mp hp with hp_in | hp_out
+            · have hpl := ProjInputsNested.pipe_pendingProjLoans_only_nl (hin ρ hρ) _ hp_in
+              simp [AbsProj.isPendingProjLoans] at hpl
+            · obtain ⟨hb, hf, ρ', hρ', hm⟩ := ProjOutputNested.pendingProjBorrows_witness_nl hout hp_out
+              have hρ'_ne : ρ' ≠ staticRegion := fun heq => by
+                subst heq
+                have hst_val := (hout.staticRegion_spec hretShape).2.2 (.loanMut ℓ τ) hm
+                simp [Val.isStaticAbsVal, hb] at hst_val
+              have hρ'_reg := hret_regs ρ' ((Ty.mem_nonStaticRegions_iff ρ' retTy).mpr ⟨hρ', hρ'_ne⟩)
+              obtain ⟨B, hB, _, hBvals⟩ := hmain_mem ρ' hρ'_reg
+              exact ⟨⟨hb, hf⟩, B, List.mem_append_left _ hB, List.any_eq_true.mpr
+                ⟨.loanMut ℓ τ, hBvals ▸ List.mem_append_right _ hm, by simp [Val.containsLoanMut]⟩⟩
+        · constructor
+          · intro hp
+            rcases List.mem_append.mp hp with hp_in | hp_out
+            · have hnp := ProjInputsNested.main_no_pending_nl (hin ρ hρ) _ hp_in
+              simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
+            · have hnp := ProjOutputNested.main_no_pending_nl hout ρ _ hp_out
+              simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
+          · intro hp
+            rcases List.mem_append.mp hp with hp_in | hp_out
+            · have hnp := ProjInputsNested.main_no_pending_nl (hin ρ hρ) _ hp_in
+              simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
+            · have hnp := ProjOutputNested.main_no_pending_nl hout ρ _ hp_out
+              simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
+      · simp only [List.mem_singleton] at hmem; subst hmem
+        constructor
         · intro hp
           rcases List.mem_append.mp hp with hp_in | hp_out
           · have hnp := ProjInputsNested.main_no_pending_nl (hin ρ hρ) _ hp_in
@@ -475,20 +497,8 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
             simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
           · have hnp := ProjOutputNested.main_no_pending_nl hout ρ _ hp_out
             simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
-    · simp only [List.mem_singleton] at hmem; subst hmem
-      constructor
-      · intro hp
-        rcases List.mem_append.mp hp with hp_in | hp_out
-        · have hnp := ProjInputsNested.main_no_pending_nl (hin ρ hρ) _ hp_in
-          simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
-        · have hnp := ProjOutputNested.main_no_pending_nl hout ρ _ hp_out
-          simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
-      · intro hp
-        rcases List.mem_append.mp hp with hp_in | hp_out
-        · have hnp := ProjInputsNested.main_no_pending_nl (hin ρ hρ) _ hp_in
-          simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
-        · have hnp := ProjOutputNested.main_no_pending_nl hout ρ _ hp_out
-          simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+      exact ⟨(fun hp => by cases hp), (fun hp => by cases hp)⟩
 
 private theorem val_containsLoanMut_update_of_w_nl {ℓ : Loan} :
     ∀ {vh : ValHole} {v w v' : Val},
@@ -2993,7 +3003,7 @@ private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
-    (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions) :
+    (hret_regs : ∀ ρ ∈ retTy.nonStaticRegions, ρ ∈ regions) :
     (∀ ℓ, v_out.treeSum (fLoanShr ℓ) = 0) ∧
     (∀ ℓ, v_out.treeSum (fLoanMut ℓ) = 0 ∧ v_out.countLoanMut ℓ = 0) ∧
     (v_out.noStackedLoanShr = Bool.true ∧ v_out.isEnvVal = Bool.true ∧ ∀ ℓ τ_ref, v_out.badLoanShrTy ℓ τ_ref = 0) ∧
@@ -3023,73 +3033,122 @@ private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar
     (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → Ω_n.containsLoanShr ℓ) ∧
     (∀ ℓ A₀, A₀ ∈ As → ∀ A₁, A₁ ∈ As → ∀ w₀ ∈ A₀.vals, ∀ w₁ ∈ A₁.vals,
       w₀.containsLoanShr ℓ = Bool.true → w₁.containsLoanMut ℓ = Bool.false) := by
+  let regions' := regions ++ [staticRegion]
+  have hret_regs' := mem_append_staticRegion_of_nonStaticRegions hret_regs
+  have habs_nd_fresh : (As.map RegionAbs.absId).Nodup ∧ ∀ A ∈ As, Ω_n.FreshAbsId A.absId :=
+    ⟨InstSig.abs_nodup hinst, InstSig.freshAbs hinst⟩
   by_cases hni : nestedInnerRegionsOf regions paramTys retTy = []
-  · obtain ⟨absIds, A_in, A_out, noPureShr, hlen, hnd_ids, hfresh_ids, _, hin, hout, h_bsr, hv_disj, _, hAs_eq⟩ :=
-      InstSig.abs_spec hinst hni
-    rcases hAs_eq with ⟨_, rfl⟩
-    let fR : AbsId → RegionVar → RegionAbs := fun id ρ =>
-      { absId := id, regions := [ρ], vals := (A_in ρ).1 ++ (A_out ρ).1,
-        projs := (A_in ρ).2 ++ (A_out ρ).2, noPureShr := noPureShr }
-    have hmap_id : ((absIds.zip regions).map fun (id, ρ) => fR id ρ).map RegionAbs.absId = absIds :=
-      zip_map_absId_nl fR (fun _ _ => rfl) hlen
+  · obtain ⟨absIds, A_in, A_out, noPureShr, staticId, hlen, _, _, _, hin, hout, h_bsr, hv_disj, _, _,
+      _, _, hnoStaticReg, _, _, rfl⟩ := InstSig.abs_spec hinst hni
+    have hnoStaticMem : staticRegion ∉ regions := fun hm => by
+      rw [List.contains_iff_mem.mpr hm] at hnoStaticReg; cases hnoStaticReg
+    have hnd' : regions'.Nodup := nodup_append_staticRegion hnd hnoStaticReg
+    let A_in_v' : RegionVar → List Val := fun r => if regions.contains r then (A_in r).1 else []
     obtain ⟨h_lshr, h_lmut, h_env, h_sym, h_bm, h_fbor, h_avals, h_asym, h_alm, h_alshr, h_canon, h_mix⟩ :=
-      ProjOutput.wfInfo_nl hnd hout hret_regs
-    refine callInstWFInfo_of_projOutWFInfo_nl
+      ProjOutput.wfInfo_nl hnd' hout hret_regs'
+    refine callInstWFInfo_of_projOutWFInfo_nl (regions := regions') (A_in_vals := A_in_v')
       h_lshr h_lmut h_env h_sym h_bm h_fbor h_avals h_asym h_alm h_alshr h_canon h_mix
-      ⟨by rw [hmap_id]; exact hnd_ids, fun A hA => by
-        obtain ⟨⟨id, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hA
-        exact hfresh_ids id (List.of_mem_zip hp_mem).1⟩
+      habs_nd_fresh
       (fun A hA => by
-        obtain ⟨⟨id, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hA
-        exact .inr ⟨ρ, (List.of_mem_zip hp_mem).2, rfl⟩)
-      (fun cnt => absSumCnt_zip_regions_nl cnt (fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
-        (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) noPureShr hlen)
-      (fun r hr => projInputs_vals_kinds_nl (hin r hr))
-      (fun ℓ => projInputs_sum_countBorrowMut_le_nl hnd ℓ hin)
-      (fun ℓ τ_ref hz hvs r hr => projInputs_badBorrowShrResTy_zero_nl hz (hin r hr) hvs)
-      (fun ℓ hc => projOutput_bsr_imp_lshr_pos_nl hout hret_regs hc)
+        rcases List.mem_append.mp hA with hA | hst
+        · obtain ⟨⟨id, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hA
+          have hρ := (List.of_mem_zip hp_mem).2
+          exact .inr ⟨ρ, List.mem_append_left _ hρ, by simp [A_in_v', hρ]⟩
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+          exact .inr ⟨staticRegion, List.mem_append_right _ List.mem_cons_self, by simp [A_in_v', hnoStaticMem]⟩)
+      (fun cnt => by
+        simp only [absSumCnt, List.map_append, List.sum_append]
+        change absSumCnt cnt ((absIds.zip regions).map _) + absSumCnt cnt (mkStaticOutAbs staticId (A_out staticRegion).1) = _
+        rw [absSumCnt_zip_regions_nl cnt (fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
+              (fun ρ => (A_in ρ).2 ++ (A_out ρ).2) noPureShr hlen,
+            absSumCnt_mkStaticOutAbs_eq]
+        simp only [regions', List.map_append, List.sum_append, List.map_cons, List.map_nil,
+          List.sum_cons, List.sum_nil, Nat.add_zero]
+        congr 1
+        · congr 1; exact List.map_congr_left fun r hr => by simp [A_in_v', hr]
+        · simp [A_in_v', hnoStaticMem])
+      (fun r hr w hw => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_v', List.contains_iff_mem.mpr hr, ↓reduceIte] at hw
+          exact projInputs_vals_kinds_nl (hin r hr) w hw
+        · rw [List.mem_singleton.mp hst] at hw; simp [A_in_v', hnoStaticMem] at hw)
+      (fun ℓ => by
+        simp only [regions', List.map_append, List.sum_append, List.map_cons, List.map_nil,
+          List.sum_cons, List.sum_nil, A_in_v', hnoStaticReg, Bool.false_eq_true, ↓reduceIte,
+          listSumCnt, Nat.add_zero]
+        have heq : (regions.map fun r => (List.map (Val.countBorrowMut ℓ)
+            (if regions.contains r = Bool.true then (A_in r).1 else [])).sum) =
+            (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in r).1) :=
+          List.map_congr_left fun r hr => by simp [listSumCnt, hr]
+        rw [heq]; exact projInputs_sum_countBorrowMut_le_nl hnd ℓ hin)
+      (fun ℓ τ_ref hz hvs r hr w hw => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_v', List.contains_iff_mem.mpr hr, ↓reduceIte] at hw
+          exact projInputs_badBorrowShrResTy_zero_nl hz (hin r hr) hvs w hw
+        · rw [List.mem_singleton.mp hst] at hw; simp [A_in_v', hnoStaticMem] at hw)
+      (fun ℓ hc => projOutput_bsr_imp_lshr_pos_nl hout hret_regs' hc)
       (fun v hv ℓ hc => let ⟨_, _, hl⟩ := h_bsr v hv ℓ hc; containsLoanShr_of_lookup_loanShr_nl hl)
       hv_disj
   · obtain ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
-      noPureShr, _, hndReg, hlen_a, hlen_p, hnd_all, hfresh_all, _, hin, hA_in_eq, hout, h_bsr, hv_disj, _, _, _, _, hAs_eq⟩ :=
-      InstSig.abs_nested_spec hinst hni
-    rcases hAs_eq with ⟨_, rfl⟩
-    have hsub : ∀ ρ ∈ nestedInnerRegionsOf regions paramTys retTy, ρ ∈ regions := fun ρ hρ => by
-      simp only [nestedInnerRegionsOf, List.mem_filter] at hρ; exact hρ.1
-    have hnd_ni : (nestedInnerRegionsOf regions paramTys retTy).Nodup := by
-      simp only [nestedInnerRegionsOf]; exact FromMathlib.Nodup.filter _ hndReg
-    have hnd_ids := buildNestedAbsList_nodup_absId regions (nestedInnerRegionsOf regions paramTys retTy)
-      absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun _ => [])
-      (fun ρ => P_in ρ ++ P_out ρ) (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-      hndReg hsub hnd_ni hlen_a hlen_p hnd_all
-      (pipeChildTys := pipeChildTys) (outerEdgeTys := mainChildTys) (noPureShr := noPureShr)
+      noPureShr, staticId, _, _, _, _, _, _, _, hin, hA_in_eq, hout, h_bsr, hv_disj, _, _, _, _,
+      _, _, hnoStaticReg, _, _, rfl⟩ := InstSig.abs_nested_spec hinst hni
+    have hnoStaticMem : staticRegion ∉ regions := fun hm => by
+      rw [List.contains_iff_mem.mpr hm] at hnoStaticReg; cases hnoStaticReg
+    have hnd' : regions'.Nodup := nodup_append_staticRegion hnd hnoStaticReg
+    let A_in_v' : RegionVar → List Val := fun r => if regions.contains r then (A_in r).1 else []
     obtain ⟨h_lshr, h_lmut, h_env, h_sym, h_bm, h_fbor, h_avals, h_asym, h_alm, h_alshr, h_canon, h_mix⟩ :=
-      ProjOutputNested.wfInfo_nl hnd hout hret_regs
-    refine callInstWFInfo_of_projOutWFInfo_nl
+      ProjOutputNested.wfInfo_nl hnd' hout hret_regs'
+    refine callInstWFInfo_of_projOutWFInfo_nl (regions := regions') (A_in_vals := A_in_v')
       h_lshr h_lmut h_env h_sym h_bm h_fbor h_avals h_asym h_alm h_alshr h_canon h_mix
-      ⟨hnd_ids.1, fun A hA => hfresh_all A.absId (hnd_ids.2 A hA)⟩
+      habs_nd_fresh
       (fun A hA => by
-        dsimp only [buildNestedAbsList] at hA
-        obtain ⟨ρ, hρ, hmem⟩ := List.mem_flatMap.mp hA
-        split at hmem
-        · rcases List.mem_cons.mp hmem with rfl | hmem'
-          · exact .inl rfl
-          · simp only [List.mem_singleton] at hmem'; subst hmem'; exact .inr ⟨ρ, hρ, rfl⟩
-        · simp only [List.mem_singleton] at hmem; subst hmem; exact .inr ⟨ρ, hρ, rfl⟩)
-      (fun cnt => absSumCnt_buildNestedAbsList_nl cnt regions (nestedInnerRegionsOf regions paramTys retTy)
-        absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun ρ => P_in ρ ++ P_out ρ)
-        (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-        pipeChildTys mainChildTys noPureShr)
-      (fun r hr w hw => projInputsNested_vals_kinds_nl (hin r hr) w (hA_in_eq r hr ▸ hw))
+        rcases List.mem_append.mp hA with hA | hst
+        · dsimp only [buildNestedAbsList] at hA
+          obtain ⟨ρ, hρ, hmem⟩ := List.mem_flatMap.mp hA
+          split at hmem
+          · rcases List.mem_cons.mp hmem with rfl | hmem'
+            · exact .inl rfl
+            · simp only [List.mem_singleton] at hmem'; subst hmem'
+              exact .inr ⟨ρ, List.mem_append_left _ hρ, by simp [A_in_v', hρ]⟩
+          · simp only [List.mem_singleton] at hmem; subst hmem
+            exact .inr ⟨ρ, List.mem_append_left _ hρ, by simp [A_in_v', hρ]⟩
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+          exact .inr ⟨staticRegion, List.mem_append_right _ List.mem_cons_self, by simp [A_in_v', hnoStaticMem]⟩)
+      (fun cnt => by
+        simp only [absSumCnt, List.map_append, List.sum_append]
+        change absSumCnt cnt (buildNestedAbsList _ _ _ _ _ _ _ _ _ _ _ _) +
+          absSumCnt cnt (mkStaticOutAbs staticId (A_out staticRegion).1) = _
+        rw [absSumCnt_buildNestedAbsList_nl cnt regions (nestedInnerRegionsOf regions paramTys retTy)
+              absIds pipeIds (outerRegionsOfInnerTys paramTys retTy) (fun ρ => P_in ρ ++ P_out ρ)
+              (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+              pipeChildTys mainChildTys noPureShr,
+            absSumCnt_mkStaticOutAbs_eq]
+        simp only [regions', List.map_append, List.sum_append, List.map_cons, List.map_nil,
+          List.sum_cons, List.sum_nil, Nat.add_zero]
+        congr 1
+        · congr 1; exact List.map_congr_left fun r hr => by simp [A_in_v', hr]
+        · simp [A_in_v', hnoStaticMem])
+      (fun r hr w hw => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_v', List.contains_iff_mem.mpr hr, ↓reduceIte] at hw
+          exact projInputsNested_vals_kinds_nl (hin r hr) w (hA_in_eq r hr ▸ hw)
+        · rw [List.mem_singleton.mp hst] at hw; simp [A_in_v', hnoStaticMem] at hw)
       (fun ℓ => by
         have hle := projInputsNested_sum_countBorrowMut_le_nl hnd ℓ hin
-        have heq : (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in r).1).sum =
-            (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in_dir r ++ A_in_nest r)).sum := by
-          congr 1; apply List.map_congr_left; intro r hr; rw [hA_in_eq r hr]
-        omega)
-      (fun ℓ τ_ref hz hvs r hr w hw =>
-        projInputsNested_badBorrowShrResTy_zero_nl hz (hin r hr) hvs w (hA_in_eq r hr ▸ hw))
-      (fun ℓ hc => projOutputNested_bsr_imp_lshr_pos_nl hout hret_regs hc)
+        simp only [regions', List.map_append, List.sum_append, List.map_cons, List.map_nil,
+          List.sum_cons, List.sum_nil, A_in_v', hnoStaticReg, Bool.false_eq_true, ↓reduceIte,
+          listSumCnt, Nat.add_zero]
+        have heq : (regions.map fun r => (List.map (Val.countBorrowMut ℓ)
+            (if regions.contains r = Bool.true then (A_in r).1 else [])).sum) =
+            (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_in_dir r ++ A_in_nest r)) :=
+          List.map_congr_left fun r hr => by simp [listSumCnt, hr, hA_in_eq r hr]
+        rw [heq]; exact hle)
+      (fun ℓ τ_ref hz hvs r hr w hw => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_v', List.contains_iff_mem.mpr hr, ↓reduceIte] at hw
+          exact projInputsNested_badBorrowShrResTy_zero_nl hz (hin r hr) hvs w (hA_in_eq r hr ▸ hw)
+        · rw [List.mem_singleton.mp hst] at hw; simp [A_in_v', hnoStaticMem] at hw)
+      (fun ℓ hc => projOutputNested_bsr_imp_lshr_pos_nl hout hret_regs' hc)
       (fun v hv ℓ hc => let ⟨_, _, hl⟩ := h_bsr v hv ℓ hc; containsLoanShr_of_lookup_loanShr_nl hl)
       hv_disj
 
@@ -3276,7 +3335,7 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
     (hargs : EvalArgs m Ω₀ args argVals Ω_n)
     (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
-    (hndReg : regions.Nodup) (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
+    (hndReg : regions.Nodup) (hret_regs : ∀ ρ ∈ retTy.nonStaticRegions, ρ ∈ regions)
     (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true)
     (hparams_noRef : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       ∀ τ ∈ paramTys, τ.noRefInRef = Bool.true)
@@ -3638,15 +3697,16 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
   have hslot_abs : Ω_abs.PendingProjSlotWF := by
     rw [habs]
     by_cases hni : nestedInnerRegionsOf regions paramTys retTy = []
-    · obtain ⟨absIds, A_in, A_out, _, _, _, _, _, hin, hout, _, _, _, hAs_eq⟩ :=
+    · obtain ⟨absIds, A_in, A_out, _, _, _, _, _, _, hin, hout, _, _, _, _, _, _, _, _, _, rfl⟩ :=
         InstSig.abs_spec hinst hni
-      rcases hAs_eq with ⟨_, rfl⟩
       refine pendingProjSlotWF_pushAbsList_no_pending_nl hslot_n fun A hA p hp => ?_
-      obtain ⟨⟨_, r⟩, hm, rfl⟩ := List.mem_map.mp hA
-      have hr := (List.of_mem_zip hm).2
-      rcases List.mem_append.mp hp with h₁ | h₂
-      · exact ProjInputs.no_pending_nl (hin r hr) p h₁
-      · exact ProjOutput.no_pending_nl hout r p h₂
+      rcases List.mem_append.mp hA with hA | hst
+      · obtain ⟨⟨_, r⟩, hm, rfl⟩ := List.mem_map.mp hA
+        have hr := (List.of_mem_zip hm).2
+        rcases List.mem_append.mp hp with h₁ | h₂
+        · exact ProjInputs.no_pending_nl (hin r hr) p h₁
+        · exact ProjOutput.no_pending_nl hout r p h₂
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst; cases hp
     · refine hinst.preserves_pendingProjSlotWF hpend_n hslot_n (hparams_noRef hni) (fun ℓ => ?_)
         (fun ℓ ⟨v, hv, hbm⟩ B hB => ?_)
       · rcases (EvalArgs.borrowMut_inv_cw_nl hΩ₀ hargs ℓ).1 with ⟨_, hle⟩ | ⟨_, hz⟩ <;>
@@ -4538,6 +4598,7 @@ private theorem projInputNested_projs_info_nl {Ω : State} {regions : List Regio
         cases hwb with
         | symbolic hnb _ _ _ => simp [Ty.hasBorrows] at hnb
         | «mut» _ hnb _ _ _ => simp [hbor] at hnb
+        | staticMut hnb _ _ _ _ _ _ _ => simp [hbor] at hnb
       | mutNested _ _ _ _ hw_in => exact hw_in
     have ⟨h0, h1⟩ := ih hns_in hwt_in
     by_cases he : (r == ρ') = Bool.true
@@ -5999,22 +6060,78 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
   have hproj_n := evalArgs_preserves_stateProjWF_nl hΩ₀ hproj₀ hargs
   have hp := evalArgs_proj_props_nl hΩ₀.allUniqueAbs hΩ₀.uniqueSym hargs
   have hnotAbs : h.insideAbs = Bool.false := ResolvePlace.insideAbs_false_of_ne_imm hres (by decide)
+  have hfm_congr : ∀ {α β : Type} (xs : List α) (f g : α → List β),
+      (∀ x ∈ xs, f x = g x) → xs.flatMap f = xs.flatMap g := by
+    intro α β xs f g
+    induction xs with
+    | nil => intro _; rfl
+    | cons x xs ih =>
+      intro h
+      simp only [List.flatMap_cons, h x List.mem_cons_self,
+        ih fun y hy => h y (List.mem_cons_of_mem _ hy)]
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnd hf hwt hin hout hshr hdisj hpart hopq hnest hself noPureShr =>
+  | @mk A_in A_out absIds _ hlen hnd hf hwt hin hout hshr hdisj hpart hopq hnest hself noPureShr staticId _ _ hnoStaticReg _ hretShape =>
+    have hnoStaticMem : staticRegion ∉ regions := fun hm => by
+      rw [List.contains_iff_mem.mpr hm] at hnoStaticReg; cases hnoStaticReg
     obtain ⟨hin_vals_noSym, hin_projs_cases, hin_pb_cnt_le⟩ := projInputs_symWFInfo_nl hwt hin
     obtain ⟨_, _, hout_inValNoRef, hout_absValFresh,
       _, hout_projsSpec, hout_projsAtMostOne⟩ := projOutput_symWFInfo_nl hout
-    refine stateProjWF_of_symWFInfo_nl hproj_n hp.2.2.2.1 hndReg habs hnotAbs
+    let regions' := regions ++ [staticRegion]
+    have hndReg' : regions'.Nodup := nodup_append_staticRegion hndReg hnoStaticReg
+    let A_in_v' : RegionVar → List Val := fun r => if regions.contains r then (A_in r).1 else []
+    let A_in_p' : RegionVar → List AbsProj := fun r => if regions.contains r then (A_in r).2 else []
+    have hout_st_p : (A_out staticRegion).2 = [] := (hout.staticRegion_spec hretShape).1
+    have hpart' : InstSig.projPartitionOk Ω_n (regions'.flatMap A_in_p') = Bool.true := by
+      have heq_fm : regions'.flatMap A_in_p' = regions.flatMap (fun ρ => (A_in ρ).2) := by
+        simp only [regions', List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+          A_in_p', hnoStaticReg, Bool.false_eq_true, ↓reduceIte, List.append_nil]
+        exact hfm_congr regions _ _ fun r hr => by simp [hr]
+      rwa [heq_fm]
+    refine stateProjWF_of_symWFInfo_nl (regions := regions') (A_in_vals := A_in_v') (A_in_projs := A_in_p')
+      hproj_n hp.2.2.2.1 hndReg' habs hnotAbs
       hlook hupd hall_fin hlm_fin hbm_fin
-      hin_vals_noSym hin_projs_cases hin_pb_cnt_le
+      (fun r hr w hw => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_v', List.contains_iff_mem.mpr hr, ↓reduceIte] at hw
+          exact hin_vals_noSym r hr w hw
+        · rw [List.mem_singleton.mp hst] at hw; simp [A_in_v', hnoStaticMem] at hw)
+      (fun r hr p hp => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_p', List.contains_iff_mem.mpr hr, ↓reduceIte] at hp
+          exact hin_projs_cases r hr p hp
+        · rw [List.mem_singleton.mp hst] at hp; simp [A_in_p', hnoStaticMem] at hp)
+      (fun r hr σ => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_p', List.contains_iff_mem.mpr hr, ↓reduceIte]
+          exact hin_pb_cnt_le r hr σ
+        · rw [List.mem_singleton.mp hst]; simp [A_in_p', hnoStaticMem])
       hout_inValNoRef hout_absValFresh
       hout_projsSpec hout_projsAtMostOne
-      (projOutput_containsSym_fresh_nl hout) hpart
+      (projOutput_containsSym_fresh_nl hout) hpart'
       ?_ ?_ ?_
     · intro A hA
-      obtain ⟨⟨id, r⟩, hmem, rfl⟩ := List.mem_map.mp hA
-      exact .inr ⟨r, (List.of_mem_zip hmem).2, rfl, rfl, rfl⟩
-    · intro p _; rw [List.map_map]; exact flatZip_countP_sum_nl (A_in := A_in) (A_out := A_out) noPureShr p hlen
+      rcases List.mem_append.mp hA with hA | hst
+      · obtain ⟨⟨id, r⟩, hmem, rfl⟩ := List.mem_map.mp hA
+        have hr := (List.of_mem_zip hmem).2
+        exact .inr ⟨r, List.mem_append_left _ hr, by simp [A_in_v', hr], by simp [A_in_p', hr], rfl⟩
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+        exact .inr ⟨staticRegion, List.mem_append_right _ List.mem_cons_self,
+          by simp [A_in_v', hnoStaticMem], by simp [A_in_p', hnoStaticMem, hout_st_p], rfl⟩
+    · intro p _
+      have hst_cnt : ((mkStaticOutAbs staticId (A_out staticRegion).1).map fun A => A.projs.countP p).sum = 0 := by
+        cases (A_out staticRegion).1 <;> simp [mkStaticOutAbs]
+      rw [List.map_append, List.sum_append, hst_cnt, Nat.add_zero, List.map_map]
+      have hfz : ((absIds.zip regions).map
+          ((fun A : RegionAbs => List.countP p A.projs) ∘ fun (id, ρ) =>
+            { absId := id, regions := [ρ], vals := (A_in ρ).1 ++ (A_out ρ).1,
+              projs := (A_in ρ).2 ++ (A_out ρ).2, noPureShr := noPureShr })).sum =
+          (regions.map fun r => ((A_in r).2 ++ (A_out r).2).countP p).sum :=
+        flatZip_countP_sum_nl (A_in := A_in) (A_out := A_out) noPureShr p hlen
+      rw [hfz]
+      simp only [regions', List.map_append, List.sum_append, List.map_cons, List.map_nil,
+        List.sum_cons, List.sum_nil, A_in_p', hnoStaticReg, Bool.false_eq_true, ↓reduceIte,
+        hout_st_p, List.nil_append, List.countP_nil, Nat.add_zero]
+      congr 1; exact List.map_congr_left fun r hr => by simp [hr]
     · intro σ
       let f_l : AbsProj → Bool := fun p => p.isProjLoans && (p.symId == σ)
       have h_in0 : ∀ r ∈ regions, ((A_in r).2.filter f_l).flatMap AbsProj.regions = [] := fun r hr => by
@@ -6022,9 +6139,17 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
         have hqm := List.mem_filter.mp hq
         obtain ⟨_, _, rfl, _⟩ := hin_projs_cases r hr q hqm.1
         simp [f_l, AbsProj.isProjLoans] at hqm
+      have hst_fm : ((mkStaticOutAbs staticId (A_out staticRegion).1).flatMap
+          fun A => (A.projs.filter f_l).flatMap AbsProj.regions) = [] := by
+        cases (A_out staticRegion).1 <;> simp [mkStaticOutAbs]
+      rw [List.flatMap_append, hst_fm, List.append_nil]
+      simp only [regions', List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+        hout_st_p, List.filter_nil, List.append_nil]
       exact flatZip_projLoans_sublist_nl noPureShr σ f_l hlen h_in0
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _
-      hnested hself hndR hlen hlenPipe hndAbs hf hwt hin hA_in hout hshr hdisj hpart hopq _ _ pipeChildTys mainChildTys noPureShr =>
+      hnested hself hndR hlen hlenPipe hndAbs hf hwt hin hA_in hout hshr hdisj hpart hopq _ _ pipeChildTys mainChildTys noPureShr staticId _ _ hnoStaticReg _ hretShape =>
+    have hnoStaticMem : staticRegion ∉ regions := fun hm => by
+      rw [List.contains_iff_mem.mpr hm] at hnoStaticReg; cases hnoStaticReg
     obtain ⟨hin_vals_noSym, hin_projs_cases, hin_pb_cnt_le⟩ :=
       projInputsNested_symWFInfo_nl (hnsum hnested) hwt hin
     have hin_vals_noSym' : ∀ r ∈ regions, ∀ w ∈ (A_in r).1, ∀ σ τ,
@@ -6038,45 +6163,88 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
       fun r hr => projInputsNested_pending_only_nl (hin r hr)
     have hpipe_out : ∀ r p, p ∈ P_out r → p.isPendingProjBorrows = Bool.true :=
       projOutputNested_pending_only_nl hout
-    refine stateProjWF_of_symWFInfo_nl hproj_n hp.2.2.2.1 hndReg habs hnotAbs
+    let regions' := regions ++ [staticRegion]
+    have hndReg' : regions'.Nodup := nodup_append_staticRegion hndReg hnoStaticReg
+    let A_in_v' : RegionVar → List Val := fun r => if regions.contains r then (A_in r).1 else []
+    let A_in_p' : RegionVar → List AbsProj := fun r => if regions.contains r then (A_in r).2 else []
+    have hout_st_p : (A_out staticRegion).2 = [] := (hout.staticRegion_spec hretShape).1
+    have hpart' : InstSig.projPartitionOk Ω_n (regions'.flatMap A_in_p') = Bool.true := by
+      have heq_fm : regions'.flatMap A_in_p' = regions.flatMap (fun ρ => (A_in ρ).2) := by
+        simp only [regions', List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+          A_in_p', hnoStaticReg, Bool.false_eq_true, ↓reduceIte, List.append_nil]
+        exact hfm_congr regions _ _ fun r hr => by simp [hr]
+      rwa [heq_fm]
+    refine stateProjWF_of_symWFInfo_nl (regions := regions') (A_in_vals := A_in_v') (A_in_projs := A_in_p')
+      hproj_n hp.2.2.2.1 hndReg' habs hnotAbs
       hlook hupd hall_fin hlm_fin hbm_fin
-      hin_vals_noSym' hin_projs_cases hin_pb_cnt_le
+      (fun r hr w hw => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_v', List.contains_iff_mem.mpr hr, ↓reduceIte] at hw
+          exact hin_vals_noSym' r hr w hw
+        · rw [List.mem_singleton.mp hst] at hw; simp [A_in_v', hnoStaticMem] at hw)
+      (fun r hr p hp => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_p', List.contains_iff_mem.mpr hr, ↓reduceIte] at hp
+          exact hin_projs_cases r hr p hp
+        · rw [List.mem_singleton.mp hst] at hp; simp [A_in_p', hnoStaticMem] at hp)
+      (fun r hr σ => by
+        rcases List.mem_append.mp hr with hr | hst
+        · simp only [A_in_p', List.contains_iff_mem.mpr hr, ↓reduceIte]
+          exact hin_pb_cnt_le r hr σ
+        · rw [List.mem_singleton.mp hst]; simp [A_in_p', hnoStaticMem])
       hout_inValNoRef hout_absValFresh
       hout_projsSpec hout_projsAtMostOne
-      (projOutputNested_containsSym_fresh_nl hout) hpart
+      (projOutputNested_containsSym_fresh_nl hout) hpart'
       ?_ ?_ ?_
     · intro A hA
-      unfold buildNestedAbsList at hA
-      obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hA
-      by_cases hc : (nestedInnerRegionsOf regions paramTys retTy).contains r
-      · simp only [hc, ↓reduceIte] at hAr
-        rcases List.mem_cons.mp hAr with rfl | hAr'
-        · left; refine ⟨rfl, fun p hp => ?_⟩
-          rcases List.mem_append.mp hp with hp_in | hp_out
-          · have hpl := hpipe_in r hr p hp_in
-            cases p <;> simp [AbsProj.isPendingProjLoans] at hpl <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
-          · have hpb := hpipe_out r p hp_out
-            cases p <;> simp [AbsProj.isPendingProjBorrows] at hpb <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
-        · rw [List.mem_singleton] at hAr'; subst hAr'
-          right; exact ⟨r, hr, rfl, rfl, rfl⟩
-      · simp only [hc, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hAr
-        subst hAr; right; exact ⟨r, hr, rfl, rfl, rfl⟩
+      rcases List.mem_append.mp hA with hA | hst
+      · unfold buildNestedAbsList at hA
+        obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hA
+        by_cases hc : (nestedInnerRegionsOf regions paramTys retTy).contains r
+        · simp only [hc, ↓reduceIte] at hAr
+          rcases List.mem_cons.mp hAr with rfl | hAr'
+          · left; refine ⟨rfl, fun p hp => ?_⟩
+            rcases List.mem_append.mp hp with hp_in | hp_out
+            · have hpl := hpipe_in r hr p hp_in
+              cases p <;> simp [AbsProj.isPendingProjLoans] at hpl <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
+            · have hpb := hpipe_out r p hp_out
+              cases p <;> simp [AbsProj.isPendingProjBorrows] at hpb <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
+          · rw [List.mem_singleton] at hAr'; subst hAr'
+            right; exact ⟨r, List.mem_append_left _ hr, by simp [A_in_v', hr], by simp [A_in_p', hr], rfl⟩
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hAr
+          subst hAr; right; exact ⟨r, List.mem_append_left _ hr, by simp [A_in_v', hr], by simp [A_in_p', hr], rfl⟩
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+        right; exact ⟨staticRegion, List.mem_append_right _ List.mem_cons_self,
+          by simp [A_in_v', hnoStaticMem], by simp [A_in_p', hnoStaticMem, hout_st_p], rfl⟩
     · intro p hp_pend
+      have hst_cnt : ((mkStaticOutAbs staticId (A_out staticRegion).1).map fun A => A.projs.countP p).sum = 0 := by
+        cases (A_out staticRegion).1 <;> simp [mkStaticOutAbs]
+      rw [List.map_append, List.sum_append, hst_cnt, Nat.add_zero]
       unfold buildNestedAbsList
-      refine buildNestedAbsList_countP_sum_nl _ _ _ _ P_in P_out A_in A_out pipeChildTys mainChildTys noPureShr p fun r hr => ?_
-      rw [List.countP_eq_zero]; intro q hq hqp
-      rcases List.mem_append.mp hq with h1 | h2
-      · have hpl := hpipe_in r hr q h1
-        have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false := by
-          cases q <;> simp [AbsProj.isPendingProjLoans] at hpl <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
-        rw [hp_pend q h0] at hqp; cases hqp
-      · have hpb := hpipe_out r q h2
-        have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false := by
-          cases q <;> simp [AbsProj.isPendingProjBorrows] at hpb <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
-        rw [hp_pend q h0] at hqp; cases hqp
+      rw [buildNestedAbsList_countP_sum_nl _ _ _ _ P_in P_out A_in A_out pipeChildTys mainChildTys noPureShr p (fun r hr => by
+        rw [List.countP_eq_zero]; intro q hq hqp
+        rcases List.mem_append.mp hq with h1 | h2
+        · have hpl := hpipe_in r hr q h1
+          have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false := by
+            cases q <;> simp [AbsProj.isPendingProjLoans] at hpl <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
+          rw [hp_pend q h0] at hqp; cases hqp
+        · have hpb := hpipe_out r q h2
+          have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false := by
+            cases q <;> simp [AbsProj.isPendingProjBorrows] at hpb <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
+          rw [hp_pend q h0] at hqp; cases hqp)]
+      simp only [regions', List.map_append, List.sum_append, List.map_cons, List.map_nil,
+        List.sum_cons, List.sum_nil, A_in_p', hnoStaticReg, Bool.false_eq_true, ↓reduceIte,
+        hout_st_p, List.nil_append, List.countP_nil, Nat.add_zero]
+      congr 1; exact List.map_congr_left fun r hr => by simp [hr]
     · intro σ
-      unfold buildNestedAbsList
       let f_l : AbsProj → Bool := fun p => p.isProjLoans && (p.symId == σ)
+      have hst_fm : ((mkStaticOutAbs staticId (A_out staticRegion).1).flatMap
+          fun A => (A.projs.filter f_l).flatMap AbsProj.regions) = [] := by
+        cases (A_out staticRegion).1 <;> simp [mkStaticOutAbs]
+      rw [List.flatMap_append, hst_fm, List.append_nil]
+      simp only [regions', List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+        hout_st_p, List.filter_nil, List.append_nil]
+      unfold buildNestedAbsList
       refine buildNestedAbsList_projLoans_sublist_nl _ _ _ _ P_in P_out A_in A_out pipeChildTys mainChildTys noPureShr f_l
         (fun r hr => by
           rw [List.flatMap_eq_nil_iff]; intro q hq
@@ -6117,7 +6285,7 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
     state_not_freshSym_of_proj_nl (hp.1 ▸ hA_pb) hmem_pb (by simp [AbsProj.containsSym])
   have hno_vals_n : ¬ Ω_n.containsValsSym σ := (hp.2.2.2.2.2 σ hnfr₀ hno_vals₀).1
   cases hinst with
-  | @mk A_in A_out absIds _ hlen _ _ hwt hin hout _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen _ _ hwt hin hout _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     obtain ⟨hin_vals_noSym, hin_projs_cases, _⟩ := projInputs_symWFInfo_nl hwt hin
     have hout_sym := projOutput_containsSym_fresh_nl hout
     obtain ⟨_, _, _, _, _, hout_projsSpec, _⟩ := projOutput_symWFInfo_nl hout
@@ -6127,25 +6295,30 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
       rw [habs_fin] at hA
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact hno_pl₀ A (hp.1 ▸ hΩ) q hq hpl heq
-      · obtain ⟨⟨id, r⟩, hm_z, rfl⟩ := List.mem_map.mp hAs
-        have hr := (List.of_mem_zip hm_z).2
-        rcases List.mem_append.mp hq with hq_in | hq_out
-        · obtain ⟨_, _, rfl, _⟩ := hin_projs_cases r hr q hq_in
-          simp [AbsProj.isProjLoans] at hpl
-        · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_projsSpec r q hq_out
-          simp only [AbsProj.symId] at heq; subst heq
-          exact hnfr_n hfr
+      · rcases List.mem_append.mp hAs with hAs | hst
+        · obtain ⟨⟨id, r⟩, hm_z, rfl⟩ := List.mem_map.mp hAs
+          have hr := (List.of_mem_zip hm_z).2
+          rcases List.mem_append.mp hq with hq_in | hq_out
+          · obtain ⟨_, _, rfl, _⟩ := hin_projs_cases r hr q hq_in
+            simp [AbsProj.isProjLoans] at hpl
+          · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_projsSpec r q hq_out
+            simp only [AbsProj.symId] at heq; subst heq
+            exact hnfr_n hfr
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst; cases hq
     · intro hcv
       rcases hfin_vals σ hcv with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
       · exact hno_vals_n h_n
       · exact hnfr_n (hout_sym.1 σ h_vo)
-      · obtain ⟨⟨id, r⟩, hm_z, rfl⟩ := List.mem_map.mp hB
-        have hr := (List.of_mem_zip hm_z).2
-        rcases List.mem_append.mp hw with hw_in | hw_out
-        · have := (hin_vals_noSym r hr w hw_in σ .bool).2.2.1; rw [this] at hcw; cases hcw
-        · exact hnfr_n (hout_sym.2 r w σ hw_out hcw)
+      · rcases List.mem_append.mp hB with hB | hst
+        · obtain ⟨⟨id, r⟩, hm_z, rfl⟩ := List.mem_map.mp hB
+          have hr := (List.of_mem_zip hm_z).2
+          rcases List.mem_append.mp hw with hw_in | hw_out
+          · have := (hin_vals_noSym r hr w hw_in σ .bool).2.2.1; rw [this] at hcw; cases hcw
+          · exact hnfr_n (hout_sym.2 r w σ hw_out hcw)
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+          exact hnfr_n (hout_sym.2 staticRegion w σ hw hcw)
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _
-      hnested _ _ _ _ _ _ hwt hin hA_in hout _ _ _ _ _ _ _ _ =>
+      hnested _ _ _ _ _ _ hwt hin hA_in hout _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     obtain ⟨hin_vals_noSym, hin_projs_cases, _⟩ := projInputsNested_symWFInfo_nl (hnsum hnested) hwt hin
     have hout_sym := projOutputNested_containsSym_fresh_nl hout
     obtain ⟨_, _, _, _, _, hout_projsSpec, _⟩ := projOutputNested_symWFInfo_nl hout
@@ -6157,47 +6330,52 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
       rw [habs_fin] at hA
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact hno_pl₀ A (hp.1 ▸ hΩ) q hq hpl heq
-      · unfold buildNestedAbsList at hAs
-        obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hAs
-        by_cases hc : (nestedInnerRegionsOf regions paramTys retTy).contains r <;>
-          simp only [hc, ↓reduceIte, Bool.false_eq_true, List.mem_cons, List.not_mem_nil, or_false] at hAr
-        · rcases hAr with rfl | rfl
-          · rcases List.mem_append.mp hq with h1 | h2
-            · have := hpipe_in r hr q h1
-              cases q <;> simp [AbsProj.isPendingProjLoans] at this <;> simp [AbsProj.isProjLoans] at hpl
-            · have := hpipe_out r q h2
-              cases q <;> simp [AbsProj.isPendingProjBorrows] at this <;> simp [AbsProj.isProjLoans] at hpl
-          · rcases List.mem_append.mp hq with hq_in | hq_out
+      · rcases List.mem_append.mp hAs with hAs | hst
+        · unfold buildNestedAbsList at hAs
+          obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hAs
+          by_cases hc : (nestedInnerRegionsOf regions paramTys retTy).contains r <;>
+            simp only [hc, ↓reduceIte, Bool.false_eq_true, List.mem_cons, List.not_mem_nil, or_false] at hAr
+          · rcases hAr with rfl | rfl
+            · rcases List.mem_append.mp hq with h1 | h2
+              · have := hpipe_in r hr q h1
+                cases q <;> simp [AbsProj.isPendingProjLoans] at this <;> simp [AbsProj.isProjLoans] at hpl
+              · have := hpipe_out r q h2
+                cases q <;> simp [AbsProj.isPendingProjBorrows] at this <;> simp [AbsProj.isProjLoans] at hpl
+            · rcases List.mem_append.mp hq with hq_in | hq_out
+              · obtain ⟨_, _, rfl, _⟩ := hin_projs_cases r hr q hq_in
+                simp [AbsProj.isProjLoans] at hpl
+              · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_projsSpec r q hq_out
+                simp only [AbsProj.symId] at heq; subst heq
+                exact hnfr_n hfr
+          · subst hAr
+            rcases List.mem_append.mp hq with hq_in | hq_out
             · obtain ⟨_, _, rfl, _⟩ := hin_projs_cases r hr q hq_in
               simp [AbsProj.isProjLoans] at hpl
             · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_projsSpec r q hq_out
               simp only [AbsProj.symId] at heq; subst heq
               exact hnfr_n hfr
-        · subst hAr
-          rcases List.mem_append.mp hq with hq_in | hq_out
-          · obtain ⟨_, _, rfl, _⟩ := hin_projs_cases r hr q hq_in
-            simp [AbsProj.isProjLoans] at hpl
-          · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_projsSpec r q hq_out
-            simp only [AbsProj.symId] at heq; subst heq
-            exact hnfr_n hfr
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst; cases hq
     · intro hcv
       rcases hfin_vals σ hcv with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
       · exact hno_vals_n h_n
       · exact hnfr_n (hout_sym.1 σ h_vo)
-      · unfold buildNestedAbsList at hB
-        obtain ⟨r, hr, hBr⟩ := List.mem_flatMap.mp hB
-        by_cases hc : (nestedInnerRegionsOf regions paramTys retTy).contains r <;>
-          simp only [hc, ↓reduceIte, Bool.false_eq_true, List.mem_cons, List.not_mem_nil, _root_.or_false] at hBr
-        · rcases hBr with rfl | rfl
-          · cases hw
-          · rw [hA_in r hr] at hw
+      · rcases List.mem_append.mp hB with hB | hst
+        · unfold buildNestedAbsList at hB
+          obtain ⟨r, hr, hBr⟩ := List.mem_flatMap.mp hB
+          by_cases hc : (nestedInnerRegionsOf regions paramTys retTy).contains r <;>
+            simp only [hc, ↓reduceIte, Bool.false_eq_true, List.mem_cons, List.not_mem_nil, _root_.or_false] at hBr
+          · rcases hBr with rfl | rfl
+            · cases hw
+            · rw [hA_in r hr] at hw
+              rcases List.mem_append.mp hw with hw_in | hw_out
+              · have := (hin_vals_noSym r hr w hw_in σ .bool).2.2.1; rw [this] at hcw; cases hcw
+              · exact hnfr_n (hout_sym.2 r w σ hw_out hcw)
+          · subst hBr; rw [hA_in r hr] at hw
             rcases List.mem_append.mp hw with hw_in | hw_out
             · have := (hin_vals_noSym r hr w hw_in σ .bool).2.2.1; rw [this] at hcw; cases hcw
             · exact hnfr_n (hout_sym.2 r w σ hw_out hcw)
-        · subst hBr; rw [hA_in r hr] at hw
-          rcases List.mem_append.mp hw with hw_in | hw_out
-          · have := (hin_vals_noSym r hr w hw_in σ .bool).2.2.1; rw [this] at hcw; cases hcw
-          · exact hnfr_n (hout_sym.2 r w σ hw_out hcw)
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hst
+          exact hnfr_n (hout_sym.2 staticRegion w σ hw hcw)
 
 theorem callSymbolic_full_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     {regions : List RegionVar} {paramTys : List Ty} {args : List Operand} {argVals : List Val}
@@ -6210,7 +6388,7 @@ theorem callSymbolic_full_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
     (hargs : EvalArgs m Ω₀ args argVals Ω_n)
     (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
-    (hndReg : regions.Nodup) (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
+    (hndReg : regions.Nodup) (hret_regs : ∀ ρ ∈ retTy.nonStaticRegions, ρ ∈ regions)
     (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true)
     (hparams_noRef : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       ∀ τ ∈ paramTys, τ.noRefInRef = Bool.true)

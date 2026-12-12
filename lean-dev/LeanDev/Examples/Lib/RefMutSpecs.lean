@@ -1724,7 +1724,8 @@ def refcell3BorrowMutFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = B
       (by
         have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
         simp [LLBCSharp.EraseReturn, refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+          LLBCSharp.Ty.hasNonStaticMutBorrows,
           LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
           LLBC.ModelTy.LeanTy, refMutSpec, refCellSpec, hm_any, LLBCSharp.eraseTy]))
       (refcell3BorrowMutCore τ rcid)
@@ -1992,7 +1993,8 @@ def refmutDerefMutFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool
         have h_ed_nil : ([] : List LLBC.RegionVar).eraseDups = [] := rfl
         simp [LLBCSharp.EraseReturnNested, LLBCSharp.EraseBackTupleNested,
           LLBCSharp.EraseBackRegionNested, refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+          LLBCSharp.Ty.hasNonStaticMutBorrows,
           LLBCSharp.isNestedInnerRegion, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
           LLBC.TyList.hasBorrows, LLBC.AdtSpec.flatMut, LLBCSharp.Ty.flatMut, LLBC.TyList.flatMut,
           LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion, LLBC.TyList.containsRegion,
@@ -2028,7 +2030,8 @@ def refmutDropFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.fal
       (by
         have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
         simp [LLBCSharp.EraseReturn, refmutDropSigOf, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+          LLBCSharp.Ty.hasNonStaticMutBorrows,
           LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, refMutSpec, hm_any,
           LLBCSharp.eraseTy]))
       (refmutDropCore τ rm)
@@ -2138,7 +2141,15 @@ theorem refmutDerefMut_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
         (toSymbolicTy τ).hasSelfNestedMut) = Bool.false
       rw [hnb, hp.2.2.2.1]
       rfl
-    simp [funDeclNestedSigWF, ExternFunNested.toSymbolicStub, refmutDerefMutSigOf,
+    have hsso_tau : (toSymbolicTy τ).staticShapeOk = Bool.true :=
+      LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb
+    have hcs_tau : (toSymbolicTy τ).containsRegion LLBCSharp.staticRegion = Bool.false :=
+      (hp.2.2.2.2.2.2 LLBCSharp.staticRegion).1
+    have hcs_llbc : τ.containsRegion LLBCSharp.staticRegion = Bool.false :=
+      (llbcTy_containsRegion_false_both LLBCSharp.staticRegion).2.2 τ hnb_llbc
+    simp [funDeclNestedSigWF, LLBCSharp.FunDecl.regionsStaticWF,
+      LLBCSharp.Ty.staticShapeOk, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+      ExternFunNested.toSymbolicStub, refmutDerefMutSigOf,
       LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       LLBCSharp.Ty.allRegions, LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, refMutSpec,
       LLBCSharp.wellShapedNested2Sig, LLBCSharp.nestedInnerRegionsOf,
@@ -2155,8 +2166,9 @@ theorem refmutDerefMut_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
       LLBCSharp.outerChildDataTysSig, LLBCSharp.Ty.mayEmitDirectMutProj,
       LLBCSharp.Ty.noNestedMutUnderRegion, LLBCSharp.Ty.nestedChildEraseOk,
       LLBCSharp.Ty.nestedRetChildPairs, LLBCSharp.Ty.hasNestedMut,
-      hnb, hnb_llbc, hall_llbc, hcr0_llbc, hcr1_llbc,
+      hnb, hnb_llbc, hall_llbc, hcr0_llbc, hcr1_llbc, hsso_tau, hcs_tau, hcs_llbc,
       hp.1, hp.2.2.2.2.1, hp0.2.1, hp1.2.1, h_ed1, h_ed_nil, h_nm_tau, h_hsn1, h_hsn2]
+    exact ⟨⟨by decide, by decide⟩, .inl (by decide)⟩
 
 theorem refmutDrop_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "refmut_drop") :

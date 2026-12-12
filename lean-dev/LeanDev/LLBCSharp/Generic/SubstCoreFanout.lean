@@ -43,15 +43,17 @@ def ValidTySubstMulti (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
     (tp.noBorrows = true → τs.hasBorrows = false) ∧
     (∀ ρ ∈ τs.allRegions, ρ ∉ fnRegions) ∧
     (∀ tp' ∈ tps, tp'.id ≠ tp.id →
-      ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions)
+      ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions) ∧
+    τs.containsRegion LLBCSharp.staticRegion = false ∧
+    (tp.isStatic = true → τs.nonStaticRegions = [])
 
 theorem ValidTySubstMulti.of_validTySubst {tps : List TyParamDecl}
     {fnRegions : List LLBC.RegionVar} {θ : TySubst}
     (h : ValidTySubst tps fnRegions θ) :
     ValidTySubstMulti tps fnRegions θ := by
   intro tp htp
-  rcases h tp htp with ⟨h3, h4, h5, h6, _, h8, h9, h10, h11, h12, h13, h14⟩
-  exact ⟨h3, h4, h5, h6, h8, h9, h10, h11, h12, h13, h14⟩
+  rcases h tp htp with ⟨h3, h4, h5, h6, _, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩
+  exact ⟨h3, h4, h5, h6, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩
 
 /-- Decidable checker for `ValidTySubstMulti` (for 1-line `by decide` instantiation proofs). -/
 def validTySubstMultiBool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
@@ -69,19 +71,21 @@ def validTySubstMultiBool (tps : List TyParamDecl) (fnRegions : List LLBC.Region
     (!tp.isSync || τ.isSync) &&
     (!tp.noBorrows || !τs.hasBorrows) &&
     τs.allRegions.all (fun ρ => !fnRegions.contains ρ) &&
-    tps.all fun tp' =>
+    (tps.all fun tp' =>
       (tp'.id == tp.id) ||
-      τs.allRegions.all (fun ρ => !(LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains ρ)
+      τs.allRegions.all (fun ρ => !(LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains ρ)) &&
+    !τs.containsRegion LLBCSharp.staticRegion &&
+    (!tp.isStatic || τs.nonStaticRegions.isEmpty)
 
 theorem validTySubstMultiBool_sound {tps : List TyParamDecl} {fnRegions : List LLBC.RegionVar}
     {θ : TySubst} (h : validTySubstMultiBool tps fnRegions θ = true) :
     ValidTySubstMulti tps fnRegions θ := by
   intro tp htp
   simp only [validTySubstMultiBool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
-    Bool.or_eq_true, beq_iff_eq] at h
+    Bool.or_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   have htp_ok := h tp htp
-  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
-  refine ⟨h3, h4, h5, h6, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩
+  refine ⟨h3, h4, h5, h6, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h15, ?_⟩
   · intro hc; simp [hc] at h8; exact h8
   · intro hf; simp [hf] at h9; exact h9
   · intro hs; simp [hs] at h10; exact h10
@@ -97,6 +101,91 @@ theorem validTySubstMultiBool_sound {tps : List TyParamDecl} {fnRegions : List L
     · have hfalse := hdisj ρ hρ
       rw [List.contains_iff_mem.mpr hmem] at hfalse
       cases hfalse
+  · intro hst; simp [hst] at h16; exact h16
+
+theorem ValidTySubstMulti.not_containsStatic {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegions θ) {tp : TyParamDecl} (htp : tp ∈ tps) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false :=
+  (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.1
+
+theorem ValidTySubstMulti.isStatic_nonStaticRegions_nil {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegions θ) {tp : TyParamDecl} (htp : tp ∈ tps)
+    (hst : tp.isStatic = true) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions = [] :=
+  (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2 hst
+
+theorem ValidTySubstMulti.nonStaticRegions_eq_allRegions {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegions θ) {tp : TyParamDecl} (htp : tp ∈ tps) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions =
+      (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions :=
+  LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hval.not_containsStatic htp)
+
+theorem ValidTySubstMulti.instRegions_eq {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegions θ) (baseRegions : List LLBC.RegionVar) :
+    instRegions tps baseRegions θ =
+      baseRegions ++ dedupRegionsAux baseRegions
+        (tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)) :=
+  instRegions_eq_of_not_containsStatic baseRegions θ fun _ htp => hval.not_containsStatic htp
+
+theorem ValidTySubstMulti.instOutlives_eq {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegions θ)
+    (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar)) :
+    instOutlives tps baseOutlives θ =
+      baseOutlives ++ tps.flatMap (fun tp =>
+        (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap fun ρ_in =>
+          tp.outlivesRegions.map fun ρ_out => (ρ_in, ρ_out)) :=
+  instOutlives_eq_of_not_containsStatic baseOutlives θ fun _ htp => hval.not_containsStatic htp
+
+theorem substGTySym_staticShapeOk_multi {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    {τ : GTy} (h : τ.staticShapeOkOf tps = true) :
+    (substGTySym θ τ).staticShapeOk = true :=
+  substGTySym_staticShapeOk_of_tp tps θ
+    (fun _ htp => LLBCSharp.Ty.staticShapeOk_of_containsStatic_false (hval.not_containsStatic htp))
+    (fun _ htp => (hval _ htp).2.2.2.1)
+    (fun _ htp => (hval _ htp).2.2.2.2.2.2.2.2.1)
+    (fun _ htp _ => hval.not_containsStatic htp) h
+
+theorem substGPlaceSym_staticShapeOk_multi {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    {p : GPlace} (h : p.staticShapeOkGen tps = true) :
+    (substGPlaceSym θ p).staticShapeOk = true :=
+  toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ
+    (fun _ => substGTySym_staticShapeOk_multi hval) p h
+
+theorem substGOperandSym_staticShapeOk_multi {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    {o : GOperand} (h : o.staticShapeOkGen tps = true) :
+    (substGOperandSym θ o).staticShapeOk = true :=
+  toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ
+    (fun _ => substGTySym_staticShapeOk_multi hval) o h
+
+theorem substGRvalSym_staticShapeOk_multi {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    {rv : GRval} (h : rv.staticShapeOkGen tps = true) :
+    (substGRvalSym θ rv).staticShapeOk = true :=
+  toSymbolicRval_substGRval_staticShapeOk_of_tp tps θ
+    (fun _ => substGTySym_staticShapeOk_multi hval) rv h
+
+theorem substGStmtSym_staticShapeOk_multi {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    {s : GStmt} (h : s.staticShapeOkGen tps = true) :
+    (substGStmtSym θ s).staticShapeOk = true :=
+  toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ
+    (fun _ => substGTySym_staticShapeOk_multi hval) s h
+
+theorem substGTySym_hasNonStaticMutBorrows_false_multi {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    {τ : GTy} (h : τ.hasNonStaticMutBorrowsGen tps = false) :
+    (substGTySym θ τ).hasNonStaticMutBorrows = false :=
+  substGTySym_hasNonStaticMut_false_of_tp tps θ
+    (fun _ htp => ⟨(hval _ htp).2.2.2.2.2.2.2.2.1,
+      fun hst => hval.isStatic_nonStaticRegions_nil htp hst⟩) τ h
 
 private theorem find_tvar_mem_eq {tps : List TyParamDecl} {α : TyVar} {tp : TyParamDecl}
     (hfind : tps.find? (·.id == α) = some tp) :
@@ -525,7 +614,7 @@ theorem instRegions_eq_append_flat_multi {gfd : GFunDecl} {θ : TySubst}
     instRegions gfd.tyParams gfd.regions θ =
       gfd.regions ++ gfd.implicitRegions.flatMap
         (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups) := by
-  dsimp only [instRegions]
+  rw [hval.instRegions_eq]
   have himp_part :
       (gfd.tyParams.flatMap fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) =
       gfd.implicitRegions.flatMap (fun (tp, _) => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) := by
@@ -602,7 +691,7 @@ theorem instRegions_eq_append_flat_multi {gfd : GFunDecl} {θ : TySubst}
         rcases hρ₂ with ⟨q, hq, hρq⟩
         have hq_mem : q.1 ∈ gfd.tyParams := hsub q (List.mem_cons_of_mem _ hq)
         have hne_id : q.1.id ≠ p.1.id := fun heq => hndp.1 (heq ▸ List.mem_map_of_mem hq)
-        exact (hval p.1 hp_mem).2.2.2.2.2.2.2.2.2.2 q.1 hq_mem hne_id ρ₁ hρ₁ hρq
+        exact (hval p.1 hp_mem).2.2.2.2.2.2.2.2.2.2.1 q.1 hq_mem hne_id ρ₁ hρ₁ hρq
       rw [dedupRegionsAux_append_disj seen _ _ hdisj_tail,
         dedupRegionsAux_disj_seen seen _ (hdisj_s p List.mem_cons_self),
         dedupRegionsAux_nil_eq_eraseDups,
@@ -3698,5 +3787,211 @@ theorem updatePlaceGen_substFanoutWith (expandRefMut : Bool)
   · rw [substGPlaceSym_ty θ hnoTvar]
     exact LLBCSharp.EqUpToRegions.trans (substGValWith_ty expandRefMut loanOf θ w)
       (eqUpToRegions_substGTySym_of_eqUpToRegions hty_w θ)
+
+/-! ## Section 7: Fan-Out `'static` Region & Reserved-Borrow Helpers -/
+
+theorem fanoutRegions_static_of_noImpStatic {tps : List TyParamDecl} (θ : TySubst)
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    {A : GRegionAbs} (hregs : A.regions = [LLBCSharp.staticRegion]) :
+    A.fanoutRegions tps θ = [LLBCSharp.staticRegion] := by
+  dsimp only [GRegionAbs.fanoutRegions]
+  rw [hregs, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+  dsimp only [mapRegionDedup]
+  rw [mapRegion_staticRegion_of_noImpStatic θ hnoImpStatic]
+  rfl
+
+theorem fanoutRegions_containsStatic_false {tps : List TyParamDecl} {θ : TySubst}
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false)
+    {A : GRegionAbs} (hns : A.regions.contains LLBCSharp.staticRegion = false) :
+    (A.fanoutRegions tps θ).contains LLBCSharp.staticRegion = false := by
+  apply Bool.eq_false_iff.mpr
+  intro hcont
+  have hmem := (GRegionAbs.mem_fanoutRegions_iff.mp (List.contains_iff_mem.mp hcont))
+  have hf := flatMap_mapRegion_containsStatic_false hnc hns
+  rw [List.contains_iff_mem.mpr hmem] at hf
+  cases hf
+
+theorem substGStateFanoutWith_not_containsBorrowRes (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) (tps : List TyParamDecl) (θ : TySubst)
+    {Ω : GState} {ℓ : LLBC.Loan} (hno : Ω.containsBorrowRes ℓ = false) :
+    ¬ (substGStateFanoutWith expandRefMut loanOf tps θ Ω).containsBorrowRes ℓ := by
+  intro hc
+  have h1 : Ω.containsBorrowRes ℓ = true := by
+    simp only [GState.containsBorrowRes, Bool.or_eq_true, List.any_eq_true]
+    rcases hc with ⟨id, v, hid, hv⟩ | ⟨Bc, hBc, hres⟩
+    · rw [substGStateFanoutWith_lookupIdent?] at hid
+      cases hl : Ω.lookupIdent? id with
+      | none => rw [hl] at hid; cases hid
+      | some vg =>
+        rw [hl] at hid
+        simp only [Option.map_some, Option.some.injEq] at hid
+        subst hid
+        rw [substGValWith_containsBorrowRes] at hv
+        exact Or.inl ⟨(id, vg), mem_of_lookup_eq_some_fanout hl, hv⟩
+    · simp only [substGStateFanoutWith, mem_substGAbsListFanout_iff] at hBc
+      rcases hBc with ⟨A, hA, hsub⟩
+      obtain ⟨idx, cOpt, regs, rfl⟩ :=
+        mem_substGRegionAbsFanout?_unpack expandRefMut loanOf tps θ _ hsub
+      dsimp only [LLBCSharp.RegionAbs.containsBorrowRes, substGRegionAbsOne] at hres
+      rw [List.any_eq_true] at hres
+      rcases hres with ⟨v, hv_mem, hv_res⟩
+      refine Or.inr ⟨A, hA, ?_⟩
+      dsimp only [GRegionAbs.containsBorrowRes]
+      rw [List.any_eq_true]
+      rw [List.mem_append] at hv_mem
+      rcases hv_mem with hv_map | hv_extra
+      · split at hv_map
+        · rw [List.mem_map] at hv_map
+          obtain ⟨vg, hvg, rfl⟩ := hv_map
+          rw [substGValWith_containsBorrowRes] at hv_res
+          exact ⟨vg, hvg, hv_res⟩
+        · cases hv_map
+      · obtain ⟨_, _, rfl | rfl⟩ :=
+          fanoutExtraVals_mem_unpack expandRefMut loanOf tps θ cOpt A.projs hv_extra <;> cases hv_res
+  rw [hno] at h1
+  cases h1
+
+theorem substGHoleFanout_insideStaticAbs_false (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) {tps : List TyParamDecl} {θ : TySubst}
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false)
+    {Ω : GState} {h : GHole} (hclean : h.isRootedClean = true) (huniq : h.UniqueAbsIn Ω)
+    (hns : h.insideStaticAbs Ω = false) :
+    (substGHoleFanout h).insideStaticAbs (substGStateFanoutWith expandRefMut loanOf tps θ Ω) = false := by
+  cases h with
+  | inVar x h' =>
+    dsimp only [GHole.isRootedClean] at hclean
+    dsimp only [LLBCSharp.Hole.insideStaticAbs, substGHoleFanout]
+    rw [substGValHole_absId?_fanout (.id x) hclean]
+    rfl
+  | inAbs aid idx h' =>
+    dsimp only [GHole.isRootedClean, GHole.UniqueAbsIn, GHole.insideStaticAbs, GHole.absId?] at hclean huniq hns
+    dsimp only [LLBCSharp.Hole.insideStaticAbs, substGHoleFanout]
+    rw [substGValHole_absId?_fanout (.abs (fanoutAbsId aid 0) idx) hclean]
+    dsimp only [LLBCSharp.Hole.absId?, Option.bind_some] at hns ⊢
+    cases hA : Ω.lookupAbs? aid with
+    | none =>
+      have hfr : Ω.FreshAbsId aid := by
+        dsimp only [GState.FreshAbsId, GState.hasAbsId]
+        dsimp only [GState.lookupAbs?] at hA
+        rw [List.any_eq_false]
+        intro B hB
+        exact List.find?_eq_none.mp hA B hB
+      rw [substGStateFanoutWith_findAbs?_none_of_fresh expandRefMut loanOf tps θ hfr 0]
+    | some A =>
+      rw [hA] at hns
+      cases her : A.isErased tps θ with
+      | true =>
+        rw [substGStateFanoutWith_findAbs?_of_erased expandRefMut loanOf tps θ huniq hA her 0]
+      | false =>
+        have hpos := GRegionAbs.fanoutCount_pos_of_not_erased her
+        rw [substGStateFanoutWith_findAbs?_of_not_erased expandRefMut loanOf tps θ hA huniq her hpos]
+        cases hopt : (substGRegionAbsFanout? expandRefMut loanOf tps θ (mkFanoutMeta tps θ Ω.abs) A)[0]? with
+        | none => rfl
+        | some Ac =>
+          have hmem : Ac ∈ substGRegionAbsFanout? expandRefMut loanOf tps θ (mkFanoutMeta tps θ Ω.abs) A :=
+            List.mem_of_getElem? hopt
+          dsimp only [substGRegionAbsFanout?] at hmem
+          rw [her] at hmem
+          simp only [Bool.false_eq_true, ↓reduceIte] at hmem
+          dsimp only [Option.bind_some, LLBCSharp.RegionAbs.isStatic]
+          simp only [beq_eq_false_iff_ne]
+          intro heq
+          split at hmem
+          · obtain ⟨⟨c, i⟩, hci, hAc⟩ := List.mem_map.mp hmem
+            subst hAc
+            dsimp only [substGRegionAbsOne] at heq
+            injection heq with hc_eq _
+            have hcm : c ∈ A.fanoutRegions tps θ := mem_of_mem_zipIdx_fanout hci
+            rw [hc_eq] at hcm
+            have hfc := fanoutRegions_containsStatic_false hnc hns
+            rw [List.contains_iff_mem.mpr hcm] at hfc
+            cases hfc
+          · simp only [List.mem_singleton] at hmem
+            subst hmem
+            dsimp only [substGRegionAbsOne] at heq
+            have hfc := fanoutRegions_containsStatic_false hnc hns
+            rw [heq] at hfc
+            cases hfc
+  | _ => cases hclean
+
+theorem substGHoleFanout_insideStaticAbs_imp_true (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) {tps : List TyParamDecl} {θ : TySubst}
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false)
+    {Ω : GState} {h : GHole} (hclean : h.isRootedClean = true) (huniq : h.UniqueAbsIn Ω)
+    (hc : (substGHoleFanout h).insideStaticAbs (substGStateFanoutWith expandRefMut loanOf tps θ Ω) = true) :
+    h.insideStaticAbs Ω = true := by
+  cases hns : h.insideStaticAbs Ω with
+  | true => rfl
+  | false =>
+    rw [substGHoleFanout_insideStaticAbs_false expandRefMut loanOf hnc hclean huniq hns] at hc
+    cases hc
+
+theorem substGHoleFanout_insideStaticAbs_of_lookupAbs? (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) {tps : List TyParamDecl} {θ : TySubst}
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    {Ω : GState} {h : GHole} {A : GRegionAbs}
+    (hclean : h.isRootedClean = true)
+    (hroot : h.absId? = some A.absId)
+    (hA : Ω.lookupAbs? A.absId = some A)
+    (huniq : Ω.UniqueAbsAt A.absId)
+    (hregs : A.regions = [LLBCSharp.staticRegion])
+    (hnotImp : A.isImplicit = false) :
+    (substGHoleFanout h).insideStaticAbs (substGStateFanoutWith expandRefMut loanOf tps θ Ω) = true := by
+  cases h with
+  | inVar _ _ => cases hroot
+  | inAbs aid idx h' =>
+    dsimp only [GHole.isRootedClean] at hclean
+    dsimp only [GHole.absId?] at hroot
+    cases Option.some.inj hroot
+    have her : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+    have hfanned : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+    have hpos := GRegionAbs.fanoutCount_pos_of_not_erased her
+    dsimp only [LLBCSharp.Hole.insideStaticAbs, substGHoleFanout]
+    rw [substGValHole_absId?_fanout (.abs (fanoutAbsId A.absId 0) idx) hclean]
+    dsimp only [LLBCSharp.Hole.absId?, Option.bind_some]
+    rw [substGStateFanoutWith_findAbs?_of_not_erased expandRefMut loanOf tps θ hA huniq her hpos]
+    dsimp only [substGRegionAbsFanout?]
+    rw [her, hfanned]
+    simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero,
+      LLBCSharp.RegionAbs.isStatic, substGRegionAbsOne,
+      fanoutRegions_static_of_noImpStatic θ hnoImpStatic hregs]
+    exact beq_self_eq_true _
+  | _ => cases hclean
+
+theorem substGAbsListFanout_append_mkStaticOutGAbs (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) {tps : List TyParamDecl} (θ : TySubst)
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    (As : List GRegionAbs) (staticId : LLBCSharp.AbsId) (vals : List GVal)
+    (hnoW : ∀ B ∈ As, staticId ∉ B.waitsOn)
+    (hnoE : ∀ B ∈ As, staticId ∉ B.edgeOutIds) :
+    substGAbsListFanout expandRefMut loanOf tps θ (As ++ mkStaticOutGAbs staticId vals) =
+      substGAbsListFanout expandRefMut loanOf tps θ As ++
+        LLBCSharp.mkStaticOutAbs (fanoutAbsId staticId 0)
+          (vals.map (substGValWith expandRefMut loanOf θ)) := by
+  let Ω₀ : GState := { abs := As }
+  have hpush := substGStateFanoutWith_pushAbsList expandRefMut loanOf tps θ
+    (Ω := Ω₀) (As := mkStaticOutGAbs staticId vals)
+    (fun B hB A hA => by obtain ⟨_, rfl⟩ := mem_mkStaticOutGAbs hA; exact hnoW B hB)
+    (fun B hB A hA => by obtain ⟨_, rfl⟩ := mem_mkStaticOutGAbs hA; exact hnoE B hB)
+    (fun _ _ A hA => by obtain ⟨_, rfl⟩ := mem_mkStaticOutGAbs hA; simp)
+    (fun _ _ A hA => by obtain ⟨_, rfl⟩ := mem_mkStaticOutGAbs hA; simp)
+    (fun B _ A hA => by
+      obtain ⟨_, rfl⟩ := mem_mkStaticOutGAbs hA
+      simp [isFanoutPipeMainPair, GRegionAbs.isFannedOut])
+  have habs := congrArg LLBCSharp.State.abs hpush
+  dsimp only [substGStateFanoutWith, GState.pushAbsList, LLBCSharp.State.pushAbsList, Ω₀] at habs
+  rw [habs]
+  congr 1
+  cases vals with
+  | nil => rfl
+  | cons v vs =>
+    simp only [mkStaticOutGAbs_cons, List.map_cons, LLBCSharp.mkStaticOutAbs_cons,
+      substGAbsListFanout, substGAbsListFanoutAux, substGRegionAbsFanout?,
+      GRegionAbs.isErased, GRegionAbs.isFannedOut, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte, substGRegionAbsOne, beq_self_eq_true, List.flatMap_nil, List.map_nil,
+      fanoutExtraVals, fanoutMappedProjs, List.filterMap_nil,
+      fanoutRegions_static_of_noImpStatic θ hnoImpStatic
+        (A := { absId := staticId, regions := [LLBCSharp.staticRegion], vals := v :: vs }) rfl]
+    cases expandRefMut <;> simp
 
 end LeanDev.LLBCSharp.Generic

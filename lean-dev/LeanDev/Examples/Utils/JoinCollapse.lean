@@ -1,4 +1,5 @@
 import LeanDev.Examples.Utils.ReorgAndStateRel
+import LeanDev.LLBCSharp.Join.MarkedState
 
 namespace LeanDev.LLBCSharp
 
@@ -73,7 +74,10 @@ private def inferLoanRegionAux (Ω : State) :
     let stepRes := frontier.foldl (fun (regs, nexts) ℓ_cur =>
       let absRegs := Ω.abs.filterMap fun A =>
         match A.regions with
-        | [ρ] => if A.containsLoanMut ℓ_cur || A.containsLoanShr ℓ_cur then some ρ else none
+        | [ρ] =>
+          if ρ != staticRegion && (A.containsLoanMut ℓ_cur || A.containsLoanShr ℓ_cur) then
+            some ρ
+          else none
         | _ => none
       if !absRegs.isEmpty then
         (regs ++ absRegs, nexts)
@@ -157,7 +161,8 @@ private def mergeInferredValTy (Ω_l Ω_r : State) (v₀ v₁ : Val) : Ty :=
 private def joinValSymB? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
     Option (Val × List MarkedRegionAbs) :=
   let τ := mergeInferredValTy Ω_l Ω_r v₀ v₁
-  if τ.hasBorrows && τ.flatMut && τ.noRefInRef && τ.noRawPtrRegions &&
+  if !τ.containsRegion staticRegion &&
+     τ.hasBorrows && τ.flatMut && τ.noRefInRef && τ.noRawPtrRegions &&
      (v₀.isSymB || v₀.hasNoSymB) && (v₁.isSymB || v₁.hasNoSymB) &&
      v₀.canMove && v₀.mutBorrowPayloadsPlain &&
      v₁.canMove && v₁.mutBorrowPayloadsPlain &&
@@ -363,7 +368,7 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
   (if v₀.isSymB || v₁.isSymB then joinValSymB? Ω_l Ω_r h v₀ v₁ else none)
 
 /-- Computable recursive value join candidate generator. -/
-def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat := 16) :
+private def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat := 16) :
     Option (Val × List MarkedRegionAbs) :=
   match fuel with
   | 0 => joinValLeaf? Ω_l Ω_r h v₀ v₁
@@ -508,7 +513,7 @@ private def joinEnvList? : List Ident → List MarkedRegionAbs → State → Sta
 
 /-- Computable state join candidate generator. Shared abstractions present identically in both
     `Ω_l.abs` and `Ω_r.abs` are preserved unmarked. -/
-def joinStateAuto? (Ω_l Ω_r : State) : Option MarkedState :=
+private def joinStateAuto? (Ω_l Ω_r : State) : Option MarkedState :=
   let rightMissingInLeft := Ω_r.abs.filter (fun A => !Ω_l.hasAbsId A.absId)
   let leftMissingInRight := Ω_l.abs.filter (fun A => !Ω_r.hasAbsId A.absId)
   match pushEmptyAbsList? rightMissingInLeft Ω_l, pushEmptyAbsList? leftMissingInRight Ω_r with
@@ -711,7 +716,10 @@ private def applyMultiCancelMarked (Ω_rem : MarkedState) (bothRegionless : Bool
 
 private def mergeMarkedAbs (Ω : MarkedState) (A₀ A₁ : MarkedRegionAbs)
     (vals : List MarkedVal) (projs : List MarkedAbsProj) : Option MarkedState :=
-  if A₁.waitsOn.contains A₀.absId then none
+  let staticCompat :=
+    (!A₀.regions.contains staticRegion && !A₁.regions.contains staticRegion) ||
+    (A₀.regions == [staticRegion] && A₁.regions == [staticRegion])
+  if A₁.waitsOn.contains A₀.absId || !staticCompat then none
   else
     let Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId
     let isParentChild := A₀.waitsOn.contains A₁.absId
@@ -925,7 +933,7 @@ private def collapseElimPlainVal? (Ω : MarkedState) : Option MarkedState :=
         else none
 
 /-- Single-step computable collapse. -/
-def collapseStepAuto? (Ω : MarkedState) : Option MarkedState :=
+private def collapseStepAuto? (Ω : MarkedState) : Option MarkedState :=
   collapseClearEmpty? Ω <|>
   collapseDup? Ω <|>
   collapseDupProj? Ω <|>
@@ -937,34 +945,84 @@ def collapseStepAuto? (Ω : MarkedState) : Option MarkedState :=
   collapseMergeUnion? Ω
 
 /-- Multi-step computable collapse `CollapseStar Ω Ω'`. -/
-def collapseStarAuto? : Nat → MarkedState → Option MarkedState
+private def collapseStarAuto? : Nat → MarkedState → Option MarkedState
   | 0, Ω => some Ω
   | fuel + 1, Ω =>
     match collapseStepAuto? Ω with
     | some Ω₁ => collapseStarAuto? fuel Ω₁
     | none => some Ω
 
-/-- Convert remaining anonymous `.unnamed` variables (containing borrows or loans) in `Ω` into
-    region abstractions via `.anonToAbs`. -/
-private def normalizeAnonsToAbsList? : List Unnamed → State → Option State
-  | [], Ω => some Ω
+/-- Drop `'static`-backed leaves on `.unnamed` variables, convert remaining finite borrows into
+    region abstractions via `.anonToAbs`, and erase any now-borrow-free `.unnamed` slots. -/
+private def normalizeAnonsToAbsListAux : List Unnamed → State → State
+  | [], Ω => Ω
   | u :: rest, Ω =>
-    match runStateRelStep? Ω (.anonToAbs u []) with
-    | some Ω₁ => normalizeAnonsToAbsList? rest Ω₁
-    | none => normalizeAnonsToAbsList? rest Ω
+    let (Ω₁, _) := anonDropStaticAndToAbsSteps Ω [] u []
+    let (Ω₂, _) := emitStep Ω₁ [] (.eraseAnon u)
+    normalizeAnonsToAbsListAux rest Ω₂
 
-/-- Rename region abstraction `oldId` in `Ω` to a fresh `newId` via `le_intro_empty_abs` followed by
-    `StateRelStep.mergeUnionWaits` / `StateRelStep.mergeUnion`. -/
+/-- Clean up orphaned `'static` loans/empty abstractions and merge multiple `A_static` entries
+    on a single branch into at most one consolidated `A_static`. -/
+private def cleanupAndConsolidateStaticAbs : Nat → State → State
+  | 0, Ω => Ω
+  | fuel + 1, Ω =>
+    let dropOrClear? := Ω.abs.findSome? fun A =>
+      if !A.isStatic then none
+      else if A.vals.isEmpty && A.projs.isEmpty then
+        runStateRelStep? Ω (.clearAbs A.absId)
+      else
+        (List.range A.vals.length).findSome? fun idx =>
+          match (A.vals[idx]? : Option Val) with
+          | some (.loanMut ℓ _) =>
+            if !Ω.hasBorrowMut ℓ then
+              runStateRelStep? Ω (.dropStaticLoanMut A.absId idx)
+            else none
+          | some v@(.loanShr ℓ w) =>
+            let innerEnd? :=
+              (v.allSubHoles (.abs A.absId idx)).reverse.findSome? fun h =>
+                if h.insideSharedValue then
+                  match Ω.lookup h with
+                  | some (.loanShr ℓ' w_in) =>
+                    if !Ω.hasBorrowShrRes ℓ' && !w_in.hasTopBorrowShrRes then
+                      runStateRelStep? Ω (.absEndSharedLoan h)
+                    else none
+                  | _ => none
+                else none
+            innerEnd?.orElse fun _ =>
+              if !Ω.hasBorrowShrRes ℓ && w.isShrDropVal && w.allBorrowShrRes Ω.hasLoanShr then
+                runStateRelStep? Ω (.absEndSharedLoanDrop A.absId idx)
+              else none
+          | _ => none
+    match dropOrClear? with
+    | some Ω' => cleanupAndConsolidateStaticAbs fuel Ω'
+    | none =>
+      match Ω.abs.filter RegionAbs.isStatic with
+      | A₀ :: A₁ :: _ =>
+        match runStateRelStep? Ω (.mergeUnion A₀.absId A₁.absId A₀.absId) with
+        | some Ω' => cleanupAndConsolidateStaticAbs fuel Ω'
+        | none => Ω
+      | _ => Ω
+
+private def normalizeAnonsToAbsList? (us : List Unnamed) (Ω : State) : Option State :=
+  let Ω₁ := normalizeAnonsToAbsListAux us Ω
+  some (if Ω₁.abs.any RegionAbs.isStatic then cleanupAndConsolidateStaticAbs 16 Ω₁ else Ω₁)
+
+/-- Rename region abstraction `oldId` in `Ω` to a fresh `newId` via `pushEmptyAbs` (preserving
+    `A.regions`, including `[staticRegion]`) followed by `mergeUnionWaits` / `mergeUnion`. -/
 private def renameAbsId? (Ω : State) (oldId newId : AbsId) : Option State :=
-  if !Ω.hasAbsId newId then
-    let Ω_p := Ω.pushAbs { absId := newId, regions := [], vals := [], projs := [] }
-    if (Ω.findAbs? oldId).any (fun A =>
-        !A.waitsOn.isEmpty || A.projs.any AbsProj.isPending || !A.childOutTys.isEmpty ||
-        Ω.abs.any (fun C => C.waitsOn.contains oldId)) then
-      runStateRelStep? Ω_p (.mergeUnionWaits newId oldId newId)
-    else
-      runStateRelStep? Ω_p (.mergeUnion newId oldId newId)
-  else none
+  match Ω.findAbs? oldId with
+  | some A =>
+    if !Ω.hasAbsId newId then
+      match runStateRelStep? Ω (.pushEmptyAbs newId A.regions) with
+      | some Ω_p =>
+        if !A.waitsOn.isEmpty || A.projs.any AbsProj.isPending || !A.childOutTys.isEmpty ||
+           Ω.abs.any (fun C => C.waitsOn.contains oldId) then
+          runStateRelStep? Ω_p (.mergeUnionWaits newId oldId newId)
+        else
+          runStateRelStep? Ω_p (.mergeUnion newId oldId newId)
+      | none => none
+    else none
+  | none => none
 
 /-- Rename any region abstractions in `Ω_r` that are regionless or not identical to an abstraction in `Ω_l.abs`
     (so they move to the end of `Ω_r.abs` with a fresh `AbsId` after any left-only empty abstractions). -/
@@ -1023,6 +1081,7 @@ private def peelNestedMutJoinVars? :
            v₀.hasNoSymB && v₁.hasNoSymB &&
            v₀.mutBorrowPayloadsPlain && v₁.mutBorrowPayloadsPlain &&
            τ_in.hasBorrows && τ_in.flatMut && τ_in.noRefInRef && τ_in.noRawPtrRegions &&
+           !τ_in.containsRegion staticRegion &&
            decide (v₀.sizeof = τ_in.sizeof) && decide (v₁.sizeof = τ_in.sizeof) &&
            decide (EqUpToRegions (stateValTy Ω₁ v₁) τ_in) then
           some (x, ℓ₀, τ_in)
@@ -1073,11 +1132,198 @@ private def collapsePreJoinWaits? : Nat → State → State
     | some Ω' => collapsePreJoinWaits? fuel Ω'
     | none => Ω
 
+/-- Whether `v` contains any `'static`-backed `.borrowMut` or `.borrowShr` leaf in `Ω`. -/
+private def valHasStaticBorrow (Ω : State) : Val → Bool
+  | .pair a b => valHasStaticBorrow Ω a || valHasStaticBorrow Ω b
+  | .left a _ | .right a _ => valHasStaticBorrow Ω a
+  | .borrowMut ℓ w => w.isPlainVal && (findStaticLoanMut? Ω ℓ).isSome
+  | .borrowShr ℓ _ => (findStaticLoanShrAbs? Ω ℓ).isSome
+  | _ => Bool.false
+
+/-- Drop `'static`-backed leaves on top-level variables or sub-holes of `v_self` paired against `.bot τ` in `v_other`. -/
+private def dropOneSidedBotStaticAtHole (base : Hole) :
+    Val → Val → State → State
+  | v_self, .bot τ, Ω_self =>
+    if v_self != .bot τ && valHasStaticBorrow Ω_self v_self then
+      match base with
+      | .id (.var x) =>
+        withNat Ω_self.nextUnnamed fun u =>
+        let (Ω₁, _) := emitStep Ω_self [] (.moveVarToAnon x τ u)
+        let (Ω₂, _) := anonDropStaticAndToAbsSteps Ω₁ [] u []
+        (emitStep Ω₂ [] (.eraseAnon u)).1
+      | _ =>
+        (clearHoleToBotSteps Ω_self [] base τ).1
+    else Ω_self
+  | .pair a₀ b₀, .pair a₁ b₁, Ω_self =>
+    let Ω₁ := dropOneSidedBotStaticAtHole (.step base .fst) a₀ a₁ Ω_self
+    dropOneSidedBotStaticAtHole (.step base .snd) b₀ b₁ Ω₁
+  | .left a₀ _, .left a₁ _, Ω_self =>
+    dropOneSidedBotStaticAtHole (.step base .left) a₀ a₁ Ω_self
+  | .right a₀ _, .right a₁ _, Ω_self =>
+    dropOneSidedBotStaticAtHole (.step base .right) a₀ a₁ Ω_self
+  | _, _, Ω_self => Ω_self
+
+private def dropOneSidedBotStaticVars (Ω_self Ω_other : State) : State :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω_other.env).foldl (fun Ω (id, v_other) =>
+    match id with
+    | .var x =>
+      match Ω (.var x) with
+      | some v_self => dropOneSidedBotStaticAtHole (.id (.var x)) v_self v_other Ω
+      | none => Ω
+    | .unnamed _ => Ω) Ω_self
+
+/-- Check that every `.borrowShr ℓ_l _` in `v_l` sits at a sub-hole where `v_r` holds `.borrowShr ℓ_r _`
+    and vice-versa, and neither `.borrowRes ℓ_l` nor `.borrowRes ℓ_r` occurs. -/
+private def valShrLoansStrictlyPaired (ℓ_l ℓ_r : Loan) : Val → Val → Bool
+  | .borrowShr ℓ₀ τ₀, .borrowShr ℓ₁ τ₁ =>
+    if ℓ₀ == ℓ_l || ℓ₁ == ℓ_r then ℓ₀ == ℓ_l && ℓ₁ == ℓ_r && τ₀ == τ₁
+    else Bool.true
+  | .pair a₀ b₀, .pair a₁ b₁ =>
+    valShrLoansStrictlyPaired ℓ_l ℓ_r a₀ a₁ && valShrLoansStrictlyPaired ℓ_l ℓ_r b₀ b₁
+  | .left a₀ _, .left a₁ _ | .right a₀ _, .right a₁ _
+  | .borrowMut _ a₀, .borrowMut _ a₁ | .loanShr _ a₀, .loanShr _ a₁ =>
+    valShrLoansStrictlyPaired ℓ_l ℓ_r a₀ a₁
+  | v₀, v₁ => !v₀.containsBorrowShrRes ℓ_l && !v₁.containsBorrowShrRes ℓ_r
+
+private def shrLoansStrictlyPairedInStates (Ω_l Ω_r : State) (ℓ_l ℓ_r : Loan) : Bool :=
+  !Ω_r.hasLoan ℓ_l && !Ω_l.hasLoan ℓ_r &&
+  !(Ω_l.abs.any (fun A => A.containsBorrowShrRes ℓ_l)) &&
+  !(Ω_r.abs.any (fun A => A.containsBorrowShrRes ℓ_r)) &&
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω_l.env).all (fun (id, v_l) =>
+    match Ω_r id with
+    | some v_r => valShrLoansStrictlyPaired ℓ_l ℓ_r v_l v_r
+    | none => !v_l.containsBorrowShrRes ℓ_l) &&
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω_r.env).all (fun (id, v_r) =>
+    match Ω_l id with
+    | some _ => Bool.true
+    | none => !v_r.containsBorrowShrRes ℓ_r)
+
+/-- Align matching `'static` `.borrowMut` / `.borrowShr` leaves under `base` across `(Ω_l, Ω_r)`. -/
+private def alignStaticEnvAtHole (base : Hole) :
+    Val → Val → State × State → State × State
+  | .pair a₀ b₀, .pair a₁ b₁, (Ω_l, Ω_r) =>
+    let s₁ := alignStaticEnvAtHole (.step base .fst) a₀ a₁ (Ω_l, Ω_r)
+    alignStaticEnvAtHole (.step base .snd) b₀ b₁ s₁
+  | .left a₀ _, .left a₁ _, s =>
+    alignStaticEnvAtHole (.step base .left) a₀ a₁ s
+  | .right a₀ _, .right a₁ _, s =>
+    alignStaticEnvAtHole (.step base .right) a₀ a₁ s
+  | .borrowMut _ _, .borrowMut _ _, (Ω_l, Ω_r) =>
+    match Ω_l.lookup base, Ω_r.lookup base with
+    | some (.borrowMut ℓ_l w_l), some (.borrowMut ℓ_r w_r) =>
+      if !base.insideBorrowedValue && !base.insideAbs &&
+         (findStaticLoanMut? Ω_l ℓ_l).isSome && (findStaticLoanMut? Ω_r ℓ_r).isSome then
+        let (Ω_l₁, Ω_r₁) :=
+          if w_l != w_r && w_l.isPlainVal && w_r.isPlainVal && w_l.ty == w_r.ty then
+            withNat (max Ω_l.nextSym Ω_r.nextSym) fun σ =>
+            ((emitStep Ω_l [] (.toSym (.step base .borrowMut) σ w_l.ty)).1,
+             (emitStep Ω_r [] (.toSym (.step base .borrowMut) σ w_l.ty)).1)
+          else (Ω_l, Ω_r)
+        if ℓ_l != ℓ_r && !Ω_r₁.hasLoan ℓ_l && !Ω_l₁.hasLoan ℓ_r &&
+           Ω_l₁.validSubstLoanAnyBool ℓ_l && Ω_r₁.validSubstLoanAnyBool ℓ_r then
+          withNat (max Ω_l₁.nextLoan Ω_r₁.nextLoan) fun ℓ_fresh =>
+          ((emitStep Ω_l₁ [] (.substLoan ℓ_fresh ℓ_l)).1,
+           (emitStep Ω_r₁ [] (.substLoan ℓ_fresh ℓ_r)).1)
+        else (Ω_l₁, Ω_r₁)
+      else (Ω_l, Ω_r)
+    | _, _ => (Ω_l, Ω_r)
+  | .borrowShr _ _, .borrowShr _ _, (Ω_l, Ω_r) =>
+    match Ω_l.lookup base, Ω_r.lookup base with
+    | some (.borrowShr ℓ_l τ_l), some (.borrowShr ℓ_r τ_r) =>
+      if !base.insideBorrowedValue && !base.insideAbs && τ_l == τ_r && ℓ_l != ℓ_r &&
+         (findStaticLoanShrAbs? Ω_l ℓ_l).isSome && (findStaticLoanShrAbs? Ω_r ℓ_r).isSome &&
+         shrLoansStrictlyPairedInStates Ω_l Ω_r ℓ_l ℓ_r &&
+         Ω_l.validSubstLoanAnyBool ℓ_l && Ω_r.validSubstLoanAnyBool ℓ_r then
+        withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ_fresh =>
+        ((emitStep Ω_l [] (.substLoan ℓ_fresh ℓ_l)).1,
+         (emitStep Ω_r [] (.substLoan ℓ_fresh ℓ_r)).1)
+      else (Ω_l, Ω_r)
+    | _, _ => (Ω_l, Ω_r)
+  | _, _, s => s
+
+private def staticValSortKey : Val → Nat × Nat
+  | .loanMut ℓ _ => (0, ℓ)
+  | .loanShr ℓ _ => (1, ℓ)
+  | _ => (2, 0)
+
+private def sortStaticAbsVals (Ω : State) : State :=
+  match Ω.abs.find? RegionAbs.isStatic with
+  | some A =>
+    let sorted := A.vals.mergeSort fun a b =>
+      let ka := staticValSortKey a
+      let kb := staticValSortKey b
+      ka.1 < kb.1 || (ka.1 == kb.1 && ka.2 <= kb.2)
+    if sorted != A.vals then (emitStep Ω [] (.absPerm A.absId sorted)).1 else Ω
+  | none => Ω
+
+/-- Pre-join `'static` normalizer run at the entry of `joinAndCollapse?` before `prepareStatesForJoin?`. -/
+private def prepareStaticForJoin (Ω_l₀ Ω_r₀ : State) : State × State :=
+  if !(Ω_l₀.abs.any RegionAbs.isStatic || Ω_r₀.abs.any RegionAbs.isStatic) then
+    (Ω_l₀, Ω_r₀)
+  else
+    -- 1. Drop `'static` leaves on dead `.unnamed` slots and one-sided `.bot`-paired variables
+    let dropAnons (Ω : State) : State :=
+      let Ω₁ := Ω.allUnnamed.foldl (fun s u => (dropStaticLeavesAtHoleSteps s [] (.id (.unnamed u))).1) Ω
+      (emitStep Ω₁ [] .eraseAllAnons).1
+    let Ω_l₁ := dropAnons Ω_l₀
+    let Ω_r₁ := dropAnons Ω_r₀
+    let Ω_l₂ := dropOneSidedBotStaticVars Ω_l₁ Ω_r₁
+    let Ω_r₂ := dropOneSidedBotStaticVars Ω_r₁ Ω_l₂
+    -- Immediately clean up orphaned `'static` loans/abstractions & consolidate `A_static` per branch
+    let Ω_l₃ := cleanupAndConsolidateStaticAbs 32 Ω_l₂
+    let Ω_r₃ := cleanupAndConsolidateStaticAbs 32 Ω_r₂
+    -- Align `A_static.absId` across both branches when both still hold `A_static`
+    let (Ω_l₄, Ω_r₄) :=
+      match Ω_l₃.abs.find? RegionAbs.isStatic, Ω_r₃.abs.find? RegionAbs.isStatic with
+      | some A_l, some A_r =>
+        if A_l.absId == A_r.absId then (Ω_l₃, Ω_r₃)
+        else if !Ω_r₃.hasAbsId A_l.absId then
+          (Ω_l₃, (renameAbsId? Ω_r₃ A_r.absId A_l.absId).getD Ω_r₃)
+        else if !Ω_l₃.hasAbsId A_r.absId then
+          ((renameAbsId? Ω_l₃ A_l.absId A_r.absId).getD Ω_l₃, Ω_r₃)
+        else
+          withNat (max Ω_l₃.nextAbsId Ω_r₃.nextAbsId) fun sid =>
+          ((renameAbsId? Ω_l₃ A_l.absId sid).getD Ω_l₃,
+           (renameAbsId? Ω_r₃ A_r.absId sid).getD Ω_r₃)
+      | _, _ => (Ω_l₃, Ω_r₃)
+    -- 2. Scan matching environment holes `h` to coarsen differing `.borrowMut` payloads and unify branch-local `'static` loan IDs
+    let (Ω_l₅, Ω_r₅) :=
+      (Iris.Std.FiniteMap.toList (M := StateF) Ω_l₄.env).foldl (fun (s_l, s_r) (id, _) =>
+        match id with
+        | .var x =>
+          match s_l (.var x), s_r (.var x) with
+          | some v_l, some v_r => alignStaticEnvAtHole (.id (.var x)) v_l v_r (s_l, s_r)
+          | _, _ => (s_l, s_r)
+        | .unnamed _ => (s_l, s_r)) (Ω_l₄, Ω_r₄)
+    -- Coarsen differing plain payloads on all same-ID `.loanShr ℓ` pairs in aligned `A_static` (even when `ℓ_l == ℓ_r`)
+    let sharedShrLoans : List Loan :=
+      match Ω_l₅.abs.find? RegionAbs.isStatic with
+      | some A_l => (A_l.vals.flatMap Val.allLoansShr).eraseDups
+      | none => []
+    let (Ω_l₆, Ω_r₆) :=
+      sharedShrLoans.foldl (fun (s_l, s_r) ℓ =>
+        match s_l.findSharedLoanHole? ℓ, s_r.findSharedLoanHole? ℓ with
+        | some h_l, some h_r =>
+          if h_l.insideStaticAbs s_l && h_r.insideStaticAbs s_r then
+            match s_l.lookup h_l, s_r.lookup h_r with
+            | some (.loanShr _ w_l), some (.loanShr _ w_r) =>
+              if w_l != w_r && w_l.isPlainVal && w_r.isPlainVal && w_l.ty == w_r.ty then
+                withNat (max s_l.nextSym s_r.nextSym) fun σ =>
+                ((emitStep s_l [] (.toSym (.step h_l .loanShr) σ w_l.ty)).1,
+                 (emitStep s_r [] (.toSym (.step h_r .loanShr) σ w_l.ty)).1)
+              else (s_l, s_r)
+            | _, _ => (s_l, s_r)
+          else (s_l, s_r)
+        | _, _ => (s_l, s_r)) (Ω_l₅, Ω_r₅)
+    -- Sort `A_static.vals` into canonical loan-ID order via `absPerm`
+    (sortStaticAbsVals Ω_l₆, sortStaticAbsVals Ω_r₆)
+
 /-- Normalize, join, and collapse two states `Ω₀` and `Ω₁` into a single unmarked candidate state `Ω_joined`. -/
 def joinAndCollapse? (Ω₀ Ω₁ : State) (collapseFuel : Nat := 60) : Option State :=
   let Ω₀_w := collapsePreJoinWaits? 16 Ω₀
   let Ω₁_w := collapsePreJoinWaits? 16 Ω₁
-  match prepareStatesForJoin? Ω₀_w Ω₁_w with
+  let (Ω₀_s, Ω₁_s) := prepareStaticForJoin Ω₀_w Ω₁_w
+  match prepareStatesForJoin? Ω₀_s Ω₁_s with
   | some (Ω₀_pre, Ω₁_pre) =>
     match peelNestedMutJoinVars? 8 Ω₀_pre Ω₁_pre [] with
     | some (Ω₀_peeled, Ω₁_peeled, protectedAbs) =>

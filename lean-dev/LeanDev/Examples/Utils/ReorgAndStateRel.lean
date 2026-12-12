@@ -1,5 +1,4 @@
 import LeanDev.LLBCSharp.Basic.Semantics
-import LeanDev.LLBCSharp.Join.MarkedState
 
 namespace LeanDev.LLBCSharp
 
@@ -536,6 +535,7 @@ def reorgEndMutHole? (Ω : State) (h_loan h_borrow : Hole) : Option State :=
        (!h_loan.insideAbs || v.hasPlainTy τ) && decide (h_loan.UniqueAbsIn Ω) &&
        decide (EqUpToRegions (stateValTy Ω v) τ) &&
        (!h_loan.insideAbs || !(τ.hasBorrows && τ.nestedMutShapeOk)) &&
+       !h_loan.insideStaticAbs Ω &&
        Ω.abs.all (fun B => B.projs.all (fun p => !(p.isPendingProjBorrows && p.containsLoan ℓ))) then
       match Ω.update h_borrow (.bot (.refMut 0 v.ty)) with
       | some Ω₁ => Ω₁.update h_loan v
@@ -580,7 +580,9 @@ def reorgActivateReservedHole? (Ω : State) (h_loan h_borrow : Hole) : Option St
 def reorgEndShrLoanHole? (Ω : State) (h_loan : Hole) : Option State :=
   match Ω.lookup h_loan with
   | some (.loanShr ℓ v) =>
-    if !Ω.hasBorrowShrRes ℓ && decide (h_loan.UniqueAbsIn Ω) && (!h_loan.insideAbs || !v.hasTopBorrowShrRes) then
+    if !Ω.hasBorrowShrRes ℓ && decide (h_loan.UniqueAbsIn Ω) &&
+       (!h_loan.insideAbs || !v.hasTopBorrowShrRes) &&
+       (!h_loan.insideStaticAbs Ω || h_loan.insideSharedValue) then
       match Ω.update h_loan v with
       | some Ω' => if !h_loan.insideAbs || !Ω'.hasLoan ℓ then some Ω' else none
       | none => none
@@ -951,7 +953,7 @@ def reorgEndAbs? (Ω : State) (absId : AbsId) : Option State :=
   | some A =>
     if A.absId == absId && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
        Ω.abs.all (fun C => !C.waitsOn.contains absId) &&
-       decide (Ω.UniqueAbsAt absId) then
+       decide (Ω.UniqueAbsAt absId) && !A.isStatic then
       let Ω_rem := Ω.removeAbs absId
       withNat Ω_rem.nextUnnamed fun nextU =>
       withNat Ω.nextSym fun nextS =>
@@ -967,7 +969,7 @@ def reorgEndAbsNested? (Ω : State) (absId : AbsId) : Option State :=
   match Ω.findAbs? absId with
   | some A =>
     if A.absId == absId && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
-       decide (Ω.UniqueAbsAt absId) then
+       decide (Ω.UniqueAbsAt absId) && !A.isStatic then
       let Ω_rem := Ω.removeAbs absId
       withNat Ω_rem.nextUnnamed fun nextU =>
       withNat Ω.nextSym fun nextS =>
@@ -1209,6 +1211,95 @@ def shouldUseSplitPendingMulti (Ω : State) (ℓ : Loan) : Bool :=
     | none => Bool.false
   (targetCount ≥ 2) || nonFlat
 
+/-- Locate a `'static` abstraction `A ∈ Ω.abs` holding `.loanMut ℓ τ ∈ A.vals`
+    with `!τ.hasBorrows && τ.noRawPtrRegions`. -/
+def findStaticLoanMut? (Ω : State) (ℓ : Loan) : Option (RegionAbs × Ty) :=
+  Ω.abs.findSome? fun A =>
+    if A.isStatic then
+      A.vals.findSome? fun
+        | .loanMut ℓ' τ =>
+          if ℓ' == ℓ && !τ.hasBorrows && τ.noRawPtrRegions then some (A, τ) else none
+        | _ => none
+    else none
+
+/-- Locate `(A.absId, idx, τ)` for a `'static` abstraction `A ∈ Ω.abs` with
+    `A.vals[idx]? = some (.loanMut ℓ τ)` and `!τ.hasBorrows && τ.noRawPtrRegions`. -/
+def findStaticLoanMutIdx? (Ω : State) (ℓ : Loan) : Option (AbsId × Nat × Ty) :=
+  Ω.abs.findSome? fun A =>
+    if A.isStatic then
+      (List.range A.vals.length).findSome? fun idx =>
+        match (A.vals[idx]? : Option Val) with
+        | some (.loanMut ℓ' τ) =>
+          if ℓ' == ℓ && !τ.hasBorrows && τ.noRawPtrRegions then some (A.absId, idx, τ) else none
+        | _ => none
+    else none
+
+/-- Computable `dropStaticMut` step (shared between `ReorgStep` and `StateRelStep`). -/
+def reorgDropStaticMut? (Ω : State) (h_bor : Hole) : Option State :=
+  match Ω.lookup h_bor with
+  | some (.borrowMut ℓ v_plain) =>
+    if !h_bor.insideBorrowedValue && !h_bor.insideAbs && v_plain.isPlainVal &&
+       (findStaticLoanMut? Ω ℓ).isSome then
+      Ω.update h_bor (.bot (.refMut 0 v_plain.ty))
+    else none
+  | _ => none
+
+/-- Computable `dropStaticLoanMut` step (shared between `ReorgStep` and `StateRelStep`). -/
+def dropStaticLoanMut? (Ω : State) (absId : AbsId) (idx : Nat) : Option State :=
+  match Ω.findAbs? absId with
+  | some A =>
+    match (A.vals[idx]? : Option Val) with
+    | some (.loanMut ℓ τ) =>
+      let pre := A.vals.take idx
+      let suf := A.vals.drop (idx + 1)
+      let Ω₁ := Ω.updateAbsVals absId (pre ++ suf)
+      if A.absId == absId && A.isStatic &&
+         A.vals == pre ++ [.loanMut ℓ τ] ++ suf &&
+         !Ω.hasBorrowMut ℓ && !Ω₁.hasLoan ℓ &&
+         decide (Ω.UniqueAbsAt absId) then
+        some Ω₁
+      else none
+    | _ => none
+  | none => none
+
+/-- Computable `freezeStatic` reorganization step. -/
+def reorgFreezeStatic? (Ω : State) (h_bor : Hole) (absId : AbsId) (idx : Nat) : Option State :=
+  match Ω.lookup h_bor with
+  | some (.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)) =>
+    if !h_bor.insideBorrowedValue && !h_bor.insideAbs then
+      match Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) with
+      | some Ω₁ =>
+        match Ω₁.findAbs? absId with
+        | some A =>
+          match (A.vals[idx]? : Option Val) with
+          | some (.loanMut ℓ' τ) =>
+            let pre := A.vals.take idx
+            let suf := A.vals.drop (idx + 1)
+            let Ω_rem := Ω₁.updateAbsVals absId (pre ++ suf)
+            if A.absId == absId && ℓ' == ℓ_leak && A.isStatic &&
+               v_plain.hasPlainTy τ && !τ.hasBorrows && τ.noRawPtrRegions &&
+               A.vals == pre ++ [.loanMut ℓ_leak τ] ++ suf &&
+               !Ω₁.hasBorrowMut ℓ_leak && !Ω_rem.hasLoan ℓ_leak &&
+               !Ω₁.hasBorrowRes ℓ_s && decide (Ω₁.UniqueAbsAt absId) then
+              some (Ω₁.updateAbsVals absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf))
+            else none
+          | _ => none
+        | none => none
+      | none => none
+    else none
+  | _ => none
+
+/-- Computable `clearStaticAbs` reorganization step. -/
+def reorgClearStaticAbs? (Ω : State) (absId : AbsId) : Option State :=
+  match Ω.findAbs? absId with
+  | some A =>
+    if A.absId == absId && A.isStatic && A.vals.isEmpty && A.projs.isEmpty &&
+       A.waitsOn.isEmpty && Ω.abs.all (fun C => !C.waitsOn.contains absId) &&
+       decide (Ω.UniqueAbsAt absId) then
+      some (Ω.removeAbs absId)
+    else none
+  | none => none
+
 /-- High-level reorganization step descriptor (automatically locates holes by loan ID). -/
 inductive ReorgStep where
   | endMut (ℓ : Loan)
@@ -1227,6 +1318,10 @@ inductive ReorgStep where
   | expandSymRefMut (h : Hole)
   | expandSymRefMutNested (h : Hole)
   | expandSymRef (h : Hole)
+  | dropStaticMut (h_bor : Hole)
+  | dropStaticLoanMut (absId : AbsId) (idx : Nat)
+  | freezeStatic (h_bor : Hole) (absId : AbsId) (idx : Nat)
+  | clearStaticAbs (absId : AbsId)
   deriving DecidableEq, Repr
 
 /-- Execute a single `ReorgStep`. -/
@@ -1267,6 +1362,10 @@ def runReorgStep? (Ω : State) : ReorgStep → Option State
   | .expandSymRefMut h => reorgExpandSymRefMut? Ω h
   | .expandSymRefMutNested h => reorgExpandSymRefMutNested? Ω h
   | .expandSymRef h => reorgExpandSymRef? Ω h
+  | .dropStaticMut h_bor => reorgDropStaticMut? Ω h_bor
+  | .dropStaticLoanMut absId idx => dropStaticLoanMut? Ω absId idx
+  | .freezeStatic h_bor absId idx => reorgFreezeStatic? Ω h_bor absId idx
+  | .clearStaticAbs absId => reorgClearStaticAbs? Ω absId
 
 /-! ## Computable `StateRelStep` Helpers (`runStateRelSteps?`) -/
 
@@ -1360,12 +1459,34 @@ theorem mem_loanShr_of_findLoanShrVal? {ℓ : Loan} {vals : List Val} {v : Val}
       simp only [findLoanShrVal?] at h
       exact List.mem_cons_of_mem _ (ih h)
 
+/-- Locate a `'static` abstraction `A ∈ Ω.abs` containing `loan^s ℓ_s` (`A.containsLoanShr ℓ_s`). -/
+def findStaticLoanShrAbs? (Ω : State) (ℓ_s : Loan) : Option RegionAbs :=
+  Ω.abs.find? (fun A => A.isStatic && A.containsLoanShr ℓ_s)
+
+theorem findStaticLoanShrAbs?_spec {Ω : State} {ℓ_s : Loan} {A : RegionAbs}
+    (h : findStaticLoanShrAbs? Ω ℓ_s = some A) :
+    A ∈ Ω.abs ∧ A.isStatic = Bool.true ∧ A.containsLoanShr ℓ_s = Bool.true := by
+  have hmem := List.mem_of_find?_eq_some h
+  have hp := List.find?_some h
+  simp only [Bool.and_eq_true] at hp
+  exact ⟨hmem, hp.1, hp.2⟩
+
+/-- Computable `dropStaticShr` `StateRelStep` helper. -/
+def dropStaticShr? (Ω : State) (h : Hole) : Option State :=
+  match Ω.lookup h with
+  | some (.borrowShr ℓ_s τ) =>
+    if !h.insideBorrowedValue && !h.insideAbs && (findStaticLoanShrAbs? Ω ℓ_s).isSome then
+      Ω.update h (.bot (.ref 0 τ))
+    else none
+  | _ => none
+
 /-- Computable general `ToAbs` converter threading a monotonically increasing fresh `AbsId` counter. -/
 def toAbsAuto? (nextId : AbsId) (regions : List RegionVar := []) :
     Val → Option (List RegionAbs × AbsId)
   | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .ignored _ => some ([], nextId)
   | .symB σ τ =>
-    if τ.flatMut && τ.isFlatSymForget then
+    if !regions.contains staticRegion && !τ.containsRegion staticRegion &&
+       τ.flatMut && τ.isFlatSymForget then
       some ([{ absId := nextId
                regions := regions
                vals := []
@@ -1373,13 +1494,19 @@ def toAbsAuto? (nextId : AbsId) (regions : List RegionVar := []) :
     else none
   | .borrowRes _ _ => none
   | .borrowShr ℓ τ =>
-    some ([{ absId := nextId, regions := regions, vals := [.borrowShr ℓ τ] }], nextId + 1)
+    if !regions.contains staticRegion then
+      some ([{ absId := nextId, regions := regions, vals := [.borrowShr ℓ τ] }], nextId + 1)
+    else none
   | .loanShr ℓ w =>
-    some ([{ absId := nextId, regions := regions, vals := [.loanShr ℓ w] }], nextId + 1)
+    if !regions.contains staticRegion then
+      some ([{ absId := nextId, regions := regions, vals := [.loanShr ℓ w] }], nextId + 1)
+    else none
   | .loanMut ℓ τ =>
-    some ([{ absId := nextId, regions := regions, vals := [.loanMut ℓ τ] }], nextId + 1)
+    if !regions.contains staticRegion then
+      some ([{ absId := nextId, regions := regions, vals := [.loanMut ℓ τ] }], nextId + 1)
+    else none
   | .borrowMut ℓ w =>
-    if w.hasNoBorrowsOrBot then
+    if !regions.contains staticRegion && w.hasNoBorrowsOrBot then
       match toAbsAuto? (nextId + 1) regions w with
       | some (As, nextId') =>
         some ([{ absId := nextId
@@ -1425,10 +1552,10 @@ theorem toAbsAuto?_spec {nextId₀ nextId₁ : AbsId} {regions : List RegionVar}
     intro h; simp only [toAbsAuto?] at h
     split at h <;> try contradiction
     rename_i hcond
-    simp only [Bool.and_eq_true] at hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
-    refine ⟨.symB nextId₀ regions σ τ hcond.1 hcond.2, Nat.le_succ _, ?_⟩
+    refine ⟨.symB nextId₀ regions σ τ hcond.1.2 hcond.2 hcond.1.1.1 hcond.1.1.2, Nat.le_succ _, ?_⟩
     intro id hid; simp at hid; subst hid; exact ⟨Nat.le_refl _, Nat.lt_succ_self _⟩
   | ignored τ =>
     intro h; simp only [toAbsAuto?, Option.some.injEq, Prod.mk.injEq] at h
@@ -1437,24 +1564,34 @@ theorem toAbsAuto?_spec {nextId₀ nextId₁ : AbsId} {regions : List RegionVar}
   | borrowRes ℓ τ =>
     intro h; simp [toAbsAuto?] at h
   | borrowShr ℓ τ =>
-    intro h; simp only [toAbsAuto?, Option.some.injEq, Prod.mk.injEq] at h
+    intro h; simp only [toAbsAuto?] at h
+    split at h <;> try contradiction
+    rename_i hnsr; simp only [Bool.not_eq_true'] at hnsr
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
-    refine ⟨.sharedBorrow nextId₀ regions ℓ τ, Nat.le_succ _, ?_⟩
+    refine ⟨.sharedBorrow nextId₀ regions ℓ τ hnsr, Nat.le_succ _, ?_⟩
     intro id hid; simp at hid; subst hid; exact ⟨Nat.le_refl _, Nat.lt_succ_self _⟩
   | loanShr ℓ w _ =>
-    intro h; simp only [toAbsAuto?, Option.some.injEq, Prod.mk.injEq] at h
+    intro h; simp only [toAbsAuto?] at h
+    split at h <;> try contradiction
+    rename_i hnsr; simp only [Bool.not_eq_true'] at hnsr
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
-    refine ⟨.sharedLoan nextId₀ regions ℓ w, Nat.le_succ _, ?_⟩
+    refine ⟨.sharedLoan nextId₀ regions ℓ w hnsr, Nat.le_succ _, ?_⟩
     intro id hid; simp at hid; subst hid; exact ⟨Nat.le_refl _, Nat.lt_succ_self _⟩
   | loanMut ℓ τ =>
-    intro h; simp only [toAbsAuto?, Option.some.injEq, Prod.mk.injEq] at h
+    intro h; simp only [toAbsAuto?] at h
+    split at h <;> try contradiction
+    rename_i hnsr; simp only [Bool.not_eq_true'] at hnsr
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
-    refine ⟨.mutLoan nextId₀ regions ℓ τ, Nat.le_succ _, ?_⟩
+    refine ⟨.mutLoan nextId₀ regions ℓ τ hnsr, Nat.le_succ _, ?_⟩
     intro id hid; simp at hid; subst hid; exact ⟨Nat.le_refl _, Nat.lt_succ_self _⟩
   | borrowMut ℓ w ih =>
     intro h; simp only [toAbsAuto?] at h
     split at h <;> try contradiction
-    rename_i hnoBorBot
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
     split at h <;> try contradiction
     rename_i As_inner nextId' hto_inner
     simp only [Option.some.injEq, Prod.mk.injEq] at h
@@ -1464,7 +1601,7 @@ theorem toAbsAuto?_spec {nextId₀ nextId₁ : AbsId} {regions : List RegionVar}
       intro hmem
       have hb := (hcon nextId₀ hmem).1
       exact False.elim (Nat.not_succ_le_self _ hb)
-    refine ⟨.mutBorrow nextId₀ regions hnoBorBot hinner hnotMem w.sizeof_ty.symm rfl,
+    refine ⟨.mutBorrow nextId₀ regions hcond.2 hinner hnotMem w.sizeof_ty.symm rfl hcond.1,
       Nat.le_trans (Nat.le_succ _) hle, ?_⟩
     intro id hid; simp at hid; subst hid
     exact ⟨Nat.le_refl _, Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hle⟩
@@ -1775,16 +1912,16 @@ def splitMaskPair? (m m_ref : List Bool) : Option (List Bool × List Bool) :=
       else none
   else none
 
-/-- Strict upper bound on all `RegionVar`s occurring in `τ`. -/
+/-- Strict upper bound on all non-`'static` `RegionVar`s occurring in `τ`. -/
 def Ty.nextRegionBound (τ : Ty) : RegionVar :=
-  τ.allRegions.foldl (fun acc r => max acc (r + 1)) 0
+  τ.nonStaticRegions.foldl (fun acc r => max acc (r + 1)) 0
 
-/-- Strict upper bound on all `RegionVar`s occurring in `Ω.abs`. -/
+/-- Strict upper bound on all non-`'static` `RegionVar`s occurring in `Ω.abs`. -/
 def State.nextRegionBound (Ω : State) : RegionVar :=
   Ω.abs.foldl (fun acc A =>
-    let acc₁ := A.regions.foldl (fun a r => max a (r + 1)) acc
+    let acc₁ := (A.regions.filter (· != staticRegion)).foldl (fun a r => max a (r + 1)) acc
     A.projs.foldl (fun a p =>
-      let a₁ := p.regions.foldl (fun x r => max x (r + 1)) a
+      let a₁ := (p.regions.filter (· != staticRegion)).foldl (fun x r => max x (r + 1)) a
       max a₁ p.ty.nextRegionBound) acc₁) 0
 
 private def replaceRegionListByMasks :
@@ -1938,7 +2075,22 @@ inductive StateRelStep where
   | substLoan (ℓ_new ℓ_old : Loan)
   | splitProjLoans (absId : AbsId) (idx : Nat) (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
   | splitProjBorrows (absId : AbsId) (idx : Nat) (σ : SymId) (τ τ₁ τ₂ : Ty) (Rs R₁ R₂ : List RegionVar)
+  | dropStaticMut (h_bor : Hole)
+  | dropStaticLoanMut (absId : AbsId) (idx : Nat)
+  | dropStaticShr (h : Hole)
+  | botCongr (h : Hole) (τ : Ty)
   deriving DecidableEq, Repr
+
+/-- Boolean static-isolation compatibility guard for `MergeAbs.union`. -/
+def mergeStaticCompatBool (A₀ A₁ : RegionAbs) : Bool :=
+  (!A₀.regions.contains staticRegion && !A₁.regions.contains staticRegion) ||
+  (A₀.isStatic && A₁.isStatic)
+
+theorem mergeStaticCompat_of_bool {A₀ A₁ : RegionAbs}
+    (h : mergeStaticCompatBool A₀ A₁ = Bool.true) :
+    ((!A₀.regions.contains staticRegion && !A₁.regions.contains staticRegion) ||
+     (A₀.isStatic && A₁.isStatic)) = Bool.true :=
+  h
 
 /-- Boolean guard for `StateRelCoreI.mergeAbs`/`mergeAbsWaits` `hnoCancelBorrow`. -/
 def mergeNoCancelBorrowBool (Ω : State) (A₀ A₁ A_new : RegionAbs) : Bool :=
@@ -2105,7 +2257,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            decide (v.sizeof = τ.sizeof) &&
            decide (EqUpToRegions (stateValTy Ω v) τ) &&
            decide (h.UniqueAbsIn Ω) &&
-           τ.noRefInRef && v.hasNoSymB && h.hasLLBCAddr && τ.noRawPtrRegions then
+           τ.noRefInRef && v.hasNoSymB && h.hasLLBCAddr && τ.noRawPtrRegions &&
+           !regions.contains staticRegion && !τ.containsRegion staticRegion then
           some (Ω_mid.pushAbs
             { absId := absId
               regions := regions
@@ -2151,7 +2304,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ v) =>
       if v.hasNoBorrowsOrBot && v.hasNoLoansOrBorrows && !Ω.hasAbsId absId &&
-         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
+         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && !regions.contains staticRegion then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored v.ty)] }])
       else none
@@ -2159,7 +2312,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .anonMutBorMutLoanToAbs u absId regions =>
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)) =>
-      if !Ω.hasAbsId absId && !(τ.hasBorrows && τ.nestedMutShapeOk) then
+      if !Ω.hasAbsId absId && !(τ.hasBorrows && τ.nestedMutShapeOk) && !regions.contains staticRegion then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }])
       else none
@@ -2168,7 +2321,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω (.unnamed u) with
     | some (.borrowMut ℓ₀ (.loanShr ℓ₁ v)) =>
       if v.hasNoBorrowsOrBot && !Ω.hasAbsId absId &&
-         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && v.noNestedMutSlots then
+         !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && v.noNestedMutSlots &&
+         !regions.contains staticRegion then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanShr ℓ₁ v] }])
       else none
@@ -2176,7 +2330,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .anonShrBorToAbs u absId regions =>
     match Ω (.unnamed u) with
     | some (.borrowShr ℓ τ) =>
-      if !Ω.hasAbsId absId then
+      if !Ω.hasAbsId absId && !regions.contains staticRegion then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }])
       else none
@@ -2189,7 +2343,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            decide (h.UniqueAbsIn Ω) && !h.insideSharedValue && !h.insideAbs &&
-           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
+           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && !regions.contains staticRegion then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanMut ℓ_new v.ty] })
         else none
@@ -2203,7 +2357,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr &&
-           !(τ.hasBorrows && τ.nestedMutShapeOk) then
+           !(τ.hasBorrows && τ.nestedMutShapeOk) && !regions.contains staticRegion then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored τ), .loanMut ℓ₀ τ] })
         else none
@@ -2218,7 +2372,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot && !Ω.hasLoan ℓ_new &&
            (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr &&
-           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) then
+           !(v.ty.hasBorrows && v.ty.nestedMutShapeOk) && !regions.contains staticRegion then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored v.ty)] })
         else none
@@ -2243,7 +2397,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (h_loan.UniqueAbsIn Ω) &&
          splitPairs.all (fun p => !Ω.hasLoan p.2) &&
          splitPairs.all (fun p => p.2 != ℓ₁) &&
-         (splitPairs.map Prod.snd).Nodup then
+         (splitPairs.map Prod.snd).Nodup &&
+         !regions.contains staticRegion then
         match Ω.update h_loan (.loanShr ℓ₁ v_fresh) with
         | some Ω₁ =>
           if !Ω₁.hasLoanShr ℓ₀ then
@@ -2272,7 +2427,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          decide (h_loan.UniqueAbsIn Ω) &&
          splitPairs.all (fun p => !Ω.hasLoan p.2) &&
          splitPairs.all (fun p => p.2 != ℓ₁) &&
-         (splitPairs.map Prod.snd).Nodup then
+         (splitPairs.map Prod.snd).Nodup &&
+         !regions.contains staticRegion then
         match Ω.update h_loan (.loanShr ℓ₀ v_keep) with
         | some Ω₁ =>
           match runRewriteBorrowShr? ℓ₀ ℓ₁ Ω₁ rewHoles with
@@ -2314,7 +2470,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          RegionAbs.uniqProjCancel A₀ A₁ &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
-         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
+         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty &&
+         mergeStaticCompatBool A₀ A₁ then
         some (Ω_rem.pushAbs A_new)
       else none
     | _, _ => none
@@ -2351,7 +2508,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
-         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
+         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty &&
+         mergeStaticCompatBool A₀ A₁ then
         some (Ω_rem.pushAbs A_new)
       else none
     | _, _ => none
@@ -2387,7 +2545,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
            A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
            A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
-           A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
+           A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty &&
+           mergeStaticCompatBool A₀ A₁ then
           some (Ω_rem.pushAbs A_new)
         else none
       | _, _ => none
@@ -2427,7 +2586,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
-         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
+         A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty &&
+         mergeStaticCompatBool A₀ A₁ then
         some (Ω_rem.pushAbs A_new)
       else none
     | _, _ => none
@@ -2458,7 +2618,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
-         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ then
+         !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
+         mergeStaticCompatBool A₀ A₁ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -2495,7 +2656,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
          !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
+         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
+         mergeStaticCompatBool A₀ A₁ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -2531,7 +2693,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
            (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
            !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
+           mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
+           mergeStaticCompatBool A₀ A₁ then
           some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
         else none
       | _, _ => none
@@ -2571,7 +2734,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
          (A₀.pendingProjBorrowsData.all fun p => A₁.pendingProjBorrowsData.all fun q => p.1 != q.1) &&
          !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
-         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new then
+         mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
+         mergeStaticCompatBool A₀ A₁ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
       else none
     | _, _ => none
@@ -2602,7 +2766,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => C.absId == absId₀ || C.absId == absId₁ || !C.waitsOn.contains absId₁) &&
          (A₀.waitsOn.all fun w => w == absId₁ || !A₁.waitsOn.contains w) &&
-         !Ω.waitsReachable absId₁ absId₀ then
+         !Ω.waitsReachable absId₁ absId₀ &&
+         mergeStaticCompatBool A₀ A₁ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_res)
       else none
     | _, _ => none
@@ -2620,7 +2785,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            decide (v₀.sizeof = τ_in.sizeof) &&
            decide (EqUpToRegions (stateValTy Ω v₀) τ_in) &&
            decide (h.UniqueAbsIn Ω) &&
-           τ_in.noRefInRef && v₀.hasNoSymB && h.hasLLBCAddr && τ_in.noRawPtrRegions then
+           τ_in.noRefInRef && v₀.hasNoSymB && h.hasLLBCAddr && τ_in.noRawPtrRegions &&
+           !regions_outer.contains staticRegion && !τ_in.containsRegion staticRegion then
           let A_outer : RegionAbs :=
             { absId := id_outer
               regions := regions_outer
@@ -2651,7 +2817,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω.lookup h_hole with
     | some (.loanShr ℓ v) =>
       if h_hole.insideAbs && !Ω.hasBorrowShrRes ℓ && !v.hasTopBorrowShrRes &&
-         decide (h_hole.UniqueAbsIn Ω) then
+         decide (h_hole.UniqueAbsIn Ω) &&
+         (!h_hole.insideStaticAbs Ω || h_hole.insideSharedValue) then
         match Ω.update h_hole v with
         | some Ω₁ => if !Ω₁.hasLoan ℓ then some Ω₁ else none
         | none => none
@@ -2774,7 +2941,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω.findAbs? absId with
     | some A =>
       if A.absId == absId && !A.noPureShr && decide (Ω.UniqueAbsAt absId) &&
-         (Ω.abs.all fun C => !C.waitsOn.contains absId || C.noPureShr) then
+         (Ω.abs.all fun C => !C.waitsOn.contains absId || C.noPureShr) && !A.isStatic then
         some (Ω.updateAbsNoPureShr absId Bool.true)
       else none
     | none => none
@@ -2788,7 +2955,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       else none
     | none => none
   | .pushEmptyAbs absId regions =>
-    if !Ω.hasAbsId absId then
+    if !Ω.hasAbsId absId && (!regions.contains staticRegion || regions == [staticRegion]) then
       some (Ω.pushAbs { absId := absId, regions := regions, vals := [] })
     else none
   | .substLoan ℓ_new ℓ_old =>
@@ -2833,6 +3000,17 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         some (Ω.updateAbsProjs absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf))
       else none
     | none => none
+  | .dropStaticMut h_bor => reorgDropStaticMut? Ω h_bor
+  | .dropStaticLoanMut absId idx => dropStaticLoanMut? Ω absId idx
+  | .dropStaticShr h => dropStaticShr? Ω h
+  | .botCongr h τ₂ =>
+    match Ω.lookup h, Ω.update h (.bot τ₂) with
+    | some (.bot τ₁), some Ω' =>
+      if decide (EqUpToRegions τ₁ τ₂) && decide (h.UniqueAbsIn Ω) &&
+         (!h.insideAbs || !valHoleHasBorrowMut (holeToValHole h)) then
+        some Ω'
+      else none
+    | _, _ => none
 
 /-- Execute a sequence of `StateRelStep`s. -/
 def runStateRelSteps? (Ω : State) : List StateRelStep → Option State
@@ -2849,6 +3027,76 @@ def emitStep (Ω : State) (acc : List StateRelStep) (step : StateRelStep) :
     State × List StateRelStep :=
   match runStateRelStep? Ω step with
   | some Ω' => (Ω', acc ++ [step])
+  | none => (Ω, acc)
+
+/-- Structurally walk `v` rooted at `base` (outside borrows/abstractions) and emit
+    `.dropStaticMut` / `.dropStaticShr` steps for any `'static`-backed borrow leaves. -/
+def dropStaticLeavesAux (base : Hole) :
+    Val → State → List StateRelStep → State × List StateRelStep
+  | .pair v₀ v₁, Ω, acc =>
+    let (Ω₁, acc₁) := dropStaticLeavesAux (.step base .fst) v₀ Ω acc
+    dropStaticLeavesAux (.step base .snd) v₁ Ω₁ acc₁
+  | .left v _, Ω, acc =>
+    dropStaticLeavesAux (.step base .left) v Ω acc
+  | .right v _, Ω, acc =>
+    dropStaticLeavesAux (.step base .right) v Ω acc
+  | .borrowMut ℓ v_plain, Ω, acc =>
+    if !base.insideBorrowedValue && !base.insideAbs && v_plain.isPlainVal &&
+       (findStaticLoanMut? Ω ℓ).isSome then
+      emitStep Ω acc (.dropStaticMut base)
+    else (Ω, acc)
+  | .borrowShr ℓ_s _, Ω, acc =>
+    if !base.insideBorrowedValue && !base.insideAbs &&
+       (findStaticLoanShrAbs? Ω ℓ_s).isSome then
+      emitStep Ω acc (.dropStaticShr base)
+    else (Ω, acc)
+  | _, Ω, acc => (Ω, acc)
+
+/-- Drop all `'static`-backed `.borrowMut` / `.borrowShr` leaves under `base` in `Ω`. -/
+def dropStaticLeavesAtHoleSteps (Ω : State) (acc : List StateRelStep) (base : Hole) :
+    State × List StateRelStep :=
+  match Ω.lookup base with
+  | some v => dropStaticLeavesAux base v Ω acc
+  | none => (Ω, acc)
+
+/-- Drop `'static`-backed borrow leaves on `.id (.unnamed u)`, then emit `.anonToAbs u regions`
+    only if `(.unnamed u)` still carries finite loans or borrows. -/
+def anonDropStaticAndToAbsSteps (Ω : State) (acc : List StateRelStep) (u : Unnamed)
+    (regions : List RegionVar := []) : State × List StateRelStep :=
+  let (Ω₁, acc₁) := dropStaticLeavesAtHoleSteps Ω acc (.id (.unnamed u))
+  match Ω₁ (.unnamed u) with
+  | some v =>
+    if v.hasNoLoansOrBorrows then (Ω₁, acc₁)
+    else emitStep Ω₁ acc₁ (.anonToAbs u regions)
+  | none => (Ω₁, acc₁)
+
+/-- Clear `base` (`!base.insideBorrowedValue && !base.insideAbs`) to `.bot τ_t` by first dropping
+    `'static`-backed leaves under `base`, then emitting `.botCongr base τ_t` if `v'.isBot` or
+    `.moveVarToAnon`/`.moveHoleToAnon` + (`.eraseAnon u` if borrow-free else `.anonToAbs u []`). -/
+def clearHoleToBotSteps (Ω : State) (acc : List StateRelStep) (base : Hole) (τ_t : Ty) :
+    State × List StateRelStep :=
+  match Ω.lookup base with
+  | some v =>
+    if v == .bot τ_t || base.insideBorrowedValue || base.insideAbs then (Ω, acc)
+    else
+      let (Ω₁, acc₁) := dropStaticLeavesAtHoleSteps Ω acc base
+      match Ω₁.lookup base with
+      | some v' =>
+        if v' == .bot τ_t then (Ω₁, acc₁)
+        else if v'.isBot then
+          emitStep Ω₁ acc₁ (.botCongr base τ_t)
+        else
+          withNat Ω₁.nextUnnamed fun u =>
+          let moveStep :=
+            match base with
+            | .id (.var x) => StateRelStep.moveVarToAnon x τ_t u
+            | _ => StateRelStep.moveHoleToAnon base τ_t u
+          let (Ω₂, acc₂) := emitStep Ω₁ acc₁ moveStep
+          if v'.hasNoLoansOrBorrows then
+            emitStep Ω₂ acc₂ (.eraseAnon u)
+          else
+            emitStep Ω₂ acc₂ (.anonToAbs u [])
+      | none => (Ω₁, acc₁)
   | none => (Ω, acc)
 
 private def allocFreshSym (Ω : State) (σ₀ : SymId) (used : List SymId) (pref? : Option SymId) :
@@ -2993,7 +3241,7 @@ private def freeUnusedAbsLoan (Ω : State) (acc : List StateRelStep) (ℓ_t : Lo
         let fallback (Ω : State) (acc : List StateRelStep) : State × List StateRelStep :=
           match Ω.lookup h_abs with
           | some (.loanShr _ v) =>
-            if !v.hasTopBorrowShrRes then
+            if !v.hasTopBorrowShrRes && (!h_abs.insideStaticAbs Ω || h_abs.insideSharedValue) then
               let (Ω₁, acc₁) := emitStep Ω acc (.absEndSharedLoan h_abs)
               match h_abs with
               | .abs absId idx =>
@@ -3005,7 +3253,8 @@ private def freeUnusedAbsLoan (Ω : State) (acc : List StateRelStep) (ℓ_t : Lo
           | _ => (Ω, acc)
         match h_abs, Ω.lookup h_abs with
         | .abs absId idx, some (.loanShr _ v) =>
-          if v.isShrDropVal && v.hasTopBorrowShrRes && v.allBorrowShrRes Ω.hasLoanShr then
+          let isSt := (Ω.findAbs? absId).any RegionAbs.isStatic
+          if v.isShrDropVal && (v.hasTopBorrowShrRes || isSt) && v.allBorrowShrRes Ω.hasLoanShr then
             emitStep Ω acc (.absEndSharedLoanDrop absId idx)
           else fallback Ω acc
         | _, _ => fallback Ω acc
@@ -3019,6 +3268,8 @@ private def freeUnusedAbsLoan (Ω : State) (acc : List StateRelStep) (ℓ_t : Lo
 def alignValAtHoleSteps (Ω_target : State) :
     Nat → State → List StateRelStep → Hole → Val → Val → State × List StateRelStep
   | 0, Ω, acc, _, _, _ => (Ω, acc)
+  | _ + 1, Ω, acc, base, _, .bot τ_t =>
+    clearHoleToBotSteps Ω acc base τ_t
   | _ + 1, Ω, acc, base, v, .sym σ_t τ =>
     withNat σ_t fun σ_t =>
     if v == .sym σ_t τ then (Ω, acc)
@@ -3118,6 +3369,9 @@ def alignValAtHoleSteps (Ω_target : State) :
             (Ω₁.abs.any (fun B => B.vals.contains (.loanMut ℓ v_t.ty)) ==
              Ω_target.abs.any (fun B => B.vals.contains (.loanMut ℓ_t v_t.ty))) then
       emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ)
+    else if (findStaticLoanMut? Ω₁ ℓ).isSome && Ω₁.validSubstLoanAnyBool ℓ then
+      withNat (max Ω₁.nextLoan Ω_target.nextLoan) fun ℓ_fresh =>
+      emitStep Ω₁ acc₁ (.substLoan ℓ_fresh ℓ)
     else
       withNat Ω₁.nextAbsId fun nextId =>
       emitStep Ω₁ acc₁ (.reborrowMutBorAbs base ℓ_t nextId [])
@@ -3142,6 +3396,19 @@ def alignValAtHoleSteps (Ω_target : State) :
           | _, _ => (Ω, acc)
         | _, _ => (Ω, acc)
       emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ_sub)
+    else if (findStaticLoanShrAbs? Ω ℓ_sub).isSome &&
+            (Ω_target.abs.any (fun B => B.isStatic && B.containsLoanShr ℓ_t)) &&
+            Ω.validSubstLoanAnyBool ℓ_sub then
+      let (Ω₁, acc₁) :=
+        match Ω.findSharedLoanHole? ℓ_sub, Ω_target.findSharedLoanHole? ℓ_t with
+        | some h_loan, some h_t_loan =>
+          match Ω.lookup h_loan, Ω_target.lookup h_t_loan with
+          | some (.loanShr _ v_shr), some (.loanShr _ v_t_shr) =>
+            alignValAtHoleSteps Ω_target fuel Ω acc (.step h_loan .loanShr) v_shr v_t_shr
+          | _, _ => (Ω, acc)
+        | _, _ => (Ω, acc)
+      withNat (max Ω₁.nextLoan Ω_target.nextLoan) fun ℓ_fresh =>
+      emitStep Ω₁ acc₁ (.substLoan ℓ_fresh ℓ_sub)
     else
       let (Ω₀, acc₀) := freeUnusedAbsLoan Ω acc ℓ_t
       match Ω₀.findSharedLoanHole? ℓ_sub with
@@ -3253,11 +3520,15 @@ private def pickDeconstructAbsStep? (Ω Ω_target : State) : Option (StateRelSte
         if v.hasNoBorrows then
           tryStep? Ω (.absDeconstructSum A.absId idx)
         else none
+      | some (.loanMut ℓ _) =>
+        if A.isStatic && !Ω.hasBorrowMut ℓ && !Ω_target.hasLoanMut ℓ then
+          tryStep? Ω (.dropStaticLoanMut A.absId idx)
+        else none
       | some (.loanShr ℓ v) =>
         if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
-          if v.isShrDropVal && v.hasTopBorrowShrRes && v.allBorrowShrRes Ω.hasLoanShr then
+          if v.isShrDropVal && (v.hasTopBorrowShrRes || A.isStatic) && v.allBorrowShrRes Ω.hasLoanShr then
             tryStep? Ω (.absEndSharedLoanDrop A.absId idx)
-          else if !v.hasTopBorrowShrRes then
+          else if !v.hasTopBorrowShrRes && !A.isStatic then
             tryStep? Ω (.absEndSharedLoan (.abs A.absId idx))
           else none
         else none
@@ -3279,19 +3550,19 @@ private def pickNestedEndShrLoanStep? (Ω Ω_target : State) : Option (StateRelS
       | some v =>
         if v.allLoansShr.isEmpty then none
         else
-          (valLoanShrHoles (.abs A.absId idx) v).findSome? fun h =>
+          (valLoanShrHoles (.abs A.absId idx) v).reverse.findSome? fun h =>
             match Ω.lookup h with
             | some (.loanShr ℓ v_in) =>
               if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
                 match h with
                 | .abs absId idx' =>
-                  if v_in.isShrDropVal && v_in.hasTopBorrowShrRes && v_in.allBorrowShrRes Ω.hasLoanShr then
+                  if v_in.isShrDropVal && (v_in.hasTopBorrowShrRes || A.isStatic) && v_in.allBorrowShrRes Ω.hasLoanShr then
                     tryStep? Ω (.absEndSharedLoanDrop absId idx')
-                  else if !v_in.hasTopBorrowShrRes then
+                  else if !v_in.hasTopBorrowShrRes && !A.isStatic then
                     tryStep? Ω (.absEndSharedLoan h)
                   else none
                 | _ =>
-                  if !v_in.hasTopBorrowShrRes then
+                  if !v_in.hasTopBorrowShrRes && (!A.isStatic || h.insideSharedValue) then
                     tryStep? Ω (.absEndSharedLoan h)
                   else none
               else none
@@ -3736,15 +4007,16 @@ def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 16) : List State
     (if plainBotVars.isEmpty then [] else [StateRelStep.clearVars plainBotVars]) ++
     symSteps
   else
-    -- Stage 1: convert borrow-carrying anons and `.bot`-target borrow variables into abstractions
+    -- Stage 1: drop `'static`-backed leaves and convert remaining borrow-carrying anons /
+    -- `.bot`-target borrow variables into abstractions
     let (Ω₁, acc₁) :=
       borrowAnons.foldl (fun (Ω, acc) u =>
-        emitStep Ω acc (.anonToAbs u [])) (Ω₀, [])
+        anonDropStaticAndToAbsSteps Ω acc u []) (Ω₀, [])
     let (Ω₂, acc₂) :=
       borrowBotVars.foldl (fun (Ω, acc) (x, τ) =>
         withNat Ω.nextUnnamed fun u =>
         let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
-        emitStep Ω' acc' (.anonToAbs u [])) (Ω₁, acc₁)
+        anonDropStaticAndToAbsSteps Ω' acc' u []) (Ω₁, acc₁)
     -- Stage 2: batch-erase remaining plain anons and batch-clear plain `.bot`-target variables
     let (Ω₂', acc₂') :=
       if Ω₂.allUnnamed.isEmpty then (Ω₂, acc₂)
@@ -3775,7 +4047,7 @@ def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 16) : List State
                   A.vals.length == B.vals.length && (A.vals.diff B.vals).isEmpty && (B.vals.diff A.vals).isEmpty &&
                   A.projs.length == B.projs.length && (A.projs.diff B.projs).isEmpty && (B.projs.diff A.projs).isEmpty) with
           | some A =>
-            let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs B.absId [])
+            let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs B.absId B.regions)
             let step :=
               if Ω'.abs.any (fun C => C.waitsOn.contains A.absId) ||
                  !A.waitsOn.isEmpty || A.projs.any AbsProj.isPending || !A.childOutTys.isEmpty then
@@ -3787,7 +4059,7 @@ def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 16) : List State
       if Ω₆.abs.map RegionAbs.absId != Ω_target.abs.map RegionAbs.absId then
         Ω_target.abs.foldl (fun (Ω, acc) B =>
           withNat Ω.nextAbsId fun tmpId =>
-          let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs tmpId [])
+          let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs tmpId B.regions)
           let step :=
             if Ω'.abs.any (fun C => C.waitsOn.contains B.absId) ||
                !B.waitsOn.isEmpty || B.projs.any AbsProj.isPending || !B.childOutTys.isEmpty then

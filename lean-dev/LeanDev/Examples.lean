@@ -59,6 +59,7 @@ import LeanDev.Examples.GenericSafeAdequacyMemSwapBorrow
 import LeanDev.Examples.GenericSafeAdequacyMemSwapShr
 import LeanDev.Examples.NoPureShrCertRegression
 import LeanDev.Examples.SumBorrowLoops
+import LeanDev.Examples.StaticLifetimes
 
 namespace LeanDev.LLBC
 
@@ -111,6 +112,7 @@ def example_mutex_incr : IO Unit := MutexIncr.example_mutex_incr
 def example_no_pure_shr_cert_regression : IO Unit :=
   NoPureShrCertRegression.example_no_pure_shr_cert_regression
 def example_sum_borrow_loops : IO Unit := SumBorrowLoops.example_sum_borrow_loops
+def example_static_lifetimes : IO Unit := StaticLifetimes.example_static_lifetimes
 
 def runAllExamples : IO Unit := do
   example1
@@ -161,10 +163,11 @@ def runAllExamples : IO Unit := do
   example_mutex_incr
   example_no_pure_shr_cert_regression
   example_sum_borrow_loops
+  example_static_lifetimes
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 143 closed `PL` entry points (142 borrow-checked compiled `LLBC` programs: 63 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 147 closed `PL` entry points (146 borrow-checked compiled `LLBC` programs: 63 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy + 4 first-class `'static` lifetime adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -617,7 +620,23 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState SumBorrowLoops.OptionShr.prog) (fun v _ => v = .val [.lit .unit]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
-      (initPLRtState SumBorrowLoops.EitherTwoMut.prog) (fun v _ => v = .val [.lit .unit]) :=
+      (initPLRtState SumBorrowLoops.EitherTwoMut.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "static_box_leak_mut_main" [])
+      (initPLProgRtState StaticLifetimes.sblmLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 52)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "static_mutex_freeze_main" [])
+      (initPLProgRtState StaticLifetimes.smfLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "static_spawn_detached_main" [])
+      (initPLProgRtState StaticLifetimes.ssdLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "static_poly_id_pair_swap_main" [])
+      (initPLProgRtState StaticLifetimes.spLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -760,7 +779,11 @@ theorem all_examples_main_adequate :
    SumBorrowLoops.main_local_option_mut_loop_adequate,
    SumBorrowLoops.main_param_option_mut_early_break_adequate,
    SumBorrowLoops.main_option_shr_loop_adequate,
-   SumBorrowLoops.main_either_two_mut_loop_adequate⟩
+   SumBorrowLoops.main_either_two_mut_loop_adequate,
+   StaticLifetimes.static_box_leak_mut_adequate,
+   StaticLifetimes.static_mutex_freeze_adequate,
+   StaticLifetimes.static_spawn_detached_adequate,
+   StaticLifetimes.static_poly_id_pair_swap_adequate⟩
 
 #print axioms all_examples_main_adequate
 

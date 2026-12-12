@@ -1334,8 +1334,8 @@ private theorem toAbs_no_projLoans {v : Val} {As : List RegionAbs}
     (h : ToAbs v As) :
     ∀ A ∈ As, ∀ p ∈ A.projs, ¬ p.isProjLoans := by
   induction h with
-  | empty _ => intro A hA; cases hA
-  | plain _ _ _ | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | empty => intro A hA; cases hA
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
     intro A hA p hp
     rcases List.mem_singleton.mp hA with rfl
     cases hp
@@ -1345,12 +1345,12 @@ private theorem toAbs_no_projLoans {v : Val} {As : List RegionAbs}
     rcases List.mem_append.mp hA with hl | hr
     · exact ihl A hl
     · exact ihr A hr
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA p hp
     simp only [List.mem_singleton] at hA; subst hA
     obtain ⟨B, hB, hpB⟩ := List.mem_flatMap.mp hp
     exact ih B hB p hpB
-  | symB _ _ _ _ _ _ =>
+  | symB =>
     intro A hA p hp
     simp only [List.mem_singleton] at hA; subst hA
     obtain ⟨ρ, _, rfl⟩ := List.mem_map.mp hp
@@ -1360,8 +1360,8 @@ private theorem toAbs_projs_nil_of_hasNoBorrowsOrBot {v : Val} {As : List Region
     (h : ToAbs v As) (hnb : v.hasNoBorrowsOrBot = Bool.true) :
     ∀ A ∈ As, A.projs = [] := by
   induction h with
-  | empty _ => intro A hA; cases hA
-  | plain _ _ _ | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | empty => intro A hA; cases hA
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
     intro A hA; simp only [List.mem_singleton] at hA; subst hA; rfl
   | sumLeft _ ih | sumRight _ ih => exact ih hnb
   | pair _ _ _ ihl ihr =>
@@ -1370,23 +1370,23 @@ private theorem toAbs_projs_nil_of_hasNoBorrowsOrBot {v : Val} {As : List Region
     rcases List.mem_append.mp hA with hl | hr
     · exact ihl hnb.1 A hl
     · exact ihr hnb.2 A hr
-  | mutBorrow _ _ _ _ _ _ _ _ | symB _ _ _ _ _ _ => cases hnb
+  | mutBorrow | symB => cases hnb
 
 private theorem toAbs_vals_activeLoansMut_sum_le {v : Val} {As : List RegionAbs}
     (h : ToAbs v As) (ℓ : Loan) :
     (As.map (fun A => (A.vals.flatMap Val.activeLoansMutData |>.map Prod.fst).count ℓ)).sum ≤
       v.countLoanMut ℓ := by
   induction h with
-  | empty _ => simp
-  | plain _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | empty => simp
+  | plain | sharedLoan | mutLoan =>
     simp [Val.count_activeLoansMutData_eq]
-  | sharedBorrow _ _ _ _ | symB _ _ _ _ _ _ =>
+  | sharedBorrow | symB =>
     simp [Val.activeLoansMutData, Val.countLoanMut]
   | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ihl ihr =>
     simp only [List.map_append, List.sum_append, Val.countLoanMut]
     omega
-  | mutBorrow _ _ hnb hinner _ _ _ ih =>
+  | mutBorrow _ _ hnb hinner _ _ _ _ ih =>
     simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero,
       List.flatMap_cons, List.map_append, List.count_append, Val.activeLoansMutData,
       List.map_nil, List.count_nil, Nat.zero_add, Val.countLoanMut]
@@ -1408,16 +1408,16 @@ private theorem toAbs_vals_activeBorrowsMut_sum_le {v : Val} {As : List RegionAb
     (As.map (fun A => (A.vals.flatMap Val.activeBorrowsMutData |>.map Prod.fst).count ℓ)).sum ≤
       v.countBorrowMut ℓ := by
   induction h with
-  | empty _ => simp
-  | plain _ _ _ | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | empty => simp
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
     simpa using Val.count_activeBorrowsMutData_le _ ℓ
-  | symB _ _ _ _ _ _ =>
+  | symB =>
     simp [Val.countBorrowMut]
   | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ihl ihr =>
     simp only [List.map_append, List.sum_append, Val.countBorrowMut]
     omega
-  | @mutBorrow ℓ₀ v₀ As₀ _ _ τ₀ hnb hinner _ _ _ ih =>
+  | @mutBorrow ℓ₀ v₀ As₀ _ _ τ₀ hnb hinner _ _ _ _ ih =>
     simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero,
       List.flatMap_cons, List.map_append, List.count_append, Val.activeBorrowsMutData, Val.ty,
       List.map_cons, List.map_nil, List.count_cons, List.count_nil, Val.countBorrowMut]
@@ -1447,10 +1447,10 @@ private theorem toAbs_sym_props {v : Val} {As : List RegionAbs} (h : ToAbs v As)
     (∀ A ∈ As, ∀ p ∈ A.projs, ∃ σ τ R, p = .projBorrows σ τ R) ∧
     (∀ A ∈ As, ∀ w ∈ A.vals, ∀ σ, w.containsSym σ = Bool.true → v.containsSym σ = Bool.true) := by
   induction h with
-  | empty _ =>
+  | empty =>
     exact ⟨fun _ hA => (nomatch hA), fun _ hA => (nomatch hA), fun _ hA => (nomatch hA),
       fun _ hA => (nomatch hA), fun _ hA => (nomatch hA), fun _ hA => (nomatch hA)⟩
-  | plain _ _ _ | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA w hw σ hs; rcases List.mem_singleton.mp hA with rfl; rcases List.mem_singleton.mp hw with rfl; exact hs
     · intro A hA w hw σ τ hc; rcases List.mem_singleton.mp hA with rfl; rcases List.mem_singleton.mp hw with rfl; exact hc
@@ -1496,7 +1496,7 @@ private theorem toAbs_sym_props {v : Val} {As : List RegionAbs} (h : ToAbs v As)
       rcases List.mem_append.mp hA with hl | hr
       · exact .inl (l₆ A hl w hw σ hc)
       · exact .inr (r₆ A hr w hw σ hc)
-  | @mutBorrow ℓ₀ v₀ As₀ absId₀ reg₀ τ₀ hnb hinner _ _ _ ih =>
+  | @mutBorrow ℓ₀ v₀ As₀ absId₀ reg₀ τ₀ hnb hinner _ _ _ _ ih =>
     obtain ⟨a₁, a₂, a₃, a₄, a₅, a₆⟩ := ih
     have hprojs_nil := toAbs_projs_nil_of_hasNoBorrowsOrBot hinner hnb
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -1532,7 +1532,7 @@ private theorem toAbs_sym_props {v : Val} {As : List RegionAbs} (h : ToAbs v As)
       · simp [Val.containsSym] at hc
       · obtain ⟨B, hB, hwB⟩ := List.mem_flatMap.mp hmem
         exact a₆ B hB w hwB σ hc
-  | symB absId reg σ₀ τ₀ _ _ =>
+  | symB absId reg σ₀ τ₀ =>
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro A hA w hw; simp only [List.mem_singleton] at hA; subst hA; cases hw
     · intro A hA w hw; simp only [List.mem_singleton] at hA; subst hA; cases hw
@@ -1554,8 +1554,8 @@ private theorem toAbs_projBorrows_nodup_and_disj {v : Val} {As : List RegionAbs}
       (∀ w ∈ A.vals, valContainsSymB σ w = Bool.false) ∧
       (∀ B ∈ As, B ≠ A → ∀ w ∈ B.vals, valContainsSymB σ w = Bool.false)) := by
   induction h with
-  | empty _ => exact ⟨fun _ hA => (nomatch hA), fun _ hA => (nomatch hA)⟩
-  | plain _ _ _ | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | empty => exact ⟨fun _ hA => (nomatch hA), fun _ hA => (nomatch hA)⟩
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
     refine ⟨fun A hA => ?_, fun A hA _ _ _ hp => ?_⟩
     · simp only [List.mem_singleton] at hA; subst hA; simp [RegionAbs.projBorrowsData]
     · simp only [List.mem_singleton] at hA; subst hA; cases hp
@@ -1605,7 +1605,7 @@ private theorem toAbs_projBorrows_nodup_and_disj {v : Val} {As : List RegionAbs}
           · have := hval_l B hBl w hw σ (valContainsSym_of_valContainsSymB hsb)
             rw [this] at hzero_l; cases hzero_l
         · exact hr_other B hBr hBA w hw
-  | @mutBorrow ℓ₀ v₀ As₀ absId reg τ₀ hnb hinner _ _ _ _ =>
+  | @mutBorrow ℓ₀ v₀ As₀ absId reg τ₀ hnb hinner _ _ _ _ _ =>
     have hnil := toAbs_projs_nil_of_hasNoBorrowsOrBot hinner hnb
     have hflat_projs_nil : ∀ Xs : List RegionAbs, (∀ X ∈ Xs, X.projs = []) → Xs.flatMap RegionAbs.projs = [] := by
       intro Xs hXs; induction Xs with
@@ -1617,7 +1617,7 @@ private theorem toAbs_projBorrows_nodup_and_disj {v : Val} {As : List RegionAbs}
       simp [RegionAbs.projBorrowsData, hp_nil]
     · rcases List.mem_singleton.mp hA with rfl
       simp [hp_nil] at hp
-  | symB absId reg σ₀ τ₀ _ _ =>
+  | symB absId reg σ₀ τ₀ =>
     refine ⟨fun A hA => ?_, fun A hA σ τ R hp => ?_⟩
     · rcases List.mem_singleton.mp hA with rfl
       dsimp only [RegionAbs.projBorrowsData]
@@ -1920,7 +1920,7 @@ private theorem mergeAbs_proj_decomp {A₀ A₁ A : RegionAbs} (hm : MergeAbs A�
           ((A₀.projs.filter fun p => p.isProjLoans && (p.symId == σ)).flatMap AbsProj.regions ++
            (A₁.projs.filter fun p => p.isProjLoans && (p.symId == σ)).flatMap AbsProj.regions)) := by
   induction hm with
-  | union B₀ B₁ _ =>
+  | union B₀ B₁ =>
     refine ⟨fun w hw => List.mem_append.mp hw, fun p hp => List.mem_append.mp hp, ?_, ?_,
       fun σ => ⟨0, by simp [List.countP_append]⟩, fun σ => ?_⟩
     · refine ⟨_, .rfl, ?_⟩
@@ -2460,16 +2460,16 @@ theorem StateProjWF.preserves_toSymbolicWithBorrows {Ω Ω_mid : State} {h : Hol
           have hpos₂ : 1 ≤ w₁.countSym σ₁ :=
             Val.containsSym_iff_countSym_pos.mp ((toAbs_sym_props hr).2.2.2.1 B₂ hB₂ σ₁ τ₂ R₁ hpB₂).1
           have := hcW σ₁; simp only [Val.countSym] at this; omega
-    | @mutBorrow ℓ₀ v₀ As₀ _ _ _ hnb hinner _ _ _ _ =>
+    | @mutBorrow ℓ₀ v₀ As₀ _ _ _ hnb hinner _ _ _ _ _ =>
       have hnil := toAbs_projs_nil_of_hasNoBorrowsOrBot hinner hnb
       have hflat_projs_nil : ∀ Xs : List RegionAbs, (∀ X ∈ Xs, X.projs = []) → Xs.flatMap RegionAbs.projs = [] := by
         intro Xs hXs; induction Xs with
         | nil => rfl
         | cons B Bs ihB => rw [List.flatMap_cons, hXs B (.head _), List.nil_append]; exact ihB (fun C hC => hXs C (.tail _ hC))
       simp [hflat_projs_nil As₀ hnil]
-    | symB absId₀ reg₀ σ₀ τ₀ _ _ =>
+    | symB absId₀ reg₀ σ₀ τ₀ hb hf hnsr hnst =>
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-      exact (toAbs_projBorrows_nodup_and_disj (.symB absId₀ reg₀ σ₀ τ₀ ‹_› ‹_›) hcW).1 _ (.head _)
+      exact (toAbs_projBorrows_nodup_and_disj (.symB absId₀ reg₀ σ₀ τ₀ hb hf hnsr hnst) hcW).1 _ (.head _)
   have hpb_Anew_nd : A_new.projBorrowsData.Nodup := by
     simp only [A_new, RegionAbs.projBorrowsData, List.filterMap_append]
     have hnd_tail : ((τ.distinctRegions.map fun r => AbsProj.projLoans σ τ [r]).filterMap AbsProj.projBorrowsSlotData?) = [] := by

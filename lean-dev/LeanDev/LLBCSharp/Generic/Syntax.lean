@@ -42,6 +42,7 @@ structure TyParamDecl where
   isSync : Bool := false
   noBorrows : Bool := false
   outlivesRegions : List LLBC.RegionVar := []
+  isStatic : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Parametric size expression for `GAdtSpec.szMinusOne`, evaluated over the instantiated
@@ -468,6 +469,167 @@ def GTy.allExplicitRegions : GTy → List LLBC.RegionVar
   | .unsafeCell τ => τ.allExplicitRegions
   | .adt s => s.allExplicitRegions
 end
+
+mutual
+/-- Collect all type variables appearing in `GTyList`. -/
+def GTyList.typeVars : GTyList → List TyVar
+  | .nil => []
+  | .cons τ τs => τ.typeVars ++ τs.typeVars
+
+/-- Collect all type variables appearing in `GAdtSpec`. -/
+def GAdtSpec.typeVars : GAdtSpec → List TyVar
+  | .mk _ args _ _ _ _ _ _ _ _ => args.typeVars
+
+/-- Collect all type variables appearing in `GTy`. -/
+def GTy.typeVars : GTy → List TyVar
+  | .bool | .int | .unit => []
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.typeVars ++ τ₁.typeVars
+  | .ref _ τ | .refMut _ τ | .rawPtr τ | .unsafeCell τ => τ.typeVars
+  | .adt s => s.typeVars
+  | .tvar α => [α]
+end
+
+mutual
+/-- Conservative `noRawPtrRegions` check on `GTyList` under `tps`. -/
+def GTyList.noRawPtrRegionsOf (tps : List TyParamDecl) : GTyList → Bool
+  | .nil => true
+  | .cons τ τs => τ.noRawPtrRegionsOf tps && τs.noRawPtrRegionsOf tps
+
+/-- Conservative `noRawPtrRegions` check on `GAdtSpec` under `tps`. -/
+def GAdtSpec.noRawPtrRegionsOf (tps : List TyParamDecl) : GAdtSpec → Bool
+  | .mk _ args _ _ _ _ _ _ _ _ => args.noRawPtrRegionsOf tps
+
+/-- Conservative `noRawPtrRegions` check on `GTy` under `tps`. -/
+def GTy.noRawPtrRegionsOf (tps : List TyParamDecl) : GTy → Bool
+  | .bool | .int | .unit => true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.noRawPtrRegionsOf tps && τ₁.noRawPtrRegionsOf tps
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => τ.noRawPtrRegionsOf tps
+  | .rawPtr τ => !τ.hasBorrowsOf tps && τ.noRawPtrRegionsOf tps
+  | .adt s => s.noRawPtrRegionsOf tps
+  | .tvar α => (tps.find? (·.id == α)).isSome
+end
+
+mutual
+/-- Conservative `noRawPtrRegions` check on `GTyList` under `tps`. -/
+def GTyList.noRawPtrRegionsGen (tps : List TyParamDecl) : GTyList → Bool
+  | .nil => true
+  | .cons τ τs => τ.noRawPtrRegionsGen tps && τs.noRawPtrRegionsGen tps
+
+/-- Conservative `noRawPtrRegions` check on `GAdtSpec` under `tps`. -/
+def GAdtSpec.noRawPtrRegionsGen (tps : List TyParamDecl) : GAdtSpec → Bool
+  | .mk _ args _ _ _ _ _ _ _ _ => args.noRawPtrRegionsGen tps
+
+/-- Conservative `noRawPtrRegions` check on `GTy` under `tps`
+    (when `tps = []`, `.tvar _` returns `true` while `.rawPtr (.tvar _)` is still rejected). -/
+def GTy.noRawPtrRegionsGen (tps : List TyParamDecl) : GTy → Bool
+  | .bool | .int | .unit => true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.noRawPtrRegionsGen tps && τ₁.noRawPtrRegionsGen tps
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => τ.noRawPtrRegionsGen tps
+  | .rawPtr τ => !τ.hasBorrowsOf tps && τ.noRawPtrRegionsGen tps
+  | .adt s => s.noRawPtrRegionsGen tps
+  | .tvar α => if tps.isEmpty then true else (tps.find? (·.id == α)).isSome
+end
+
+mutual
+/-- Check that every type variable appearing in `GTyList` is declared in `tps`. -/
+def GTyList.tvarIn (tps : List TyParamDecl) : GTyList → Bool
+  | .nil => true
+  | .cons τ τs => τ.tvarIn tps && τs.tvarIn tps
+
+/-- Check that every type variable appearing in `GAdtSpec` is declared in `tps`. -/
+def GAdtSpec.tvarIn (tps : List TyParamDecl) : GAdtSpec → Bool
+  | .mk _ args _ _ _ _ _ _ _ _ => args.tvarIn tps
+
+/-- Check that every type variable appearing in `GTy` is declared in `tps`. -/
+def GTy.tvarIn (tps : List TyParamDecl) : GTy → Bool
+  | .bool | .int | .unit => true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.tvarIn tps && τ₁.tvarIn tps
+  | .ref _ τ | .refMut _ τ | .rawPtr τ | .unsafeCell τ => τ.tvarIn tps
+  | .adt s => s.tvarIn tps
+  | .tvar α => tps.any (fun tp => tp.id == α)
+end
+
+mutual
+/-- Conservative check for whether any type in `GTyList` could mention `staticRegion`. -/
+def GTyList.mayContainStaticOf (tps : List TyParamDecl) : GTyList → Bool
+  | .nil => false
+  | .cons τ τs => τ.mayContainStaticOf tps || τs.mayContainStaticOf tps
+
+/-- Conservative check for whether `GAdtSpec` could mention `staticRegion`. -/
+def GAdtSpec.mayContainStaticOf (tps : List TyParamDecl) : GAdtSpec → Bool
+  | .mk _ args _ _ _ _ _ _ rs _ => rs.contains LLBCSharp.staticRegion || args.mayContainStaticOf tps
+
+/-- Conservative check for whether `substGTySym θ τ` could contain `staticRegion`
+    (either explicitly, on unbound `.tvar α`, or via a borrow-capable `tp.isStatic = true`
+    type parameter). -/
+def GTy.mayContainStaticOf (tps : List TyParamDecl) : GTy → Bool
+  | .bool | .int | .unit | .rawPtr _ => false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.mayContainStaticOf tps || τ₁.mayContainStaticOf tps
+  | .ref ρ τ | .refMut ρ τ => (ρ == LLBCSharp.staticRegion) || τ.mayContainStaticOf tps
+  | .unsafeCell τ => τ.mayContainStaticOf tps
+  | .adt s => s.mayContainStaticOf tps
+  | .tvar α =>
+    match tps.find? (·.id == α) with
+    | some tp => tp.isStatic && !tp.noBorrows
+    | none => true
+end
+
+abbrev GTyList.mayContainStatic := GTyList.mayContainStaticOf
+abbrev GAdtSpec.mayContainStatic := GAdtSpec.mayContainStaticOf
+abbrev GTy.mayContainStatic := GTy.mayContainStaticOf
+
+/-- Generic flat-pointee `'static` shape check on `GTy` under declared type-parameter bounds `tps`
+    (mirroring `LLBCSharp.Ty.staticShapeOk`):
+    returns `true` on `.bool | .int | .unit | .rawPtr _`, requires
+    `!τ.hasBorrowsOf tps && τ.noRawPtrRegionsGen tps` directly under `&'static τ` / `&'static mut τ`,
+    forbids potentially `'static`-containing types inside `.sum`, `.adt`, `.unsafeCell`, and
+    non-`'static` `.ref` / `.refMut`, and requires `.tvar α` to be declared in `tps`. -/
+def GTy.staticShapeOkOf (tps : List TyParamDecl) : GTy → Bool
+  | .bool | .int | .unit | .rawPtr _ => true
+  | .pair τ₀ τ₁ => τ₀.staticShapeOkOf tps && τ₁.staticShapeOkOf tps
+  | .sum τ₀ τ₁ =>
+      !τ₀.mayContainStaticOf tps && !τ₁.mayContainStaticOf tps &&
+      τ₀.staticShapeOkOf tps && τ₁.staticShapeOkOf tps
+  | .ref ρ τ | .refMut ρ τ =>
+      if ρ == LLBCSharp.staticRegion then !τ.hasBorrowsOf tps && τ.noRawPtrRegionsGen tps
+      else !τ.mayContainStaticOf tps && τ.staticShapeOkOf tps
+  | .unsafeCell τ => !τ.mayContainStaticOf tps && τ.staticShapeOkOf tps
+  | .adt s => !s.mayContainStaticOf tps
+  | .tvar α => (tps.find? (·.id == α)).isSome
+
+abbrev GTy.staticShapeOkGen := GTy.staticShapeOkOf
+
+mutual
+/-- Conservative check for whether any type in `GTyList` may contain non-`'static` mutable borrows under `tps`. -/
+def GTyList.hasNonStaticMutBorrowsGen (tps : List TyParamDecl) : GTyList → Bool
+  | .nil => false
+  | .cons τ τs => τ.hasNonStaticMutBorrowsGen tps || τs.hasNonStaticMutBorrowsGen tps
+
+/-- Conservative check for whether `GAdtSpec` may contain non-`'static` mutable borrows under `tps`. -/
+def GAdtSpec.hasNonStaticMutBorrowsGen (tps : List TyParamDecl) : GAdtSpec → Bool
+  | .mk _ args _ _ _ _ _ _ rs bms =>
+    ((List.range rs.length).any fun idx =>
+      match rs[idx]?, bms[idx]? with
+      | some ρ, some (some _) => ρ != LLBCSharp.staticRegion
+      | _, _ => false) ||
+    args.hasNonStaticMutBorrowsGen tps
+
+/-- Conservative `hasNonStaticMutBorrows` check on `GTy` under `tps`:
+    `.refMut staticRegion τ` only checks `τ.hasNonStaticMutBorrowsGen tps`, and `.tvar α`
+    has no non-`'static` mutable borrows when `tp.noBorrows || tp.isStatic`. -/
+def GTy.hasNonStaticMutBorrowsGen (tps : List TyParamDecl) : GTy → Bool
+  | .bool | .int | .unit | .rawPtr _ => false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasNonStaticMutBorrowsGen tps || τ₁.hasNonStaticMutBorrowsGen tps
+  | .ref _ τ | .unsafeCell τ => τ.hasNonStaticMutBorrowsGen tps
+  | .refMut ρ τ => (ρ != LLBCSharp.staticRegion) || τ.hasNonStaticMutBorrowsGen tps
+  | .adt s => s.hasNonStaticMutBorrowsGen tps
+  | .tvar α =>
+    match tps.find? (·.id == α) with
+    | some tp => !(tp.noBorrows || tp.isStatic)
+    | none => true
+end
+
+alias GTy.hasNonStaticMutBorrowsOf := GTy.hasNonStaticMutBorrowsGen
 
 /-! ## Section 3: Semantic `SizeEq` and Decidable `sizeEqBool` -/
 
@@ -947,12 +1109,61 @@ structure GFunDecl where
   outlives : List (LLBC.RegionVar × LLBC.RegionVar) := []
   deriving DecidableEq, Repr, Inhabited
 
+/-- Conservative generic check for whether `gsig : GFunSig` has a non-`'static` mutable signature. -/
+def GFunSig.hasNonStaticMutSignatureGen (gsig : GFunSig) : Bool :=
+  gsig.emitBack ||
+  gsig.params.any (fun (_, τ) => τ.hasNonStaticMutBorrowsGen gsig.tyParams) ||
+  gsig.retTy.hasNonStaticMutBorrowsGen gsig.tyParams
+
+/-- Conservative generic check for whether `gfd : GFunDecl` has a non-`'static` mutable signature. -/
+def GFunDecl.hasNonStaticMutSignatureGen (gfd : GFunDecl) : Bool :=
+  gfd.params.any (fun (_, τ) => τ.hasNonStaticMutBorrowsGen gfd.tyParams) ||
+  gfd.retTy.hasNonStaticMutBorrowsGen gfd.tyParams
+
 /-- Generic program (`List GFunDecl`). -/
 abbrev GProg := List GFunDecl
 
 /-- Look up a generic function declaration by name. -/
 def GProg.findFun? (prog : GProg) (f : LLBC.FunName) : Option GFunDecl :=
   prog.find? (fun d => d.name == f)
+
+/-- Check `GTy.staticShapeOkGen` on the root variable annotation of a `GPlace`. -/
+def GPlace.staticShapeOkGen (tps : List TyParamDecl) : GPlace → Bool
+  | .var _ τ => τ.staticShapeOkGen tps
+  | .deref p | .proj p _ => p.staticShapeOkGen tps
+
+abbrev GPlace.staticShapeOkOf := GPlace.staticShapeOkGen
+
+/-- Check `GTy.staticShapeOkGen` on all type annotations inside a `GOperand`. -/
+def GOperand.staticShapeOkGen (tps : List TyParamDecl) : GOperand → Bool
+  | .move p | .copy p => p.staticShapeOkGen tps
+  | .lit _ => true
+  | .left op τ₁ => op.staticShapeOkGen tps && τ₁.staticShapeOkGen tps
+  | .right op τ₀ => op.staticShapeOkGen tps && τ₀.staticShapeOkGen tps
+  | .pair op₀ op₁ => op₀.staticShapeOkGen tps && op₁.staticShapeOkGen tps
+
+abbrev GOperand.staticShapeOkOf := GOperand.staticShapeOkGen
+
+/-- Check `GTy.staticShapeOkGen` on all type annotations inside a `GRval`. -/
+def GRval.staticShapeOkGen (tps : List TyParamDecl) : GRval → Bool
+  | .op o | .unop _ o => o.staticShapeOkGen tps
+  | .binop _ o₀ o₁ => o₀.staticShapeOkGen tps && o₁.staticShapeOkGen tps
+  | .mutBorrow p | .sharedBorrow p | .reservedBorrow p | .rawPtr p => p.staticShapeOkGen tps
+
+abbrev GRval.staticShapeOkOf := GRval.staticShapeOkGen
+
+/-- Check `GTy.staticShapeOkGen` recursively on all type annotations in a `GStmt`. -/
+def GStmt.staticShapeOkGen (tps : List TyParamDecl) : GStmt → Bool
+  | .skip | .ret | .panic | .brk _ | .cont _ => true
+  | .seq s₀ s₁ => s₀.staticShapeOkGen tps && s₁.staticShapeOkGen tps
+  | .assign p rv => p.staticShapeOkGen tps && rv.staticShapeOkGen tps
+  | .ite cond s₀ s₁ => cond.staticShapeOkGen tps && s₀.staticShapeOkGen tps && s₁.staticShapeOkGen tps
+  | .matchSum p s₀ s₁ => p.staticShapeOkGen tps && s₀.staticShapeOkGen tps && s₁.staticShapeOkGen tps
+  | .output p => p.staticShapeOkGen tps
+  | .loop s => s.staticShapeOkGen tps
+  | .call dest _ args => dest.staticShapeOkGen tps && args.all (GOperand.staticShapeOkGen tps)
+
+abbrev GStmt.staticShapeOkOf := GStmt.staticShapeOkGen
 
 /-- Whether `p` never dereferences or projects directly through a `.tvar` place. -/
 def GPlace.noDerefProjTvar : GPlace → Bool
@@ -1057,10 +1268,10 @@ theorem nodup_dedupRegionsAux (seen xs : List LLBC.RegionVar) :
       exact ⟨fun hm => (mem_dedupRegionsAux.mp hm).2 List.mem_cons_self, ih (a :: seen)⟩
 
 /-- Instantiate function regions: preserves `baseRegions` order and appends deduplicated
-    fresh regions introduced by `(LLBCSharp.toSymbolicTy (θ tp.id)).allRegions`. -/
+    fresh non-`'static` regions introduced by `(LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions`. -/
 def instRegions (tps : List TyParamDecl) (baseRegions : List LLBC.RegionVar) (θ : TySubst) :
     List LLBC.RegionVar :=
-  let extra := tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)
+  let extra := tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions)
   baseRegions ++ dedupRegionsAux baseRegions extra
 
 theorem instRegions_nodup {tps : List TyParamDecl} {baseRegions : List LLBC.RegionVar}
@@ -1213,12 +1424,73 @@ theorem dedupRegionsAux_nil_eq_eraseDups (xs : List LLBC.RegionVar) :
   simpa [List.eraseDups, List.eraseDupsBy] using h.symm
 
 /-- Instantiate outlives edges: combines `baseOutlives` with `(ρ_in, ρ_out)` for each
-    unique region `ρ_in` inside `θ tp.id` and declared `ρ_out ∈ tp.outlivesRegions`. -/
+    unique non-`'static` region `ρ_in` inside `θ tp.id` and declared `ρ_out ∈ tp.outlivesRegions`. -/
 def instOutlives (tps : List TyParamDecl) (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar))
     (θ : TySubst) : List (LLBC.RegionVar × LLBC.RegionVar) :=
   baseOutlives ++ tps.flatMap (fun tp =>
-    (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap fun ρ_in =>
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions.eraseDups.flatMap fun ρ_in =>
       tp.outlivesRegions.map fun ρ_out => (ρ_in, ρ_out))
+
+theorem instRegions_eq_of_not_containsStatic {tps : List TyParamDecl}
+    (baseRegions : List LLBC.RegionVar) (θ : TySubst)
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false) :
+    instRegions tps baseRegions θ =
+      baseRegions ++ dedupRegionsAux baseRegions
+        (tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)) := by
+  have hflat : tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions) =
+      tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) := by
+    induction tps with
+    | nil => rfl
+    | cons tp rest ih =>
+      simp [LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hnc tp List.mem_cons_self),
+        ih (fun t ht => hnc t (List.mem_cons_of_mem _ ht))]
+  unfold instRegions
+  dsimp only
+  rw [hflat]
+
+theorem instOutlives_eq_of_not_containsStatic {tps : List TyParamDecl}
+    (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar)) (θ : TySubst)
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false) :
+    instOutlives tps baseOutlives θ =
+      baseOutlives ++ tps.flatMap (fun tp =>
+        (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap fun ρ_in =>
+          tp.outlivesRegions.map fun ρ_out => (ρ_in, ρ_out)) := by
+  unfold instOutlives
+  congr 1
+  induction tps with
+  | nil => rfl
+  | cons tp rest ih =>
+    simp [LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hnc tp List.mem_cons_self),
+      ih (fun t ht => hnc t (List.mem_cons_of_mem _ ht))]
+
+theorem instRegions_not_contains_static {tps : List TyParamDecl}
+    {baseRegions : List LLBC.RegionVar} (θ : TySubst)
+    (hbase : baseRegions.contains LLBCSharp.staticRegion = false) :
+    (instRegions tps baseRegions θ).contains LLBCSharp.staticRegion = false := by
+  apply Bool.eq_false_iff.mpr
+  intro hcont
+  have hmem := List.contains_iff_mem.mp hcont
+  unfold instRegions at hmem
+  rcases List.mem_append.mp hmem with hb | hex
+  · rw [List.contains_iff_mem.mpr hb] at hbase; cases hbase
+  · have ⟨hex', _⟩ := mem_dedupRegionsAux.mp hex
+    obtain ⟨tp, _, hns⟩ := List.mem_flatMap.mp hex'
+    exact (LLBCSharp.Ty.mem_nonStaticRegions_iff _ _).mp hns |>.2 rfl
+
+theorem instOutlives_not_static {tps : List TyParamDecl}
+    {baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar)} (θ : TySubst)
+    (hbase : ∀ p ∈ baseOutlives, p.1 ≠ LLBCSharp.staticRegion ∧ p.2 ≠ LLBCSharp.staticRegion)
+    (htpOutl : ∀ tp ∈ tps, ∀ r ∈ tp.outlivesRegions, r ≠ LLBCSharp.staticRegion) :
+    ∀ p ∈ instOutlives tps baseOutlives θ, p.1 ≠ LLBCSharp.staticRegion ∧ p.2 ≠ LLBCSharp.staticRegion := by
+  intro p hp
+  unfold instOutlives at hp
+  rcases List.mem_append.mp hp with hb | hex
+  · exact hbase p hb
+  · obtain ⟨tp, htp, h1⟩ := List.mem_flatMap.mp hex
+    obtain ⟨ρ_in, hρ_in, h2⟩ := List.mem_flatMap.mp h1
+    obtain ⟨ρ_out, hρ_out, rfl⟩ := List.mem_map.mp h2
+    have hρ_ns := List.mem_eraseDups.mp hρ_in
+    exact ⟨((LLBCSharp.Ty.mem_nonStaticRegions_iff _ _).mp hρ_ns).2, htpOutl tp htp ρ_out hρ_out⟩
 
 /-- Instantiate a `GFunSig` under `θ`. -/
 def substGFunSig (θ : TySubst) (gsig : GFunSig) : LLBC.FunSig :=
@@ -1271,7 +1543,9 @@ def ValidTySubst (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar) (θ 
     (tp.noBorrows = true → τs.hasBorrows = false) ∧
     (∀ ρ ∈ τs.allRegions, ρ ∉ fnRegions) ∧
     (∀ tp' ∈ tps, tp'.id ≠ tp.id →
-      ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions)
+      ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions) ∧
+    τs.containsRegion LLBCSharp.staticRegion = false ∧
+    (tp.isStatic = true → τs.nonStaticRegions = [])
 
 /-- Decidable checker for `ValidTySubst` (for 1-line `by decide` instantiation proofs). -/
 def validTySubstBool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar) (θ : TySubst) : Bool :=
@@ -1289,19 +1563,21 @@ def validTySubstBool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar) 
     (!tp.isSync || τ.isSync) &&
     (!tp.noBorrows || !τs.hasBorrows) &&
     τs.allRegions.all (fun ρ => !fnRegions.contains ρ) &&
-    tps.all fun tp' =>
+    (tps.all fun tp' =>
       (tp'.id == tp.id) ||
-      τs.allRegions.all (fun ρ => !(LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains ρ)
+      τs.allRegions.all (fun ρ => !(LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains ρ)) &&
+    !τs.containsRegion LLBCSharp.staticRegion &&
+    (!tp.isStatic || τs.nonStaticRegions.isEmpty)
 
 theorem validTySubstBool_sound {tps : List TyParamDecl} {fnRegions : List LLBC.RegionVar}
     {θ : TySubst} (h : validTySubstBool tps fnRegions θ = true) :
     ValidTySubst tps fnRegions θ := by
   intro tp htp
   simp only [validTySubstBool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
-    decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
+    decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   have htp_ok := h tp htp
-  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩
-  refine ⟨h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩
+  refine ⟨h3, h4, h5, h6, h7, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h15, ?_⟩
   · intro hc; simp [hc] at h8; exact h8
   · intro hf; simp [hf] at h9; exact h9
   · intro hs; simp [hs] at h10; exact h10
@@ -1317,5 +1593,842 @@ theorem validTySubstBool_sound {tps : List TyParamDecl} {fnRegions : List LLBC.R
     · have hfalse := hdisj ρ hρ
       rw [List.contains_iff_mem.mpr hmem] at hfalse
       cases hfalse
+  · intro hst; simp [hst] at h16; exact h16
+
+theorem ValidTySubst.not_containsStatic {tps : List TyParamDecl} {fnRegions : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubst tps fnRegions θ) {tp : TyParamDecl} (htp : tp ∈ tps) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false :=
+  (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.1
+
+theorem ValidTySubst.isStatic_nonStaticRegions_nil {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegions θ)
+    {tp : TyParamDecl} (htp : tp ∈ tps) (hst : tp.isStatic = true) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions = [] :=
+  (hval tp htp).2.2.2.2.2.2.2.2.2.2.2.2.2 hst
+
+theorem ValidTySubst.nonStaticRegions_eq_allRegions {tps : List TyParamDecl}
+    {fnRegions : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegions θ)
+    {tp : TyParamDecl} (htp : tp ∈ tps) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions =
+      (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions :=
+  LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hval.not_containsStatic htp)
+
+theorem ValidTySubst.instRegions_eq {tps : List TyParamDecl} {fnRegions : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubst tps fnRegions θ) (baseRegions : List LLBC.RegionVar) :
+    instRegions tps baseRegions θ =
+      baseRegions ++ dedupRegionsAux baseRegions
+        (tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions)) :=
+  instRegions_eq_of_not_containsStatic baseRegions θ fun _ htp => hval.not_containsStatic htp
+
+theorem ValidTySubst.instOutlives_eq {tps : List TyParamDecl} {fnRegions : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubst tps fnRegions θ)
+    (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar)) :
+    instOutlives tps baseOutlives θ =
+      baseOutlives ++ tps.flatMap (fun tp =>
+        (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions.eraseDups.flatMap fun ρ_in =>
+          tp.outlivesRegions.map fun ρ_out => (ρ_in, ρ_out)) :=
+  instOutlives_eq_of_not_containsStatic baseOutlives θ fun _ htp => hval.not_containsStatic htp
+
+/-- Admissibility condition on a `'static` ground type instantiation `θ : TySubst`
+    for `'static`-bounded type parameters `tps` (consumed by `Generic/SubstStatic.lean`,
+    allowing borrow-bearing `'static` types such as `&'static Int`, `&'static mut Int`,
+    and pairs thereof): requires `tp.isStatic = true`, `τs.staticShapeOk = true`,
+    `τs.noRawPtrRegions = true`, `τs.nonStaticRegions = []`, and declared trait/`noBorrows` bounds. -/
+def ValidStaticTySubst (tps : List TyParamDecl) (θ : TySubst) : Prop :=
+  ∀ tp ∈ tps,
+    let τ := θ tp.id
+    let τs := LLBCSharp.toSymbolicTy τ
+    tp.isStatic = true ∧
+    τs.staticShapeOk = true ∧
+    τs.noRawPtrRegions = true ∧
+    τs.nonStaticRegions = [] ∧
+    (tp.isCopy = true → τ.isCopy = true) ∧
+    (tp.isFreeze = true → τ.isFreeze = true) ∧
+    (tp.isSend = true → τ.isSend = true) ∧
+    (tp.isSync = true → τ.isSync = true) ∧
+    (tp.noBorrows = true → τs.hasBorrows = false)
+
+/-- Decidable checker for `ValidStaticTySubst` (for 1-line `by decide` instantiation proofs). -/
+def validStaticTySubstBool (tps : List TyParamDecl) (θ : TySubst) : Bool :=
+  tps.all fun tp =>
+    let τ := θ tp.id
+    let τs := LLBCSharp.toSymbolicTy τ
+    tp.isStatic &&
+    τs.staticShapeOk &&
+    τs.noRawPtrRegions &&
+    τs.nonStaticRegions.isEmpty &&
+    (!tp.isCopy || τ.isCopy) &&
+    (!tp.isFreeze || τ.isFreeze) &&
+    (!tp.isSend || τ.isSend) &&
+    (!tp.isSync || τ.isSync) &&
+    (!tp.noBorrows || !τs.hasBorrows)
+
+theorem validStaticTySubst_of_bool {tps : List TyParamDecl} {θ : TySubst}
+    (h : validStaticTySubstBool tps θ = true) :
+    ValidStaticTySubst tps θ := by
+  intro tp htp
+  simp only [validStaticTySubstBool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
+    Bool.or_eq_true, List.isEmpty_iff] at h
+  rcases h tp htp with ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, hnr⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩
+  refine ⟨h1, h2, hnr, h3, ?_, ?_, ?_, ?_, ?_⟩
+  · intro hc; simp [hc] at h4; exact h4
+  · intro hf; simp [hf] at h5; exact h5
+  · intro hs; simp [hs] at h6; exact h6
+  · intro hsy; simp [hsy] at h7; exact h7
+  · intro hnb; simp [hnb] at h8; exact h8
+
+alias validStaticTySubstBool_sound := validStaticTySubst_of_bool
+
+theorem ValidStaticTySubst.instRegions_eq_base {tps : List TyParamDecl} {θ : TySubst}
+    (hval : ValidStaticTySubst tps θ) (baseRegions : List LLBC.RegionVar) :
+    instRegions tps baseRegions θ = baseRegions := by
+  unfold instRegions
+  have hnil : tps.flatMap (fun tp => (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions) = [] :=
+    List.flatMap_eq_nil_iff.mpr fun tp htp => (hval tp htp).2.2.2.1
+  simp [hnil, dedupRegionsAux]
+
+theorem ValidStaticTySubst.instOutlives_eq_base {tps : List TyParamDecl} {θ : TySubst}
+    (hval : ValidStaticTySubst tps θ)
+    (baseOutlives : List (LLBC.RegionVar × LLBC.RegionVar)) :
+    instOutlives tps baseOutlives θ = baseOutlives := by
+  unfold instOutlives
+  have hnil : tps.flatMap (fun tp =>
+      (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions.eraseDups.flatMap fun ρ_in =>
+        tp.outlivesRegions.map fun ρ_out => (ρ_in, ρ_out)) = [] := by
+    refine List.flatMap_eq_nil_iff.mpr fun tp htp => ?_
+    rw [(hval tp htp).2.2.2.1]
+    rfl
+  simp [hnil]
+
+/-! ## Section 6: Unified `staticShapeOk` & `hasNonStaticMutBorrows` Substitution Bridges -/
+
+private theorem toSymbolicTy_eq_ofLLBCTy_syntax :
+    ∀ τ : LLBC.Ty, LLBCSharp.toSymbolicTy τ = LLBCSharp.Ty.ofLLBCTy τ
+  | .bool | .int | .unit | .adt _ => rfl
+  | .pair τ₀ τ₁ => by
+      simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.ofLLBCTy,
+        toSymbolicTy_eq_ofLLBCTy_syntax τ₀, toSymbolicTy_eq_ofLLBCTy_syntax τ₁]
+  | .sum τ₀ τ₁ => by
+      simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.ofLLBCTy,
+        toSymbolicTy_eq_ofLLBCTy_syntax τ₀, toSymbolicTy_eq_ofLLBCTy_syntax τ₁]
+  | .ref _ τ | .refMut _ τ | .rawPtr τ | .unsafeCell τ => by
+      simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.ofLLBCTy, toSymbolicTy_eq_ofLLBCTy_syntax τ]
+
+private theorem llbcHasNoRegions_of_noBorrows_noRawPtr :
+    ∀ {τ : LLBC.Ty}, τ.hasBorrows = false → LLBCSharp.llbcTyNoRawPtrRegions τ = true →
+      LLBCSharp.llbcHasNoRegions τ = true
+  | .bool, _, _ | .int, _, _ | .unit, _, _ => rfl
+  | .pair τ₀ τ₁, hb, hnr | .sum τ₀ τ₁, hb, hnr => by
+      simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp only [LLBCSharp.llbcTyNoRawPtrRegions, Bool.and_eq_true] at hnr
+      simp [LLBCSharp.llbcHasNoRegions,
+        llbcHasNoRegions_of_noBorrows_noRawPtr hb.1 hnr.1,
+        llbcHasNoRegions_of_noBorrows_noRawPtr hb.2 hnr.2]
+  | .ref _ _, hb, _ | .refMut _ _, hb, _ => by simp [LLBC.Ty.hasBorrows] at hb
+  | .rawPtr _, _, hnr => hnr
+  | .unsafeCell τ, hb, hnr => llbcHasNoRegions_of_noBorrows_noRawPtr (τ := τ) hb hnr
+  | .adt (.mk _ args _ _ _ rs _), hb, hnr => by
+      rw [LLBC.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq] at hb
+      simp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+        Bool.or_eq_false_iff, Bool.not_eq_false'] at hb
+      dsimp only [LLBCSharp.llbcTyNoRawPtrRegions, LLBCSharp.adtSpecNoRawPtrRegions] at hnr
+      simp [LLBCSharp.llbcHasNoRegions, LLBCSharp.llbcAdtHasNoRegions, hb.1,
+        llbcListHasNoRegions_of_noBorrows_noRawPtr hb.2 hnr]
+where
+  llbcListHasNoRegions_of_noBorrows_noRawPtr :
+      ∀ {τs : LLBC.TyList}, τs.hasBorrows = false → LLBCSharp.llbcTyListNoRawPtrRegions τs = true →
+        LLBCSharp.llbcListHasNoRegions τs = true
+    | .nil, _, _ => rfl
+    | .cons τ τs, hb, hnr => by
+        simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at hb
+        simp only [LLBCSharp.llbcTyListNoRawPtrRegions, Bool.and_eq_true] at hnr
+        simp [LLBCSharp.llbcListHasNoRegions,
+          llbcHasNoRegions_of_noBorrows_noRawPtr hb.1 hnr.1,
+          llbcListHasNoRegions_of_noBorrows_noRawPtr hb.2 hnr.2]
+
+private theorem symTy_hasNoRegions_of_noBorrows_noRawPtr {τ : LLBCSharp.Ty}
+    (hb : τ.hasBorrows = false) (hnr : τ.noRawPtrRegions = true) :
+    τ.hasNoRegions = true := by
+  induction τ with
+  | bool | int | unit => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+      simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp only [LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
+      simp [LLBCSharp.Ty.hasNoRegions, ih₀ hb.1 hnr.1, ih₁ hb.2 hnr.2]
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hb
+  | rawPtr _ => exact hnr
+  | unsafeCell _ ih => exact ih hb hnr
+  | adt s =>
+      cases s with
+      | mk _ args _ _ _ rs _ =>
+        rw [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq] at hb
+        simp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+          Bool.or_eq_false_iff, Bool.not_eq_false'] at hb
+        dsimp only [LLBCSharp.Ty.noRawPtrRegions, LLBCSharp.adtSpecNoRawPtrRegions] at hnr
+        simp [LLBCSharp.Ty.hasNoRegions, LLBCSharp.llbcAdtHasNoRegions, hb.1,
+          llbcHasNoRegions_of_noBorrows_noRawPtr.llbcListHasNoRegions_of_noBorrows_noRawPtr hb.2 hnr]
+
+mutual
+private theorem llbcList_containsRegion_false (ρ : LLBC.RegionVar) :
+    ∀ (τs : LLBC.TyList), τs.hasBorrows = false → τs.containsRegion ρ = false
+  | .nil, _ => rfl
+  | .cons τ τs, hb => by
+      simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp [LLBC.TyList.containsRegion,
+        llbcTy_containsRegion_false ρ τ hb.1,
+        llbcList_containsRegion_false ρ τs hb.2]
+
+private theorem llbcTy_containsRegion_false (ρ : LLBC.RegionVar) :
+    ∀ (τ : LLBC.Ty), τ.hasBorrows = false → τ.containsRegion ρ = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, hb | .sum τ₀ τ₁, hb => by
+      simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp [LLBC.Ty.containsRegion,
+        llbcTy_containsRegion_false ρ τ₀ hb.1,
+        llbcTy_containsRegion_false ρ τ₁ hb.2]
+  | .ref _ _, hb | .refMut _ _, hb => by simp [LLBC.Ty.hasBorrows] at hb
+  | .unsafeCell τ₀, hb => llbcTy_containsRegion_false ρ τ₀ hb
+  | .adt (.mk _ args _ _ _ rs _), hb => by
+      rw [LLBC.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq] at hb
+      simp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+        Bool.or_eq_false_iff, Bool.not_eq_false'] at hb
+      rw [List.isEmpty_iff.mp hb.1]
+      simp [LLBC.Ty.containsRegion, LLBC.AdtSpec.containsRegion,
+        llbcList_containsRegion_false ρ args hb.2]
+end
+
+private theorem symTy_containsRegion_false_of_hasBorrows_false (ρ : LLBC.RegionVar) :
+    ∀ (τ : LLBCSharp.Ty), τ.hasBorrows = false → τ.containsRegion ρ = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, hb | .sum τ₀ τ₁, hb => by
+      simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp [LLBCSharp.Ty.containsRegion,
+        symTy_containsRegion_false_of_hasBorrows_false ρ τ₀ hb.1,
+        symTy_containsRegion_false_of_hasBorrows_false ρ τ₁ hb.2]
+  | .ref _ _, hb | .refMut _ _, hb => by simp [LLBCSharp.Ty.hasBorrows] at hb
+  | .unsafeCell τ₀, hb => symTy_containsRegion_false_of_hasBorrows_false ρ τ₀ hb
+  | .adt (.mk _ args _ _ _ rs _), hb => by
+      rw [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq] at hb
+      simp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+        Bool.or_eq_false_iff, Bool.not_eq_false'] at hb
+      rw [List.isEmpty_iff.mp hb.1]
+      simp [LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion,
+        llbcList_containsRegion_false ρ args hb.2]
+
+mutual
+private theorem substGTyList_hasBorrows_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false) :
+    ∀ (args : GTyList), args.hasBorrowsOf tps = false → (substGTyList θ args).hasBorrows = false
+  | .nil, _ => rfl
+  | .cons hd tl, h => by
+      simp only [GTyList.hasBorrowsOf, Bool.or_eq_false_iff] at h
+      have hhd := substGTySym_hasBorrows_false_of_tp tps θ hnb hd h.1
+      rw [substGTySym, toSymbolicTy_eq_ofLLBCTy_syntax, ← LLBCSharp.llbcTyHasBorrows_eq_ofLLBCTy] at hhd
+      simp [substGTyList, LLBC.TyList.hasBorrows, hhd,
+        substGTyList_hasBorrows_false_of_tp tps θ hnb tl h.2]
+
+private theorem substGAdtSpec_hasBorrows_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false) :
+    ∀ (s : GAdtSpec), s.hasBorrowsOf tps = false → (substGAdtSpec θ s).hasBorrows = false
+  | .mk _ args _ _ _ _ _ _ rs _, h => by
+      simp only [GAdtSpec.hasBorrowsOf, Bool.or_eq_false_iff, Bool.not_eq_false'] at h
+      rw [substGAdtSpec, LLBC.AdtSpec.hasBorrows_eq]
+      simp [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, List.isEmpty_iff.mp h.1,
+        substGTyList_hasBorrows_false_of_tp tps θ hnb args h.2]
+
+theorem substGTySym_hasBorrows_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false) :
+    ∀ (τ : GTy), τ.hasBorrowsOf tps = false → (substGTySym θ τ).hasBorrows = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+      simp only [GTy.hasBorrowsOf, Bool.or_eq_false_iff] at h
+      have h0 := substGTySym_hasBorrows_false_of_tp tps θ hnb τ₀ h.1
+      have h1 := substGTySym_hasBorrows_false_of_tp tps θ hnb τ₁ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows] at h0 h1 ⊢
+      simp [h0, h1]
+  | .ref _ _, h | .refMut _ _, h => by simp [GTy.hasBorrowsOf] at h
+  | .unsafeCell τ₀, h => substGTySym_hasBorrows_false_of_tp tps θ hnb τ₀ h
+  | .adt s, h => substGAdtSpec_hasBorrows_false_of_tp tps θ hnb s h
+  | .tvar α, h => by
+      dsimp only [GTy.hasBorrowsOf] at h
+      cases hf : tps.find? (·.id == α) with
+      | none => rw [hf] at h; cases h
+      | some tp =>
+        rw [hf, Bool.not_eq_false'] at h
+        have hmem := List.mem_of_find?_eq_some hf
+        have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
+        rw [← heq]; exact hnb tp hmem h
+end
+
+mutual
+private theorem substGTyList_noRawPtrRegions_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hnr : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).noRawPtrRegions = true) :
+    ∀ (args : GTyList), args.noRawPtrRegionsOf tps = true →
+      LLBCSharp.llbcTyListNoRawPtrRegions (substGTyList θ args) = true
+  | .nil, _ => rfl
+  | .cons hd tl, h => by
+      simp only [GTyList.noRawPtrRegionsOf, Bool.and_eq_true] at h
+      have hhd := substGTySym_noRawPtrRegions_of_tp tps θ hnb hnr hd h.1
+      rw [substGTySym, toSymbolicTy_eq_ofLLBCTy_syntax, ← LLBCSharp.llbcTyNoRawPtrRegions_eq_ofLLBCTy] at hhd
+      simp [substGTyList, LLBCSharp.llbcTyListNoRawPtrRegions, hhd,
+        substGTyList_noRawPtrRegions_of_tp tps θ hnb hnr tl h.2]
+
+private theorem substGAdtSpec_noRawPtrRegions_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hnr : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).noRawPtrRegions = true) :
+    ∀ (s : GAdtSpec), s.noRawPtrRegionsOf tps = true →
+      LLBCSharp.adtSpecNoRawPtrRegions (substGAdtSpec θ s) = true
+  | .mk _ args _ _ _ _ _ _ _ _, h =>
+      substGTyList_noRawPtrRegions_of_tp tps θ hnb hnr args h
+
+theorem substGTySym_noRawPtrRegions_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hnr : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).noRawPtrRegions = true) :
+    ∀ (τ : GTy), τ.noRawPtrRegionsOf tps = true → (substGTySym θ τ).noRawPtrRegions = true
+  | .bool, _ | .int, _ | .unit, _ => rfl
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+      simp only [GTy.noRawPtrRegionsOf, Bool.and_eq_true] at h
+      have h0 := substGTySym_noRawPtrRegions_of_tp tps θ hnb hnr τ₀ h.1
+      have h1 := substGTySym_noRawPtrRegions_of_tp tps θ hnb hnr τ₁ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.noRawPtrRegions] at h0 h1 ⊢
+      simp [h0, h1]
+  | .ref _ τ₀, h | .refMut _ τ₀, h | .unsafeCell τ₀, h =>
+      substGTySym_noRawPtrRegions_of_tp tps θ hnb hnr τ₀ h
+  | .rawPtr τ₀, h => by
+      simp only [GTy.noRawPtrRegionsOf, Bool.and_eq_true, Bool.not_eq_true'] at h
+      exact symTy_hasNoRegions_of_noBorrows_noRawPtr
+        (substGTySym_hasBorrows_false_of_tp tps θ hnb τ₀ h.1)
+        (substGTySym_noRawPtrRegions_of_tp tps θ hnb hnr τ₀ h.2)
+  | .adt s, h => substGAdtSpec_noRawPtrRegions_of_tp tps θ hnb hnr s h
+  | .tvar α, h => by
+      dsimp only [GTy.noRawPtrRegionsOf] at h
+      cases hf : tps.find? (·.id == α) with
+      | none => rw [hf] at h; cases h
+      | some tp =>
+        have hmem := List.mem_of_find?_eq_some hf
+        have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
+        rw [← heq]; exact hnr tp hmem
+end
+
+mutual
+private theorem substGTyList_containsStatic_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hns : ∀ tp ∈ tps, tp.isStatic = false →
+      (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false) :
+    ∀ (args : GTyList), args.mayContainStaticOf tps = false →
+      (substGTyList θ args).containsRegion LLBCSharp.staticRegion = false
+  | .nil, _ => rfl
+  | .cons hd tl, h => by
+      simp only [GTyList.mayContainStaticOf, Bool.or_eq_false_iff] at h
+      have hhd := substGTySym_containsStatic_false_of_tp tps θ hnb hns hd h.1
+      rw [substGTySym, toSymbolicTy_eq_ofLLBCTy_syntax, ← LLBCSharp.llbcTyContainsRegion_eq_ofLLBCTy] at hhd
+      simp [substGTyList, LLBC.TyList.containsRegion, hhd,
+        substGTyList_containsStatic_false_of_tp tps θ hnb hns tl h.2]
+
+private theorem substGAdtSpec_containsStatic_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hns : ∀ tp ∈ tps, tp.isStatic = false →
+      (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false) :
+    ∀ (s : GAdtSpec), s.mayContainStaticOf tps = false →
+      (substGAdtSpec θ s).containsRegion LLBCSharp.staticRegion = false
+  | .mk _ args _ _ _ _ _ _ rs _, h => by
+      simp only [GAdtSpec.mayContainStaticOf, Bool.or_eq_false_iff] at h
+      have hargs := substGTyList_containsStatic_false_of_tp tps θ hnb hns args h.2
+      dsimp only [substGAdtSpec, LLBC.AdtSpec.containsRegion]
+      rw [h.1, hargs]; rfl
+
+theorem substGTySym_containsStatic_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hns : ∀ tp ∈ tps, tp.isStatic = false →
+      (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false) :
+    ∀ (τ : GTy), τ.mayContainStaticOf tps = false →
+      (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+      simp only [GTy.mayContainStaticOf, Bool.or_eq_false_iff] at h
+      have h0 := substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₀ h.1
+      have h1 := substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₁ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.containsRegion] at h0 h1 ⊢
+      simp [h0, h1]
+  | .ref ρ τ₀, h | .refMut ρ τ₀, h => by
+      simp only [GTy.mayContainStaticOf, Bool.or_eq_false_iff] at h
+      have hne : (LLBCSharp.staticRegion == ρ) = false := by
+        cases hbe : LLBCSharp.staticRegion == ρ
+        · rfl
+        · have heq : ρ = LLBCSharp.staticRegion := (beq_iff_eq.mp hbe).symm
+          subst heq; simp at h
+      have h0 := substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₀ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.containsRegion] at h0 ⊢
+      simp [hne, h0]
+  | .unsafeCell τ₀, h => substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₀ h
+  | .adt s, h => substGAdtSpec_containsStatic_false_of_tp tps θ hnb hns s h
+  | .tvar α, h => by
+      dsimp only [GTy.mayContainStaticOf] at h
+      cases hf : tps.find? (·.id == α) with
+      | none => rw [hf] at h; cases h
+      | some tp =>
+        rw [hf] at h
+        have hmem := List.mem_of_find?_eq_some hf
+        have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
+        rw [← heq]
+        cases htp_nb : tp.noBorrows
+        · simp only [htp_nb, Bool.not_false, Bool.and_true] at h
+          exact hns tp hmem h
+        · exact symTy_containsRegion_false_of_hasBorrows_false _ _ (hnb tp hmem htp_nb)
+end
+
+mutual
+private theorem noRawPtrRegionsList_of_hasBorrows_false (tps : List TyParamDecl) :
+    ∀ (args : GTyList), args.hasBorrowsOf tps = false → args.noRawPtrRegionsGen tps = true →
+      args.noRawPtrRegionsOf tps = true
+  | .nil, _, _ => rfl
+  | .cons hd tl, hb, hnr => by
+      simp only [GTyList.hasBorrowsOf, Bool.or_eq_false_iff] at hb
+      simp only [GTyList.noRawPtrRegionsGen, Bool.and_eq_true] at hnr
+      simp [GTyList.noRawPtrRegionsOf,
+        noRawPtrRegions_of_hasBorrows_false tps hd hb.1 hnr.1,
+        noRawPtrRegionsList_of_hasBorrows_false tps tl hb.2 hnr.2]
+
+private theorem noRawPtrRegionsAdt_of_hasBorrows_false (tps : List TyParamDecl) :
+    ∀ (s : GAdtSpec), s.hasBorrowsOf tps = false → s.noRawPtrRegionsGen tps = true →
+      s.noRawPtrRegionsOf tps = true
+  | .mk _ args _ _ _ _ _ _ _ _, hb, hnr => by
+      simp only [GAdtSpec.hasBorrowsOf, Bool.or_eq_false_iff] at hb
+      exact noRawPtrRegionsList_of_hasBorrows_false tps args hb.2 hnr
+
+theorem noRawPtrRegions_of_hasBorrows_false (tps : List TyParamDecl) :
+    ∀ (τ : GTy), τ.hasBorrowsOf tps = false → τ.noRawPtrRegionsGen tps = true →
+      τ.noRawPtrRegionsOf tps = true
+  | .bool, _, _ | .int, _, _ | .unit, _, _ => rfl
+  | .pair a b, hb, hnr | .sum a b, hb, hnr => by
+      simp only [GTy.hasBorrowsOf, Bool.or_eq_false_iff] at hb
+      simp only [GTy.noRawPtrRegionsGen, Bool.and_eq_true] at hnr
+      simp [GTy.noRawPtrRegionsOf,
+        noRawPtrRegions_of_hasBorrows_false tps a hb.1 hnr.1,
+        noRawPtrRegions_of_hasBorrows_false tps b hb.2 hnr.2]
+  | .ref _ _, hb, _ | .refMut _ _, hb, _ => by simp [GTy.hasBorrowsOf] at hb
+  | .unsafeCell a, hb, hnr => noRawPtrRegions_of_hasBorrows_false tps a hb hnr
+  | .rawPtr a, _, hnr => by
+      simp only [GTy.noRawPtrRegionsGen, Bool.and_eq_true, Bool.not_eq_true'] at hnr
+      simp [GTy.noRawPtrRegionsOf, hnr.1, noRawPtrRegions_of_hasBorrows_false tps a hnr.1 hnr.2]
+  | .adt s, hb, hnr => noRawPtrRegionsAdt_of_hasBorrows_false tps s hb hnr
+  | .tvar α, hb, _ => by
+      dsimp only [GTy.hasBorrowsOf, GTy.noRawPtrRegionsOf] at hb ⊢
+      cases hf : tps.find? (·.id == α) with
+      | none => rw [hf] at hb; cases hb
+      | some _ => rfl
+end
+
+theorem substGTySym_staticShapeOk_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hshape : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).staticShapeOk = true)
+    (hnr : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).noRawPtrRegions = true)
+    (hnb : ∀ tp ∈ tps, tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false)
+    (hns : ∀ tp ∈ tps, tp.isStatic = false →
+      (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false) :
+    ∀ {τ : GTy}, τ.staticShapeOkOf tps = true → (substGTySym θ τ).staticShapeOk = true := by
+  intro τ
+  induction τ with
+  | bool | int | unit | rawPtr _ => intro _; rfl
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+      intro h
+      simp only [GTy.staticShapeOkOf, Bool.and_eq_true] at h
+      have s0 := ih₀ h.1; have s1 := ih₁ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.staticShapeOk] at s0 s1 ⊢
+      simp [s0, s1]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+      intro h
+      simp only [GTy.staticShapeOkOf, Bool.and_eq_true, Bool.not_eq_true'] at h
+      have c0 := substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₀ h.1.1.1
+      have c1 := substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₁ h.1.1.2
+      have s0 := ih₀ h.1.2; have s1 := ih₁ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.staticShapeOk] at c0 c1 s0 s1 ⊢
+      simp [c0, c1, s0, s1]
+  | ref ρ τ₀ ih | refMut ρ τ₀ ih =>
+      intro h
+      dsimp only [GTy.staticShapeOkOf, substGTySym, substGTy, LLBCSharp.toSymbolicTy,
+        LLBCSharp.Ty.staticShapeOk] at h ⊢
+      split at h
+      · rename_i hρ
+        simp only [hρ, ↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at h ⊢
+        exact ⟨substGTySym_hasBorrows_false_of_tp tps θ hnb τ₀ h.1,
+          substGTySym_noRawPtrRegions_of_tp tps θ hnb hnr τ₀
+            (noRawPtrRegions_of_hasBorrows_false tps τ₀ h.1 h.2)⟩
+      · rename_i hρ
+        have hρf : (ρ == LLBCSharp.staticRegion) = false := Bool.eq_false_iff.mpr hρ
+        simp only [hρf, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at h ⊢
+        exact ⟨substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₀ h.1, ih h.2⟩
+  | unsafeCell τ₀ ih =>
+      intro h
+      simp only [GTy.staticShapeOkOf, Bool.and_eq_true, Bool.not_eq_true'] at h
+      have c0 := substGTySym_containsStatic_false_of_tp tps θ hnb hns τ₀ h.1
+      have s0 := ih h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.staticShapeOk] at c0 s0 ⊢
+      simp [c0, s0]
+  | adt s =>
+      intro h
+      simp only [GTy.staticShapeOkOf, Bool.not_eq_true'] at h
+      have cs := substGAdtSpec_containsStatic_false_of_tp tps θ hnb hns s h
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.staticShapeOk]
+      rw [cs]; rfl
+  | tvar α =>
+      intro h
+      dsimp only [GTy.staticShapeOkOf] at h
+      cases hf : tps.find? (·.id == α) with
+      | none => rw [hf] at h; cases h
+      | some tp =>
+        have hmem := List.mem_of_find?_eq_some hf
+        have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
+        rw [← heq]; exact hshape tp hmem
+
+theorem substGTySym_staticShapeOk_of_validTySubst {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
+    {τ : GTy} (h : τ.staticShapeOkOf tps = true) :
+    (substGTySym θ τ).staticShapeOk = true :=
+  substGTySym_staticShapeOk_of_tp tps θ
+    (fun _ htp => LLBCSharp.Ty.staticShapeOk_of_containsStatic_false (hval.not_containsStatic htp))
+    (fun _ htp => (hval _ htp).2.2.2.1)
+    (fun _ htp => (hval _ htp).2.2.2.2.2.2.2.2.2.1)
+    (fun _ htp _ => hval.not_containsStatic htp) h
+
+theorem substGTySym_staticShapeOk_of_validStaticTySubst {tps : List TyParamDecl}
+    {θ : TySubst} (hval : ValidStaticTySubst tps θ)
+    {τ : GTy} (h : τ.staticShapeOkOf tps = true) :
+    (substGTySym θ τ).staticShapeOk = true :=
+  substGTySym_staticShapeOk_of_tp tps θ
+    (fun _ htp => (hval _ htp).2.1)
+    (fun _ htp => (hval _ htp).2.2.1)
+    (fun _ htp => (hval _ htp).2.2.2.2.2.2.2.2)
+    (fun tp htp hns => by rw [(hval tp htp).1] at hns; cases hns) h
+
+theorem toSymbolicPlace_substGPlace_staticShapeOk_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hty : ∀ (τ : GTy), τ.staticShapeOkGen tps = true → (substGTySym θ τ).staticShapeOk = true) :
+    ∀ (p : GPlace), p.staticShapeOkGen tps = true →
+      (LLBCSharp.toSymbolicPlace (substGPlace θ p)).staticShapeOk = true
+  | .var _ τ, h => hty τ h
+  | .deref p, h | .proj p _, h => toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h
+
+theorem toSymbolicOperand_substGOperand_staticShapeOk_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hty : ∀ (τ : GTy), τ.staticShapeOkGen tps = true → (substGTySym θ τ).staticShapeOk = true) :
+    ∀ (o : GOperand), o.staticShapeOkGen tps = true →
+      (LLBCSharp.toSymbolicOperand (substGOperand θ o)).staticShapeOk = true
+  | .move p, h | .copy p, h => toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h
+  | .lit l, _ => by cases l <;> rfl
+  | .left op τ₁, h => by
+      simp only [GOperand.staticShapeOkGen, Bool.and_eq_true] at h
+      have hτ := hty τ₁ h.2; dsimp only [substGTySym] at hτ
+      simp [substGOperand, LLBCSharp.toSymbolicOperand, LLBCSharp.Operand.staticShapeOk,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty op h.1, hτ]
+  | .right op τ₀, h => by
+      simp only [GOperand.staticShapeOkGen, Bool.and_eq_true] at h
+      have hτ := hty τ₀ h.2; dsimp only [substGTySym] at hτ
+      simp [substGOperand, LLBCSharp.toSymbolicOperand, LLBCSharp.Operand.staticShapeOk,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty op h.1, hτ]
+  | .pair o₀ o₁, h => by
+      simp only [GOperand.staticShapeOkGen, Bool.and_eq_true] at h
+      simp [substGOperand, LLBCSharp.toSymbolicOperand, LLBCSharp.Operand.staticShapeOk,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o₀ h.1,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o₁ h.2]
+
+theorem toSymbolicRval_substGRval_staticShapeOk_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hty : ∀ (τ : GTy), τ.staticShapeOkGen tps = true → (substGTySym θ τ).staticShapeOk = true) :
+    ∀ (rv : GRval), rv.staticShapeOkGen tps = true →
+      (LLBCSharp.toSymbolicRval (substGRval θ rv)).staticShapeOk = true
+  | .op o, h => toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o h
+  | .unop uop o, h => by
+      cases uop <;> exact toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o h
+  | .binop bop o₀ o₁, h => by
+      simp only [GRval.staticShapeOkGen, Bool.and_eq_true] at h
+      cases bop <;> simp [substGRval, LLBCSharp.toSymbolicRval, LLBCSharp.Rval.staticShapeOk,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o₀ h.1,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o₁ h.2]
+  | .mutBorrow p, h | .sharedBorrow p, h | .reservedBorrow p, h | .rawPtr p, h =>
+      toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h
+
+theorem toSymbolicStmt_substGStmt_staticShapeOk_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (hty : ∀ (τ : GTy), τ.staticShapeOkGen tps = true → (substGTySym θ τ).staticShapeOk = true) :
+    ∀ (s : GStmt), s.staticShapeOkGen tps = true →
+      (LLBCSharp.toSymbolicStmt (substGStmt θ s)).staticShapeOk = true
+  | .skip, _ | .ret, _ | .panic, _ | .brk _, _ | .cont _, _ => rfl
+  | .seq s₀ s₁, h => by
+      simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
+      simp [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₀ h.1,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₁ h.2]
+  | .assign p rv, h => by
+      simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
+      simp [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
+        toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h.1,
+        toSymbolicRval_substGRval_staticShapeOk_of_tp tps θ hty rv h.2]
+  | .ite cond s₀ s₁, h => by
+      simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
+      simp [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
+        toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty cond h.1.1,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₀ h.1.2,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₁ h.2]
+  | .matchSum p s₀ s₁, h => by
+      simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
+      simp [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
+        toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h.1.1,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₀ h.1.2,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₁ h.2]
+  | .output p, h => toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h
+  | .loop s, h => toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s h
+  | .call dest _ args, h => by
+      simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
+      simp only [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
+        Bool.and_eq_true]
+      refine ⟨toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty dest h.1, ?_⟩
+      rw [List.map_map, List.all_map]
+      rw [List.all_eq_true] at h ⊢
+      intro o ho
+      exact toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o (h.2 o ho)
+
+mutual
+private theorem llbcList_hasMutBorrowsIn_false_of_noBor (R : List LLBC.RegionVar) :
+    ∀ (τs : LLBC.TyList), τs.hasBorrows = false → τs.hasMutBorrowsIn R = false
+  | .nil, _ => rfl
+  | .cons τ τs, hb => by
+      simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp [LLBC.TyList.hasMutBorrowsIn,
+        llbcTy_hasMutBorrowsIn_false_of_noBor R τ hb.1,
+        llbcList_hasMutBorrowsIn_false_of_noBor R τs hb.2]
+
+private theorem llbcTy_hasMutBorrowsIn_false_of_noBor (R : List LLBC.RegionVar) :
+    ∀ (τ : LLBC.Ty), τ.hasBorrows = false → τ.hasMutBorrowsIn R = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, hb | .sum τ₀ τ₁, hb => by
+      simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp [LLBC.Ty.hasMutBorrowsIn,
+        llbcTy_hasMutBorrowsIn_false_of_noBor R τ₀ hb.1,
+        llbcTy_hasMutBorrowsIn_false_of_noBor R τ₁ hb.2]
+  | .ref _ _, hb | .refMut _ _, hb => by simp [LLBC.Ty.hasBorrows] at hb
+  | .unsafeCell τ₀, hb => llbcTy_hasMutBorrowsIn_false_of_noBor R τ₀ hb
+  | .adt (.mk _ args _ _ _ rs _), hb => by
+      rw [LLBC.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq] at hb
+      simp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+        Bool.or_eq_false_iff, Bool.not_eq_false'] at hb
+      rw [List.isEmpty_iff.mp hb.1]
+      simp [LLBC.Ty.hasMutBorrowsIn, LLBC.AdtSpec.hasMutBorrowsIn,
+        llbcList_hasMutBorrowsIn_false_of_noBor R args hb.2]
+end
+
+private theorem symTy_hasMutBorrows_false_of_hasBorrows_false :
+    ∀ (τ : LLBCSharp.Ty), τ.hasBorrows = false → τ.hasMutBorrows = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, hb | .sum τ₀ τ₁, hb => by
+      simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hb
+      simp [LLBCSharp.Ty.hasMutBorrows,
+        symTy_hasMutBorrows_false_of_hasBorrows_false τ₀ hb.1,
+        symTy_hasMutBorrows_false_of_hasBorrows_false τ₁ hb.2]
+  | .ref _ _, hb | .refMut _ _, hb => by simp [LLBCSharp.Ty.hasBorrows] at hb
+  | .unsafeCell τ₀, hb => symTy_hasMutBorrows_false_of_hasBorrows_false τ₀ hb
+  | .adt (.mk _ args _ _ _ rs bms), hb => by
+      rw [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq] at hb
+      simp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+        Bool.or_eq_false_iff, Bool.not_eq_false'] at hb
+      rw [List.isEmpty_iff.mp hb.1]
+      dsimp only [LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions]
+      simp [List.zip_nil_left, llbcList_hasMutBorrowsIn_false_of_noBor _ args hb.2]
+
+mutual
+private theorem llbcList_hasMutBorrowsIn_mono_on (R R₀ : List LLBC.RegionVar) :
+    ∀ (us : LLBC.TyList),
+      (∀ r ∈ us.allRegions, R.contains r = true → R₀.contains r = true) →
+      us.hasMutBorrowsIn R = true → us.hasMutBorrowsIn R₀ = true
+  | .nil, _, hu => hu
+  | .cons a as, hsub, hu => by
+      simp only [LLBC.TyList.hasMutBorrowsIn, Bool.or_eq_true] at hu ⊢
+      exact hu.imp
+        (llbcTy_hasMutBorrowsIn_mono_on R R₀ a (fun r hr => hsub r (by simp [LLBC.TyList.allRegions, hr])))
+        (llbcList_hasMutBorrowsIn_mono_on R R₀ as (fun r hr => hsub r (by simp [LLBC.TyList.allRegions, hr])))
+
+private theorem llbcTy_hasMutBorrowsIn_mono_on (R R₀ : List LLBC.RegionVar) :
+    ∀ (u : LLBC.Ty),
+      (∀ r ∈ u.allRegions, R.contains r = true → R₀.contains r = true) →
+      u.hasMutBorrowsIn R = true → u.hasMutBorrowsIn R₀ = true
+  | .bool, _, hu | .int, _, hu | .unit, _, hu | .rawPtr _, _, hu => hu
+  | .pair a b, hsub, hu | .sum a b, hsub, hu => by
+      simp only [LLBC.Ty.hasMutBorrowsIn, Bool.or_eq_true] at hu ⊢
+      exact hu.imp
+        (llbcTy_hasMutBorrowsIn_mono_on R R₀ a (fun r hr => hsub r (by simp [LLBC.Ty.allRegions, hr])))
+        (llbcTy_hasMutBorrowsIn_mono_on R R₀ b (fun r hr => hsub r (by simp [LLBC.Ty.allRegions, hr])))
+  | .ref _ a, hsub, hu =>
+      llbcTy_hasMutBorrowsIn_mono_on R R₀ a (fun r hr => hsub r (by simp [LLBC.Ty.allRegions, hr])) hu
+  | .unsafeCell a, hsub, hu => llbcTy_hasMutBorrowsIn_mono_on R R₀ a hsub hu
+  | .refMut ρ a, hsub, hu => by
+      simp only [LLBC.Ty.hasMutBorrowsIn, Bool.or_eq_true] at hu ⊢
+      exact hu.imp
+        (hsub ρ (by simp [LLBC.Ty.allRegions]))
+        (llbcTy_hasMutBorrowsIn_mono_on R R₀ a (fun r hr => hsub r (by simp [LLBC.Ty.allRegions, hr])))
+  | .adt (.mk n2 a2 s2 m2 f2 rs2 bms2), hsub, hu => by
+      simp only [LLBC.Ty.hasMutBorrowsIn, LLBC.AdtSpec.hasMutBorrowsIn,
+        Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true] at hu ⊢
+      rcases hu with ⟨⟨ρ, bm⟩, hmem, hrc, hbm⟩ | hargs
+      · exact Or.inl ⟨⟨ρ, bm⟩, hmem,
+          hsub ρ (by simp [LLBC.Ty.allRegions, LLBC.AdtSpec.allRegions, List.of_mem_zip hmem |>.1]) hrc, hbm⟩
+      · exact Or.inr (llbcList_hasMutBorrowsIn_mono_on R R₀ a2 (fun r hr =>
+          hsub r (by simp [LLBC.Ty.allRegions, LLBC.AdtSpec.allRegions, hr])) hargs)
+end
+
+private theorem llbcTy_hasNonStaticMut_eq (τ : LLBC.Ty) (R : List LLBC.RegionVar)
+    (hR_noSt : LLBCSharp.staticRegion ∉ R) :
+    (LLBCSharp.toSymbolicTy τ).hasNonStaticMutBorrows = false → τ.hasMutBorrowsIn R = false := by
+  induction τ with
+  | bool | int | unit | rawPtr _ => intro _; rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+      intro h
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.or_eq_false_iff] at h
+      simp [LLBC.Ty.hasMutBorrowsIn, ih₀ h.1, ih₁ h.2]
+  | ref _ _ ih | unsafeCell _ ih =>
+      intro h; exact ih h
+  | refMut ρ _ ih =>
+      intro h
+      simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows,
+        Bool.or_eq_false_iff, bne_eq_false_iff_eq] at h
+      have hnotMem : ρ ∉ R := h.1 ▸ hR_noSt
+      simp [LLBC.Ty.hasMutBorrowsIn, hnotMem, ih h.2]
+  | adt s =>
+      cases s with
+      | mk nm args szm1 m fl rs bms =>
+        intro h
+        dsimp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows] at h
+        let R₀ := (LLBC.AdtSpec.mk nm args szm1 m fl rs bms).allRegions.filter (· != LLBCSharp.staticRegion)
+        apply Bool.eq_false_iff.mpr
+        intro htrue
+        have h0 := llbcTy_hasMutBorrowsIn_mono_on R R₀ (.adt (.mk nm args szm1 m fl rs bms))
+          (fun r hr hrc => by
+            have hrm : r ∈ R := List.contains_iff_mem.mp hrc
+            have hne : r ≠ LLBCSharp.staticRegion := fun heq => hR_noSt (heq ▸ hrm)
+            exact List.contains_iff_mem.mpr (List.mem_filter.mpr ⟨hr, bne_iff_ne.mpr hne⟩)) htrue
+        dsimp only [LLBC.Ty.hasMutBorrowsIn] at h0
+        rw [h] at h0; cases h0
+
+private theorem any_zip_isSome_eq_range (rs : List LLBC.RegionVar) (bms : List (Option LLBC.ModelTy))
+    (p : LLBC.RegionVar → Bool) :
+    ((rs.zip bms).any (fun x => p x.1 && x.2.isSome)) =
+    ((List.range rs.length).any fun idx =>
+      match rs[idx]?, bms[idx]? with
+      | some ρ, some (some _) => p ρ
+      | _, _ => false) := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.any_eq_true, List.mem_range]
+  constructor
+  · rintro ⟨⟨ρ, bm⟩, hzip, hp⟩
+    simp only [Bool.and_eq_true, Option.isSome_iff_exists] at hp
+    rcases hp with ⟨hpρ, m, rfl⟩
+    obtain ⟨idx, hlt, heq⟩ := List.getElem_of_mem hzip
+    have hlt_r : idx < rs.length := by simp [List.length_zip] at hlt; omega
+    have hlt_b : idx < bms.length := by simp [List.length_zip] at hlt; omega
+    rw [List.getElem_zip] at heq
+    injection heq with h1 h2
+    refine ⟨idx, hlt_r, ?_⟩
+    simp [getElem?_pos rs idx hlt_r, getElem?_pos bms idx hlt_b, h1, h2, hpρ]
+  · rintro ⟨idx, hlt_r, hm⟩
+    rw [getElem?_pos rs idx hlt_r] at hm
+    cases hb : bms[idx]? with
+    | none => rw [hb] at hm; cases hm
+    | some bm =>
+      rw [hb] at hm
+      cases bm with
+      | none => cases hm
+      | some m =>
+        obtain ⟨hlt_b, hbm_eq⟩ := List.getElem?_eq_some_iff.mp hb
+        have hlt_z : idx < (rs.zip bms).length := by simp [List.length_zip]; omega
+        refine ⟨(rs.zip bms)[idx]'hlt_z, List.getElem_mem hlt_z, ?_⟩
+        rw [List.getElem_zip]
+        simp [hbm_eq, hm]
+
+mutual
+private theorem substGTyList_hasNonStaticMut_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (htp_ok : ∀ tp ∈ tps,
+      (tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false) ∧
+      (tp.isStatic = true → (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions = []))
+    (R : List LLBC.RegionVar) (hR_noSt : LLBCSharp.staticRegion ∉ R) :
+    ∀ (args : GTyList),
+      args.hasNonStaticMutBorrowsGen tps = false →
+      (substGTyList θ args).hasMutBorrowsIn R = false
+  | .nil, _ => rfl
+  | .cons hd tl, h => by
+      simp only [GTyList.hasNonStaticMutBorrowsGen, Bool.or_eq_false_iff] at h
+      have hhd := substGTySym_hasNonStaticMut_false_of_tp tps θ htp_ok hd h.1
+      have hhd_in := llbcTy_hasNonStaticMut_eq (substGTy θ hd) R hR_noSt hhd
+      simp [substGTyList, LLBC.TyList.hasMutBorrowsIn, hhd_in,
+        substGTyList_hasNonStaticMut_false_of_tp tps θ htp_ok R hR_noSt tl h.2]
+
+theorem substGTySym_hasNonStaticMut_false_of_tp (tps : List TyParamDecl) (θ : TySubst)
+    (htp_ok : ∀ tp ∈ tps,
+      (tp.noBorrows = true → (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false) ∧
+      (tp.isStatic = true → (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions = [])) :
+    ∀ (τ : GTy), τ.hasNonStaticMutBorrowsGen tps = false →
+      (substGTySym θ τ).hasNonStaticMutBorrows = false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+      simp only [GTy.hasNonStaticMutBorrowsGen, Bool.or_eq_false_iff] at h
+      have h0 := substGTySym_hasNonStaticMut_false_of_tp tps θ htp_ok τ₀ h.1
+      have h1 := substGTySym_hasNonStaticMut_false_of_tp tps θ htp_ok τ₁ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows] at h0 h1 ⊢
+      simp [h0, h1]
+  | .ref _ τ₀, h | .unsafeCell τ₀, h =>
+      substGTySym_hasNonStaticMut_false_of_tp tps θ htp_ok τ₀ h
+  | .refMut ρ τ₀, h => by
+      simp only [GTy.hasNonStaticMutBorrowsGen, Bool.or_eq_false_iff] at h
+      have h0 := substGTySym_hasNonStaticMut_false_of_tp tps θ htp_ok τ₀ h.2
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows] at h0 ⊢
+      simp [h.1, h0]
+  | .adt (.mk nm args szm1 m fr se sy cp rs bms), h => by
+      simp only [GTy.hasNonStaticMutBorrowsGen, GAdtSpec.hasNonStaticMutBorrowsGen,
+        Bool.or_eq_false_iff] at h
+      dsimp only [substGTySym, substGTy, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows,
+        substGAdtSpec, LLBC.AdtSpec.hasMutBorrowsIn]
+      let s_c := substGAdtSpec θ (.mk nm args szm1 m fr se sy cp rs bms)
+      let R := s_c.allRegions.filter (· != LLBCSharp.staticRegion)
+      have hR_noSt : LLBCSharp.staticRegion ∉ R := by simp [R]
+      have hreg : ((rs.zip bms).any (fun (ρ, bm) => R.contains ρ && bm.isSome)) = false := by
+        apply Bool.eq_false_iff.mpr
+        intro htrue
+        have htrue' : ((rs.zip bms).any (fun x => (x.1 != LLBCSharp.staticRegion) && x.2.isSome)) = true := by
+          simp only [List.any_eq_true, Bool.and_eq_true] at htrue ⊢
+          rcases htrue with ⟨⟨ρ, bm⟩, hmem, hrc, hbm⟩
+          exact ⟨(ρ, bm), hmem, (List.mem_filter.mp (List.contains_iff_mem.mp hrc)).2, hbm⟩
+        rw [any_zip_isSome_eq_range rs bms (fun ρ => ρ != LLBCSharp.staticRegion), h.1] at htrue'
+        cases htrue'
+      have hargs := substGTyList_hasNonStaticMut_false_of_tp tps θ htp_ok R hR_noSt args h.2
+      change ((rs.zip bms).any (fun (ρ, bm) => R.contains ρ && bm.isSome) ||
+        (substGTyList θ args).hasMutBorrowsIn R) = false
+      rw [hreg, hargs]; rfl
+  | .tvar α, h => by
+      dsimp only [GTy.hasNonStaticMutBorrowsGen] at h
+      cases hf : tps.find? (·.id == α) with
+      | none => rw [hf] at h; cases h
+      | some tp =>
+        rw [hf, Bool.not_eq_false', Bool.or_eq_true] at h
+        have hmem := List.mem_of_find?_eq_some hf
+        have heq : tp.id = α := beq_iff_eq.mp (List.find?_some (p := fun tp : TyParamDecl => tp.id == α) hf)
+        rw [← heq]
+        dsimp only [substGTySym, substGTy]
+        rcases h with hnb | hst
+        · have hmb := symTy_hasMutBorrows_false_of_hasBorrows_false _ ((htp_ok tp hmem).1 hnb)
+          cases hns : (LLBCSharp.toSymbolicTy (θ tp.id)).hasNonStaticMutBorrows
+          · rfl
+          · rw [LLBCSharp.Ty.hasNonStaticMutBorrows_imp_hasMutBorrows hns] at hmb; cases hmb
+        · exact LLBCSharp.Ty.hasNonStaticMutBorrows_eq_false_of_nonStaticRegions_nil
+            ((htp_ok tp hmem).2 hst)
+end
+
+theorem substGTySym_hasNonStaticMutBorrows_false_of_validTySubst {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
+    {τ : GTy} (h : τ.hasNonStaticMutBorrowsGen tps = false) :
+    (substGTySym θ τ).hasNonStaticMutBorrows = false :=
+  substGTySym_hasNonStaticMut_false_of_tp tps θ
+    (fun _ htp => ⟨(hval _ htp).2.2.2.2.2.2.2.2.2.1, fun hst => hval.isStatic_nonStaticRegions_nil htp hst⟩)
+    τ h
+
+theorem substGTySym_hasNonStaticMutBorrows_false_of_validStaticTySubst {tps : List TyParamDecl}
+    {θ : TySubst} (hval : ValidStaticTySubst tps θ)
+    {τ : GTy} (h : τ.hasNonStaticMutBorrowsGen tps = false) :
+    (substGTySym θ τ).hasNonStaticMutBorrows = false :=
+  substGTySym_hasNonStaticMut_false_of_tp tps θ
+    (fun _ htp => ⟨(hval _ htp).2.2.2.2.2.2.2.2, fun _ => (hval _ htp).2.2.2.1⟩) τ h
 
 end LeanDev.LLBCSharp.Generic

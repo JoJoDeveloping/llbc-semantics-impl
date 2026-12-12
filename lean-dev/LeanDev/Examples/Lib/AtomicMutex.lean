@@ -1772,7 +1772,7 @@ def mutexWithLockSem (τ τ_Env : LLBC.Ty) (cb_sem : LLBCSharp.FnSem SpecE) :
                       [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
                     (fun _ =>
                       .ret (hv_ret,
-                        if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                        if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                           LLBCSharp.IrisWP.unitBackITree :: backs_env
                         else
                           []))
@@ -2735,7 +2735,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
     (hnb : τ.hasBorrows = Bool.false)
     (hret_nb : τ_R.hasBorrows = Bool.false)
     (h0_notin : 0 ∉ rs_env)
-    (hrs_wf : rs_env = [] ∨ (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.true)
+    (hrs_wf : rs_env = [] ∨ (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.true)
     (henv_no0 : ∀ v hv,
       LLBCSharp.IrisWP.llbcLoansAt 0 (LLBCSharp.toSymbolicTy τ_Env) v = [] ∧
       ∀ l ∈ LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v hv, l.1 ≠ 0)
@@ -2857,7 +2857,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                               [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
                             (fun _ =>
                               .ret (hv_ret,
-                                if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                                if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                                   LLBCSharp.IrisWP.unitBackITree :: backs_env
                                 else
                                   []))
@@ -2945,7 +2945,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                               [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
                             (fun _ =>
                               .ret (hv_ret,
-                                if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                                if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                                   LLBCSharp.IrisWP.unitBackITree :: backs_env
                                 else
                                   []))
@@ -3056,10 +3056,10 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
               iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %shrRets,
                 ⟨%hlen_ret, %hll_ret, %hol_ret, %hsz_ret, %htm_ret, %hlen_b, %hsm_ret⟩,
                 Hown_ret, Hraw_ret, Hfupd_tup, Hconc_list⟩
-              have hcb_mut : idx_cb.fd.hasMutSignature = Bool.true := by
-                dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-                  List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
-                simp only [Bool.true_or, Bool.false_or]
+              have hcb_mut : idx_cb.fd.hasNonStaticMutSignature = Bool.true := by
+                simp [idx_cb, LLBC.FunSig.toSymbolicStub,
+                  LLBCSharp.FunDecl.hasNonStaticMutSignature,
+                  LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows]
               rw [hcb_mut] at hlen_b
               dsimp only [idx_cb, mutexCallbackSig, LLBC.FunSig.toSymbolicStub, List.length] at hlen_b
               rcases backHVs with _ | ⟨back_0, backs_env⟩
@@ -3120,7 +3120,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                         [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
                       (fun _ =>
                         .ret (hv_ret,
-                          if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                          if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                             LLBCSharp.IrisWP.unitBackITree :: backs_env
                           else
                             []))
@@ -3168,7 +3168,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
               ihave Hspec_rel := hspec γt _ E
                 (fun _ : Unit => LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
                   (.ret (hv_ret,
-                    if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                    if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                       LLBCSharp.IrisWP.unitBackITree :: backs_env
                     else
                       []))
@@ -3241,13 +3241,19 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 let u_m_out : LLBC.Val :=
                   .adtShr (mutexSpec τ) (.nat mid)
                     (.prod (.nat cid_lk) (.prod (.nat cid_v) (.prod (.nat γ_sh_lk) (.prod (.nat γ_sh_v) (.nat γ_m)))))
-                have hmut_wl : (mutexWithLockSig τ rs_env τ_Env τ_R name).toSymbolicStub.hasMutSignature =
-                    (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows := by
-                  dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-                    List.map, List.any, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
-                  have hmut_m : (mutexSpec τ).hasMutBorrowsIn (mutexSpec τ).allRegions = Bool.false :=
-                    mutexSpec_hasMutBorrows τ hnb
-                  rw [hasMutBorrows_false_of_hasBorrows_false hret_nb_sym, hmut_m]
+                have hmut_wl : (mutexWithLockSig τ rs_env τ_Env τ_R name).toSymbolicStub.hasNonStaticMutSignature =
+                    (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows := by
+                  have hmut_m : (LLBCSharp.Ty.adt (mutexSpec τ)).hasNonStaticMutBorrows = Bool.false :=
+                    hasNonStaticMutBorrows_false_of_hasMutBorrows_false (mutexSpec_hasMutBorrows τ hnb)
+                  have hret_ns : (LLBCSharp.toSymbolicTy τ_R).hasNonStaticMutBorrows = Bool.false :=
+                    hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+                      (hasMutBorrows_false_of_hasBorrows_false hret_nb_sym)
+                  dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub,
+                    LLBCSharp.FunDecl.hasNonStaticMutSignature,
+                    List.map, List.any, LLBCSharp.toSymbolicTy]
+                  rw [show (LLBCSharp.Ty.ref 0 (.adt (mutexSpec τ))).hasNonStaticMutBorrows =
+                      (LLBCSharp.Ty.adt (mutexSpec τ)).hasNonStaticMutBorrows from rfl,
+                    hmut_m, hret_ns]
                   simp only [Bool.false_or, Bool.or_false]
                 have hloans_0_wl :
                     ([(("m", LLBCSharp.Ty.ref 0 (.adt (mutexSpec τ))), LLBC.Val.borrowShr ℓ_m),
@@ -3275,7 +3281,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 dsimp only [mutexWithLockSig, LLBC.FunSig.toSymbolicStub,
                   LLBCSharp.toSymbolicTy, List.length]
                 iexists v_ret_llbc, hv_ret,
-                  (if (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows then
+                  (if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                     LLBCSharp.IrisWP.unitBackITree :: backs_env
                   else
                     []),
@@ -3284,20 +3290,20 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 isplit
                 · ipureintro
                   refine ⟨hlen_ret_sym, hll_ret, hol_ret, hsz_ret, htm_ret, ?_, hsm_ret⟩
-                  cases hmb : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows
+                  cases hmb : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows
                   · rfl
                   · simp only [List.length_cons, ↓reduceIte] at hlen_b ⊢; omega
                 isplitl [Hown_ret]; · iexact Hown_ret
                 isplitl [Hraw_ret]; · dsimp only [List.map]; iexact Hraw_ret
                 isplitl [HΦ_rel]
                 · irevert HΦ_rel
-                  cases hmb' : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows <;>
+                  cases hmb' : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows <;>
                     simp only [↓reduceIte, Bool.false_eq_true] <;>
                     iintro HΦ_rel <;> iexact HΦ_rel
                 have hshr_wl_nil : LLBCSharp.IrisWP.shrTokAt (0 : LLBC.RegionVar) ([] : List _) = [] := rfl
                 rw [hv_eq, hx]
                 dsimp only [List.map, LLBCSharp.toSymbolicTy]
-                by_cases hmb : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.true
+                by_cases hmb : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.true
                 · simp only [hmb, ↓reduceIte, List.zip_cons_cons]
                   iapply BI.BigSepL.bigSepL_cons.mpr
                   isplitl [Hshr_m_back]
@@ -3331,7 +3337,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                     irevert Hc_p
                     rw [hcb_loans_p]
                     iintro Hc_p; iexact Hc_p
-                · have hmb_false : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false :=
+                · have hmb_false : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false :=
                     Bool.eq_false_iff.mpr hmb
                   have hrs_nil : rs_env = [] := by
                     rcases hrs_wf with h | h

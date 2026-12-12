@@ -248,7 +248,7 @@ private theorem toAbsGen_noSymB_props_top {tps : List TyParamDecl} :
     ∀ {v : GVal} {As : List GRegionAbs} (h : ToAbsGen tps v As), h.noSymBExpandFanout →
       ∀ A ∈ As, A.isPipe = false ∧ A.waitsOn = [] ∧ A.edgeOutIds = []
   | _, _, .empty _, _, _, hA => by cases hA
-  | _, _, .plain _ _ _, _, _, hA => by
+  | _, _, .plain .., _, _, hA => by
     simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl, rfl⟩
   | _, _, .sumLeft h, hn, A, hA => toAbsGen_noSymB_props_top h hn A hA
   | _, _, .sumRight h, hn, A, hA => toAbsGen_noSymB_props_top h hn A hA
@@ -256,11 +256,11 @@ private theorem toAbsGen_noSymB_props_top {tps : List TyParamDecl} :
     rcases List.mem_append.mp hA with ha | ha
     · exact toAbsGen_noSymB_props_top h₀ hn.1 A ha
     · exact toAbsGen_noSymB_props_top h₁ hn.2 A ha
-  | _, _, .sharedBorrow _ _ _ _, _, _, hA => by
+  | _, _, .sharedBorrow .., _, _, hA => by
     simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl, rfl⟩
-  | _, _, .sharedLoan _ _ _ _, _, _, hA => by
+  | _, _, .sharedLoan .., _, _, hA => by
     simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl, rfl⟩
-  | _, _, .mutLoan _ _ _ _, _, _, hA => by
+  | _, _, .mutLoan .., _, _, hA => by
     simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl, rfl⟩
   | _, _, .mutBorrow .., _, _, hA => by
     simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl, rfl⟩
@@ -344,13 +344,17 @@ theorem stateRelGen_uniqueAbsAt_ef {tps : List TyParamDecl} :
     uniqueAbsAt_map_of_absId (fun B => by split <;> rfl) (h aid)
   | _, _, .absTaintNoPureShr .., _, h, aid =>
     uniqueAbsAt_map_of_absId (fun B => by split <;> rfl) (h aid)
+  | _, _, .dropStaticMut .., hnm, _, _
+  | _, _, .dropStaticLoanMut .., hnm, _, _
+  | _, _, .dropStaticShr .., hnm, _, _
+  | _, _, .introEmptyAbs .., hnm, _, _ => False.elim hnm
 
 theorem toAbsGen_erased_top {tps : List TyParamDecl} {θ : TySubst} :
     ∀ {v : GVal} {As : List GRegionAbs},
       ToAbsGen tps v As → ∀ A ∈ As, A.isErased tps θ = true →
         A.vals = [] ∧ ∀ p ∈ A.projs, substGAbsProj? tps θ p = none
   | _, _, .empty _, _, hA, _ => by cases hA
-  | _, _, .plain _ _ _, A, hA, her => by
+  | _, _, .plain .., A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA; simp [GRegionAbs.isErased] at her
   | _, _, .sumLeft h, A, hA, her => toAbsGen_erased_top h A hA her
   | _, _, .sumRight h, A, hA, her => toAbsGen_erased_top h A hA her
@@ -358,16 +362,16 @@ theorem toAbsGen_erased_top {tps : List TyParamDecl} {θ : TySubst} :
     rcases List.mem_append.mp hA with ha | ha
     · exact toAbsGen_erased_top h₀ A ha her
     · exact toAbsGen_erased_top h₁ A ha her
-  | _, _, .sharedBorrow _ _ _ _, A, hA, her => by
+  | _, _, .sharedBorrow .., A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA; simp [GRegionAbs.isErased] at her
-  | _, _, .sharedLoan _ _ _ _, A, hA, her => by
+  | _, _, .sharedLoan .., A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA; simp [GRegionAbs.isErased] at her
-  | _, _, .mutLoan _ _ _ _, A, hA, her => by
+  | _, _, .mutLoan .., A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA; simp [GRegionAbs.isErased] at her
   | _, _, .mutBorrow (hinner := _) .., A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA
     simp [GRegionAbs.isErased] at her
-  | _, _, .symB _ regions σ τ _ _ _ _, A, hA, her => by
+  | _, _, .symB _ regions σ τ .., A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA
     refine ⟨rfl, fun p hp => ?_⟩
     simp only [List.mem_map] at hp
@@ -553,6 +557,10 @@ theorem stateRelGen_erasedAbsEmptyVals_ef {tps : List TyParamDecl} {θ : TySubst
       simp only [hcid, ↓reduceIte, Bool.false_eq_true] at hBer ⊢
     · simpa [GRegionAbs.isErased] using her C hC hBer
     · exact her C hC hBer
+  | _, _, .dropStaticMut .., hnm, _, _
+  | _, _, .dropStaticLoanMut .., hnm, _, _
+  | _, _, .dropStaticShr .., hnm, _, _
+  | _, _, .introEmptyAbs .., hnm, _, _ => False.elim hnm
 
 private theorem isPlainVal_hasOuterLoan_false_top {v : LLBCSharp.Val}
     (h : v.isPlainVal = true) : v.hasOuterLoan = false := by
@@ -568,7 +576,7 @@ private theorem toAbs_noNestedMutSlots_of_val_top :
       v.noNestedMutSlots = true →
       ∀ A ∈ As, A.vals.all LLBCSharp.Val.noNestedMutSlots = true
   | _, _, .empty _, _, _, hA => by cases hA
-  | _, _, .plain _ _ hplain, _, A, hA => by
+  | _, _, .plain _ _ hplain _, _, A, hA => by
     simp only [List.mem_singleton] at hA; subst hA
     simp [isPlainVal_noNestedMutSlots_top hplain]
   | _, _, .sumLeft hc, hnn, A, hA => toAbs_noNestedMutSlots_of_val_top hc hnn A hA
@@ -611,7 +619,7 @@ private theorem toAbsITree_noNestedMutSlots_of_val_top {E : Effect} {R : Type} :
       v.noNestedMutSlots = true →
       ∀ A ∈ As, A.vals.all LLBCSharp.Val.noNestedMutSlots = true
   | _, _, _, _, _, .empty _, _, _, hA => by cases hA
-  | _, _, _, _, _, .plain _ _ hplain, _, A, hA => by
+  | _, _, _, _, _, .plain _ _ hplain _, _, A, hA => by
     simp only [List.mem_singleton] at hA; subst hA
     simp [isPlainVal_noNestedMutSlots_top hplain]
   | _, _, _, _, _, .sumLeft hc, hnn, A, hA =>
@@ -849,18 +857,20 @@ private theorem foldl_updateAbsNoPureShr_stateRel_top {E : Effect} {R : Type}
     (hcond : ∀ cid ∈ cids, ∃ A_c : LLBCSharp.RegionAbs, S.findAbs? cid = some A_c ∧
       A_c.noPureShr = false ∧
       (∀ C ∈ S.abs, cid ∈ C.waitsOn → C.noPureShr = true) ∧
-      S.UniqueAbsAt cid) :
+      S.UniqueAbsAt cid ∧
+      A_c.isStatic = false) :
     LLBCSharp.StateRelITree S (cids.foldl (fun S cid => S.updateAbsNoPureShr cid true) S) k_r k_r := by
   induction cids generalizing S with
   | nil => exact .refl S k_r
   | cons cid rest ih =>
     rw [List.foldl_cons, List.nodup_cons] at *
-    obtain ⟨A_c, hfind, hfalse, hnoPure, huniq⟩ := hcond cid List.mem_cons_self
+    obtain ⟨A_c, hfind, hfalse, hnoPure, huniq, hnotStatic⟩ := hcond cid List.mem_cons_self
     have hAc_id : A_c.absId = cid := by
       exact beq_iff_eq.mp (List.find?_some (p := fun X : LLBCSharp.RegionAbs => X.absId == cid) hfind)
     have hstep : LLBCSharp.StateRelITree S (S.updateAbsNoPureShr cid true) k_r k_r := by
       have hstep0 := LLBCSharp.StateRelITree.absTaintNoPureShr (E := E) (R := R) (k_r := k_r)
         (by rw [hAc_id]; exact hfind) hfalse (by rw [hAc_id]; exact huniq) (by rw [hAc_id]; exact hnoPure)
+        hnotStatic
       simpa [hAc_id] using hstep0
     have hrest : LLBCSharp.StateRelITree (S.updateAbsNoPureShr cid true)
         (rest.foldl (fun S cid => S.updateAbsNoPureShr cid true) (S.updateAbsNoPureShr cid true))
@@ -868,8 +878,8 @@ private theorem foldl_updateAbsNoPureShr_stateRel_top {E : Effect} {R : Type}
       refine ih (S.updateAbsNoPureShr cid true) hnd.2 ?_
       intro cid' hcid'
       have hne : cid' ≠ cid := fun heq => hnd.1 (heq ▸ hcid')
-      obtain ⟨A', hf', hfl', hnp', hu'⟩ := hcond cid' (List.mem_cons_of_mem cid hcid')
-      refine ⟨A', find?_updateAbsNoPureShr_ne_top cid cid' hne S.abs hf', hfl', ?_, ?_⟩
+      obtain ⟨A', hf', hfl', hnp', hu', hns'⟩ := hcond cid' (List.mem_cons_of_mem cid hcid')
+      refine ⟨A', find?_updateAbsNoPureShr_ne_top cid cid' hne S.abs hf', hfl', ?_, ?_, hns'⟩
       · intro C' hC' hw'
         dsimp only [LLBCSharp.State.updateAbsNoPureShr] at hC'
         rw [List.mem_map] at hC'
@@ -2715,7 +2725,7 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
     exact .toAbs hlook_c htoAbs_c hnodup_c hfresh_c
       (toAbsITree_noNestedMutSlots_of_val_top htoAbs_c hnn)
   | Ω_l, _, .toAbsSymB (u := u) (σ := σ) (τ := τ) (absId := absId) (regions := regions)
-      hlook hfresh hreg hflat hforget hregs, htop, _, huniq, k_r => by
+      hlook hfresh hreg hflat hforget hregs _hnoStaticReg hnoStaticTy, htop, _, huniq, k_r => by
     dsimp only [synthStateRelGenITreeExpandFanout, StateRelGen.validTopExpandFanout,
       StateRelGen.validForConcreteExpandFanout] at htop ⊢
     rcases htop with ⟨_, ⟨hnoEdge, hfalse_r, htrue_r⟩, _⟩
@@ -2748,8 +2758,12 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
       obtain ⟨⟨r, rfl⟩, hok, hne_r, hmap_r⟩ := htrue_r hb
       have hmap_r' : mapRegion tps θ r = tyRefMutRegionsEF (substGTySym θ τ) := by
         simpa using hmap_r
+      have hns : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
+        substGTySym_containsStatic_false_of_tp tps θ
+          (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.1)
+          (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
       have hstep := expandSymBVal_toAbs_grouped_itree loanOf symOf tps θ
-        hlook hfresh huniq hnoEdge hok hne_r hmap_r' k_r
+        hlook hfresh huniq hnoEdge hok hns hne_r hmap_r' k_r
       dsimp only [A] at hpush ⊢
       rw [List.map_singleton] at hpush ⊢
       rw [hpush]
@@ -3016,7 +3030,7 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
       rw [hAc'_vals, List.length_map, List.drop_left' (List.length_map _), List.map_append, List.append_assoc]
     rw [← hres_eq]
     simpa [hAc_id] using hstep
-  | Ω_l, _, .absTaintNoPureShr (A := A) hA hfalse hnoPureWaiter huniq, _, _, _, k_r => by
+  | Ω_l, _, .absTaintNoPureShr (A := A) hA hfalse hnoPureWaiter huniq hnotStatic, _, _, _, k_r => by
     dsimp only [synthStateRelGenITreeExpandFanout]
     rw [substGStateExpandFanout_updateAbsNoPureShr loanOf symOf tps θ hA huniq true]
     refine foldl_updateAbsNoPureShr_stateRel_top (A.fanoutIds tps θ) _ k_r
@@ -3038,10 +3052,33 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
       rw [hget] at hfind
       have hmem : A_c ∈ substGRegionAbsExpandFanout? loanOf symOf tps θ (mkFanoutMeta tps θ Ω_l.abs) A :=
         List.mem_of_getElem? hget
-      obtain ⟨idx', regs', cOpt', hEq⟩ := mem_substGRegionAbsExpandFanout?_unpack_top loanOf symOf hmem
+      obtain ⟨idx', cOpt', regs', hEq⟩ := mem_substGRegionAbsExpandFanout?_unpack_top loanOf symOf hmem
       have hnp_c : A_c.noPureShr = false := by rw [hEq]; exact hfalse
       have huniq_c := substGStateExpandFanout_uniqueAbsAt_fanout loanOf symOf tps θ huniq (idx := idx)
-      refine ⟨A_c, hfind, hnp_c, ?_, huniq_c⟩
+      have hfr_ns := fanoutRegions_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnotStatic
+      have hAc_ns : A_c.isStatic = false := by
+        dsimp only [substGRegionAbsExpandFanout?] at hmem
+        simp only [hAer, Bool.false_eq_true, ↓reduceIte] at hmem
+        dsimp only [LLBCSharp.RegionAbs.isStatic]
+        rw [beq_eq_false_iff_ne]
+        intro heq_st
+        split at hmem
+        · obtain ⟨⟨c, i⟩, hci, rfl⟩ := List.mem_map.mp hmem
+          dsimp only [substGRegionAbsOneExpandPath] at heq_st
+          injection heq_st with hc_eq _
+          have hcm : c ∈ A.fanoutRegions tps θ := by
+            obtain ⟨k, hk, hEqZ⟩ := List.mem_iff_getElem.mp hci
+            rw [List.getElem_zipIdx] at hEqZ
+            exact (Prod.mk.inj hEqZ).1 ▸ List.getElem_mem (by simpa using hk)
+          rw [hc_eq] at hcm
+          rw [List.contains_iff_mem.mpr hcm] at hfr_ns
+          cases hfr_ns
+        · simp only [List.mem_singleton] at hmem
+          subst hmem
+          dsimp only [substGRegionAbsOneExpandPath] at heq_st
+          rw [heq_st] at hfr_ns
+          cases hfr_ns
+      refine ⟨A_c, hfind, hnp_c, ?_, huniq_c, hAc_ns⟩
       intro C_c hC_c hw
       dsimp only [substGStateExpandFanout] at hC_c
       rw [mem_substGAbsListExpandFanoutAux_iff] at hC_c
@@ -3054,6 +3091,10 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
         w (fanoutAbsId A.absId idx) hwm
       have hwa : w = A.absId := (fanoutAbsId_inj hEqF).1.symm
       exact hnoPureWaiter C hC (hwa ▸ hwC)
+  | _, _, .dropStaticMut .., htop, _, _, _
+  | _, _, .dropStaticLoanMut .., htop, _, _, _
+  | _, _, .dropStaticShr .., htop, _, _, _
+  | _, _, .introEmptyAbs .., htop, _, _, _ => False.elim htop.1
 
 /-! ## Section 3: Flat Stage 1a `InitSymGen` & `FinalSymGen` Lowering (`expandRefMut = true` Fan-Out) -/
 
@@ -4269,7 +4310,7 @@ theorem tps_find_allRegions_unique_top {tps : List TyParamDecl} {fnRegs : List L
     simp only [Bool.and_eq_true, List.contains_iff_mem] at hsat
     have hid : tp'.id = tp.id :=
       Classical.byContradiction fun hne =>
-        (hval tp htp).2.2.2.2.2.2.2.2.2.2 tp' hmem' hne r hr hsat.2
+        (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 tp' hmem' hne r hr hsat.2
     rw [nodup_find_eq_of_id_top hnd_id hmem' htp hid]
 
 private theorem expandSymProjBorrowsVals_eq_nil_of_not_mem (loanOf : PathLoanFn)
@@ -4371,7 +4412,7 @@ private theorem lowerFlatAbsMapExpandFanout_symProjTvar_borrows (loanOf : PathLo
             himp_uniq tp htp tp' hmem' hid (by simp [hreg]) (by simp [hreg', heq, hreg])
           have hbf : (r_tp' == r_tp) = false := beq_false_of_ne hne_imp
           have hnot : r ∉ (substGTySym θ (.tvar tp.id)).allRegions := fun hm =>
-            (hval tp htp).2.2.2.2.2.2.2.2.2.2 tp' hmem' hid r hm hsat.2
+            (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 tp' hmem' hid r hm hsat.2
           simp only [hbf, Bool.false_eq_true, ↓reduceIte, fanoutExtraValsExpandPath,
             fanoutMappedProjsExpandPath, List.flatMap_nil, List.filterMap_nil]
           rw [expandSymProjBorrowsVals_eq_nil_of_not_mem loanOf σ_ext r [] _ hnot]
@@ -4439,7 +4480,7 @@ theorem lowerFlatAbsMapExpandFanout_symProjTvar_loans (loanOf : PathLoanFn) (sym
             himp_uniq tp htp tp' hmem' hid (by simp [hreg]) (by simp [hreg', heq, hreg])
           have hbf : (r_tp' == r_tp) = false := beq_false_of_ne hne_imp
           have hnot : r ∉ (substGTySym θ (.tvar tp.id)).allRegions := fun hm =>
-            (hval tp htp).2.2.2.2.2.2.2.2.2.2 tp' hmem' hid r hm hsat.2
+            (hval tp htp).2.2.2.2.2.2.2.2.2.2.1 tp' hmem' hid r hm hsat.2
           simp only [hbf, Bool.false_eq_true, ↓reduceIte, fanoutExtraValsExpandPath,
             fanoutMappedProjsExpandPath, List.flatMap_nil, List.filterMap_nil]
           rw [expandSymProjLoansVals_eq_nil_of_not_mem loanOf σ r [] _ hnot]

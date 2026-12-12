@@ -34,7 +34,7 @@ theorem finalContDagITree_eq {E : LeanDev.ITree.Effect} (fd : FunDecl)
     {backs : List (BackClosure E)}
     (hret : if fd.retTy == .unit then dv_ret = .lit .unit
       else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = []) :
+    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = []) :
     finalContDagITree fd allAbsIds Ω₁ ρ =
       LeanDev.ITree.ITree.ret
         (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs)) := by
@@ -57,8 +57,8 @@ theorem finalContDagITree_eq {E : LeanDev.ITree.Effect} (fd : FunDecl)
       · exact aux fd.regions allAbsIds
     rw [ha]; dsimp only [normalizeFinalBacksDag]; split <;> simp
   cases hu : fd.retTy == .unit <;> simp only [hu, ↓reduceIte, Bool.false_eq_true] at hret ⊢
-  · simp [hret]; cases hm : fd.hasMutSignature <;> simp_all
-  · subst hret; simp; cases hm : fd.hasMutSignature <;> simp_all
+  · simp [hret]; cases hm : fd.hasNonStaticMutSignature <;> simp_all
+  · subst hret; simp; cases hm : fd.hasNonStaticMutSignature <;> simp_all
 
 theorem wpWith_finalContDagITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : LeanDev.ITree.Effect} (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E)
@@ -67,7 +67,7 @@ theorem wpWith_finalContDagITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_ge
     {dv_ret : DataVal} {backs : List (BackClosure E)}
     (hret : if fd.retTy == .unit then dv_ret = .lit .unit
       else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = [])
+    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = [])
     (Φ : FnRetData E → IProp GF) :
     LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (finalContDagITree fd allAbsIds Ω₁ ρ) Φ =
       iprop(|={M}=> Φ (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs))) := by
@@ -945,15 +945,7 @@ private theorem ownAbsListNested_extract_fout_dom_dag {hlc : HasLC} {GF : Bundle
   | cons A as_tl ih =>
     iintro H
     icases BI.BigSepL.bigSepL_cons.mp $$ H with ⟨Ha, Htl⟩
-    have hA_dom : OwnAbsEntryNested (GF := GF) (Eff := Eff) γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId) A
-          (extraOutsOf A.absId) (extraInsOf A.absId) (extraShrOutsOf A.absId) (extraShrInsOf A.absId) ⊢
-        OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId) A
-          (extraOutsOf A.absId) (extraInsOf A.absId) (extraShrOutsOf A.absId) (extraShrInsOf A.absId) ∗
-        ⌜∀ ℓ, (fracsOut A.absId ℓ).isSome = A.containsTopBorrowShrRes ℓ⌝ := by
-      refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
-      unfold OwnAbsEntryNested InterpAbsNested
-      iintro ⟨_, %_, %_, %_, %_, %_, %_, _, _, _, _, _, %hf, _⟩; ipureintro; exact hf
-    icases hA_dom $$ Ha with ⟨Ha, %hf₀⟩
+    icases ownAbsEntryNested_extract_fout_dom_static $$ Ha with ⟨Ha, %hf₀⟩
     icases ih $$ Htl with ⟨Htl, %hf_tl⟩
     isplitl [Ha Htl]; · iapply BI.BigSepL.bigSepL_cons.mpr; iframe Ha Htl
     · ipureintro; intro B hB; exact (List.mem_cons.mp hB).elim (fun h => h ▸ hf₀) (hf_tl B)
@@ -973,7 +965,8 @@ theorem finalSymDag_absFrac_values
       (∃ m_ℓ m_τ, w = .borrowMut m_ℓ (.ignored m_τ)))
     {absIds : List AbsId} {regions : List RegionVar} {fracsAbsOut : AbsId → FracMap}
     (hlen : absIds.length = regions.length) (hnd_abs : absIds.Nodup) (hnd_reg : regions.Nodup)
-    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs.flatten, e_r.ℓ_ret ≠ e_i.ℓ_ext)
+    (hnoStaticReg : regions.contains staticRegion = Bool.false)
+    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs.flatten, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext)
     {A_sig : List RegionAbs} (hA_nd : (A_sig.map RegionAbs.absId).Nodup)
     (hfout_dom : ∀ A ∈ A_sig, ∀ ℓ, (fracsAbsOut A.absId ℓ).isSome = A.containsTopBorrowShrRes ℓ)
     (hB_shape : ∀ B ∈ A_sig,
@@ -983,7 +976,7 @@ theorem finalSymDag_absFrac_values
       (∀ ℓ, B.containsTopBorrowShrRes ℓ = Bool.false))
     (hmain_mem : ∀ id_r r, (id_r, r) ∈ absIds.zip regions → ∃ A ∈ A_sig, A.absId = id_r) :
     (∀ e_r ∈ shrs_ret, foldAbsFrac A_sig fracsAbsOut e_r.ℓ_ret = none) ∧
-    (∀ e_i ∈ paramShrs.flatten, retShrFold shrs_ret e_i.ℓ_ext = none) ∧
+    (∀ e_i ∈ paramShrs.flatten, e_i.ρ ≠ staticRegion → retShrFold shrs_ret e_i.ℓ_ext = none) ∧
     (∀ id_r r, (id_r, r) ∈ absIds.zip regions → ∀ e_i ∈ paramShrs.flatten, e_i.ρ = r →
       foldAbsFrac A_sig fracsAbsOut e_i.ℓ_ext = fracsAbsOut id_r e_i.ℓ_ext) := by
   have hnone_of : ∀ {As : List RegionAbs} {ℓ : Loan},
@@ -1027,23 +1020,24 @@ theorem finalSymDag_absFrac_values
     intro r_b w ℓ hw
     rcases (hb_ret.out_mem r_b w).mp hw with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;>
       simp [Val.containsTopBorrowShrRes]
-  refine ⟨fun e_r her => hnone_of fun B hB => ?_, fun e_i hei => ?_, fun id_r r hz e_i hei hr_eq => ?_⟩
+  refine ⟨fun e_r her => hnone_of fun B hB => ?_, fun e_i hei hne_i => ?_, fun id_r r hz e_i hei hr_eq => ?_⟩
   · have hdom := hfout_dom B hB e_r.ℓ_ret
     have hnb : B.containsTopBorrowShrRes e_r.ℓ_ret = Bool.false := by
-      rcases hB_shape B hB with ⟨id_b, r_b, _, _, hB_cbr⟩ | hno
+      rcases hB_shape B hB with ⟨id_b, r_b, hzb, _, hB_cbr⟩ | hno
       · refine Bool.eq_false_iff.mpr fun hc => ?_
         obtain ⟨w, hw, hwc⟩ := hB_cbr e_r.ℓ_ret hc
         rcases List.mem_append.mp hw with hwo | hwe
         · rw [hno_ret_cbr r_b w e_r.ℓ_ret hwo] at hwc; cases hwc
-        · rcases hext_shr_mem r_b w hwe with ⟨ei, hei, _, rfl⟩ | ⟨_, _, rfl⟩
+        · rcases hext_shr_mem r_b w hwe with ⟨ei, hei, hr_ei, rfl⟩ | ⟨_, _, rfl⟩
           · simp only [Val.containsTopBorrowShrRes, beq_iff_eq] at hwc
-            exact hdisj_ri e_r her ei hei hwc.symm
+            have hne_rb := ne_staticRegion_of_mem_regions hnoStaticReg (List.of_mem_zip hzb).2
+            exact hdisj_ri e_r her ei hei (hr_ei.symm ▸ hne_rb) hwc.symm
           · simp [Val.containsTopBorrowShrRes] at hwc
       · exact hno e_r.ℓ_ret
     rw [hnb] at hdom; cases h : fracsAbsOut B.absId e_r.ℓ_ret <;> simp_all
   · rw [retShrFold_apply hb_ret.shrs_nodup]
     have hnf : shrs_ret.find? (fun e => e.ℓ_ret == e_i.ℓ_ext) = none :=
-      List.find?_eq_none.mpr fun er her hc => hdisj_ri er her e_i hei (beq_iff_eq.mp hc)
+      List.find?_eq_none.mpr fun er her hc => hdisj_ri er her e_i hei hne_i (beq_iff_eq.mp hc)
     simp [hnf]
   · obtain ⟨A_r, hAr_mem, hAr_id⟩ := hmain_mem id_r r hz
     rw [← hAr_id]
@@ -1835,18 +1829,21 @@ theorem pipeIds_eq_of_hpipe0_dag {fd : FunDecl} {absIds pipeIds_i pipeIds : List
     {A_ext A_out_params : RegionVar → List Val × List AbsProj}
     {A_in : List RegionAbs} {paramVals : List Val} {Ω₀ : State}
     {A_ext_pipe : RegionVar → List AbsProj}
+    {nps_in : Bool} {staticId : AbsId} {staticVals : List Val}
     (hlenAbs : absIds.length = fd.regions.length)
     (hlenPipe_i : pipeIds_i.length = fd.nestedInnerRegionsDag.length)
     (hlenPipe : pipeIds.length = fd.nestedInnerRegionsDag.length)
     (hnodupReg : fd.regions.Nodup)
     (hnd_nest : fd.nestedInnerRegionsDag.Nodup)
     (hnodupAll : (absIds ++ pipeIds).Nodup)
+    (hnoStaticReg : fd.regions.contains staticRegion = Bool.false)
     (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds_i
       fd.outerRegionsOfInnerDag fd.outlives (fun _ => [])
       (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
       (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) nps_in ++
+      mkStaticOutAbs staticId staticVals)
     (hΩ₀ : Ω₀ = fd.initSymState paramVals A_in)
     (hpipe₀ : ∀ p ∈ pipeIds.zip fd.nestedInnerRegionsDag,
       ∃ A ∈ Ω₀.abs, A.absId = p.1 ∧ A.regions = [p.2] ∧
@@ -1856,6 +1853,15 @@ theorem pipeIds_eq_of_hpipe0_dag {fd : FunDecl} {absIds pipeIds_i pipeIds : List
       A_ext_pipe r = (P_ext r ++ P_out_params r).filter AbsProj.isPendingProjLoans := by
   obtain ⟨hnd_abs, _, hdisj_ap⟩ := List.nodup_append.mp hnodupAll
   have hsub_nest : ∀ ρ ∈ fd.nestedInnerRegionsDag, ρ ∈ fd.regions := fd.nestedInnerRegionsDag_sub
+  have hnot_static : ∀ {A : RegionAbs} {r : RegionVar}, r ∈ fd.nestedInnerRegionsDag →
+      A.regions = [r] → A ∉ mkStaticOutAbs staticId staticVals := by
+    intro A r hr hreg hAs
+    dsimp only [mkStaticOutAbs] at hAs
+    split at hAs
+    · cases hAs
+    · simp only [List.mem_singleton] at hAs
+      subst hAs
+      exact ne_staticRegion_of_mem_regions hnoStaticReg (hsub_nest r hr) (List.singleton_inj.mp hreg).symm
   have hid_eq : ∀ k (hk_p : k < fd.nestedInnerRegionsDag.length),
       pipeIds[k]'(hlenPipe.symm ▸ hk_p) = pipeIds_i[k]'(hlenPipe_i.symm ▸ hk_p) := by
     intro k hk_p
@@ -1866,7 +1872,12 @@ theorem pipeIds_eq_of_hpipe0_dag {fd : FunDecl} {absIds pipeIds_i pipeIds : List
     rw [List.getElem_zip] at hzm
     obtain ⟨A, hA_m, hA_id, hA_reg, _⟩ := hpipe₀ _ hzm
     rw [hΩ₀, FunDecl.initSymState_abs, hA_in] at hA_m
-    rcases buildDagAbsList_mem_cases hA_m with ⟨ρ, hρ_reg, hρ_ni, rfl⟩ | ⟨ρ, hρ_reg, rfl⟩
+    have hA_m' : A ∈ buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds_i
+        fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
+        (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) nps_in :=
+      (List.mem_append.mp hA_m).resolve_right (hnot_static (List.getElem_mem hk_p) hA_reg)
+    rcases buildDagAbsList_mem_cases hA_m' with ⟨ρ, hρ_reg, hρ_ni, rfl⟩ | ⟨ρ, hρ_reg, rfl⟩
     · have hρ_eq : ρ = fd.nestedInnerRegionsDag[k]'hk_p :=
         List.singleton_inj.mp hA_reg
       obtain ⟨j, hj, hρ_j⟩ := List.getElem_of_mem hρ_ni
@@ -1890,7 +1901,12 @@ theorem pipeIds_eq_of_hpipe0_dag {fd : FunDecl} {absIds pipeIds_i pipeIds : List
   rw [List.getElem_zip, hr_k] at hzm
   obtain ⟨A, hA_m, hA_id, hA_reg, hA_projs⟩ := hpipe₀ _ hzm
   rw [hΩ₀, FunDecl.initSymState_abs, hA_in] at hA_m
-  rcases buildDagAbsList_mem_cases hA_m with ⟨ρ, _, _, rfl⟩ | ⟨ρ, hρ_reg, rfl⟩
+  have hA_m' : A ∈ buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds_i
+      fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
+      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) nps_in :=
+    (List.mem_append.mp hA_m).resolve_right (hnot_static hr hA_reg)
+  rcases buildDagAbsList_mem_cases hA_m' with ⟨ρ, _, _, rfl⟩ | ⟨ρ, hρ_reg, rfl⟩
   · have hρ_eq : ρ = r := List.singleton_inj.mp hA_reg
     dsimp only at hA_projs
     rw [← hA_projs, hρ_eq]
@@ -2008,16 +2024,8 @@ end DagRegionsHelpers
 section DagRegionsSplitExtract
 
 private theorem shrExtFullFold_isSome_of_mem {es : List InitShrLeaf} {e : InitShrLeaf}
-    (he : e ∈ es) : (shrExtFullFold es e.ℓ_ext).isSome = Bool.true := by
-  induction es with
-  | nil => cases he
-  | cons x xs ih =>
-    simp only [shrExtFullFold, FracMap.add_apply, FracMap.single]
-    rcases List.mem_cons.mp he with rfl | htl
-    · simp; cases shrExtFullFold xs e.ℓ_ext <;> rfl
-    · obtain ⟨q, hq⟩ := Option.isSome_iff_exists.mp (ih htl)
-      rw [hq]
-      by_cases h : e.ℓ_ext = x.ℓ_ext <;> simp [h, optQpAdd]
+    (he : e ∈ es) (hne : e.ρ ≠ staticRegion) : (shrExtFullFold es e.ℓ_ext).isSome = Bool.true :=
+  (shrExtFullFold_isSome_iff_static (es := es) (ℓ := e.ℓ_ext)).mpr ⟨e, he, hne, rfl⟩
 
 private theorem retShrFold_filter_eq_of_mem_nodup {shrs : List RetShrLeaf} {r : RegionVar}
     {e : RetShrLeaf} (hnd : (shrs.map RetShrLeaf.ℓ_ret).Nodup) (he : e ∈ shrs) (hr : e.ρ = r) :
@@ -2047,12 +2055,13 @@ theorem dag_shr_pool_split {hlc : HasLC} {GF : BundledGFunctors}
     (hnd_ext : (paramShrs.flatten.map InitShrLeaf.ℓ_ext).Nodup)
     (hlen_abs : absIds.length = fd_sym.regions.length)
     (hnd_abs : absIds.Nodup) (hnd_reg : fd_sym.regions.Nodup)
+    (hnoStaticReg : fd_sym.regions.contains staticRegion = Bool.false)
     (hA_nd : (A_sig.map RegionAbs.absId).Nodup)
     (hA_main_mem : ∀ id_r r, (id_r, r) ∈ absIds.zip fd_sym.regions →
       ∃ A ∈ A_sig, A.absId = id_r ∧
         ∀ ℓ v, .loanShr ℓ v ∈ (A_out_ret_main r).1 → .loanShr ℓ v ∈ A.vals)
     (hA_ret_mem : ∀ r ℓ v, .loanShr ℓ v ∈ (A_out_ret_main r).1 →
-      ∃ A ∈ A_sig, .loanShr ℓ v ∈ A.vals)
+      ∃ A ∈ Ω₁_st.abs, .loanShr ℓ v ∈ A.vals)
     (hfout_dom : ∀ A ∈ A_sig, ∀ ℓ, (fracsAbsOut A.absId ℓ).isSome = A.containsTopBorrowShrRes ℓ)
     (hB_shape : ∀ B ∈ A_sig,
       (∃ id_b r_b, (id_b, r_b) ∈ absIds.zip fd_sym.regions ∧ B.absId = id_b ∧
@@ -2067,25 +2076,24 @@ theorem dag_shr_pool_split {hlc : HasLC} {GF : BundledGFunctors}
         (optQpAdd (f_pool ℓ) (optQpAdd (retShrFold shrs_ret ℓ) (foldAbsFrac A_sig fracsAbsOut ℓ))))
     (hqt : ∀ ℓ q, shrExtFullFold paramShrs.flatten ℓ = some q →
       Ω₁_st.containsBorrowShrRes ℓ ∧ ¬ Ω₁_st.containsLoanShr ℓ ∧
-        optQpAdd (f_pool ℓ) (optQpAdd (retShrFold shrs_ret ℓ) (foldAbsFrac A_sig fracsAbsOut ℓ)) = some q)
-    (habs_eq : Ω₁_st.abs = A_sig) :
+        optQpAdd (f_pool ℓ) (optQpAdd (retShrFold shrs_ret ℓ) (foldAbsFrac A_sig fracsAbsOut ℓ)) = some q) :
     shrTokBag (GF := GF) γt L S f_pool ls_pool ⊢
       [∗list] p ∈ absIds.zip fd_sym.regions,
         shrTokBag γt L S (regionPoolInFrac shrs_ret paramShrs.flatten fracsAbsReq f_pool p.2 p.1)
           (regionPoolInLs shrs_ret paramShrs.flatten p.2) := by
   have hnd_ret : (shrs_ret.map RetShrLeaf.ℓ_ret).Nodup := hb_ret.shrs_nodup
-  have hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs.flatten, e_r.ℓ_ret ≠ e_i.ℓ_ext := by
-    intro e_r her e_i hei heq
+  have hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs.flatten, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext := by
+    intro e_r her e_i hei hne_i heq
     have hmem_out : Val.loanShr e_r.ℓ_ret e_r.v_in ∈ (A_out_ret_main e_r.ρ).1 :=
       (hb_ret.out_mem e_r.ρ _).mpr (.inl ⟨e_r, her, rfl, rfl⟩)
     obtain ⟨A, hA_m, hA_v⟩ := hA_ret_mem e_r.ρ e_r.ℓ_ret e_r.v_in hmem_out
     have hc_loan : Ω₁_st.containsLoanShr e_r.ℓ_ret := by
-      refine .inr ⟨A, habs_eq ▸ hA_m, ?_⟩
+      refine .inr ⟨A, hA_m, ?_⟩
       exact List.any_eq_true.mpr ⟨_, hA_v, by simp [Val.containsLoanShr]⟩
-    have his := shrExtFullFold_isSome_of_mem hei
+    have his := shrExtFullFold_isSome_of_mem hei hne_i
     obtain ⟨q, hq⟩ := Option.isSome_iff_exists.mp his
     exact (hqt e_i.ℓ_ext q hq).2.1 (heq ▸ hc_loan)
-  have hf_vals := finalSymDag_absFrac_values hb_ret hnd_ext hext_shr_mem hlen_abs hnd_abs hnd_reg
+  have hf_vals := finalSymDag_absFrac_values hb_ret hnd_ext hext_shr_mem hlen_abs hnd_abs hnd_reg hnoStaticReg
     hdisj_ri hA_nd hfout_dom hB_shape (fun id_r r hz => by
       obtain ⟨A, hAm, hAid, _⟩ := hA_main_mem id_r r hz
       exact ⟨A, hAm, hAid⟩)
@@ -2111,7 +2119,8 @@ theorem dag_shr_pool_split {hlc : HasLC} {GF : BundledGFunctors}
       by_cases h2 : ℓ ∈ (paramShrs.flatten.filter fun e => e.ρ == r).map InitShrLeaf.ℓ_ext
       · simp only [h2, ↓reduceIte]; exact optQpLe_refl _
       · simp only [h2, ↓reduceIte]; exact optQpLe_none _
-  refine shrTokBag_split_regions_ns hls_nd hf_cov hnd_ret hnd_ext hdisj_ri ?_ hle
+  refine shrTokBag_split_regions_ns hls_nd hf_cov hnd_ret hnd_ext hdisj_ri ?_
+    (fun p hp => ne_staticRegion_of_mem_regions hnoStaticReg (List.of_mem_zip hp).2) hle
   rw [List.map_snd_zip (by omega)]; exact hnd_reg
 
 private noncomputable def initResBorPullbackDag {GF : BundledGFunctors} (ctx₁ : NestedResCtx GF)
@@ -2243,6 +2252,7 @@ theorem dag_pipe_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (hchild_nil : ∀ cid ∈ (((fd_sym.outerRegionsOfInnerDag r).filter (fun ρ' => fd_sym.regions.contains ρ')).filterMap
       (lookupDagAbsId? (absIds.zip fd_sym.regions))), ctx₁.edgeChildTys cid id_p = [])
     (hpipe_child_nil : ctx₁.childTys id_p = [])
+    (hne_r : r ≠ staticRegion)
     {noPureShr : Bool} :
     let pipe_r := pipeRegAbsDag fd_sym absIds pipeIds A_out_ret_pipe A_ext_pipe pipeLinks noPureShr r
     OwnAbsEntryNested γt E L S S_sym ρ₁ ctx₁ FracMap.empty FracMap.empty pipe_r
@@ -2337,7 +2347,7 @@ theorem dag_pipe_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (nPendIn := fd_sym.pipeInPendLenDagAt r) (nRem := (fd_sym.remSlotTysFor r).length)
     hlinks_eq hmut_l hsym_l hnRem.symm hpipe_ret hpend_out hpipe_ext hpending_eq
     hpending_tys (congrArg List.length hpending_tys.symm) rfl hnChild_eq hL_eq hresBor_eq hresLoan_in
-    (fun _ => rfl) rfl hchild_nil hpipe_child_nil hchild_ex hchild_shr_ex (noPureShr := noPureShr)
+    (fun _ => rfl) rfl hchild_nil hpipe_child_nil hchild_ex hchild_shr_ex hne_r (noPureShr := noPureShr)
   dsimp only [pipe_r, pipeRegAbsDag]
   rw [hid_p]
   refine hpipe_thm.trans ?_
@@ -2419,16 +2429,8 @@ private theorem ownAbsEntryNested_extract_qreq_dom_dag {hlc : HasLC} {GF : Bundl
         extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
         extraOuts extraIn extraShrOuts extraShrIn ∗
-      ⌜∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true⌝ := by
-  dsimp only [OwnAbsEntryNested]
-  iintro ⟨Hta, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    %⟨hgb, hdom, hno, hex⟩, Hraw, Hps, Hpm, Hres, Hinter⟩
-  isplitl [Hta Hraw Hps Hpm Hres Hinter]
-  · iframe Hta
-    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-    isplitl []; · ipureintro; exact ⟨hgb, hdom, hno, hex⟩
-    iframe Hraw Hps Hpm Hres Hinter
-  · ipureintro; exact hdom
+      ⌜∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true⌝ :=
+  ownAbsEntryNested_extract_qreq_dom_static
 
 private theorem edgeOutTysFor_eq_nil_of_all_empty {A : RegionAbs}
     (hall : ∀ p ∈ A.edgeOutTys, p.2 = []) (cid : AbsId) : A.edgeOutTysFor cid = [] := by
@@ -2590,6 +2592,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (hlen_pipe : pipeIds.length = fd_sym.nestedInnerRegionsDag.length)
     (hnodupReg : fd_sym.regions.Nodup) (hnd_nest : fd_sym.nestedInnerRegionsDag.Nodup)
     (hnodupAll : (absIds ++ pipeIds).Nodup)
+    (hnoStaticReg : fd_sym.regions.contains staticRegion = Bool.false)
     (hlen_arg : fd_sym.params.length = arg_llbcs.length)
     (hlen_hvs : arg_hvs.length = fd_sym.params.length)
     (htm_ret : TyMatchesLLBCDag fd_sym.retTy v_ret_llbc hv_ret)
@@ -2601,8 +2604,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (hnd_pl : (muts.map InitMutLeaf.ℓ_pl).Nodup)
     (hL_ext : ∀ ℓ ℓ_pl, initLoanExt muts paramShrs.flatten ℓ = some ℓ_pl → L ℓ = ℓ_pl)
     (hS_ext : ∀ ℓ us, initShrExt paramShrs.flatten ℓ = some us → S ℓ = some us)
-    (hmap_m_ext : ∀ m ∈ muts, initLoanExt muts paramShrs.flatten m.ℓ_ext = some m.ℓ_pl)
-    (hmap_s_ext : ∀ e ∈ paramShrs.flatten,
+    (hmap_m_ext : ∀ m ∈ muts, m.ρ ≠ staticRegion → initLoanExt muts paramShrs.flatten m.ℓ_ext = some m.ℓ_pl)
+    (hmap_s_ext : ∀ e ∈ paramShrs.flatten, e.ρ ≠ staticRegion →
       initLoanExt muts paramShrs.flatten e.ℓ_ext = some e.ℓ_pl ∧
       initShrExt paramShrs.flatten e.ℓ_ext = some (e.u_pl, e.hv))
     (hA_sig : A_sig =
@@ -2625,7 +2628,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         (fun _ => []) (fun _ _ => []) (fun _ _ => []) noPureShr)
     (habs_nd : (A_sig.map RegionAbs.absId).Nodup)
     (hlinksValid : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ,
-      fd_sym.hasMutSignature = Bool.true ∨ (InternalLink.dataTy ρ l).isSome = Bool.true)
+      fd_sym.hasNonStaticMutSignature = Bool.true ∨ (InternalLink.dataTy ρ l).isSome = Bool.true)
     (hlinkTys : ∀ ρ ∈ fd_sym.nestedInnerRegionsDag,
       (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd_sym.remSlotTysFor ρ)
     (houter_links : ∀ ρ, ρ ∉ fd_sym.nestedInnerRegionsDag → pipeLinks ρ = [])
@@ -2694,15 +2697,13 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
             ((fd_sym.params.zip arg_llbcs).flatMap fun q =>
               adtShrSlotsAt r q.1.2 q.2 ++ llbcDagAdtShrSlotsAt r q.1.2 q.2))
     (hqt : ∀ ℓ q, shrExtFullFold paramShrs.flatten ℓ = some q →
-      (fd_sym.finalSymState v_out A_sig).containsBorrowShrRes ℓ ∧
-      ¬ (fd_sym.finalSymState v_out A_sig).containsLoanShr ℓ ∧
       optQpAdd (f_pool ℓ) (optQpAdd (retShrFold shrs_ret ℓ) (foldAbsFrac A_sig fracsAbsOut ℓ)) = some q)
-    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs.flatten, e_r.ℓ_ret ≠ e_i.ℓ_ext)
-    (hrf_in : ∀ e ∈ paramShrs.flatten, retShrFold shrs_ret e.ℓ_ext = none)
+    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs.flatten, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext)
+    (hrf_in : ∀ e ∈ paramShrs.flatten, e.ρ ≠ staticRegion → retShrFold shrs_ret e.ℓ_ext = none)
     (hfa_in : ∀ id_r r, (id_r, r) ∈ absIds.zip fd_sym.regions → ∀ e ∈ paramShrs.flatten, e.ρ = r →
       foldAbsFrac A_sig fracsAbsOut e.ℓ_ext = fracsAbsOut id_r e.ℓ_ext)
-    (hnoPure : noPureShr = (fd_sym.hasMutSignature || !fd_sym.isPureShrCallee))
-    (hnoMutRemEmpty : fd_sym.hasMutSignature = Bool.false →
+    (hnoPure : noPureShr = (fd_sym.hasNonStaticMutSignature || !fd_sym.isPureShrCallee))
+    (hnoMutRemEmpty : fd_sym.hasNonStaticMutSignature = Bool.false →
       fd_sym.remSlotTys = [] ∧ fd_sym.remEdgeSlotTys = [])
     {r : RegionVar} (hr : r ∈ fd_sym.regions) :
     let Ω₁ := fd_sym.finalSymState v_out A_sig
@@ -2920,6 +2921,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (List.filter_sublist).nodup hnodupReg
   have hnd_nest_in : nestInners.Nodup :=
     (List.filter_sublist).nodup hnd_nest
+  have hne_r : r ≠ staticRegion := ne_staticRegion_of_mem_regions hnoStaticReg hr
   iintro ⟨Habs, Hpool⟩
   icases ownAbsEntryNested_extract_qreq_dom_dag $$ Habs with ⟨Habs, %hqreq_dom⟩
   iapply (main_entry_to_ConcreteAbsInterpDagMainG
@@ -2959,6 +2961,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
     (shrOut := shrTokAt r shrArgs)
     (shrSymOut := shrTokAt r (symBs.flatMap InitSymBLeafDag.shrArgs))
     (hmain_r := hmain_r_eq)
+    (hne_r := hne_r)
     (hpipe := ⟨hpipe_eq, hpipe_mut_l, hpipe_sym_l,
       (by
         by_cases h : isInner = Bool.true
@@ -3039,7 +3042,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
       hb_ret.mut_out r,
       (llbcBorrowsOutListAtNested_eq_flatMap_dag r hlen_arg).trans (hb_p.mut_llbc r),
       hb_p.mut_ext r,
-      (fun m hm => (hL_ext m.ℓ_ext m.ℓ_pl (hmap_m_ext m hm)).symm),
+      (fun m hm hne_m => (hL_ext m.ℓ_ext m.ℓ_pl (hmap_m_ext m hm hne_m)).symm),
       (fun p hp => by
         obtain ⟨b, _, _, _, rfl⟩ := (hb_ret.out_projs_mem r p).mp hp; exact ⟨b.σ, b.τ, rfl⟩),
       (fun p hp => by
@@ -3255,7 +3258,7 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
                 · have hno := (projOutputDag_val_no_loanShr hret').2 r er.ℓ_ret er.v_in
                     (by rw [hb_ret.out_mem r _]; exact .inl ⟨er, her, hrer, rfl⟩)
                   simp [Val.containsLoanShr, hno]
-                  exact fun h => hdisj_ri er her e hei h.symm
+                  exact fun h => hdisj_ri er her e hei (hre ▸ hne_r) h.symm
                 · rfl
               · rcases (hb_p.ext_mem r w).mp hwe with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
             · exact mainVals_no_loanShr_dag (pipeLinks r) w hw_ext
@@ -3264,8 +3267,8 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         · obtain ⟨rl, _, hv2⟩ := List.mem_flatMap.mp hw4
           exact pipeVals_no_loanShr_dag (outlLinks (r, rl)) w hv2),
       hb_ret.shr_LS,
-      (fun e hei => ⟨hL_ext e.ℓ_ext e.ℓ_pl (hmap_s_ext e hei).1,
-        hS_ext e.ℓ_ext (e.u_pl, e.hv) (hmap_s_ext e hei).2⟩),
+      (fun e hei hne_e => ⟨hL_ext e.ℓ_ext e.ℓ_pl (hmap_s_ext e hei hne_e).1,
+        hS_ext e.ℓ_ext (e.u_pl, e.hv) (hmap_s_ext e hei hne_e).2⟩),
       hb_ret.shrs_nodup,
       hb_p.shrs_ext_nodup,
       hdisj_ri,
@@ -3317,19 +3320,18 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
         have hnot_ret : e.ℓ_ext ∉ ((shrs_ret.filter fun x => x.ρ == r).map RetShrLeaf.ℓ_ret) := by
           intro hm
           obtain ⟨er, her_f, her_eq⟩ := List.mem_map.mp hm
-          exact hdisj_ri er (List.mem_filter.mp her_f).1 e hei her_eq
+          exact hdisj_ri er (List.mem_filter.mp her_f).1 e hei (hre ▸ hne_r) her_eq
         have hmem_ext : e.ℓ_ext ∈ ((paramShrs.flatten.filter fun x => x.ρ == r).map InitShrLeaf.ℓ_ext) :=
           List.mem_map.mpr ⟨e, List.mem_filter.mpr ⟨hei, beq_iff_eq.mpr hre⟩, rfl⟩
         simp only [hnot_ret, ↓reduceIte, hmem_ext]
-        have h_ext_q : shrExtFullFold paramShrs.flatten e.ℓ_ext = some e.q.toShrFrac := by
-          rw [shrExtFullFold_apply_ns hb_p.shrs_ext_nodup,
-            list_find?_unique_key InitShrLeaf.ℓ_ext hb_p.shrs_ext_nodup hei]; rfl
-        have hft := (hqt e.ℓ_ext e.q.toShrFrac h_ext_q).2.2
+        have h_ext_q : shrExtFullFold paramShrs.flatten e.ℓ_ext = some e.q.toShrFrac :=
+          shrExtFullFold_apply_uniq_ns hb_p.shrs_ext_nodup e hei (hre ▸ hne_r)
+        have hft := hqt e.ℓ_ext e.q.toShrFrac h_ext_q
         have hz_r : (id_m, r) ∈ absIds.zip fd_sym.regions := by
           obtain ⟨id', _, hl⟩ := lookupDagAbsId?_mem hlen_abs hnodupReg hr
           have hid : id_m = id' := by simp [id_m, hl]
           rw [hid]; exact lookupDagAbsId?_mem_zip_top hl
-        rw [hrf_in e hei, hfa_in id_m r hz_r e hei hre] at hft
+        rw [hrf_in e hei (hre ▸ hne_r), hfa_in id_m r hz_r e hei hre] at hft
         simpa [optQpAdd] using hft),
       (by
         have h1 := shrTokAt_perm r hb_ret.shrRets_perm
@@ -3394,9 +3396,9 @@ theorem dag_main_extract_one {hlc : HasLC} {GF : BundledGFunctors}
           rw [heq_l]
           exact hpshr_ext r S_sym hS_sym_cov)
     (noPureShr := noPureShr) (hlinks_shr_in := fun hnp_f _ => by
-        have hmf : fd_sym.hasMutSignature = Bool.false := by
+        have hmf : fd_sym.hasNonStaticMutSignature = Bool.false := by
           rw [hnoPure] at hnp_f
-          cases hm : fd_sym.hasMutSignature
+          cases hm : fd_sym.hasNonStaticMutSignature
           · rfl
           · rw [hm] at hnp_f; simp at hnp_f
         obtain ⟨hrem_nil, hremEdge_nil⟩ := hnoMutRemEmpty hmf

@@ -324,14 +324,15 @@ def IsLeafOrMergedAbsEF (c : LLBC.RegionVar) (A : LLBCSharp.RegionAbs) : Prop :=
   A.waitsOn = [] ∧
   A.edgeOutTys = [] ∧
   A.noPureShr = false ∧
-  (∀ v ∈ A.vals, ∃ ℓ τ_in, v = .borrowMut ℓ (.ignored τ_in))
+  (∀ v ∈ A.vals, ∃ ℓ τ_in, v = .borrowMut ℓ (.ignored τ_in)) ∧
+  [c].contains LLBCSharp.staticRegion = false
 
 private theorem isLeafOrMergedAbsEF_union {c : LLBC.RegionVar} {A₀ A₁ : LLBCSharp.RegionAbs}
     {id : LLBCSharp.AbsId} (h₀ : IsLeafOrMergedAbsEF c A₀) (h₁ : IsLeafOrMergedAbsEF c A₁) :
     IsLeafOrMergedAbsEF c (unionAbsEF A₀ A₁ id) := by
-  rcases h₀ with ⟨hr₀, hp₀, hw₀, he₀, hns₀, hv₀⟩
-  rcases h₁ with ⟨hr₁, hp₁, hw₁, he₁, hns₁, hv₁⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  rcases h₀ with ⟨hr₀, hp₀, hw₀, he₀, hns₀, hv₀, hc₀⟩
+  rcases h₁ with ⟨hr₁, hp₁, hw₁, he₁, hns₁, hv₁, _⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hc₀⟩
   · dsimp only [unionAbsEF]
     rw [hr₀, hr₁]
     simp [List.eraseDups_cons]
@@ -351,7 +352,7 @@ private theorem isLeafOrMergedAbsEF_containsBorrowShrRes_false {c : LLBC.RegionV
   dsimp only [LLBCSharp.RegionAbs.containsBorrowShrRes]
   rw [List.any_eq_false]
   intro v hv
-  obtain ⟨ℓ', τ_in, rfl⟩ := h.2.2.2.2.2 v hv
+  obtain ⟨ℓ', τ_in, rfl⟩ := h.2.2.2.2.2.1 v hv
   simp [LLBCSharp.Val.containsBorrowShrRes]
 
 private theorem isLeafOrMergedAbsEF_containsLoanMut_false {c : LLBC.RegionVar}
@@ -360,7 +361,7 @@ private theorem isLeafOrMergedAbsEF_containsLoanMut_false {c : LLBC.RegionVar}
   dsimp only [LLBCSharp.RegionAbs.containsLoanMut]
   rw [List.any_eq_false]
   intro v hv
-  obtain ⟨ℓ', τ_in, rfl⟩ := h.2.2.2.2.2 v hv
+  obtain ⟨ℓ', τ_in, rfl⟩ := h.2.2.2.2.2.1 v hv
   simp [LLBCSharp.Val.containsLoanMut]
 
 private theorem isLeafOrMergedAbsEF_uniqProjCancel {c : LLBC.RegionVar}
@@ -401,7 +402,8 @@ private theorem stateRelITree_mergeAbs_leaf {E : Effect} {R : Type}
       k_r (LLBCSharp.synthesizeMergeAbsITree A₀ A₁ (unionAbsEF A₀ A₁ newId) k_r) := by
   let A := unionAbsEF A₀ A₁ newId
   have hmerge : LLBCSharp.MergeAbsITree A₀ A₁ A k_r (LLBCSharp.synthesizeMergeAbsITree A₀ A₁ A k_r) :=
-    .mk (.union A₀ A₁ newId ⟨by rw [h₁.2.2.1]; simp, by rw [h₀.2.2.1]; simp⟩)
+    .mk (.union A₀ A₁ newId ⟨by rw [h₁.2.2.1]; simp, by rw [h₀.2.2.1]; simp⟩
+      (by rw [h₀.1, h₁.1, h₀.2.2.2.2.2.2]; rfl))
   refine LLBCSharp.StateRelITree.mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfresh
     (fun ℓ h1 _ => by
       rw [isLeafOrMergedAbsEF_containsBorrowShrRes_false h₁ ℓ] at h1; cases h1)
@@ -740,7 +742,7 @@ private theorem state_mergeOneRegion_sound {E : Effect} {R : Type}
       have htoAbs₁ : LLBCSharp.ToAbsITree
           (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
           (.lit .unit) [DummyInit] k_merge k_toAbs :=
-        .plain dummyId [c] rfl
+        .plain dummyId [c] rfl hL₀_leaf.2.2.2.2.2.2
       have hfresh₁ : ∀ A ∈ [DummyInit], S₁.FreshAbsId A.absId := by
         intro A hA
         simp only [List.mem_singleton] at hA; subst hA
@@ -784,7 +786,7 @@ private theorem state_mergeOneRegion_sound {E : Effect} {R : Type}
       have hfind_Dummy : S₃.findAbs? Dummy.absId = some Dummy :=
         findAbs?_of_uniqueAbsAt_mem (by simp [S₃, LLBCSharp.State.pushAbs]) (huniq₃ Dummy.absId)
       have hDummy_leaf : IsLeafOrMergedAbsEF c Dummy :=
-        ⟨rfl, rfl, rfl, rfl, rfl, fun _ h => by cases h⟩
+        ⟨rfl, rfl, rfl, rfl, rfl, (fun _ h => by cases h), hL₀_leaf.2.2.2.2.2.2⟩
       have hfresh_t3 : ((S₃.removeAbs L₀.absId).removeAbs Dummy.absId).FreshAbsId targetId := by
         apply freshAbsId_removeAbs_merge; apply freshAbsId_removeAbs_merge
         intro ⟨B, hB, hBid⟩
@@ -1250,6 +1252,27 @@ private theorem exists_zipIdx_of_mem_merge {α : Type _} :
     · obtain ⟨idx, hidx⟩ := exists_zipIdx_of_mem_merge (k + 1) hm
       exact ⟨idx, Or.inr hidx⟩
 
+private theorem tyRefMutRegionsEF_not_containsStatic :
+    ∀ (τ : LLBCSharp.Ty),
+      τ.containsRegion LLBCSharp.staticRegion = false →
+      ∀ c ∈ tyRefMutRegionsEF τ, [c].contains LLBCSharp.staticRegion = false
+  | .pair τ₀ τ₁, hns, c, hc => by
+    simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at hns
+    simp only [tyRefMutRegionsEF, List.mem_append] at hc
+    rcases hc with h | h
+    · exact tyRefMutRegionsEF_not_containsStatic τ₀ hns.1 c h
+    · exact tyRefMutRegionsEF_not_containsStatic τ₁ hns.2 c h
+  | .refMut ρ _, hns, c, hc => by
+    simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at hns
+    simp only [tyRefMutRegionsEF, List.mem_singleton] at hc
+    subst hc
+    simp only [List.contains_cons, List.contains_nil, Bool.or_false]
+    rw [beq_eq_false_iff_ne]
+    exact fun heq => beq_eq_false_iff_ne.mp hns.1 heq
+  | .bool, _, _, hc | .int, _, _, hc | .unit, _, _, hc | .rawPtr _, _, _, hc
+  | .ref _ _, _, _, hc | .sum _ _, _, _, hc | .unsafeCell _, _, _, hc | .adt _, _, _, hc => by
+    simp [tyRefMutRegionsEF] at hc
+
 /-- Full grouped `.toAbsSymB` lowering theorem:
     starts with `StateRelITree.toAbs` pushing raw per-leaf abstractions `As_raw` at `startIdx := k_uniq`,
     then consolidates every unique concrete region `c_j ∈ (tyRefMutRegionsEF τc).eraseDups` in exact
@@ -1263,6 +1286,7 @@ theorem expandSymBVal_toAbs_grouped_itree {E : Effect} {R : Type}
     (huniq : ∀ aid, Ω_l.UniqueAbsAt aid)
     (hnoEdge : ∀ B ∈ Ω_l.abs, absId ∉ B.waitsOn ∧ absId ∉ B.edgeOutIds)
     (hok : flatTvarShapeOkExpandFanout (substGTySym θ τ) = true)
+    (hns : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false)
     (hne : tyRefMutRegionsEF (substGTySym θ τ) ≠ [])
     (hmap : mapRegion tps θ r = tyRefMutRegionsEF (substGTySym θ τ))
     (k_r : LLBCSharp.ContITree E R) :
@@ -1288,7 +1312,7 @@ theorem expandSymBVal_toAbs_grouped_itree {E : Effect} {R : Type}
     dsimp only [Ω_c, τc]
     rw [substGStateExpandFanout_lookupIdent?]
     simp [hlook, substGValExpandPath]
-  have htoAbs_c := expandSymBVal_toAbsITree loanOf symOf absId σ m_u [] k_uniq τc k_grouped hok
+  have htoAbs_c := expandSymBVal_toAbsITree loanOf symOf absId σ m_u [] k_uniq τc k_grouped hok hns
   have hlen_As : As_raw.length = (tyRefMutRegionsEF τc).length := by
     dsimp only [As_raw]
     have h := congrArg List.length (expandSymBValAbsList_map_absId loanOf absId σ [] k_uniq τc)
@@ -1372,8 +1396,21 @@ theorem expandSymBVal_toAbs_grouped_itree {E : Effect} {R : Type}
       | pair a b iha ihb => simp [tyRefMutEntriesEF, tyRefMutRegionsEF, iha, ihb]
       | refMut _ _ => rfl
       | _ => rfl
-    refine ⟨⟨c, rfl, rfl, rfl, rfl, rfl, fun v hv => by
-      simp only [List.mem_singleton] at hv; exact ⟨loanOf σ p_hit, τ_in, hv ▸ rfl⟩⟩,
+    have hm_ent : (p_hit, c, τ_in) ∈ tyRefMutEntriesEF [] τc := by
+      have hzip : ∀ {α : Type _} {xs : List α} {k : Nat} {x : α} {idx : Nat},
+          (x, idx) ∈ xs.zipIdx k → x ∈ xs := by
+        intro α xs k x idx hm
+        induction xs generalizing k with
+        | nil => cases hm
+        | cons y ys ihy =>
+          simp only [List.zipIdx_cons, List.mem_cons] at hm
+          rcases hm with ⟨rfl, _⟩ | hm'
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem y (ihy hm')
+      exact hzip hm_zip
+    refine ⟨⟨c, rfl, rfl, rfl, rfl, rfl, (fun v hv => by
+      simp only [List.mem_singleton] at hv; exact ⟨loanOf σ p_hit, τ_in, hv ▸ rfl⟩),
+      tyRefMutRegionsEF_not_containsStatic τc hns c (mem_tyRefMutEntriesEF_imp_region hm_ent)⟩,
       ⟨m, rfl, hb.1, by rw [hlen_As, ← hlen_ent]; exact hb.2⟩⟩
   have hnd_fst : (([], uniqRegs.zipIdx).1 ++ uniqRegs.zipIdx |>.map Prod.fst).Nodup := by
     simp only [List.nil_append]
@@ -1586,5 +1623,7 @@ def synthStateRelGenITreeExpandFanout {E : Effect} {R : Type}
       | none => k_r
   | _, _, .absClearValue .., k_r => k_r
   | _, _, .absTaintNoPureShr .., k_r => k_r
+  | _, _, .dropStaticMut .., k_r | _, _, .dropStaticLoanMut .., k_r
+  | _, _, .dropStaticShr .., k_r | _, _, .introEmptyAbs .., k_r => k_r
 
 end LeanDev.LLBCSharp.Generic

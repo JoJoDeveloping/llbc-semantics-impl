@@ -2376,6 +2376,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.isStatic = Bool.false)
     (hctxWF : UniversalNestedCtxWF ctx)
     (hresolved : ∀ ℓ τ R, (∃ C ∈ (Ω.removeAbs A.absId).abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
       Val.borrowMut ℓ (.ignored τ) ∈ A.vals → ∃ u σ_new τ', (u, ℓ, σ_new, τ') ∈ nestedPairs)
@@ -2485,7 +2486,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
   ihave Hst_w := OwnStateNested.weaken_L_ext $$ Hst
   icases (OwnStateNested.removeAbs_nested hmemA hwaits) $$ Hst_w with
     ⟨%edges, HA, _Hsb_A, Hpool, Hclose_rem⟩
-  irevert HA; dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  irevert HA; dsimp only [OwnAbsEntryNested, InterpAbsNested]; rw [hnotStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
   iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hback_look, %hq_req_sub, _, _⟩, Hraw, Hpsh_held, Hpmut_held, Hres_held, %hf_out_sub, Hinter_both⟩
   icases BI.and_elim_r $$ Hinter_both with Hinter
@@ -2900,7 +2901,8 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
       (hback_mid B.absId).trans (bindEndAbsPairs_getBack outVals pairs 0 ρ B.absId)
     ihave Hst_rem_mid : OwnStateNestedOpen (some A.absId) edges γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
         fracsReq fracsOut f_pool' qTargets ls_pool' (fun _ => none) S_ext (Ω.removeAbs A.absId) ρ_mid $$ [Hst_rem]
-    · iapply (OwnStateNestedOpen.congr_env hsym_mid' hid_mid' hback_mid') $$ Hst_rem
+    · iapply (OwnStateNestedOpen.congr_env hsym_mid' hid_mid'
+        (fun B hB => by split <;> simp [hback_mid' B hB])) $$ Hst_rem
     have hfor_mid : List.Forall₂ (fun p hv => ρ_mid.vars.lookup? (.sym p.2.1) = some hv ∧
         ρ_mid.vars.lookup? (.anon p.1) = some hv) pairs (outVals.take A.numBorrowsMut) := by
       have hm : ∀ p ∈ pairs, ρ_mid.vars.lookup? (.anon p.1) = ρ₁.vars.lookup? (.anon p.1) :=
@@ -3082,7 +3084,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     · iapply (OwnStateNested.congr_env_n
         (fun σ _ => hvars_final (.sym σ))
         (fun id _ _ _ => hvars_final (identKey id))
-        (fun B _ => hback_final B.absId)) $$ Hst_final_mid
+        (fun B _ => by split <;> simp [hback_final B.absId])) $$ Hst_final_mid
     have hsym_mid_out : ∀ σ, ¬ (Ω.removeAbs A.absId).FreshSym σ →
         ρ_out.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ) := fun σ hnf => by
       rw [hvars_final (.sym σ), applyChildOutsITree_vars,

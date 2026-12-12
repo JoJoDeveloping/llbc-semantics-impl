@@ -352,25 +352,32 @@ def stepCallITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω�
       let absIds := List.range' baseAbsId fd.regions.length
       withStateIf (paramTys.any Ty.hasUnfoldableRef) Ω_n fun Ω_proj =>
       if nestedInner.isEmpty && nestedInnerDag.isEmpty && fd.outlives.isEmpty then
+        withNat (baseAbsId + fd.regions.length) fun staticCallId =>
         match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
           let A_in := projInputsMap Ω_proj argVals paramTys
           let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
-          let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
+          let As₀ : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
             { absId := id
               regions := [ρ]
               vals := (A_in ρ).1 ++ (A_out ρ).1
               projs := (A_in ρ).2 ++ (A_out ρ).2
               noPureShr := !fd.isPureShrCallee })
+          let As : List RegionAbs := As₀ ++ mkStaticOutAbs staticCallId (A_out staticRegion).1
           let Ω_abs := Ω_n.pushAbsList As
           if !hasSelfNestedMutTys paramTys fd.retTy &&
              absIds.all (fun id => !Ω_n.hasAbsId id) &&
+             !Ω_n.hasAbsId staticCallId &&
+             !absIds.contains staticCallId &&
+             !fd.regions.contains staticRegion &&
+             paramTys.all Ty.staticShapeOk &&
+             fd.retTy.staticShapeOk &&
              wellTypedArgs? Ω_n fd.regions argVals paramTys &&
              fd.regions.all (fun ρ => (projInputs? Ω_proj ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
-             fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
+             fd.retTy.nonStaticRegions.all (fun ρ => fd.regions.contains ρ) &&
              InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
              opaqueSharedRetOk argVals paramTys fd.retTy then
             match resolvePlace? Ω_abs .mut dest with
@@ -393,28 +400,35 @@ def stepCallITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω�
               wellShapedNested2Sig fd.regions paramTys fd.retTy &&
               nestedInnerDag == nestedInner then
         let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInner.length
+        withNat (baseAbsId + fd.regions.length + nestedInner.length) fun staticCallId =>
         match projOutputNestedVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
           let A_in := projInputsNestedMain Ω_proj argVals paramTys
           let P_in := projInputsNestedPipe Ω_proj argVals paramTys
           let A_out := projOutputNestedAbs σ₀ ℓ₀ fd.retTy
           let P_out := projOutputNestedPipe ℓ₀ fd.retTy
-          let As : List RegionAbs := buildNestedAbsList fd.regions nestedInner absIds pipeIds
+          let As₀ : List RegionAbs := buildNestedAbsList fd.regions nestedInner absIds pipeIds
             (outerRegionsOfInnerTys paramTys fd.retTy)
             (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
             (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-            fd.remSlotTysFor fd.outerEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
+            fd.remSlotTysFor fd.outerEdgeDataTysAt (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+          let As : List RegionAbs := As₀ ++ mkStaticOutAbs staticCallId (A_out staticRegion).1
           let Ω_abs := Ω_n.pushAbsList As
           if !hasSelfNestedMutTys paramTys fd.retTy &&
              decide fd.regions.Nodup &&
              decide ((absIds ++ pipeIds).Nodup) &&
              (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
+             !Ω_n.hasAbsId staticCallId &&
+             !(absIds ++ pipeIds).contains staticCallId &&
+             !fd.regions.contains staticRegion &&
+             paramTys.all Ty.staticShapeOk &&
+             fd.retTy.staticShapeOk &&
              wellTypedArgsNested? Ω_n fd.regions argVals paramTys &&
              fd.regions.all (fun ρ => (projInputsNested? Ω_proj ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
-             fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
+             fd.retTy.nonStaticRegions.all (fun ρ => fd.regions.contains ρ) &&
              InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
              opaqueSharedRetOk argVals paramTys fd.retTy &&
              wellShapedNested2Sig fd.regions paramTys fd.retTy &&
@@ -437,29 +451,36 @@ def stepCallITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω�
         | none => none
       else
         let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInnerDag.length
+        withNat (baseAbsId + fd.regions.length + nestedInnerDag.length) fun staticCallId =>
         match projOutputDagVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
           let A_in := projInputsDagMain Ω_proj argVals paramTys
           let P_in := projInputsDagPipe Ω_proj argVals paramTys
           let A_out := projOutputDagAbs σ₀ ℓ₀ fd.retTy
           let P_out := projOutputDagPipe ℓ₀ fd.retTy
-          let As : List RegionAbs := buildDagAbsList fd.regions nestedInnerDag absIds pipeIds
+          let As₀ : List RegionAbs := buildDagAbsList fd.regions nestedInnerDag absIds pipeIds
             (outerRegionsOfInnerDagTys paramTys fd.retTy) fd.outlives
             (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
             (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-            fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
+            fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+          let As : List RegionAbs := As₀ ++ mkStaticOutAbs staticCallId (A_out staticRegion).1
           let Ω_abs := Ω_n.pushAbsList As
           if !(nestedInnerDag.isEmpty && fd.outlives.isEmpty) &&
              !hasSelfNestedMutTys paramTys fd.retTy &&
              decide fd.regions.Nodup &&
              decide ((absIds ++ pipeIds).Nodup) &&
              (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
+             !Ω_n.hasAbsId staticCallId &&
+             !(absIds ++ pipeIds).contains staticCallId &&
+             !fd.regions.contains staticRegion &&
+             paramTys.all Ty.staticShapeOk &&
+             fd.retTy.staticShapeOk &&
              wellTypedArgsDag? Ω_n fd.regions argVals paramTys &&
              fd.regions.all (fun ρ => (projInputsDag? Ω_proj ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
-             fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
+             fd.retTy.nonStaticRegions.all (fun ρ => fd.regions.contains ρ) &&
              InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
              opaqueSharedRetOk argVals paramTys fd.retTy &&
              wellShapedDagSig fd.regions paramTys fd.retTy fd.outlives &&
@@ -531,7 +552,11 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
     split at hstep <;> try contradiction
     rename_i hcond₁
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem] at hcond₁
-    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hfAbs⟩, hfSt⟩, hdisjSt⟩, hnoStReg⟩, hpShape⟩, hrShape⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩
+    have hdisjSt' : Ω_n.nextAbsId + fd.regions.length ∉ List.range' Ω_n.nextAbsId fd.regions.length :=
+      decide_eq_false_iff_not.mp hdisjSt
+    have hpShape' : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true :=
+      List.all_eq_true.mpr hpShape
     split at hstep <;> try contradiction
     rename_i h_hole hres
     split at hstep <;> try contradiction
@@ -547,12 +572,27 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
       (fun ρ hρ => of_decide_eq_true (hret_regs ρ hρ)) hty_out
       (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
       (eqUpToRegions_of_checkAssignTyBor hty_bor)
-      (flatCallExpectedChildTys_eq hEmpty.1.1 List.length_range' (fun _ => rfl))
+      (by
+        rw [List.filter_append, filter_not_isStatic_mkStaticOutAbs, List.append_nil,
+          List.filter_eq_self.mpr]
+        · exact flatCallExpectedChildTys_eq hEmpty.1.1 List.length_range' (fun _ => rfl)
+        · intro A hA
+          obtain ⟨⟨id, ρ⟩, hmem, rfl⟩ := List.mem_map.mp hA
+          have hρ : ρ ∈ fd.regions := (List.of_mem_zip hmem).2
+          have hne : ρ ≠ staticRegion := fun heq => by
+            subst heq; exact decide_eq_false_iff_not.mp hnoStReg hρ
+          simp [RegionAbs.isStatic, hne])
       (fun A hA => by
-        rcases List.mem_map.mp hA with ⟨_, _, rfl⟩
-        have he : fd.nestedInnerRegions.isEmpty = Bool.true := by
-          rw [← nestedInnerRegionsOf_eq_nestedInnerRegions fd]; exact List.isEmpty_iff.mpr hEmpty.1.1
-        simp [he])
+        rcases List.mem_append.mp hA with hA₀ | hAs
+        · obtain ⟨⟨id, ρ⟩, hmem, rfl⟩ := List.mem_map.mp hA₀
+          have hρ : ρ ∈ fd.regions := (List.of_mem_zip hmem).2
+          have hne : ρ ≠ staticRegion := fun heq => by
+            subst heq; exact decide_eq_false_iff_not.mp hnoStReg hρ
+          have he : fd.nestedInnerRegions.isEmpty = Bool.true := by
+            rw [← nestedInnerRegionsOf_eq_nestedInnerRegions fd]; exact List.isEmpty_iff.mpr hEmpty.1.1
+          simp [RegionAbs.isStatic, hne, he]
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+          simp [RegionAbs.isStatic])
       hEmpty.2
     refine .mk List.length_range' List.nodup_range'
       (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
@@ -568,6 +608,9 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
           have hge := ((projOutputVal?_spec hout).2.2 ℓ hdisj).1
           exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
       hprojPart hopaqueRet hEmpty.1.1 hself (!fd.isPureShrCallee)
+      (Ω_n.nextAbsId + fd.regions.length) hdisjSt'
+      (State.freshAbsId_of_hasAbsId_false hfSt)
+      (by simpa [List.contains_eq_mem] using hnoStReg) hpShape' hrShape
     obtain ⟨⟨vals', projs'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
     have hvs_n : projInputs? Ω_n ρ argVals (fd.params.map Prod.snd) = some (vals', projs') := by
       by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
@@ -599,7 +642,17 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
       rename_i hcond₁
       simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
         decide_eq_true_eq] at hcond₁
-      rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hws2⟩, hord⟩
+      rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, hfSt⟩, hdisjSt⟩, hnoStReg⟩, hpShape⟩, hrShape⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hws2⟩, hord⟩
+      have hdisjSt' : Ω_n.nextAbsId + fd.regions.length +
+          (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length ∉
+          List.range' Ω_n.nextAbsId fd.regions.length ++
+          List.range' (Ω_n.nextAbsId + fd.regions.length)
+            (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length :=
+        of_decide_eq_false hdisjSt
+      have hnoStReg' : fd.regions.contains staticRegion = Bool.false := by
+        simpa [List.contains_eq_mem] using hnoStReg
+      have hpShape' : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true :=
+        List.all_eq_true.mpr hpShape
       split at hstep <;> try contradiction
       rename_i h_hole hres
       split at hstep <;> try contradiction
@@ -615,13 +668,20 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
         hret_regs hty_out
         (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
         (eqUpToRegions_of_checkAssignTyBor hty_bor)
-        (nestedCallExpectedChildTys_eq List.length_range' rfl)
+        (by
+          rw [List.filter_append, filter_not_isStatic_buildNestedAbsList _ _ _ _ _ _ _ _ _ _ _ _ hnoStReg',
+            filter_not_isStatic_mkStaticOutAbs, List.append_nil]
+          exact nestedCallExpectedChildTys_eq List.length_range' rfl)
         (fun A hA => by
-          have hne : fd.nestedInnerRegions.isEmpty = Bool.false := by
-            rw [← nestedInnerRegionsOf_eq_nestedInnerRegions fd]
-            exact Bool.eq_false_iff.mpr (mt List.isEmpty_iff.mp hnested)
-          rw [hne]
-          exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ (fd.hasMutSignature || !fd.isPureShrCallee) A hA)
+          rcases List.mem_append.mp hA with hA₀ | hAs
+          · rw [not_isStatic_of_mem_buildNestedAbsList hnoStReg' hA₀]
+            have hne : fd.nestedInnerRegions.isEmpty = Bool.false := by
+              rw [← nestedInnerRegionsOf_eq_nestedInnerRegions fd]
+              exact Bool.eq_false_iff.mpr (mt List.isEmpty_iff.mp hnested)
+            rw [hne]
+            exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) A hA₀
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+            simp [RegionAbs.isStatic])
         houtlives
       refine .mkNested
         (A_in_dir := projInputsNestedDir
@@ -648,7 +708,8 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
               (hdisj.elim Or.inl (fun h => Or.inr (Or.inl h)))).1
             exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
         hprojPart hopaqueRet hws2 hord
-        fd.remSlotTysFor fd.outerEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
+        fd.remSlotTysFor fd.outerEdgeDataTysAt (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+        _ hdisjSt' (State.freshAbsId_of_hasAbsId_false hfSt) hnoStReg' hpShape' hrShape
       obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
       have hvs_n : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
           some (dir', nest', projs', pipe') := by
@@ -676,7 +737,17 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
       rename_i hcond₁
       simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
         decide_eq_true_eq] at hcond₁
-      rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hdag, hself⟩, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hwsDag⟩, hord⟩
+      rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hdag, hself⟩, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, hfSt⟩, hdisjSt⟩, hnoStReg⟩, hpShape⟩, hrShape⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hwsDag⟩, hord⟩
+      have hdisjSt' : Ω_n.nextAbsId + fd.regions.length +
+          (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy).length ∉
+          List.range' Ω_n.nextAbsId fd.regions.length ++
+          List.range' (Ω_n.nextAbsId + fd.regions.length)
+            (nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy).length :=
+        of_decide_eq_false hdisjSt
+      have hnoStReg' : fd.regions.contains staticRegion = Bool.false := by
+        simpa [List.contains_eq_mem] using hnoStReg
+      have hpShape' : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true :=
+        List.all_eq_true.mpr hpShape
       split at hstep <;> try contradiction
       rename_i h_hole hres
       split at hstep <;> try contradiction
@@ -696,9 +767,21 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
         hret_regs hty_out
         (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
         (eqUpToRegions_of_checkAssignTyBor hty_bor)
-        (dagCallExpectedChildTys_eq List.length_range' List.length_range' rfl)
-        (dagCallExpectedEdgeTys_eq List.length_range' List.length_range' rfl)
-        (mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ (fd.hasMutSignature || !fd.isPureShrCallee))
+        (by
+          rw [List.filter_append, filter_not_isStatic_buildDagAbsList _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStReg',
+            filter_not_isStatic_mkStaticOutAbs, List.append_nil]
+          exact dagCallExpectedChildTys_eq List.length_range' List.length_range' rfl)
+        (by
+          rw [List.filter_append, filter_not_isStatic_buildDagAbsList _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStReg',
+            filter_not_isStatic_mkStaticOutAbs, List.append_nil]
+          exact dagCallExpectedEdgeTys_eq List.length_range' List.length_range' rfl)
+        (fun A hA => by
+          rcases List.mem_append.mp hA with hA₀ | hAs
+          · rw [not_isStatic_of_mem_buildDagAbsList hnoStReg' hA₀]
+            exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _
+              (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) A hA₀
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+            simp [RegionAbs.isStatic])
       refine .mk
         (A_in_dir := projInputsDagDir
           (projStateIfNeeded (fd.params.map Prod.snd) Ω_n)
@@ -723,7 +806,8 @@ theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEn
             have hge := ((projOutputDagVal?_spec hout).2.2 ℓ hdisj).1
             exact False.elim (Nat.not_lt_of_ge (Nat.le_trans hle_ℓ₀ hge) hlt))
         hprojPart hopaqueRet hwsDag hord
-        fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (fd.hasMutSignature || !fd.isPureShrCallee)
+        fd.remSlotTysFor fd.dagOuterEdgeDataTysAt fd.dagOutlivesEdgeDataTysAt (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+        _ hdisjSt' (State.freshAbsId_of_hasAbsId_false hfSt) hnoStReg' hpShape' hrShape
       obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
       have hvs_n : projInputsDag? Ω_n ρ argVals (fd.params.map Prod.snd) =
           some (dir', nest', projs', pipe') := by
@@ -1661,18 +1745,19 @@ private theorem symEvalStmtITree_expandSymSumFallback {E : Effect} {prog : Prog}
 
 def tryReorgStmtITree? {E : Effect} {R : Type}
     (policy : State → Stmt → Option (List ReorgStep))
-    (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var) :
+    (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var)
+    (prog : Prog := []) :
     Option (State × ContITreeT E R) :=
   match policy Ω s with
   | some steps =>
-    if steps.isEmpty then reorgAutoITree? fixedAbs Ω s retVar
-    else (reorgStepsITree? Ω steps).orElse (fun _ => reorgAutoITree? fixedAbs Ω s retVar)
-  | none => reorgAutoITree? fixedAbs Ω s retVar
+    if steps.isEmpty then reorgAutoITree? fixedAbs Ω s retVar prog
+    else (reorgStepsITree? Ω steps).orElse (fun _ => reorgAutoITree? fixedAbs Ω s retVar prog)
+  | none => reorgAutoITree? fixedAbs Ω s retVar prog
 
 theorem reorgITree_of_tryReorgStmtITree? {E : Effect} {R : Type}
     {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
-    {Ω Ω' : State} {s : Stmt} {retVar : Var} {K : ContITreeT E R}
-    (h : tryReorgStmtITree? policy fixedAbs Ω s retVar = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {s : Stmt} {retVar : Var} {prog : Prog} {K : ContITreeT E R}
+    (h : tryReorgStmtITree? policy fixedAbs Ω s retVar prog = some (Ω', K)) (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   unfold tryReorgStmtITree? at h
   cases hp : policy Ω s with
@@ -1689,20 +1774,21 @@ theorem reorgITree_of_tryReorgStmtITree? {E : Effect} {R : Type}
 def reorgRetryITree? {E : Effect} {R : Type}
     (policy : State → Stmt → Option (List ReorgStep))
     (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var)
-    (next : State → Option (List (Outcome × State) × BranchContI E R)) :
+    (next : State → Option (List (Outcome × State) × BranchContI E R))
+    (prog : Prog := []) :
     Option (List (Outcome × State) × BranchContI E R) :=
-  match tryReorgStmtITree? (E := E) (R := R) policy fixedAbs Ω s retVar with
+  match tryReorgStmtITree? (E := E) (R := R) policy fixedAbs Ω s retVar prog with
   | some (Ω₁, K_r) => (next Ω₁).map (fun (S', F') => (S', reorgContI K_r F'))
   | none => none
 
-theorem symEvalStmtITree_reorgRetry {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+theorem symEvalStmtITree_reorgRetry {E : Effect} {prog p_reorg : Prog} {fnEnv : FnEnv E}
     {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
     {Ω : State} {s : Stmt} {retVar : Var} {R : Type}
     {next : State → Option (List (Outcome × State) × BranchContI E R)}
     {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
     (hnext : ∀ Ω₁ S' F', next Ω₁ = some (S', F') → ∀ k', F' K = some k' →
       SymEvalStmtITree prog fnEnv Ω₁ s S' K k')
-    (h : reorgRetryITree? policy fixedAbs Ω s retVar next = some (S, F))
+    (h : reorgRetryITree? policy fixedAbs Ω s retVar next p_reorg = some (S, F))
     (hF : F K = some k_out) :
     SymEvalStmtITree prog fnEnv Ω s S K k_out := by
   simp only [reorgRetryITree?] at h
@@ -1765,8 +1851,9 @@ def evalStmtWithPolicyITree? {E : Effect}
       match stepCallWithSplitProjITree? prog fnEnv Ω dest fnName args with
       | some (Ω', K_c) => some ([(.unit, Ω')], singleContI K_c)
       | none =>
-        match reorgRetryITree? policy fixedAbs Ω (.call dest fnName args) retVar fun Ω₁ =>
-            evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.call dest fnName args) retVar with
+        match reorgRetryITree? policy fixedAbs Ω (.call dest fnName args) retVar
+            (fun Ω₁ => evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.call dest fnName args) retVar)
+            prog with
         | some res => some res
         | none => expandSymSumFallbackITree? fixedAbs Ω fun Ω' =>
             evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' (.call dest fnName args) retVar
@@ -2085,20 +2172,23 @@ theorem symEvalStmtITree_of_evalStmtAutoITree? {E : Effect} {fixedAbs : List Abs
 
 /-- Compute the flat Stage-1a target symbolic state `(v_out, Ω₁)` for a `.ret` branch `Ω'`. -/
 def finalFlatStateAuto? (fd : FunDecl) (Ω₀ Ω' : State) : Option (Val × State) :=
-  if fd.nestedInnerRegions.isEmpty then
+  if fd.nestedInnerRegions.isEmpty && !fd.regions.contains staticRegion &&
+     fd.retTy.staticShapeOk then
     withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
     withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
     match projOutputVal? Ω₀ σ₀ ℓ₀ fd.retTy, projOutputVal? Ω' σ₀ ℓ₀ fd.retTy with
     | some v_out, some v_out' =>
       if v_out == v_out' then
         let A_out_ret := projOutputAbs σ₀ ℓ₀ fd.retTy
+        let staticOutId := pickStaticOutId fd.regions Ω'
         let A_sig : List RegionAbs :=
           (fd.regions.zip fd.regions).map (fun (id, ρ) =>
             { absId := id
               regions := [ρ]
               vals := (A_out_ret ρ).1 ++ (fd.extAbs ρ).1
               projs := (A_out_ret ρ).2 ++ (fd.extAbs ρ).2
-              noPureShr := !fd.isPureShrCallee })
+              noPureShr := !fd.isPureShrCallee }) ++
+          mkStaticOutAbs staticOutId (A_out_ret staticRegion).1
         some (v_out, fd.finalSymState v_out A_sig)
       else none
     | _, _ => none
@@ -2110,7 +2200,9 @@ theorem finalSym_of_finalFlatStateAuto? {fd : FunDecl} {Ω₀ Ω' : State} {v_ou
     FinalSym fd fd.regions fd.extAbs Ω₀ Ω' Ω₁ := by
   simp only [finalFlatStateAuto?, withNat_eq] at h
   split at h <;> try contradiction
-  rename_i hnested
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at hcond
+  rcases hcond with ⟨⟨hnested, hnoSt⟩, hretShape⟩
   split at h <;> try contradiction
   rename_i v₀ v₁ hout₀ hout'
   split at h <;> try contradiction
@@ -2119,7 +2211,7 @@ theorem finalSym_of_finalFlatStateAuto? {fd : FunDecl} {Ω₀ Ω' : State} {v_ou
   subst hv_eq
   injection h with hEq; obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
   exact .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl
-    (List.isEmpty_iff.mp hnested) houtlives
+    hnested houtlives (pickStaticOutId_not_mem fd.regions Ω') hnoSt hretShape
 
 def checkBranchITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
     Outcome × State → Option (ContITree E (FnRetData E))
@@ -2190,12 +2282,12 @@ def synthesizeFunSemITree? {E : Effect}
     Option (FnSem E) :=
   match fd.initStateAuto? with
   | some (paramVals, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtWithPolicyITree? policy fd.regions fuel prog fnEnv Ω₀ fd.body fd.retVar with
       | some (S, F) =>
         match finalContsITree? fd Ω₀ S with
-        | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
+        | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
         | none => none
       | none => none
     else none
@@ -2208,7 +2300,7 @@ private theorem nestedInnerRegions_eq_nil_of_initStateAuto? {fd : FunDecl}
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, List.isEmpty_iff] at hcond
-  exact hcond.1.1.1.1
+  exact hcond.1.1.1.1.1.1
 
 private theorem outlives_eq_nil_of_initStateAuto? {fd : FunDecl}
     {paramVals : List Val} {Ω₀ : State} (h : fd.initStateAuto? = some (paramVals, Ω₀)) :
@@ -2229,7 +2321,6 @@ theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i S F heval
   split at h <;> try contradiction
@@ -2240,7 +2331,7 @@ theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtWithPolicyITree? heval hF,
-    hlen, hregs.1, hregs.2, fun _ => rfl, hbranches,
+    hlen, hregs, fun _ => rfl, hbranches,
     nestedInnerRegions_eq_nil_of_initStateAuto? hinit⟩
 
 theorem borrowChecksITree_of_synthesizeFunSemITree? {E : Effect}
@@ -2252,8 +2343,8 @@ theorem borrowChecksITree_of_synthesizeFunSemITree? {E : Effect}
         fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
     BorrowChecksITree prog fnEnv fd f_lean := by
   rcases borrowChecksSem_of_synthesizeFunSemITree? hsynth with
-    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
-  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr, hflat⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf,
     fun args => (heq args).trans (hfn args), hbr, hflat⟩
 
 theorem borrowChecksITree_of_isSome {E : Effect}
@@ -2276,7 +2367,7 @@ def checkBranchNestedITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
     match fd.finalNestedStateAuto? Ω₀ Ω' with
     | some (_, Ω₁) =>
       (stateRelWithJoinITree? Ω' Ω₁).map fun K =>
-        K (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
+        K (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
     | none => none
   | _ => none
 
@@ -2286,7 +2377,8 @@ theorem branch_ok_of_checkBranchNestedITree? {E : Effect} {fd : FunDecl} {Ω₀ 
     (h : checkBranchNestedITree? fd Ω₀ res = some k) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
-      StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) k) := by
+      StateRelITree Ω' Ω₁
+        (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁) k) := by
   rcases res with ⟨r, Ω'⟩
   cases r with
   | unit | brk _ | cont _ => simp [checkBranchNestedITree?] at h
@@ -2316,7 +2408,9 @@ theorem finalContsNestedITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
-          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))) := by
+          StateRelITree Ω' Ω₁
+            (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
+            (K[i]'(by omega))) := by
   induction S generalizing K with
   | nil => simp only [finalContsNestedITree?, Option.some.injEq] at h; subst h; exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
   | cons res rest ih =>
@@ -2336,8 +2430,7 @@ def synthesizeFunSemNestedITree? {E : Effect}
     Option (FnSem E) :=
   match fd.initStateAutoNested? with
   | some (paramVals, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtWithPolicyITree? policy allAbsIds fuel prog fnEnv Ω₀ fd.body fd.retVar with
       | some (S, F) =>
@@ -2358,7 +2451,6 @@ theorem borrowChecksSemNested_of_synthesizeFunSemNestedITree? {E : Effect}
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i S F heval
   split at h <;> try contradiction
@@ -2369,7 +2461,7 @@ theorem borrowChecksSemNested_of_synthesizeFunSemNestedITree? {E : Effect}
   exact ⟨fd.regions, fd.extAbsNested, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAutoNested? hinit,
     symEvalStmtITree_of_evalStmtWithPolicyITree? heval hF,
-    hlen, hregs.1, hregs.2, fun _ => rfl, hbranches⟩
+    hlen, hregs, fun _ => rfl, hbranches⟩
 
 theorem borrowChecksITreeNested_of_synthesizeFunSemNestedITree? {E : Effect}
     {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
@@ -2380,8 +2472,8 @@ theorem borrowChecksITreeNested_of_synthesizeFunSemNestedITree? {E : Effect}
         fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
     BorrowChecksITreeNested prog fnEnv fd f_lean := by
   rcases borrowChecksSemNested_of_synthesizeFunSemNestedITree? hsynth with
-    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr⟩
-  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf,
     fun args => (heq args).trans (hfn args), hbr⟩
 
 theorem borrowChecksITreeNested_of_isSome {E : Effect}
@@ -2634,12 +2726,12 @@ def synthesizeManualITree? {E : Effect}
     Option (FnSem E) :=
   match fd.initStateAuto? with
   | some (paramVals, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtManualITree? policy fd.regions prog fnEnv Ω₀ fd.body with
       | some (S, F) =>
         match finalContsITree? fd Ω₀ S with
-        | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
+        | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
         | none => none
       | none => none
     else none
@@ -2655,7 +2747,6 @@ theorem borrowChecksSem_of_synthesizeManualITree? {E : Effect}
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i S F heval
   split at h <;> try contradiction
@@ -2666,7 +2757,7 @@ theorem borrowChecksSem_of_synthesizeManualITree? {E : Effect}
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtManualITree? heval hF,
-    hlen, hregs.1, hregs.2, fun _ => rfl, hbranches,
+    hlen, hregs, fun _ => rfl, hbranches,
     nestedInnerRegions_eq_nil_of_initStateAuto? hinit⟩
 
 theorem borrowChecksITree_of_synthesizeManualITree? {E : Effect}
@@ -2678,8 +2769,8 @@ theorem borrowChecksITree_of_synthesizeManualITree? {E : Effect}
         fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
     BorrowChecksITree prog fnEnv fd f_lean := by
   rcases borrowChecksSem_of_synthesizeManualITree? hsynth with
-    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
-  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr, hflat⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf,
     fun args => (heq args).trans (hfn args), hbr, hflat⟩
 
 theorem borrowChecksITree_of_manualIsSome {E : Effect}
@@ -3198,8 +3289,9 @@ def evalStmtWithCertITree? {E : Effect} (joinOracle : JoinOracle)
       match stepCallWithSplitProjITree? prog fnEnv Ω dest fnName args with
       | some (Ω', K_c) => some ([(.unit, Ω')], singleContI K_c)
       | none =>
-        match reorgRetryITree? policy fixedAbs Ω (.call dest fnName args) retVar fun Ω₁ =>
-            evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.call dest fnName args) retVar with
+        match reorgRetryITree? policy fixedAbs Ω (.call dest fnName args) retVar
+            (fun Ω₁ => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.call dest fnName args) retVar)
+            prog with
         | some res => some res
         | none => expandSymSumFallbackWithCertITree? fixedAbs (joinOracle path) Ω
             (fun Ω' => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' (.call dest fnName args) retVar)
@@ -3590,12 +3682,12 @@ def synthesizeFunSemWithCertITree? {E : Effect}
     Option (FnSem E) :=
   match fd.initStateAuto? with
   | some (paramVals, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtWithCertITree? (lookupJoinOracle joinEntries) policy fd.regions fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
       | some (S, F) =>
         match finalContsWithCertITree? fd Ω₀ finalSteps S with
-        | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
+        | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
         | none => none
       | none => none
     else none
@@ -3612,7 +3704,6 @@ theorem borrowChecksSem_of_synthesizeFunSemWithCertITree? {E : Effect}
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i S F heval
   split at h <;> try contradiction
@@ -3623,7 +3714,7 @@ theorem borrowChecksSem_of_synthesizeFunSemWithCertITree? {E : Effect}
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtWithCertITree? heval hF,
-    hlen, hregs.1, hregs.2, fun _ => rfl, hbranches,
+    hlen, hregs, fun _ => rfl, hbranches,
     nestedInnerRegions_eq_nil_of_initStateAuto? hinit⟩
 
 theorem borrowChecksITree_of_synthesizeFunSemWithCertITree? {E : Effect}
@@ -3636,8 +3727,8 @@ theorem borrowChecksITree_of_synthesizeFunSemWithCertITree? {E : Effect}
         fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
     BorrowChecksITree prog fnEnv fd f_lean := by
   rcases borrowChecksSem_of_synthesizeFunSemWithCertITree? hsynth with
-    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
-  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr, hflat⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf,
     fun args => (heq args).trans (hfn args), hbr, hflat⟩
 
 theorem borrowChecksITree_of_certIsSome {E : Effect}
@@ -3666,7 +3757,7 @@ def checkBranchWithCertNestedITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
         | some st => stateRelToTargetITree? Ω' st Ω₁
         | none => stateRelWithJoinITree? Ω' Ω₁
       rel?.map fun K =>
-        K (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
+        K (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
     | none => none
   | _ => none
 
@@ -3676,7 +3767,8 @@ theorem branch_ok_of_checkBranchWithCertNestedITree? {E : Effect} {fd : FunDecl}
     (h : checkBranchWithCertNestedITree? fd Ω₀ steps? res = some k) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
-      StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) k) := by
+      StateRelITree Ω' Ω₁
+        (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁) k) := by
   rcases res with ⟨r, Ω'⟩
   cases r with
   | unit | brk _ | cont _ => simp [checkBranchWithCertNestedITree?] at h
@@ -3719,7 +3811,9 @@ theorem finalContsWithCertNestedITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ :
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
-          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))) := by
+          StateRelITree Ω' Ω₁
+            (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
+            (K[i]'(by omega))) := by
   induction S generalizing stepsList K with
   | nil => simp only [finalContsWithCertNestedITree?, Option.some.injEq] at h; subst h; exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
   | cons res rest ih =>
@@ -3746,8 +3840,7 @@ def synthesizeFunSemWithCertNestedITree? {E : Effect}
     Option (FnSem E) :=
   match fd.initStateAutoNested? with
   | some (paramVals, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtWithCertITree? (lookupJoinOracle joinEntries) policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
       | some (S, F) =>
@@ -3769,7 +3862,6 @@ theorem borrowChecksSemNested_of_synthesizeFunSemWithCertNestedITree? {E : Effec
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i S F heval
   split at h <;> try contradiction
@@ -3780,7 +3872,7 @@ theorem borrowChecksSemNested_of_synthesizeFunSemWithCertNestedITree? {E : Effec
   exact ⟨fd.regions, fd.extAbsNested, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAutoNested? hinit,
     symEvalStmtITree_of_evalStmtWithCertITree? heval hF,
-    hlen, hregs.1, hregs.2, fun _ => rfl, hbranches⟩
+    hlen, hregs, fun _ => rfl, hbranches⟩
 
 theorem borrowChecksITreeNested_of_synthesizeFunSemWithCertNestedITree? {E : Effect}
     {joinEntries : List (List Nat × JoinCert)} {finalSteps : List (Option (List StateRelStep))}
@@ -3792,8 +3884,8 @@ theorem borrowChecksITreeNested_of_synthesizeFunSemWithCertNestedITree? {E : Eff
         fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
     BorrowChecksITreeNested prog fnEnv fd f_lean := by
   rcases borrowChecksSemNested_of_synthesizeFunSemWithCertNestedITree? hsynth with
-    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr⟩
-  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf,
     fun args => (heq args).trans (hfn args), hbr⟩
 
 theorem borrowChecksITreeNested_of_certIsSome {E : Effect}
@@ -3946,7 +4038,7 @@ def evalStmtTraceCerts? {E : Effect}
       match stepCallWithSplitProjITree? (E := E) (R := Unit) prog fnEnv Ω dest fnName args with
       | some (Ω', _) => some ([(.unit, Ω')], [])
       | none =>
-        let r? := match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.call dest fnName args) retVar with
+        let r? := match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.call dest fnName args) retVar prog with
           | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.call dest fnName args) retVar
           | none => none
         r?.orElse fun _ => expandSymSumFallbackTraceCerts? (E := E) fixedAbs path Ω fun p' Ω' =>
@@ -4044,8 +4136,7 @@ def extractSynthCerts? {E : Effect}
     Option (List (List Nat × JoinCert) × List (Option (List StateRelStep))) :=
   match fd.initStateAuto? with
   | some (_, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
       match evalStmtTraceCerts? policy fd.regions fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
       | some (S, joins) => (collectFinalSteps? fd Ω₀ S).map (fun finals => (joins, finals))
       | none => none
@@ -4058,8 +4149,7 @@ def extractSynthCertsNested? {E : Effect}
     Option (List (List Nat × JoinCert) × List (Option (List StateRelStep))) :=
   match fd.initStateAutoNested? with
   | some (_, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtTraceCerts? policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
       | some (S, joins) => (collectFinalStepsNested? fd Ω₀ S).map (fun finals => (joins, finals))

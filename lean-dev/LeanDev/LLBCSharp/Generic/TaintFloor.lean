@@ -18,9 +18,10 @@ open LeanDev.ITree
 
 /-! ## Section 1: Definitions & State Mutator / Predicate Preservation -/
 
-/-- Lift `A.noPureShr` to `A.noPureShr || b`. -/
+/-- Lift `A.noPureShr` to `A.noPureShr || b` on non-`'static` abstractions, leaving `A`
+    unchanged when `A.isStatic` (or `A.regions.contains staticRegion`). -/
 def taintAbsNoPureShr (b : Bool) (A : RegionAbs) : RegionAbs :=
-  { A with noPureShr := A.noPureShr || b }
+  { A with noPureShr := A.noPureShr || (b && !A.regions.contains staticRegion) }
 
 /-- Lift `A.noPureShr` to `true` when `b = true` and `ids.contains A.absId`. -/
 def taintAbsOf (ids : List AbsId) (b : Bool) (A : RegionAbs) : RegionAbs :=
@@ -74,9 +75,42 @@ theorem taintAllNoPureShr_true (Ω : State) :
   dsimp only [taintAbsOf, taintAbsNoPureShr]; split <;> rfl
 
 @[simp] theorem taintAbsOf_noPureShr (ids : List AbsId) (b : Bool) (A : RegionAbs) :
-    (taintAbsOf ids b A).noPureShr = (A.noPureShr || (b && ids.contains A.absId)) := by
+    (taintAbsOf ids b A).noPureShr =
+      (A.noPureShr || (b && !A.regions.contains staticRegion && ids.contains A.absId)) := by
   dsimp only [taintAbsOf, taintAbsNoPureShr]
-  cases b <;> cases ids.contains A.absId <;> simp
+  cases b <;> cases A.regions.contains staticRegion <;> cases ids.contains A.absId <;> simp
+
+@[simp] theorem taintAbsNoPureShr_isStatic (b : Bool) (A : RegionAbs) :
+    (taintAbsNoPureShr b A).isStatic = A.isStatic := rfl
+
+@[simp] theorem taintAbsOf_isStatic (ids : List AbsId) (b : Bool) (A : RegionAbs) :
+    (taintAbsOf ids b A).isStatic = A.isStatic := by
+  dsimp only [taintAbsOf, taintAbsNoPureShr]; split <;> rfl
+
+theorem taintAbsNoPureShr_of_containsStatic (b : Bool) {A : RegionAbs}
+    (h : A.regions.contains staticRegion = Bool.true) :
+    taintAbsNoPureShr b A = A := by
+  dsimp only [taintAbsNoPureShr]
+  rw [h]
+  cases A; simp
+
+@[simp] theorem taintAbsNoPureShr_of_isStatic (b : Bool) {A : RegionAbs}
+    (h : A.isStatic = Bool.true) :
+    taintAbsNoPureShr b A = A := by
+  apply taintAbsNoPureShr_of_containsStatic
+  rw [(RegionAbs.isStatic_iff A).mp h]; simp
+
+@[simp] theorem taintAbsOf_of_isStatic (ids : List AbsId) (b : Bool) {A : RegionAbs}
+    (h : A.isStatic = Bool.true) :
+    taintAbsOf ids b A = A := by
+  dsimp only [taintAbsOf]
+  split
+  · exact taintAbsNoPureShr_of_isStatic true h
+  · rfl
+
+@[simp] theorem map_taintAbsNoPureShr_mkStaticOutAbs (b : Bool) (id : AbsId) (vals : List Val) :
+    (mkStaticOutAbs id vals).map (taintAbsNoPureShr b) = mkStaticOutAbs id vals := by
+  cases vals <;> simp [mkStaticOutAbs, taintAbsNoPureShr]
 
 theorem taintAbsOf_not_mem {ids : List AbsId} (b : Bool) {A : RegionAbs} (h : A.absId ∉ ids) :
     taintAbsOf ids b A = A := by
@@ -97,6 +131,19 @@ theorem taintAbsIds_eq_taintAllNoPureShr_of_subset {ids : List AbsId} (b : Bool)
     dsimp only [taintAbsIds_true, taintAllNoPureShr_true]
     congr 1
     exact List.map_congr_left fun A hA => taintAbsOf_mem_true (hsub A hA)
+
+theorem taintAbsIds_eq_taintAllNoPureShr_of_nonStatic_subset {ids : List AbsId} (b : Bool) {Ω : State}
+    (hsub : ∀ A ∈ Ω.abs, A.isStatic = Bool.false → A.absId ∈ ids) :
+    taintAbsIds ids b Ω = taintAllNoPureShr b Ω := by
+  cases b
+  · rfl
+  · rcases Ω with ⟨env, abs⟩
+    dsimp only [taintAbsIds_true, taintAllNoPureShr_true]
+    congr 1
+    refine List.map_congr_left fun A hA => ?_
+    cases hs : A.isStatic with
+    | false => exact taintAbsOf_mem_true (hsub A hA hs)
+    | true => rw [taintAbsOf_of_isStatic _ _ hs, taintAbsNoPureShr_of_isStatic _ hs]
 
 @[simp] theorem taintAbsIds_env (ids : List AbsId) (b : Bool) (Ω : State) :
     (taintAbsIds ids b Ω).env = Ω.env := by
@@ -258,6 +305,28 @@ theorem taintAbsIds_containsBorrowShrRes (ids : List AbsId) (b : Bool) (Ω : Sta
     · exact Or.inl ⟨id, v, hv, hb⟩
     · exact Or.inr ⟨taintAbsOf ids true A, List.mem_map.mpr ⟨A, hA, rfl⟩,
         by simpa [RegionAbs.containsBorrowShrRes] using hb⟩
+
+theorem taintAbsIds_containsBorrowRes (ids : List AbsId) (b : Bool) (Ω : State) (ℓ : LLBC.Loan) :
+    (taintAbsIds ids b Ω).containsBorrowRes ℓ ↔ Ω.containsBorrowRes ℓ := by
+  cases b
+  · rfl
+  · simp only [State.containsBorrowRes, taintAbsIds_true]
+    constructor <;> rintro (⟨id, v, hv, hb⟩ | ⟨A, hA, hb⟩)
+    · exact Or.inl ⟨id, v, hv, hb⟩
+    · rcases List.mem_map.mp hA with ⟨A₀, hA₀, rfl⟩
+      exact Or.inr ⟨A₀, hA₀, by simpa [RegionAbs.containsBorrowRes] using hb⟩
+    · exact Or.inl ⟨id, v, hv, hb⟩
+    · exact Or.inr ⟨taintAbsOf ids true A, List.mem_map.mpr ⟨A, hA, rfl⟩,
+        by simpa [RegionAbs.containsBorrowRes] using hb⟩
+
+@[simp] theorem taintAbsIds_insideStaticAbs (ids : List AbsId) (b : Bool) (Ω : State) (h : Hole) :
+    h.insideStaticAbs (taintAbsIds ids b Ω) = h.insideStaticAbs Ω := by
+  dsimp only [Hole.insideStaticAbs]
+  cases h.absId? with
+  | none => rfl
+  | some aid =>
+    simp only [Option.bind_some, taintAbsIds_findAbs?]
+    cases Ω.findAbs? aid <;> simp
 
 theorem taintAbsIds_containsLoanShr (ids : List AbsId) (b : Bool) (Ω : State) (ℓ : LLBC.Loan) :
     (taintAbsIds ids b Ω).containsLoanShr ℓ ↔ Ω.containsLoanShr ℓ := by
@@ -455,15 +524,42 @@ theorem taintAbsIds_updateAbsProjs (ids : List AbsId) (b : Bool) (Ω : State) (a
         simp [taintAbsOf, taintAbsNoPureShr, heq, hc]
     · simp [heq]
 
+private theorem eq_of_findAbs?_of_uniqueAbsAt {Ω : State} {aid : AbsId} {A B : RegionAbs}
+    (hfind : Ω.findAbs? aid = some A) (huniq : Ω.UniqueAbsAt aid)
+    (hB : B ∈ Ω.abs) (hid : B.absId = aid) : B = A := by
+  rcases Ω with ⟨_, abs⟩
+  dsimp only [State.findAbs?, State.UniqueAbsAt] at hfind huniq hB
+  induction abs with
+  | nil => simp at hfind
+  | cons C Cs ih =>
+    simp only [List.find?_cons, List.countP_cons] at hfind huniq
+    by_cases hC : C.absId == aid
+    · simp only [hC, ↓reduceIte, Option.some.injEq] at hfind huniq
+      subst hfind
+      rcases List.mem_cons.mp hB with rfl | hB_tl
+      · rfl
+      · have hcnt : List.countP (fun X => X.absId == aid) Cs = 0 := by omega
+        have hf : (B.absId == aid) = Bool.false :=
+          (List.countP_eq_zero.mp hcnt) B hB_tl |> Bool.eq_false_iff.mpr
+        simp [hid] at hf
+    · simp only [hC, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hfind huniq
+      rcases List.mem_cons.mp hB with rfl | hB_tl
+      · simp [hid] at hC
+      · exact ih hfind huniq hB_tl
+
 theorem taintAbsIds_updateAbsNoPureShr_mem_true {ids : List AbsId} (Ω : State) {aid : AbsId}
-    (hm : aid ∈ ids) (nps : Bool) :
+    (hm : aid ∈ ids) (nps : Bool)
+    (hnoStatic : ∀ A ∈ Ω.abs, A.absId = aid → A.regions.contains staticRegion = Bool.false) :
     taintAbsIds ids true (Ω.updateAbsNoPureShr aid nps) = taintAbsIds ids true Ω := by
   rcases Ω with ⟨env, abs⟩
   dsimp only [taintAbsIds_true, State.updateAbsNoPureShr]
   simp only [State.mk.injEq, true_and, List.map_map, Function.comp_def]
-  apply List.map_congr_left; intro A _
+  apply List.map_congr_left; intro A hA
   by_cases heq : A.absId = aid
-  · simp [taintAbsOf, taintAbsNoPureShr, heq, hm]
+  · have hns : staticRegion ∉ A.regions := by
+      have hf := hnoStatic A hA heq
+      simpa using hf
+    simp [taintAbsOf, taintAbsNoPureShr, heq, hm, hns]
   · simp [heq]
 
 theorem taintAbsIds_updateAbsNoPureShr_not_mem (ids : List AbsId) (b : Bool) (Ω : State) {aid : AbsId}
@@ -482,35 +578,26 @@ theorem taintAbsIds_updateAbsNoPureShr_not_mem (ids : List AbsId) (b : Bool) (Ω
 
 theorem taintAbsIds_updateAbsNoPureShr_splitPending (ids : List AbsId) (b : Bool) (Ω : State)
     {aid : AbsId} {A_pipe : RegionAbs} (hfind : Ω.findAbs? aid = some A_pipe)
+    (huniq : Ω.UniqueAbsAt aid)
     (R_reg : List RegionVar) (v_gb : Val) :
     taintAbsIds ids b (Ω.updateAbsNoPureShr aid (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) =
       (taintAbsIds ids b Ω).updateAbsNoPureShr aid
         ((taintAbsOf ids b A_pipe).noPureShr || !noShrPipeSymB R_reg v_gb) := by
   cases b
   · rfl
-  · have hid : A_pipe.absId = aid := by
-      dsimp only [State.findAbs?] at hfind
-      rcases Ω with ⟨_, abs⟩
-      induction abs with
-      | nil => simp at hfind
-      | cons B Bs ih =>
-        simp only [List.find?_cons] at hfind
-        split at hfind
-        · simp only [Option.some.injEq] at hfind; subst hfind; exact beq_iff_eq.mp ‹_›
-        · exact ih hfind
-    by_cases hm : aid ∈ ids
-    · rw [taintAbsIds_updateAbsNoPureShr_mem_true Ω hm]
-      have hAp : (taintAbsOf ids true A_pipe).noPureShr = true := by
-        simp [taintAbsOf_noPureShr, hid, hm]
-      rw [hAp, Bool.true_or]
-      rcases Ω with ⟨env, abs⟩
-      dsimp only [taintAbsIds_true, State.updateAbsNoPureShr]
-      simp only [State.mk.injEq, true_and, List.map_map, Function.comp_def]
-      apply List.map_congr_left; intro A _
-      by_cases heq : A.absId = aid
-      · simp [taintAbsOf, taintAbsNoPureShr, heq, hm]
-      · simp [heq]
-    · rw [taintAbsIds_updateAbsNoPureShr_not_mem ids true Ω hm, taintAbsOf_not_mem true (hid ▸ hm)]
+  · have huniq' := huniq
+    rcases Ω with ⟨env, abs⟩
+    dsimp only [taintAbsIds_true, State.updateAbsNoPureShr]
+    simp only [State.mk.injEq, true_and, List.map_map, Function.comp_def]
+    apply List.map_congr_left; intro A hA
+    by_cases heq : A.absId = aid
+    · have hEqA := eq_of_findAbs?_of_uniqueAbsAt hfind huniq' hA heq
+      subst hEqA; subst heq
+      by_cases hm : A.absId ∈ ids <;>
+        by_cases hs : staticRegion ∈ A.regions <;>
+        cases hn : A.noPureShr <;>
+        simp [taintAbsOf, taintAbsNoPureShr, hm, hs, hn]
+    · simp [heq]
 
 theorem taintAbsIds_updateAbsListMulti (ids : List AbsId) (b : Bool) (Ω : State)
     (targets : List SplitPendingTarget) (v_gb : Val) (τ_in : Ty) :
@@ -528,7 +615,9 @@ theorem taintAbsIds_updateAbsListMulti (ids : List AbsId) (b : Bool) (Ω : State
     | none => rfl
     | some t =>
       by_cases hc : B.absId ∈ ids <;>
-        simp [taintAbsOf, taintAbsNoPureShr, hc]
+        by_cases hs : staticRegion ∈ B.regions <;>
+        cases hn : B.noPureShr <;>
+        simp [taintAbsOf, taintAbsNoPureShr, hc, hs, hn]
 
 /-! ## Section 1b: Additional `State`, `RegionAbs`, and ITree Helper Commutation -/
 
@@ -620,8 +709,14 @@ section ExtraMutators
     ρ.restrictToState (taintAbsIds ids b Ω) = ρ.restrictToState Ω := by
   cases b
   · rfl
-  · simp only [SemEnv.restrictToState, SemEnv.restrictDataVars, SemEnv.restrictBacks,
-      taintAbsIds_env, taintAbsIds_allSymsI, taintAbsIds_abs_map_absId]
+  · have hst : ∀ absId,
+        ((taintAbsIds ids true Ω).findAbs? absId).any RegionAbs.isStatic =
+          (Ω.findAbs? absId).any RegionAbs.isStatic := by
+      intro absId
+      rw [taintAbsIds_findAbs?]
+      cases Ω.findAbs? absId <;> simp
+    simp only [SemEnv.restrictToState, SemEnv.restrictDataVars, SemEnv.restrictBacks,
+      taintAbsIds_env, taintAbsIds_allSymsI, taintAbsIds_abs_map_absId, hst]
 
 @[simp] theorem taintAbsIds_waitsReachable (ids : List AbsId) (b : Bool) (Ω : State)
     (src dst : AbsId) :
@@ -1742,13 +1837,25 @@ theorem taintAbsOf_mergeAbs (ids : List AbsId) (b : Bool) {A₀ A₁ A : RegionA
     (hm : MergeAbs A₀ A₁ A) (hids : b = true → (A.absId ∈ ids ↔ A₀.absId ∈ ids ∨ A₁.absId ∈ ids)) :
     MergeAbs (taintAbsOf ids b A₀) (taintAbsOf ids b A₁) (taintAbsOf ids b A) := by
   induction hm with
-  | union A₀ A₁ absId hwaits =>
+  | union A₀ A₁ absId hwaits hstatic =>
     cases b
-    · exact .union A₀ A₁ absId hwaits
+    · exact .union A₀ A₁ absId hwaits hstatic
     · have hc : ids.contains absId = (ids.contains A₀.absId || ids.contains A₁.absId) := by
         have hiff := hids rfl
         cases h0 : ids.contains A₀.absId <;> cases h1 : ids.contains A₁.absId <;>
           simp_all
+      have hcs_eq : A₀.regions.contains staticRegion = A₁.regions.contains staticRegion := by
+        simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hstatic
+        rcases hstatic with ⟨h0, h1⟩ | ⟨h0, h1⟩
+        · rw [h0, h1]
+        · rw [(RegionAbs.isStatic_iff A₀).mp h0, (RegionAbs.isStatic_iff A₁).mp h1]
+      have hregStatic : ((A₀.regions ++ A₁.regions).eraseDups).contains staticRegion =
+          A₀.regions.contains staticRegion := by
+        apply Bool.eq_iff_iff.mpr
+        simp only [List.contains_iff_mem, List.mem_eraseDups, List.mem_append]
+        have hs2 : staticRegion ∈ A₀.regions ↔ staticRegion ∈ A₁.regions := by
+          simpa [List.contains_iff_mem] using Bool.eq_iff_iff.mp hcs_eq
+        exact ⟨fun h => h.elim id hs2.mpr, Or.inl⟩
       have hEq : taintAbsOf ids true
           { absId := absId, regions := (A₀.regions ++ A₁.regions).eraseDups,
             vals := A₀.vals ++ A₁.vals, projs := A₀.projs ++ A₁.projs,
@@ -1767,12 +1874,14 @@ theorem taintAbsOf_mergeAbs (ids : List AbsId) (b : Bool) {A₀ A₁ A : RegionA
         simp only [taintAbsOf_regions, taintAbsOf_vals, taintAbsOf_projs, taintAbsOf_waitsOn,
           taintAbsOf_absId, taintAbsOf_edgeOutTys]
         dsimp only [taintAbsOf, taintAbsNoPureShr]
-        simp only [Bool.true_and, hc]
+        simp only [Bool.true_and, hc, hregStatic, ← hcs_eq]
         cases h0 : A₀.noPureShr <;> cases h1 : A₁.noPureShr <;>
+          cases hs : A₀.regions.contains staticRegion <;>
           cases h2 : ids.contains A₀.absId <;> cases h3 : ids.contains A₁.absId <;>
           simp [h0, h1]
       rw [hEq]
-      exact .union (taintAbsOf ids true A₀) (taintAbsOf ids true A₁) absId (by simpa using hwaits)
+      exact .union (taintAbsOf ids true A₀) (taintAbsOf ids true A₁) absId
+        (by simpa using hwaits) (by simpa using hstatic)
   | @mutCancel A₀ A₁ A ℓ τ pre₀ suf₀ pre₁ suf₁ hv0 hv1 _ ih =>
     have hc₀ : { taintAbsOf ids b A₀ with vals := pre₀ ++ suf₀ } =
         taintAbsOf ids b { A₀ with vals := pre₀ ++ suf₀ } := by
@@ -1883,6 +1992,14 @@ theorem taintAbsIds_wellTypedArg (ids : List AbsId) (b : Bool) {Ω : State} {reg
     exact .sharedNested hm hb hu (by simpa [taintAbsIds_lookup] using hl) ih heq
   | «mut» hm hnb hpl hsz hty => exact .mut hm hnb hpl hsz hty
   | symProj hb hf hr heq hh hnr hnr2 => exact .symProj hb hf hr heq hh hnr hnr2
+  | @staticShared _ _ h_loan _ hnb hinStatic hloan hpl hsz hty hnr =>
+    exact .staticShared hnb
+      (by simpa [taintAbsIds_insideStaticAbs] using hinStatic)
+      (by simpa [taintAbsIds_lookup] using hloan) hpl hsz hty hnr
+  | @staticMut _ _ _ A hnb hA hst hloan hpl hsz hty hnr =>
+    exact .staticMut (A := taintAbsOf ids b A) hnb
+      (by rw [taintAbsIds_abs]; exact List.mem_map_of_mem hA)
+      (by simpa using hst) (by simpa using hloan) hpl hsz hty hnr
 
 theorem taintAbsIds_wellTypedArgs (ids : List AbsId) (b : Bool) {Ω : State} {regions : List RegionVar}
     {vs : List Val} {τs : List Ty} (hw : WellTypedArgs Ω regions vs τs) :
@@ -1962,7 +2079,8 @@ theorem taintAbsIds_instSig (ids : List AbsId) (b : Bool) {Ω : State} {regions 
     (hi : InstSig Ω regions paramTys argVals retTy As v_out) :
     InstSig (taintAbsIds ids b Ω) regions paramTys argVals retTy As v_out := by
   cases hi with
-  | mk hlen hnd hfr hty hin hout hshr hdisj hpp hop hnest hself noPureShr =>
+  | mk hlen hnd hfr hty hin hout hshr hdisj hpp hop hnest hself noPureShr
+      staticId hstDisj hstFr hnoStReg hpShape hrShape =>
     exact .mk hlen hnd (fun id hid => (taintAbsIds_freshAbsId ids b Ω id).mpr (hfr id hid))
       (taintAbsIds_wellTypedArgs ids b hty) (fun ρ hρ => taintAbsIds_projInputs ids b (hin ρ hρ))
       (taintAbsIds_projOutput ids b hout)
@@ -1970,8 +2088,9 @@ theorem taintAbsIds_instSig (ids : List AbsId) (b : Bool) {Ω : State} {regions 
         obtain ⟨h, v_shr, hl⟩ := hshr v hv ℓ hℓ
         exact ⟨h, v_shr, by simpa [taintAbsIds_lookup] using hl⟩)
       hdisj (by simpa [taintAbsIds_projPartitionOk] using hpp) hop hnest hself noPureShr
+      staticId hstDisj ((taintAbsIds_freshAbsId ids b Ω staticId).mpr hstFr) hnoStReg hpShape hrShape
   | mkNested hnest hself hndReg hlen hlenP hndAbs hfr hty hin hvals hout hshr hdisj hpp hop hws hord
-      pCT oET noPureShr =>
+      pCT oET noPureShr staticId hstDisj hstFr hnoStReg hpShape hrShape =>
     exact .mkNested hnest hself hndReg hlen hlenP hndAbs
       (fun id hid => (taintAbsIds_freshAbsId ids b Ω id).mpr (hfr id hid))
       (taintAbsIds_wellTypedArgsNested ids b hty)
@@ -1981,6 +2100,7 @@ theorem taintAbsIds_instSig (ids : List AbsId) (b : Bool) {Ω : State} {regions 
         obtain ⟨h, v_shr, hl⟩ := hshr v hv ℓ hℓ
         exact ⟨h, v_shr, by simpa [taintAbsIds_lookup] using hl⟩)
       hdisj (by simpa [taintAbsIds_projPartitionOk] using hpp) hop hws hord pCT oET noPureShr
+      staticId hstDisj ((taintAbsIds_freshAbsId ids b Ω staticId).mpr hstFr) hnoStReg hpShape hrShape
 
 theorem taintAbsIds_wellTypedArgDag (ids : List AbsId) (b : Bool) {Ω : State}
     {regions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
@@ -2001,6 +2121,14 @@ theorem taintAbsIds_wellTypedArgDag (ids : List AbsId) (b : Bool) {Ω : State}
   | mutNested hm hb hs hns _ ih => exact .mutNested hm hb hs hns ih
   | symProj hb hf hr heq hh hnr hnr2 => exact .symProj hb hf hr heq hh hnr hnr2
   | symProjInner hb hs hr heq hnr hnr2 => exact .symProjInner hb hs hr heq hnr hnr2
+  | @staticShared _ _ h_loan _ hnb hinStatic hloan hpl hsz hty hnr =>
+    exact .staticShared hnb
+      (by simpa [taintAbsIds_insideStaticAbs] using hinStatic)
+      (by simpa [taintAbsIds_lookup] using hloan) hpl hsz hty hnr
+  | @staticMut _ _ _ A hnb hA hst hloan hpl hsz hty hnr =>
+    exact .staticMut (A := taintAbsOf ids b A) hnb
+      (by rw [taintAbsIds_abs]; exact List.mem_map_of_mem hA)
+      (by simpa using hst) (by simpa using hloan) hpl hsz hty hnr
 
 theorem taintAbsIds_wellTypedArgsDag (ids : List AbsId) (b : Bool) {Ω : State}
     {regions : List RegionVar} {vs : List Val} {τs : List Ty}
@@ -2062,7 +2190,7 @@ theorem taintAbsIds_instSigDag (ids : List AbsId) (b : Bool) {Ω : State} {regio
     InstSigDag (taintAbsIds ids b Ω) regions paramTys argVals retTy outlives As v_out := by
   cases hi with
   | mk hdag hself hndReg hlen hlenP hndAbs hfr hty hin hvals hout hshr hdisj hpp hop hws hord
-      pCT oET outlET noPureShr =>
+      pCT oET outlET noPureShr staticId hstDisj hstFr hnoStReg hpShape hrShape =>
     exact .mk hdag hself hndReg hlen hlenP hndAbs
       (fun id hid => (taintAbsIds_freshAbsId ids b Ω id).mpr (hfr id hid))
       (taintAbsIds_wellTypedArgsDag ids b hty)
@@ -2072,6 +2200,7 @@ theorem taintAbsIds_instSigDag (ids : List AbsId) (b : Bool) {Ω : State} {regio
         obtain ⟨h, v_shr, hl⟩ := hshr v hv ℓ hℓ
         exact ⟨h, v_shr, by simpa [taintAbsIds_lookup] using hl⟩)
       hdisj (by simpa [taintAbsIds_projPartitionOk] using hpp) hop hws hord pCT oET outlET noPureShr
+      staticId hstDisj ((taintAbsIds_freshAbsId ids b Ω staticId).mpr hstFr) hnoStReg hpShape hrShape
 
 end OpAndProjTransport
 
@@ -2081,6 +2210,7 @@ section ReorgTransport
 
 theorem taintAbsIds_splitPendingResult (ids : List AbsId) (b : Bool) (Ω₂ : State)
     {pipeId : AbsId} {A_pipe : RegionAbs} (hpipe : Ω₂.findAbs? pipeId = some A_pipe)
+    (huniqPipe : Ω₂.UniqueAbsAt pipeId)
     (vals' : List Val) (projs' : List AbsProj) (R_reg : List RegionVar) (v_gb : Val) :
     taintAbsIds ids b ((Ω₂.updateAbs pipeId vals' projs').updateAbsNoPureShr pipeId
         (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb)) =
@@ -2088,31 +2218,25 @@ theorem taintAbsIds_splitPendingResult (ids : List AbsId) (b : Bool) (Ω₂ : St
         ((taintAbsOf ids b A_pipe).noPureShr || !noShrPipeSymB R_reg v_gb) := by
   cases b
   · rfl
-  · have hid : A_pipe.absId = pipeId := by
-      dsimp only [State.findAbs?] at hpipe
-      rcases Ω₂ with ⟨_, abs⟩
-      induction abs with
-      | nil => simp at hpipe
-      | cons B Bs ih =>
-        simp only [List.find?_cons] at hpipe
-        split at hpipe
-        · simp only [Option.some.injEq] at hpipe; subst hpipe; exact beq_iff_eq.mp ‹_›
-        · exact ih hpipe
+  · have huniq' := huniqPipe
     rcases Ω₂ with ⟨env, abs⟩
     dsimp only [taintAbsIds_true, State.updateAbs, State.updateAbsNoPureShr]
     simp only [State.mk.injEq, true_and, List.map_map, Function.comp_def]
-    apply List.map_congr_left; intro B _
+    apply List.map_congr_left; intro B hB
     by_cases heq : B.absId = pipeId
-    · by_cases hc : pipeId ∈ ids
-      · simp [taintAbsOf, taintAbsNoPureShr, heq, hid, hc]
-      · simp [taintAbsOf, heq, hid, hc]
+    · have hEqB := eq_of_findAbs?_of_uniqueAbsAt hpipe huniq' hB heq
+      subst hEqB; subst heq
+      by_cases hc : B.absId ∈ ids <;>
+        by_cases hs : staticRegion ∈ B.regions <;>
+        cases hn : B.noPureShr <;>
+        simp [taintAbsOf, taintAbsNoPureShr, hc, hs, hn]
     · by_cases hc : B.absId ∈ ids <;> simp [taintAbsOf, taintAbsNoPureShr, heq, hc]
 
 theorem taintAbsIds_reorgCoreI (ids : List AbsId) (b : Bool) {m : SymMode} {Ω Ω' : State}
     (h : ReorgCoreI m Ω Ω') : ReorgCoreI m (taintAbsIds ids b Ω) (taintAbsIds ids b Ω') := by
   induction h with
   | @endMutBorrow Ω Ω₁ Ω' h_loan h_borrow ℓ τ v
-      hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot =>
+      hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot hnotStatic =>
     exact .endMutBorrow (Ω₁ := taintAbsIds ids b Ω₁)
       (by simpa [taintAbsIds_lookup] using hloan)
       (by simpa [taintAbsIds_lookup] using hbor) hnb hna hv
@@ -2122,16 +2246,17 @@ theorem taintAbsIds_reorgCoreI (ids : List AbsId) (b : Bool) {m : SymMode} {Ω �
         rw [taintAbsIds_abs] at hB
         rcases List.mem_map.mp hB with ⟨B₀, hB₀, rfl⟩
         exact hnoPending B₀ hB₀ p (by simpa using hp))
-      hnonNestedSlot
+      hnonNestedSlot (by simpa [taintAbsIds_insideStaticAbs] using hnotStatic)
   | endSharedReservedBorrow hlook hv hnb hna hloan hupd =>
     exact .endSharedReservedBorrow (by simpa [taintAbsIds_lookup] using hlook) hv hnb hna
       (by simpa [taintAbsIds_lookup] using hloan) (by simp [taintAbsIds_update, hupd])
-  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr =>
+  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr hnotStatic =>
     exact .endSharedLoan (by simpa [taintAbsIds_lookup] using hlook)
       (by simpa [taintAbsIds_containsBorrowShrRes] using hnoBor)
       (by simp [taintAbsIds_update, hupd])
       (fun h => by simpa [taintAbsIds_freshLoan] using hfres h)
       (by simpa [taintAbsIds_uniqueAbsIn] using huniq) hnoTopBsr
+      (by simpa [taintAbsIds_insideStaticAbs] using hnotStatic)
   | @activateReserved Ω Ω₁ Ω₂ Ω₃ Ω' h_loan h_borrow ℓ τ τ_b v
       hloan hbor hlna hbna hv hns hc₁ hc₂ hnl hu₁ hu₂ hs ht =>
     exact .activateReserved (Ω₁ := taintAbsIds ids b Ω₁) (Ω₂ := taintAbsIds ids b Ω₂)
@@ -2191,7 +2316,7 @@ theorem taintAbsIds_reorgCoreI (ids : List AbsId) (b : Bool) {m : SymMode} {Ω �
       (by simp [taintAbsIds_findAbs?, hown]) (by simpa [taintAbsIds_uniqueAbsAt] using huo)
       (by simpa [taintAbsOf_projs] using hho) habsShr
   | @endAbstraction Ω Ω_mid Ω' A pairs shrPairs links
-      hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs huniq =>
+      hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs huniq hnotStatic =>
     have hrel' := taintAbsIds_releaseAbsValsI ids b hrel
     rw [taintAbsIds_removeAbs] at hrel'
     exact .endAbstraction (A := taintAbsOf ids b A) hm
@@ -2205,8 +2330,9 @@ theorem taintAbsIds_reorgCoreI (ids : List AbsId) (b : Bool) {m : SymMode} {Ω �
       (by simpa [taintAbsOf_vals] using hrel')
       (by simpa [taintAbsOf_projs] using taintAbsIds_releaseAbsProjsI ids b hrelProjs)
       (by simpa [taintAbsIds_uniqueAbsAt] using huniq)
+      (by simpa using hnotStatic)
   | @endAbstractionNested Ω Ω_mid Ω_p A pairs nestedPairs shrPairs links
-      hm hA hnoLoans hwaits hrel hrelProjs huniq =>
+      hm hA hnoLoans hwaits hrel hrelProjs huniq hnotStatic =>
     rw [taintAbsIds_removeWaitsOnAll]
     have hrel' := taintAbsIds_releaseAbsValsNestedI ids b hrel
     rw [taintAbsIds_removeAbs] at hrel'
@@ -2218,10 +2344,11 @@ theorem taintAbsIds_reorgCoreI (ids : List AbsId) (b : Bool) {m : SymMode} {Ω �
         (by simpa only [taintAbsOf_projs, taintAbsOf_vals, taintAbsOf_absId] using hrel')
         (by simpa [taintAbsOf_projs] using taintAbsIds_releaseAbsProjsI ids b hrelProjs)
         (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+        (by simpa using hnotStatic)
   | @splitPendingMutBorrow Ω Ω₁ Ω₂ h_loan h_borrow pipeId A_pipe ℓ τ_in v_gb R_reg pre_p suf_p
       hloan hloanAbs hbor hnb hna hborTy hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe
       hsplitOK hnoOtherPend hwaitsPipe =>
-    rw [taintAbsIds_splitPendingResult ids b Ω₂ hpipe]
+    rw [taintAbsIds_splitPendingResult ids b Ω₂ hpipe huniqPipe]
     simpa only [taintAbsOf_vals] using ReorgCoreI.splitPendingMutBorrow
       (Ω₁ := taintAbsIds ids b Ω₁) (A_pipe := taintAbsOf ids b A_pipe)
       (by simpa [taintAbsIds_lookup] using hloan) hloanAbs
@@ -2264,6 +2391,45 @@ theorem taintAbsIds_reorgCoreI (ids : List AbsId) (b : Bool) {m : SymMode} {Ω �
         rw [taintAbsIds_abs] at hB
         rcases List.mem_map.mp hB with ⟨B₀, hB₀, rfl⟩
         exact hnoPendNestedBor ℓ_m hℓ B₀ hB₀ p (by simpa using hp))
+  | @dropStaticMut Ω Ω' h_bor ℓ v_plain A τ hlook hnb hna hpl hA hst hloan hnoBor hnr hupd =>
+    exact .dropStaticMut (A := taintAbsOf ids b A)
+      (by simpa [taintAbsIds_lookup] using hlook) hnb hna hpl
+      (by rw [taintAbsIds_abs]; exact List.mem_map_of_mem hA)
+      (by simpa using hst) (by simpa using hloan) hnoBor hnr
+      (by simp [taintAbsIds_update, hupd])
+  | @dropStaticLoanMut Ω A ℓ τ pre suf hA hst hvals hnoBor hfl huniq =>
+    rw [taintAbsIds_updateAbsVals]
+    simpa only [taintAbsOf_absId] using ReorgCoreI.dropStaticLoanMut
+      (Ω := taintAbsIds ids b Ω) (A := taintAbsOf ids b A)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hst) (by simpa using hvals)
+      (by simpa [taintAbsIds_containsBorrowMut] using hnoBor)
+      (by simpa only [taintAbsOf_absId, ← taintAbsIds_updateAbsVals, taintAbsIds_freshLoan] using hfl)
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+  | @freezeStatic Ω Ω₁ h_bor ℓ_leak ℓ_s v_plain A τ pre suf
+      hlook hnb hna hpt hupd hnbm hA hst hvals hnoBor hnr huniq hfl hnbr =>
+    rw [taintAbsIds_updateAbsVals]
+    simpa only [taintAbsOf_absId] using ReorgCoreI.freezeStatic
+      (Ω := taintAbsIds ids b Ω) (Ω₁ := taintAbsIds ids b Ω₁) (A := taintAbsOf ids b A)
+      (by simpa [taintAbsIds_lookup] using hlook) hnb hna hpt
+      (by simp [taintAbsIds_update, hupd])
+      (by simpa [taintAbsIds_containsBorrowMut] using hnbm)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hst) (by simpa using hvals) hnoBor hnr
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+      (by simpa only [taintAbsOf_absId, ← taintAbsIds_updateAbsVals, taintAbsIds_freshLoan] using hfl)
+      (by simpa [taintAbsIds_containsBorrowRes] using hnbr)
+  | @clearStaticAbs Ω A hA hst hempty hwaits hnoWaiter huniq =>
+    rw [taintAbsIds_removeAbs]
+    simpa only [taintAbsOf_absId] using ReorgCoreI.clearStaticAbs
+      (Ω := taintAbsIds ids b Ω) (A := taintAbsOf ids b A)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hst) (by simpa [taintAbsOf_vals, taintAbsOf_projs] using hempty)
+      (by simpa using hwaits)
+      (fun C hC => by
+        rw [taintAbsIds_abs] at hC; rcases List.mem_map.mp hC with ⟨C₀, hC₀, rfl⟩
+        simpa [taintAbsOf_waitsOn, taintAbsOf_absId] using hnoWaiter C₀ hC₀)
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none => exact .none
 
@@ -2272,7 +2438,7 @@ theorem taintAbsIds_reorgITreeM {E : Effect} {R : Type} (ids : List AbsId) (b : 
     ReorgITreeM m (taintAbsIds ids b Ω) (taintAbsIds ids b Ω') k k_out := by
   induction h with
   | @endMutBorrow Ω Ω₁ Ω' h_loan h_borrow ℓ τ v k
-      hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot =>
+      hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot hnotStatic =>
     rw [← taintAbsIds_applyReorgEndMutITree ids b Ω h_loan h_borrow k]
     exact .endMutBorrow (Ω₁ := taintAbsIds ids b Ω₁)
       (by simpa [taintAbsIds_lookup] using hloan)
@@ -2283,16 +2449,17 @@ theorem taintAbsIds_reorgITreeM {E : Effect} {R : Type} (ids : List AbsId) (b : 
         rw [taintAbsIds_abs] at hB
         rcases List.mem_map.mp hB with ⟨B₀, hB₀, rfl⟩
         exact hnoPending B₀ hB₀ p (by simpa using hp))
-      hnonNestedSlot
+      hnonNestedSlot (by simpa [taintAbsIds_insideStaticAbs] using hnotStatic)
   | endSharedReservedBorrow hlook hv hnb hna hloan hupd =>
     exact .endSharedReservedBorrow (by simpa [taintAbsIds_lookup] using hlook) hv hnb hna
       (by simpa [taintAbsIds_lookup] using hloan) (by simp [taintAbsIds_update, hupd])
-  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr =>
+  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr hnotStatic =>
     exact .endSharedLoan (by simpa [taintAbsIds_lookup] using hlook)
       (by simpa [taintAbsIds_containsBorrowShrRes] using hnoBor)
       (by simp [taintAbsIds_update, hupd])
       (fun h => by simpa [taintAbsIds_freshLoan] using hfres h)
       (by simpa [taintAbsIds_uniqueAbsIn] using huniq) hnoTopBsr
+      (by simpa [taintAbsIds_insideStaticAbs] using hnotStatic)
   | @activateReserved Ω Ω₁ Ω₂ Ω₃ Ω' h_loan h_borrow ℓ τ τ_b v k
       hloan hbor hlna hbna hv hns hc₁ hc₂ hnl hu₁ hu₂ hs ht =>
     exact .activateReserved (Ω₁ := taintAbsIds ids b Ω₁) (Ω₂ := taintAbsIds ids b Ω₂)
@@ -2354,7 +2521,7 @@ theorem taintAbsIds_reorgITreeM {E : Effect} {R : Type} (ids : List AbsId) (b : 
       (by simp [taintAbsIds_findAbs?, hown]) (by simpa [taintAbsIds_uniqueAbsAt] using huo)
       (by simpa [taintAbsOf_projs] using hho) habsShr
   | @endAbstraction Ω Ω_mid Ω' A pairs shrPairs links k k_shr
-      hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq =>
+      hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq hnotStatic =>
     rw [← taintAbsOf_applyReorgEndAbsITree ids b A links pairs k_shr]
     have hrel' := taintAbsIds_releaseAbsValsI ids b hrel
     rw [taintAbsIds_removeAbs] at hrel'
@@ -2372,8 +2539,9 @@ theorem taintAbsIds_reorgITreeM {E : Effect} {R : Type} (ids : List AbsId) (b : 
       (by simpa [taintAbsOf_projs] using taintAbsIds_releaseAbsProjsI ids b hrelProjs)
       (by simpa only [taintAbsOf_absId] using hshr')
       (by simpa [taintAbsIds_uniqueAbsAt] using huniq)
+      (by simpa using hnotStatic)
   | @endAbstractionNested Ω Ω_mid Ω_p A pairs nestedPairs shrPairs links k k_shr
-      hm hA hnoLoans hwaits hrel hrelProjs hshr huniq =>
+      hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hnotStatic =>
     rw [taintAbsIds_removeWaitsOnAll,
       ← taintAbsIds_applyReorgEndAbsNestedITree ids b A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr,
       ← taintAbsIds_abs, taintAbsIds_removeAbs]
@@ -2390,10 +2558,11 @@ theorem taintAbsIds_reorgITreeM {E : Effect} {R : Type} (ids : List AbsId) (b : 
         (by simpa [taintAbsOf_projs] using taintAbsIds_releaseAbsProjsI ids b hrelProjs)
         (by simpa only [taintAbsOf_absId] using hshr')
         (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+        (by simpa using hnotStatic)
   | @splitPendingMutBorrow Ω Ω₁ Ω₂ h_loan h_borrow pipeId A_pipe ℓ τ_in v_gb R_reg pre_p suf_p k
       hloan hloanAbs hbor hnb hna hborTy hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe
       hsplitOK hnoOtherPend hwaitsPipe =>
-    rw [taintAbsIds_splitPendingResult ids b Ω₂ hpipe,
+    rw [taintAbsIds_splitPendingResult ids b Ω₂ hpipe huniqPipe,
       ← taintAbsIds_applyReorgSplitPendingMutITree ids b Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k]
     simpa only [taintAbsOf_vals] using ReorgITreeM.splitPendingMutBorrow
       (Ω₁ := taintAbsIds ids b Ω₁) (A_pipe := taintAbsOf ids b A_pipe)
@@ -2438,6 +2607,45 @@ theorem taintAbsIds_reorgITreeM {E : Effect} {R : Type} (ids : List AbsId) (b : 
         rw [taintAbsIds_abs] at hB
         rcases List.mem_map.mp hB with ⟨B₀, hB₀, rfl⟩
         exact hnoPendNestedBor ℓ_m hℓ B₀ hB₀ p (by simpa using hp))
+  | @dropStaticMut Ω Ω' h_bor ℓ v_plain A τ k hlook hnb hna hpl hA hst hloan hnoBor hnr hupd =>
+    exact .dropStaticMut (A := taintAbsOf ids b A)
+      (by simpa [taintAbsIds_lookup] using hlook) hnb hna hpl
+      (by rw [taintAbsIds_abs]; exact List.mem_map_of_mem hA)
+      (by simpa using hst) (by simpa using hloan) hnoBor hnr
+      (by simp [taintAbsIds_update, hupd])
+  | @dropStaticLoanMut Ω A ℓ τ pre suf k hA hst hvals hnoBor hfl huniq =>
+    rw [taintAbsIds_updateAbsVals]
+    simpa only [taintAbsOf_absId] using ReorgITreeM.dropStaticLoanMut
+      (Ω := taintAbsIds ids b Ω) (A := taintAbsOf ids b A)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hst) (by simpa using hvals)
+      (by simpa [taintAbsIds_containsBorrowMut] using hnoBor)
+      (by simpa only [taintAbsOf_absId, ← taintAbsIds_updateAbsVals, taintAbsIds_freshLoan] using hfl)
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+  | @freezeStatic Ω Ω₁ h_bor ℓ_leak ℓ_s v_plain A τ pre suf k
+      hlook hnb hna hpt hupd hnbm hA hst hvals hnoBor hnr huniq hfl hnbr =>
+    rw [taintAbsIds_updateAbsVals]
+    simpa only [taintAbsOf_absId] using ReorgITreeM.freezeStatic
+      (Ω := taintAbsIds ids b Ω) (Ω₁ := taintAbsIds ids b Ω₁) (A := taintAbsOf ids b A)
+      (by simpa [taintAbsIds_lookup] using hlook) hnb hna hpt
+      (by simp [taintAbsIds_update, hupd])
+      (by simpa [taintAbsIds_containsBorrowMut] using hnbm)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hst) (by simpa using hvals) hnoBor hnr
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+      (by simpa only [taintAbsOf_absId, ← taintAbsIds_updateAbsVals, taintAbsIds_freshLoan] using hfl)
+      (by simpa [taintAbsIds_containsBorrowRes] using hnbr)
+  | @clearStaticAbs Ω A k hA hst hempty hwaits hnoWaiter huniq =>
+    rw [taintAbsIds_removeAbs]
+    simpa only [taintAbsOf_absId] using ReorgITreeM.clearStaticAbs
+      (Ω := taintAbsIds ids b Ω) (A := taintAbsOf ids b A)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hst) (by simpa [taintAbsOf_vals, taintAbsOf_projs] using hempty)
+      (by simpa using hwaits)
+      (fun C hC => by
+        rw [taintAbsIds_abs] at hC; rcases List.mem_map.mp hC with ⟨C₀, hC₀, rfl⟩
+        simpa [taintAbsOf_waitsOn, taintAbsOf_absId] using hnoWaiter C₀ hC₀)
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none => exact .none
   | congr _ heq ih => exact .congr ih heq
@@ -2533,9 +2741,9 @@ inductive StateRelTaintOk (ids : List AbsId) (b : Bool) :
         hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut
         hnoUncancMut hnoUncancProj hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀
         hnoCancelBorrow hnoCancelLoan)
-  | absTaintNoPureShr {E R Ω_l A} {k_r : ContITree E R} {hA hfalse huniq hnoPureWaiter} :
+  | absTaintNoPureShr {E R Ω_l A} {k_r : ContITree E R} {hA hfalse huniq hnoPureWaiter hnotStatic} :
       StateRelTaintOk ids b (.absTaintNoPureShr (Ω_l := Ω_l) (A := A) (k_r := k_r)
-        hA hfalse huniq hnoPureWaiter)
+        hA hfalse huniq hnoPureWaiter hnotStatic)
   | clearAbs {E R Ω_l A} {k_r : ContITree E R} {hA hempty hwaits hnoWaiter huniq} :
       StateRelTaintOk ids b (.clearAbs (Ω_l := Ω_l) (A := A) (k_r := k_r)
         hA hempty hwaits hnoWaiter huniq)
@@ -2560,17 +2768,17 @@ inductive StateRelTaintOk (ids : List AbsId) (b : Bool) :
   | reborrowSharedLoan {E R Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions}
       {k_r : ContITree E R} {f_v}
       {hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner huniqInner huniq
-        hfreshSplits hneSplits hnodupSplits hrewSplits}
+        hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg}
       (hnin : b = true → absId ∉ ids) :
       StateRelTaintOk ids b (.reborrowSharedLoan (Ω_l := Ω_l) (Ω₁ := Ω₁) (Ω₂ := Ω₂) (Ω₃ := Ω₃)
         (h_loan := h_loan) (ℓ₀ := ℓ₀) (ℓ₁ := ℓ₁) (v := v) (v_keep := v_keep) (v_fresh := v_fresh)
         (splits := splits) (absId := absId) (regions := regions) (k_r := k_r) (f_v := f_v)
         hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner huniqInner huniq
-        hfreshSplits hneSplits hnodupSplits hrewSplits)
+        hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg)
   | absEndSharedLoan {E R Ω_l Ω_r h ℓ v} {k_r : ContITree E R}
-      {hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr} :
+      {hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotStatic} :
       StateRelTaintOk ids b (.absEndSharedLoan (Ω_l := Ω_l) (Ω_r := Ω_r) (h := h) (ℓ := ℓ) (v := v)
-        (k_r := k_r) hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr)
+        (k_r := k_r) hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotStatic)
   | absEndSharedLoanDrop {E R Ω_l A ℓ v pre suf} {k_r : ContITree E R}
       {hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan} :
       StateRelTaintOk ids b (.absEndSharedLoanDrop (Ω_l := Ω_l) (A := A) (ℓ := ℓ) (v := v)
@@ -2582,13 +2790,13 @@ inductive StateRelTaintOk (ids : List AbsId) (b : Bool) :
   | reborrowSharedBorrow {E R Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions}
       {k_r : ContITree E R} {f_v}
       {hloan hpart hfreshLoan hfreshAbs hupd hrew he hnodupInner huniqInner huniq
-        hfreshSplits hneSplits hnodupSplits hrewSplits}
+        hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg}
       (hnin : b = true → absId ∉ ids) :
       StateRelTaintOk ids b (.reborrowSharedBorrow (Ω_l := Ω_l) (Ω₁ := Ω₁) (Ω₂ := Ω₂) (Ω_r := Ω_r)
         (h_loan := h_loan) (ℓ₀ := ℓ₀) (ℓ₁ := ℓ₁) (v := v) (v_keep := v_keep) (v_fresh := v_fresh)
         (splits := splits) (absId := absId) (regions := regions) (k_r := k_r) (f_v := f_v)
         hloan hpart hfreshLoan hfreshAbs hupd hrew he hnodupInner huniqInner huniq
-        hfreshSplits hneSplits hnodupSplits hrewSplits)
+        hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg)
   | absClearValue {E R Ω_l A v pre suf} {k_r : ContITree E R} {hA hplain hvals huniq} :
       StateRelTaintOk ids b (.absClearValue (Ω_l := Ω_l) (A := A) (v := v) (pre := pre) (suf := suf)
         (k_r := k_r) hA hplain hvals huniq)
@@ -2622,12 +2830,12 @@ inductive StateRelTaintOk (ids : List AbsId) (b : Bool) :
         (v₁ := v₁) (v₂ := v₂) (k_r := k_r) hv hlook hupd hty huniq hnotInBor)
   | toSymbolicWithBorrows {E R Ω_l Ω_mid h v σ τ absId regions As} {k_r : ContITree E R} {f_v}
       {hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs he hsize hty
-        huniq hnoRefInRef hnoSymB haddr hnr}
+        huniq hnoRefInRef hnoSymB haddr hnr hnoStaticReg hnoStaticTy}
       (hnin : b = true → absId ∉ ids) :
       StateRelTaintOk ids b (.toSymbolicWithBorrows (Ω_l := Ω_l) (Ω_mid := Ω_mid) (h := h) (v := v) (σ := σ)
         (τ := τ) (absId := absId) (regions := regions) (As := As) (k_r := k_r) (f_v := f_v)
         hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs he hsize hty
-        huniq hnoRefInRef hnoSymB haddr hnr)
+        huniq hnoRefInRef hnoSymB haddr hnr hnoStaticReg hnoStaticTy)
   | substSymB {E R Ω_l σ_new σ_old} {k_r : ContITree E R} {hbound hfresh hvals} :
       StateRelTaintOk ids b (.substSymB (Ω_l := Ω_l) (σ_new := σ_new) (σ_old := σ_old) (k_r := k_r)
         hbound hfresh hvals)
@@ -2635,14 +2843,14 @@ inductive StateRelTaintOk (ids : List AbsId) (b : Bool) :
       {k_r : ContITree E R} {f_v}
       {hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym hupd htoAbs he
         hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB
-        haddr hnr hmove}
+        haddr hnr hmove hnoStaticReg hnoStaticTy}
       (hnin : b = true → id_outer ∉ ids ∧ id_pipe ∉ ids ∧ id_main ∉ ids) :
       StateRelTaintOk ids b (.joinNestedMutBor (Ω_l := Ω_l) (Ω_mid := Ω_mid) (h := h) (ℓ₀ := ℓ₀) (ℓ_pp := ℓ_pp)
         (v₀ := v₀) (σ_pp := σ_pp) (τ_in := τ_in) (id_outer := id_outer) (id_pipe := id_pipe) (id_main := id_main)
         (regions_outer := regions_outer) (As := As) (k_r := k_r) (f_v := f_v)
         hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym hupd htoAbs he
         hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB
-        haddr hnr hmove)
+        haddr hnr hmove hnoStaticReg hnoStaticTy)
   | splitProjLoans {E R Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf} {k_r : ContITree E R}
       {hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal} :
       StateRelTaintOk ids b (.splitProjLoans (Ω_l := Ω_l) (A := A) (σ := σ) (τ := τ) (τ₁ := τ₁) (τ₂ := τ₂)
@@ -2653,6 +2861,23 @@ inductive StateRelTaintOk (ids : List AbsId) (b : Bool) :
       StateRelTaintOk ids b (.splitProjBorrows (Ω_l := Ω_l) (A := A) (σ := σ) (τ := τ) (τ₁ := τ₁) (τ₂ := τ₂)
         (Rs := Rs) (R₁ := R₁) (R₂ := R₂) (pre := pre) (suf := suf) (k_r := k_r)
         hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh)
+  | dropStaticMut {E R Ω_l Ω_r h_bor ℓ v_plain A τ} {k_r : ContITree E R}
+      {hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd} :
+      StateRelTaintOk ids b (.dropStaticMut (Ω_l := Ω_l) (Ω_r := Ω_r) (h_bor := h_bor)
+        (ℓ := ℓ) (v_plain := v_plain) (A := A) (τ := τ) (k_r := k_r)
+        hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd)
+  | dropStaticLoanMut {E R Ω_l A ℓ τ pre suf} {k_r : ContITree E R}
+      {hA hstatic hvals hnoBor hfreshLoan huniq} :
+      StateRelTaintOk ids b (.dropStaticLoanMut (Ω_l := Ω_l) (A := A) (ℓ := ℓ) (τ := τ)
+        (pre := pre) (suf := suf) (k_r := k_r) hA hstatic hvals hnoBor hfreshLoan huniq)
+  | dropStaticShr {E R Ω_l Ω_r h ℓ_s τ A} {k_r : ContITree E R}
+      {hlook hnotInBor hnotInAbs hA hstatic hloan hupd} :
+      StateRelTaintOk ids b (.dropStaticShr (Ω_l := Ω_l) (Ω_r := Ω_r) (h := h) (ℓ_s := ℓ_s)
+        (τ := τ) (A := A) (k_r := k_r) hlook hnotInBor hnotInAbs hA hstatic hloan hupd)
+  | introEmptyAbs {E R Ω_l absId regions} {k_r : ContITree E R} {hfresh hstaticReg}
+      (hnin : b = true → regions.contains staticRegion = Bool.false → absId ∉ ids) :
+      StateRelTaintOk ids b (.introEmptyAbs (Ω_l := Ω_l) (absId := absId) (regions := regions)
+        (k_r := k_r) hfresh hstaticReg)
   | congr {E R Ω_l Ω_r} {k_r k_l k_l' : ContITree E R} {hrel : StateRelITree Ω_l Ω_r k_r k_l}
       (heq : ∀ ρ, k_l' ρ = k_l ρ) :
       StateRelTaintOk ids b hrel → StateRelTaintOk ids b (.congr hrel heq)
@@ -2675,8 +2900,8 @@ theorem StateRelTaintOk.of_false (ids : List AbsId) {E : Effect} {R : Type} {Ω�
     exact @StateRelTaintOk.mergeAbsWaits ids false E R Ω_l A₀ A₁ A k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 (fun hb => by cases hb)
   | @mergeParentChildWaits Ω_l A₀ A₁ A' k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 =>
     exact @StateRelTaintOk.mergeParentChildWaits ids false E R Ω_l A₀ A₁ A' k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 (fun hb => by cases hb)
-  | @absTaintNoPureShr Ω_l A k_r a1 a2 a3 a4 =>
-    exact @StateRelTaintOk.absTaintNoPureShr ids false E R Ω_l A k_r a1 a2 a3 a4
+  | @absTaintNoPureShr Ω_l A k_r a1 a2 a3 a4 a5 =>
+    exact @StateRelTaintOk.absTaintNoPureShr ids false E R Ω_l A k_r a1 a2 a3 a4 a5
   | @clearAbs Ω_l A k_r a1 a2 a3 a4 a5 =>
     exact @StateRelTaintOk.clearAbs ids false E R Ω_l A k_r a1 a2 a3 a4 a5
   | @freshMutLoan Ω_l Ω₁ h v ℓ τ u k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 =>
@@ -2687,16 +2912,16 @@ theorem StateRelTaintOk.of_false (ids : List AbsId) {E : Effect} {R : Type} {Ω�
     exact @StateRelTaintOk.reborrowMutBorrow ids false E R Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
   | @freshSharedBorrow Ω_l h ℓ v u τ k_r f_v a1 a2 a3 a4 =>
     exact @StateRelTaintOk.freshSharedBorrow ids false E R Ω_l h ℓ v u τ k_r f_v a1 a2 a3 a4
-  | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 =>
-    exact @StateRelTaintOk.reborrowSharedLoan ids false E R Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 (fun hb => by cases hb)
-  | @absEndSharedLoan Ω_l Ω_r h ℓ v k_r a1 a2 a3 a4 a5 a6 a7 =>
-    exact @StateRelTaintOk.absEndSharedLoan ids false E R Ω_l Ω_r h ℓ v k_r a1 a2 a3 a4 a5 a6 a7
+  | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 =>
+    exact @StateRelTaintOk.reborrowSharedLoan ids false E R Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 (fun hb => by cases hb)
+  | @absEndSharedLoan Ω_l Ω_r h ℓ v k_r a1 a2 a3 a4 a5 a6 a7 a8 =>
+    exact @StateRelTaintOk.absEndSharedLoan ids false E R Ω_l Ω_r h ℓ v k_r a1 a2 a3 a4 a5 a6 a7 a8
   | @absEndSharedLoanDrop Ω_l A ℓ v pre suf k_r a1 a2 a3 a4 a5 a6 a7 =>
     exact @StateRelTaintOk.absEndSharedLoanDrop ids false E R Ω_l A ℓ v pre suf k_r a1 a2 a3 a4 a5 a6 a7
   | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf k_r a1 a2 a3 a4 =>
     exact @StateRelTaintOk.absEndDupSharedBorrow ids false E R Ω_l A ℓ τ₁ τ₂ pre suf k_r a1 a2 a3 a4
-  | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 =>
-    exact @StateRelTaintOk.reborrowSharedBorrow ids false E R Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 (fun hb => by cases hb)
+  | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 =>
+    exact @StateRelTaintOk.reborrowSharedBorrow ids false E R Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_k v_f sp aid regs k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 (fun hb => by cases hb)
   | @absClearValue Ω_l A v pre suf k_r a1 a2 a3 a4 =>
     exact @StateRelTaintOk.absClearValue ids false E R Ω_l A v pre suf k_r a1 a2 a3 a4
   | @absClearSymB Ω_l A σ τ pre suf k_r a1 a2 a3 =>
@@ -2717,16 +2942,24 @@ theorem StateRelTaintOk.of_false (ids : List AbsId) {E : Effect} {R : Type} {Ω�
     exact @StateRelTaintOk.botCongr ids false E R Ω_l Ω_r h τ₁ τ₂ k_r a1 a2 a3 a4 a5
   | @borrowCongr Ω_l Ω_r h ℓ τ₁ τ₂ v₁ v₂ k_r a1 a2 a3 a4 a5 a6 =>
     exact @StateRelTaintOk.borrowCongr ids false E R Ω_l Ω_r h ℓ τ₁ τ₂ v₁ v₂ k_r a1 a2 a3 a4 a5 a6
-  | @toSymbolicWithBorrows Ω_l Ω_m h v σ τ aid regs As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 =>
-    exact @StateRelTaintOk.toSymbolicWithBorrows ids false E R Ω_l Ω_m h v σ τ aid regs As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 (fun hb => by cases hb)
+  | @toSymbolicWithBorrows Ω_l Ω_m h v σ τ aid regs As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 =>
+    exact @StateRelTaintOk.toSymbolicWithBorrows ids false E R Ω_l Ω_m h v σ τ aid regs As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 (fun hb => by cases hb)
   | @substSymB Ω_l σ_n σ_o k_r a1 a2 a3 =>
     exact @StateRelTaintOk.substSymB ids false E R Ω_l σ_n σ_o k_r a1 a2 a3
-  | @joinNestedMutBor Ω_l Ω_m h ℓ₀ ℓ_p v₀ σ_p τ_i id_o id_p id_m ro As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 =>
-    exact @StateRelTaintOk.joinNestedMutBor ids false E R Ω_l Ω_m h ℓ₀ ℓ_p v₀ σ_p τ_i id_o id_p id_m ro As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 (fun hb => by cases hb)
+  | @joinNestedMutBor Ω_l Ω_m h ℓ₀ ℓ_p v₀ σ_p τ_i id_o id_p id_m ro As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 =>
+    exact @StateRelTaintOk.joinNestedMutBor ids false E R Ω_l Ω_m h ℓ₀ ℓ_p v₀ σ_p τ_i id_o id_p id_m ro As k_r f_v a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 (fun hb => by cases hb)
   | @splitProjLoans Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 =>
     exact @StateRelTaintOk.splitProjLoans ids false E R Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11
   | @splitProjBorrows Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 =>
     exact @StateRelTaintOk.splitProjBorrows ids false E R Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
+  | @dropStaticMut Ω_l Ω_r h_bor ℓ v_plain A τ k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 =>
+    exact @StateRelTaintOk.dropStaticMut ids false E R Ω_l Ω_r h_bor ℓ v_plain A τ k_r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
+  | @dropStaticLoanMut Ω_l A ℓ τ pre suf k_r a1 a2 a3 a4 a5 a6 =>
+    exact @StateRelTaintOk.dropStaticLoanMut ids false E R Ω_l A ℓ τ pre suf k_r a1 a2 a3 a4 a5 a6
+  | @dropStaticShr Ω_l Ω_r h ℓ_s τ A k_r a1 a2 a3 a4 a5 a6 a7 =>
+    exact @StateRelTaintOk.dropStaticShr ids false E R Ω_l Ω_r h ℓ_s τ A k_r a1 a2 a3 a4 a5 a6 a7
+  | @introEmptyAbs Ω_l absId regions k_r a1 a2 =>
+    exact @StateRelTaintOk.introEmptyAbs ids false E R Ω_l absId regions k_r a1 a2 (fun hb _ => by cases hb)
   | @congr Ω_l Ω_r k_r k_l k_l' _ heq ih => exact .congr heq ih
 
 theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R : Type}
@@ -2917,17 +3150,42 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
         rw [taintAbsIds_abs] at hC; rcases List.mem_map.mp hC with ⟨C₀, hC₀, rfl⟩
         simpa [taintAbsOf_containsLoanMut] using
           hnoCancelLoan ℓ τ R ⟨C₀, hC₀, by simpa using hmem⟩ (by simpa using hl))
-  | @absTaintNoPureShr Ω_l A k_r hA hfalse huniq hnoPureWaiter =>
+  | @absTaintNoPureShr Ω_l A k_r hA hfalse huniq hnoPureWaiter hnotStatic =>
     cases b with
-    | false => exact .absTaintNoPureShr hA hfalse huniq hnoPureWaiter
+    | false => exact .absTaintNoPureShr hA hfalse huniq hnoPureWaiter hnotStatic
     | true =>
       by_cases hm : A.absId ∈ ids
-      · rw [taintAbsIds_updateAbsNoPureShr_mem_true Ω_l hm Bool.true]
-        exact .refl _ _
+      · cases hs : A.regions.contains staticRegion with
+        | false =>
+          rw [taintAbsIds_updateAbsNoPureShr_mem_true Ω_l hm Bool.true (fun B hB hid => by
+            have hEq := eq_of_findAbs?_of_uniqueAbsAt hA huniq hB hid
+            subst hEq; exact hs)]
+          exact .refl _ _
+        | true =>
+          have hupdEq : taintAbsIds ids true (Ω_l.updateAbsNoPureShr A.absId Bool.true) =
+              (taintAbsIds ids true Ω_l).updateAbsNoPureShr A.absId Bool.true := by
+            have huniq' := huniq
+            rcases Ω_l with ⟨env, abs⟩
+            dsimp only [taintAbsIds_true, State.updateAbsNoPureShr]
+            simp only [State.mk.injEq, true_and, List.map_map, Function.comp_def]
+            apply List.map_congr_left; intro B hB
+            by_cases heq : B.absId = A.absId
+            · have hEq := eq_of_findAbs?_of_uniqueAbsAt hA huniq' hB heq
+              subst hEq
+              have hs_mem : staticRegion ∈ B.regions := List.contains_iff_mem.mp hs
+              simp [taintAbsOf, taintAbsNoPureShr, hm, hs_mem]
+            · simp [heq]
+          rw [hupdEq]
+          refine .absTaintNoPureShr (A := A)
+            (by simp [taintAbsIds_findAbs?, hA, taintAbsOf, taintAbsNoPureShr_of_containsStatic true hs])
+            hfalse (by simpa [taintAbsIds_uniqueAbsAt] using huniq) (fun C hC hmem => ?_) hnotStatic
+          rw [taintAbsIds_abs] at hC; rcases List.mem_map.mp hC with ⟨C₀, hC₀, rfl⟩
+          simp only [taintAbsOf_waitsOn] at hmem
+          simp [taintAbsOf_noPureShr, hnoPureWaiter C₀ hC₀ hmem]
       · rw [taintAbsIds_updateAbsNoPureShr_not_mem ids Bool.true Ω_l hm Bool.true]
         refine .absTaintNoPureShr (A := A)
           (by simp [taintAbsIds_findAbs?, hA, taintAbsOf_not_mem true hm]) hfalse
-          (by simpa [taintAbsIds_uniqueAbsAt] using huniq) (fun C hC hmem => ?_)
+          (by simpa [taintAbsIds_uniqueAbsAt] using huniq) (fun C hC hmem => ?_) hnotStatic
         rw [taintAbsIds_abs] at hC; rcases List.mem_map.mp hC with ⟨C₀, hC₀, rfl⟩
         simp only [taintAbsOf_waitsOn] at hmem
         simp [taintAbsOf_noPureShr, hnoPureWaiter C₀ hC₀ hmem]
@@ -2987,7 +3245,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
       (taintAbsIds_holeOrValITree ids b he) hty
   | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions
       k_r f_v hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner
-      huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hnin =>
+      huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg hnin =>
     have hupd' : (taintAbsIds ids b Ω_l).update h_loan (.loanShr ℓ₁ v_fresh) =
         some (taintAbsIds ids b Ω₁) := by simp [taintAbsIds_update, hupd]
     have hpush : taintAbsIds ids b
@@ -3014,14 +3272,15 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
           huniqInner Ω_c₀ hupd_c₀ ℓ' hmem)
       (by simpa [taintAbsIds_uniqueAbsIn] using huniq)
       (fun p hp => (taintAbsIds_freshLoan ids b Ω_l p.2).mpr (hfreshSplits p hp))
-      hneSplits hnodupSplits (taintAbsIds_rewriteBorrowShrList ids b hrewSplits)
-  | @absEndSharedLoan Ω_l Ω_r h_hole ℓ v k_r hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr =>
+      hneSplits hnodupSplits (taintAbsIds_rewriteBorrowShrList ids b hrewSplits) hnoStaticReg
+  | @absEndSharedLoan Ω_l Ω_r h_hole ℓ v k_r hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotStatic =>
     have hupd' : (taintAbsIds ids b Ω_l).update h_hole v = some (taintAbsIds ids b Ω_r) := by
       simp [taintAbsIds_update, hupd]
     exact .absEndSharedLoan hinAbs (by simpa [taintAbsIds_lookup] using hlook)
       (by simpa [taintAbsIds_containsBorrowShrRes] using hnoBor) hupd'
       ((taintAbsIds_freshLoan ids b Ω_r ℓ).mpr hfreshLoan)
       (by simpa [taintAbsIds_uniqueAbsIn] using huniq) hnoTopBsr
+      (by simpa [taintAbsIds_insideStaticAbs] using hnotStatic)
   | @absEndSharedLoanDrop Ω_l A ℓ v pre suf k_r hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan =>
     rw [taintAbsIds_updateAbsVals]
     simpa only [taintAbsOf_absId] using StateRelITree.absEndSharedLoanDrop
@@ -3042,7 +3301,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
       (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
   | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions
       k_r f_v hloan hpart hfreshLoan hfreshAbs hupd hrew he hnodupInner huniqInner huniq
-      hfreshSplits hneSplits hnodupSplits hrewSplits hnin =>
+      hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg hnin =>
     have hupd' : (taintAbsIds ids b Ω_l).update h_loan (.loanShr ℓ₀ v_keep) =
         some (taintAbsIds ids b Ω₁) := by simp [taintAbsIds_update, hupd]
     have hpush : taintAbsIds ids b
@@ -3064,7 +3323,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
           huniqInner Ω_c₀ hupd_c₀ ℓ' hmem)
       (by simpa [taintAbsIds_uniqueAbsIn] using huniq)
       (fun p hp => (taintAbsIds_freshLoan ids b Ω_l p.2).mpr (hfreshSplits p hp))
-      hneSplits hnodupSplits (taintAbsIds_rewriteBorrowShrList ids b hrewSplits)
+      hneSplits hnodupSplits (taintAbsIds_rewriteBorrowShrList ids b hrewSplits) hnoStaticReg
   | @absClearValue Ω_l A v pre suf k_r hA hplain hvals huniq =>
     rw [taintAbsIds_updateAbsVals]
     simpa only [taintAbsOf_absId] using StateRelITree.absClearValue
@@ -3128,7 +3387,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
       (by simpa [taintAbsIds_uniqueAbsIn] using huniq) hnotInBor
   | @toSymbolicWithBorrows Ω_l Ω_mid h_hole v σ τ absId regions As k_r f_v
       hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs
-      he hsize hty huniq hnoRefInRef hnoSymB haddr hnr hnin =>
+      he hsize hty huniq hnoRefInRef hnoSymB haddr hnr hnoStaticReg hnoStaticTy hnin =>
     have hupd' : (taintAbsIds ids b Ω_l).update h_hole (.symB σ τ) = some (taintAbsIds ids b Ω_mid) := by
       simp [taintAbsIds_update, hupd]
     have hpush : taintAbsIds ids b (Ω_mid.pushAbs
@@ -3143,7 +3402,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
       hnotInBor hnotInAbs ((taintAbsIds_freshSym ids b Ω_l σ).mpr hfreshSym)
       ((taintAbsIds_freshAbsId ids b Ω_l absId).mpr hfreshAbs) hupd' htoAbs
       (taintAbsIds_holeOrValITree ids b he) hsize hty
-      (by simpa [taintAbsIds_uniqueAbsIn] using huniq) hnoRefInRef hnoSymB haddr hnr
+      (by simpa [taintAbsIds_uniqueAbsIn] using huniq) hnoRefInRef hnoSymB haddr hnr hnoStaticReg hnoStaticTy
   | @substSymB Ω_l σ_new σ_old k_r hbound hfresh hvals =>
     rw [taintAbsIds_substSymB]
     exact .substSymB (by simpa [taintAbsIds_containsSym] using hbound)
@@ -3152,7 +3411,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
   | @joinNestedMutBor Ω_l Ω_mid h_hole ℓ₀ ℓ_pp v₀ σ_pp τ_in id_outer id_pipe id_main regions_outer As
       k_r f_v hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym hupd htoAbs he
       hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm hsize hty huniq hnoRefInRef hnoSymB
-      haddr hnr hmove hnin =>
+      haddr hnr hmove hnoStaticReg hnoStaticTy hnin =>
     have hupd' : (taintAbsIds ids b Ω_l).update h_hole (.borrowMut ℓ_pp (.symB σ_pp τ_in)) =
         some (taintAbsIds ids b Ω_mid) := by simp [taintAbsIds_update, hupd]
     have hpush : ∀ Ω A (hn : b = true → A.absId ∉ ids),
@@ -3168,7 +3427,7 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
       ((taintAbsIds_freshAbsId ids b Ω_mid id_pipe).mpr hfreshPipe)
       ((taintAbsIds_freshAbsId ids b Ω_mid id_main).mpr hfreshMain)
       hne_op hne_om hne_pm hsize hty (by simpa [taintAbsIds_uniqueAbsIn] using huniq)
-      hnoRefInRef hnoSymB haddr hnr hmove
+      hnoRefInRef hnoSymB haddr hnr hmove hnoStaticReg hnoStaticTy
   | @splitProjLoans Ω_l A σ τ τ₁ τ₂ Rs R₁ R₂ pre suf k_r
       hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal =>
     rw [taintAbsIds_updateAbsProjs,
@@ -3192,6 +3451,48 @@ theorem taintAbsIds_stateRelITree (ids : List AbsId) (b : Bool) {E : Effect} {R 
       (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
       (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
       (by simpa [taintAbsOf_projs] using hprojs) hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh
+  | @dropStaticMut Ω_l Ω_r h_bor ℓ v_plain A τ k_r
+      hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd =>
+    exact .dropStaticMut (A := taintAbsOf ids b A)
+      (by simpa [taintAbsIds_lookup] using hlook) hnotInBor hnotInAbs hplain
+      (by rw [taintAbsIds_abs]; exact List.mem_map_of_mem hA)
+      (by simpa using hstatic) (by simpa using hloan) hnoBor hnr
+      (by simp [taintAbsIds_update, hupd])
+  | @dropStaticLoanMut Ω_l A ℓ τ pre suf k_r hA hstatic hvals hnoBor hfreshLoan huniq =>
+    rw [taintAbsIds_updateAbsVals]
+    simpa only [taintAbsOf_absId] using StateRelITree.dropStaticLoanMut
+      (Ω_l := taintAbsIds ids b Ω_l) (A := taintAbsOf ids b A)
+      (by simp [taintAbsOf_absId, taintAbsIds_findAbs?, hA])
+      (by simpa using hstatic) (by simpa using hvals)
+      (by simpa [taintAbsIds_containsBorrowMut] using hnoBor)
+      (by simpa only [taintAbsOf_absId, ← taintAbsIds_updateAbsVals, taintAbsIds_freshLoan] using hfreshLoan)
+      (by simpa [taintAbsIds_uniqueAbsAt, taintAbsOf_absId] using huniq)
+  | @dropStaticShr Ω_l Ω_r h_hole ℓ_s τ A k_r
+      hlook hnotInBor hnotInAbs hA hstatic hloan hupd =>
+    exact .dropStaticShr (A := taintAbsOf ids b A)
+      (by simpa [taintAbsIds_lookup] using hlook) hnotInBor hnotInAbs
+      (by rw [taintAbsIds_abs]; exact List.mem_map_of_mem hA)
+      (by simpa using hstatic) (by simpa [RegionAbs.containsLoanShr] using hloan)
+      (by simp [taintAbsIds_update, hupd])
+  | @introEmptyAbs Ω_l absId regions k_r hfresh hstaticReg hnin =>
+    have hpush : taintAbsIds ids b
+          (Ω_l.pushAbs { absId := absId, regions := regions, vals := [] }) =
+        (taintAbsIds ids b Ω_l).pushAbs
+          { absId := absId, regions := regions, vals := [] } := by
+      cases b with
+      | false => rfl
+      | true =>
+        cases hs : regions.contains staticRegion with
+        | false => exact taintAbsIds_pushAbs ids true Ω_l (hnin rfl hs)
+        | true =>
+          rw [taintAbsIds_pushAbs_taintAbsOf]
+          congr 1
+          dsimp only [taintAbsOf]
+          split
+          · exact taintAbsNoPureShr_of_containsStatic true hs
+          · rfl
+    rw [hpush]
+    exact .introEmptyAbs ((taintAbsIds_freshAbsId ids b Ω_l absId).mpr hfresh) hstaticReg
   | @congr Ω_l Ω_r k_r k_l k_l' _ heq _ ih => exact .congr ih heq
 
 /-- Map `taintAbsIds ids b` over outcome states. -/

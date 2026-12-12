@@ -106,7 +106,8 @@ noncomputable def idCellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : FnSe
     prog fnEnv θ_cellInt idGenDeriv idFinalHint
 
 private theorem idCell_wf : FunDeclFlatSubstWF idGenDecl θ_cellInt := by
-  refine ⟨validTySubst_id_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
+  refine ⟨validTySubst_id_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
+    by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp _; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; simp at hnb
   · intro tp htp r_tp hr; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide
@@ -176,7 +177,8 @@ noncomputable def swapCellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : Fn
     prog fnEnv θ_cellInt swapGenDeriv swapFinalHint
 
 private theorem swapCell_wf : FunDeclFlatSubstWF swapGenDecl θ_cellInt := by
-  refine ⟨validTySubst_swap_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
+  refine ⟨validTySubst_swap_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
+    by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp _; simp only [swapGenDecl, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; simp only [swapGenDecl, List.mem_singleton] at htp; subst htp; simp at hnb
   · intro tp htp r_tp hr; simp only [swapGenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide
@@ -266,7 +268,8 @@ noncomputable def fMut2CellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : F
     prog fnEnv θ_cellInt fMut2GenDeriv fMut2FinalHint
 
 private theorem fMut2Cell_wf : FunDeclFlatSubstWF fMut2GenDecl θ_cellInt := by
-  refine ⟨validTySubst_fMut2_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
+  refine ⟨validTySubst_fMut2_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
+    by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp _; simp only [fMut2GenDecl, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; simp only [fMut2GenDecl, List.mem_singleton] at htp; subst htp; simp at hnb
   · intro tp htp r_tp hr; simp only [fMut2GenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide
@@ -357,7 +360,8 @@ noncomputable def chooseCellSem (prog : LLBCSharp.Prog) (fnEnv : FnEnv SpecE) : 
     prog fnEnv θ_cellInt chooseGenDeriv chooseFinalHint
 
 private theorem chooseCell_wf : FunDeclFlatSubstWF chooseGenDecl θ_cellInt := by
-  refine ⟨validTySubst_choose_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
+  refine ⟨validTySubst_choose_cellInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
+    by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp _; simp only [chooseGenDecl, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; simp only [chooseGenDecl, List.mem_singleton] at htp; subst htp; simp at hnb
   · intro tp htp r_tp hr; simp only [chooseGenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide

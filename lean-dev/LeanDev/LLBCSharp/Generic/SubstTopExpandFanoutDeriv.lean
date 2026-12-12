@@ -929,7 +929,91 @@ def FunDeclFlatSubstWFExpandFanout (gfd : GFunDecl) (θ : TySubst) : Prop :=
   adtTyArgsNoBorrowsEF gfd.tyParams gfd.retTy = true ∧
   gfd.outlives = [] ∧
   (∀ tp ∈ gfd.tyParams, tp.noBorrows = false →
-    (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true → tp.outlivesRegions = [])
+    (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true → tp.outlivesRegions = []) ∧
+  gfd.regions.contains LLBCSharp.staticRegion = false ∧
+  (implicitRegsGen gfd.tyParams).contains LLBCSharp.staticRegion = false ∧
+  (∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+  (∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+  gfd.retTy.staticShapeOkOf gfd.tyParams = true ∧
+  gfd.body.staticShapeOkOf gfd.tyParams = true
+
+/-- Decidable checker for `FunDeclFlatSubstWFExpandFanout`. -/
+def funDeclFlatSubstWFExpandFanoutBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
+  validTySubstMultiBool gfd.tyParams gfd.regions θ &&
+  decide (gfd.tyParams.map TyParamDecl.id).Nodup &&
+  gfd.tyParams.all (fun tp => tp.noBorrows || tp.implicitRegion.isSome) &&
+  gfd.tyParams.all (fun tp => !tp.noBorrows || tp.implicitRegion.isNone) &&
+  gfd.tyParams.all (fun tp => match tp.implicitRegion with
+    | none => true | some r_tp => !gfd.regions.contains r_tp) &&
+  gfd.tyParams.all (fun tp => gfd.tyParams.all (fun tp' =>
+    (tp'.id == tp.id) || !tp.implicitRegion.isSome || (tp'.implicitRegion != tp.implicitRegion))) &&
+  gfd.tyParams.all (fun tp => tp.noBorrows ||
+    flatTvarShapeOkExpandFanout (LLBCSharp.toSymbolicTy (θ tp.id))) &&
+  gfd.params.all (fun p => tvarInEF gfd.tyParams p.2) &&
+  tvarInEF gfd.tyParams gfd.retTy &&
+  gfd.params.all (fun p => explicitRegsInEF gfd.regions p.2) &&
+  explicitRegsInEF gfd.regions gfd.retTy &&
+  gfd.params.all (fun p => noMutAroundBorrowsEF gfd.tyParams θ p.2) &&
+  noMutAroundBorrowsEF gfd.tyParams θ gfd.retTy &&
+  gfd.params.all (fun p => adtTyArgsNoBorrowsEF gfd.tyParams p.2) &&
+  adtTyArgsNoBorrowsEF gfd.tyParams gfd.retTy &&
+  gfd.outlives.isEmpty &&
+  gfd.tyParams.all (fun tp => tp.noBorrows ||
+    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty) &&
+  !gfd.regions.contains LLBCSharp.staticRegion &&
+  !(implicitRegsGen gfd.tyParams).contains LLBCSharp.staticRegion &&
+  gfd.params.all (fun p => p.2.staticShapeOkOf gfd.tyParams) &&
+  gfd.locals.all (fun p => p.2.staticShapeOkOf gfd.tyParams) &&
+  gfd.retTy.staticShapeOkOf gfd.tyParams &&
+  gfd.body.staticShapeOkOf gfd.tyParams
+
+theorem funDeclFlatSubstWFExpandFanout_of_bool {gfd : GFunDecl} {θ : TySubst}
+    (hb : funDeclFlatSubstWFExpandFanoutBool gfd θ = true := by decide) :
+    FunDeclFlatSubstWFExpandFanout gfd θ := by
+  simp only [funDeclFlatSubstWFExpandFanoutBool, Bool.and_eq_true, decide_eq_true_eq,
+    List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
+    beq_iff_eq, bne_iff_ne] at hb
+  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hval, hnd⟩, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩,
+    h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩, h17⟩, h18⟩, h19⟩, h20⟩, h21⟩
+  refine ⟨validTySubstMultiBool_sound hval, hnd, ?_, ?_, ?_, ?_, ?_,
+    h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_, h16, h17, h18, h19, h20, h21⟩
+  · intro tp htp hnb
+    rcases h1 tp htp with ha | ha
+    · cases hnb.symm.trans ha
+    · exact ha
+  · intro tp htp hnb
+    rcases h2 tp htp with ha | ha
+    · cases hnb.symm.trans ha
+    · exact Option.isNone_iff_eq_none.mp ha
+  · intro tp htp r_tp hr hmem
+    have htp3 := h3 tp htp
+    rw [hr] at htp3; dsimp only at htp3
+    rw [List.contains_iff_mem.mpr hmem] at htp3; cases htp3
+  · intro tp htp tp' htp' hne his heq
+    rcases h4 tp htp tp' htp' with (ha | ha) | ha
+    · exact hne ha
+    · exact Bool.false_ne_true (ha.symm.trans his)
+    · exact ha heq
+  · intro tp htp hnb
+    rcases h5 tp htp with ha | ha
+    · cases hnb.symm.trans ha
+    · exact ha
+  · intro tp htp hnb hbor
+    rcases h15 tp htp with (ha | ha) | ha
+    · cases hnb.symm.trans ha
+    · cases hbor.symm.trans ha
+    · exact ha
+
+theorem FunDeclFlatSubstWFExpandFanout.regionsStaticWF {gfd : GFunDecl} {θ : TySubst}
+    (hwf : FunDeclFlatSubstWFExpandFanout gfd θ) :
+    (substGFunDecl θ gfd).toSymbolicFunDecl.regionsStaticWF = Bool.true := by
+  obtain ⟨hval, hnd_id, himp_complete, himp_none, _himp_fn, _himp_uniq, _hflatTvar,
+    hparamTvars, hretTvars, hparamExp, hretExp, _hparamNoMut, _hretNoMut,
+    _hparamAdt, _hretAdt, hout, htpOut, hnoStaticReg, _hnoImpStatic,
+    hparamShape, hlocalShape, hretShape, hbodyShape⟩ := hwf
+  exact regionsStaticWF_substGFunDecl_ef gfd θ hval hnd_id himp_none himp_complete
+    hnoStaticReg hout htpOut hparamTvars hretTvars hparamExp hretExp
+    hparamShape hlocalShape hretShape hbodyShape
 
 /-- Exit-branch concrete validity conditions for flat `GenDeriv` lowering under
     path-indexed `expandRefMut = true` fan-out. -/
@@ -983,13 +1067,14 @@ noncomputable def synthGenFnSemFlatExpandFanout {E : Effect} {gprog : GProg}
     (finalHint : FinalHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF) :
     LLBCSharp.FnSem E :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
-  let absIds_c := flatExpandFanoutAbsIds gfd θ d.absIdsOfEF (initMainImpIdsEF d.hinitOfEF)
+  let Ω₀_c := substGStateExpandFanout loanOf symOf gfd.tyParams θ d.Ω₀OfEF
   let K_exit :=
     synthExitContsFlatExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF
   let e_body :=
     synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d.hevalOfEF K_exit
-  LLBCSharp.initSymWrapITree fd absIds_c (d.paramValsOfEF.map (substGValExpandPath loanOf symOf θ))
-    (substGStateExpandFanout loanOf symOf gfd.tyParams θ d.Ω₀OfEF).abs e_body
+  LLBCSharp.initSymWrapITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
+    (d.paramValsOfEF.map (substGValExpandPath loanOf symOf θ))
+    Ω₀_c.abs e_body
 
 theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
     {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
@@ -1006,16 +1091,19 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
     (hexit_v : GenDerivFlatExitValidExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF) :
     LLBCSharp.BorrowChecksSem prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
       (synthGenFnSemFlatExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d finalHint) := by
+  have hstaticWF := hwf.regionsStaticWF
   obtain ⟨hval, hnd_id, himp_complete, himp_none, _himp_fn, himp_uniq, hflatTvar,
     hparamTvars, hretTvars, hparamExp, hretExp, hparamNoMut, hretNoMut,
-    hparamAdt, hretAdt, hout, htpOut⟩ := hwf
+    hparamAdt, hretAdt, hout, htpOut, _hnoStaticReg, _hnoImpStatic,
+    _hparamShape, _hlocalShape, _hretShape, _hbodyShape⟩ := hwf
   rcases d with ⟨hinit, heval, hexit⟩
   dsimp only [GenDeriv.absIdsOfEF, GenDeriv.A_extOfEF, GenDeriv.P_extOfEF, GenDeriv.M_extOfEF,
     GenDeriv.paramValsOfEF, GenDeriv.Ω₀OfEF, GenDeriv.SOfEF, GenDeriv.hinitOfEF,
     GenDeriv.hevalOfEF, GenDeriv.hexitOfEF] at finalHint hfreshLoan₀ hfreshSym₀ hvalid hexit_v ⊢
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   have hinit_extract := hinit
-  rcases hinit_extract with ⟨hlenAbs, _, _, _, _, hnodupRegs, hext, _, _, _, _, _⟩
+  cases hinit_extract with
+  | @mk _ _ _ _ _ _ _ hlenAbs _ _ _ _ hnodupRegs hext _ _ _ _ _ _ _ _ _ _ =>
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := flatExpandFanoutAbsIds gfd θ absIds (initMainImpIdsEF hinit)
   let A_ext_c := lowerFlatAbsMapExpandFanout loanOf symOf gfd.tyParams gfd.regions θ A_ext M_ext
@@ -1037,17 +1125,11 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
   have heval_c : LLBCSharp.SymEvalStmtITree prog fnEnv Ω₀_c fd.body S_c K_c e_body :=
     symEvalStmtGen_substExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ
       hval himp_uniq heval K_c hlenK her₀ huniq₀ hvalid
-  have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
-    mem_allRegions_params_substGFunDecl_ef gfd θ
-      hnd_id hval himp_none himp_complete hparamTvars hparamExp
-  have hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions :=
-    mem_allRegions_retTy_substGFunDecl_ef gfd θ
-      hnd_id hval himp_none himp_complete hretTvars hretExp
   have hni : fd.nestedInnerRegions = [] :=
     (nestedInnerRegions_substGFunDecl_eq_nil_ef gfd θ
       hval hparamTvars hretTvars hparamNoMut hretNoMut hparamAdt hretAdt).1
   refine ⟨absIds_c, A_ext_c, paramVals_c, Ω₀_c, S_c, K_c, e_body,
-    hinit_c, heval_c, hlen_c, hparam_regs, hret_regs, ?_, ?_, hni⟩
+    hinit_c, heval_c, hlen_c, hstaticWF, ?_, ?_, hni⟩
   · intro _; rfl
   · intro i hi
     have hi_S : i < S.length := by simpa [S_c] using hi

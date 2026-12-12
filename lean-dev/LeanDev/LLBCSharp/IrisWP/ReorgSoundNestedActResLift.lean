@@ -233,7 +233,8 @@ private theorem NestedReorgBaseWF.preserves_endSharedReservedBorrow {Ω Ω' : St
   }
   exact ⟨hp, hu', hclean', hebl', hshr', hsym', hproj', hwaits', hpend',
     hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF,
-    by simpa [State.set] using hwf.absNoNestedRef⟩
+    by simpa [State.set] using hwf.absNoNestedRef,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
 
 private theorem list_perm_append_right_cancel {α : Type} {xs ys zs : List α}
     (hp : (xs ++ zs).Perm (ys ++ zs)) : xs.Perm ys := by
@@ -604,7 +605,8 @@ private theorem NestedReorgBaseWF.preserves_activateReserved {Ω Ω₁ Ω₂ Ω�
       (State.update_abs_eq_of_not_insideAbs hborNotAbs hupd₁)
   exact ⟨hp, hu', hclean', hebl', hshr', hsym', hproj', hwaits', hpend',
     hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF,
-    fun B hB w hw => hwf.absNoNestedRef B (habs_eq ▸ hB) w hw⟩
+    fun B hB w hw => hwf.absNoNestedRef B (habs_eq ▸ hB) w hw,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
 
 /-! ## Section 2: `reorg_endSharedReservedBorrow_nested_sound` -/
 

@@ -554,27 +554,42 @@ def wellTypedArgDag? (Ω : State) (regions : List RegionVar)
   | .right v₁ τ₀', .sum τ₀ τ₁ =>
     wellTypedArgDag? Ω regions allowAny v₁ τ₁ && decide (EqUpToRegions τ₀' τ₀)
   | .borrowShr ℓ τ_b, .ref ρ τ =>
-    match Ω.findSharedLoanHole? ℓ with
-    | some h_loan =>
-      if τ.hasBorrows && τ.canUnfoldShared then
+    if ρ == staticRegion then
+      !allowAny && τ_b == τ && !τ.hasBorrows && τ.noRawPtrRegions &&
+      match Ω.findSharedLoanHole? ℓ with
+      | some h_loan =>
+        h_loan.insideStaticAbs Ω &&
         match Ω.lookup h_loan with
         | some (.loanShr ℓ' v_shr) =>
-          ℓ' == ℓ && decide (ρ ∈ regions) && decide (EqUpToRegions τ_b τ) &&
-          wellTypedArgDag? Ω regions Bool.false v_shr τ
+          ℓ' == ℓ && v_shr.isPlainVal && decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
         | _ => Bool.false
-      else
-        match Ω.lookup h_loan with
-        | some (.loanShr ℓ' (.symB _ τ_sv)) =>
-          ℓ' == ℓ && decide (ρ ∈ regions) && τ.hasBorrows && τ.flatMut &&
-          decide (EqUpToRegions τ_b τ) && decide (EqUpToRegions τ_sv τ) && τ.noRawPtrRegions &&
-          !τ.hasTopRef
-        | some (.loanShr ℓ' v_shr) =>
-          ℓ' == ℓ && τ_b == τ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
-          decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
-        | _ => Bool.false
-    | none => Bool.false
-  | .borrowMut _ v_in, .refMut ρ' τ_in =>
-    if τ_in.hasBorrows && τ_in.nestedMutShapeOk && !τ_in.containsRegion ρ' then
+      | none => Bool.false
+    else
+      match Ω.findSharedLoanHole? ℓ with
+      | some h_loan =>
+        if τ.hasBorrows && τ.canUnfoldShared then
+          match Ω.lookup h_loan with
+          | some (.loanShr ℓ' v_shr) =>
+            ℓ' == ℓ && decide (ρ ∈ regions) && decide (EqUpToRegions τ_b τ) &&
+            wellTypedArgDag? Ω regions Bool.false v_shr τ
+          | _ => Bool.false
+        else
+          match Ω.lookup h_loan with
+          | some (.loanShr ℓ' (.symB _ τ_sv)) =>
+            ℓ' == ℓ && decide (ρ ∈ regions) && τ.hasBorrows && τ.flatMut &&
+            decide (EqUpToRegions τ_b τ) && decide (EqUpToRegions τ_sv τ) && τ.noRawPtrRegions &&
+            !τ.hasTopRef
+          | some (.loanShr ℓ' v_shr) =>
+            ℓ' == ℓ && τ_b == τ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
+            decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
+          | _ => Bool.false
+      | none => Bool.false
+  | .borrowMut ℓ v_in, .refMut ρ' τ_in =>
+    if ρ' == staticRegion then
+      !allowAny && !τ_in.hasBorrows && τ_in.noRawPtrRegions && v_in.isPlainVal &&
+      decide (v_in.sizeof = τ_in.sizeof) && decide (v_in.ty = τ_in) &&
+      Ω.abs.any (fun A => A.isStatic && A.vals.contains (.loanMut ℓ τ_in))
+    else if τ_in.hasBorrows && τ_in.nestedMutShapeOk && !τ_in.containsRegion ρ' then
       decide (ρ' ∈ regions) &&
       wellTypedArgDag? Ω regions Bool.true v_in τ_in
     else
@@ -653,25 +668,39 @@ theorem wellTypedArgDag_of_wellTypedArgDag? {Ω : State}
     cases v with
     | borrowShr ℓ τ_b =>
       simp only [wellTypedArgDag?] at h
-      split at h <;> try contradiction
-      rename_i h_loan hfind
       split at h
-      · rename_i hcond
-        simp only [Bool.and_eq_true] at hcond
-        split at h <;> try contradiction
+      · rename_i hst
+        rw [beq_iff_eq.mp hst]
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+        rcases h with ⟨⟨⟨⟨hallow, rfl⟩, hnoBor⟩, hnr⟩, hm⟩
+        subst hallow
+        split at hm <;> try contradiction
+        rename_i h_loan _
+        rcases (Bool.and_eq_true _ _).mp hm with ⟨hinSt, hlookM⟩
+        split at hlookM <;> try contradiction
         rename_i ℓ' v_shr hlook
-        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-        rcases h with ⟨⟨⟨rfl, hmem⟩, heqb⟩, hinner⟩
-        exact .sharedNested hmem hcond.1 hcond.2 hlook (ih hinner) heqb
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hlookM
+        rcases hlookM with ⟨⟨⟨rfl, hplain⟩, hsz⟩, hty⟩
+        exact .staticShared hnoBor hinSt hlook hplain hsz hty hnr
       · split at h <;> try contradiction
-        · rename_i ℓ' σ τ_sv hlook
-          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
-          rcases h with ⟨⟨⟨⟨⟨⟨⟨rfl, hmem⟩, hbor⟩, hflat⟩, heqb⟩, heqsv⟩, hnoRawPtr⟩, hnoTopRef⟩
-          exact .sharedOpaque hmem hbor hflat hlook heqb heqsv hnoRawPtr hnoTopRef
-        · rename_i ℓ' v_shr hlook
-          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
-          rcases h with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩
-          exact .shared hmem hnoBor hlook hplain hsz hty
+        rename_i h_loan hfind
+        split at h
+        · rename_i hcond
+          simp only [Bool.and_eq_true] at hcond
+          split at h <;> try contradiction
+          rename_i ℓ' v_shr hlook
+          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+          rcases h with ⟨⟨⟨rfl, hmem⟩, heqb⟩, hinner⟩
+          exact .sharedNested hmem hcond.1 hcond.2 hlook (ih hinner) heqb
+        · split at h <;> try contradiction
+          · rename_i ℓ' σ τ_sv hlook
+            simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
+            rcases h with ⟨⟨⟨⟨⟨⟨⟨rfl, hmem⟩, hbor⟩, hflat⟩, heqb⟩, heqsv⟩, hnoRawPtr⟩, hnoTopRef⟩
+            exact .sharedOpaque hmem hbor hflat hlook heqb heqsv hnoRawPtr hnoTopRef
+          · rename_i ℓ' v_shr hlook
+            simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
+            rcases h with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩
+            exact .shared hmem hnoBor hlook hplain hsz hty
     | symB σ τ_sv =>
       exact wellTypedArgDag_symB (by simpa [wellTypedArgDag?] using h)
     | _ =>
@@ -682,11 +711,19 @@ theorem wellTypedArgDag_of_wellTypedArgDag? {Ω : State}
     | borrowMut ℓ v_in =>
       simp only [wellTypedArgDag?] at h
       split at h
-      · rename_i hnest
-        simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h hnest
-        exact .mutNested h.1 hnest.1.1 hnest.1.2 hnest.2 (ih h.2)
-      · simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-        exact .mut h.1.1.1.1 h.1.1.1.2 h.1.1.2 h.1.2 h.2
+      · rename_i hst
+        rw [beq_iff_eq.mp hst]
+        simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_true, List.contains_eq_mem,
+          decide_eq_true_eq] at h
+        rcases h with ⟨⟨⟨⟨⟨⟨hallow, hnoBor⟩, hnr⟩, hplain⟩, hsz⟩, hty⟩, A, hA, hAs, hloan⟩
+        subst hallow
+        exact .staticMut hnoBor hA hAs hloan hplain hsz hty hnr
+      · split at h
+        · rename_i hnest
+          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h hnest
+          exact .mutNested h.1 hnest.1.1 hnest.1.2 hnest.2 (ih h.2)
+        · simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+          exact .mut h.1.1.1.1 h.1.1.1.2 h.1.1.2 h.1.2 h.2
     | symB σ τ_sv =>
       exact wellTypedArgDag_symB (by simpa [wellTypedArgDag?] using h)
     | _ =>

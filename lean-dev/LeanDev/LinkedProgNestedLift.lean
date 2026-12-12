@@ -45,16 +45,15 @@ theorem ExternFun.nestedInnerRegions_nil_of_isFlatWF {Eff : LeanDev.ITree.Effect
     ef.sig.toSymbolicStub.nestedInnerRegions = [] := by
   dsimp only [ExternFun.isFlatWF] at hflat
   simp only [Bool.and_eq_true, List.isEmpty_iff] at hflat
-  exact hflat.1.1.1.1
+  exact hflat.1.1.1
 
 theorem ExternFun.isStage1aFlatSig_of_isFlatWF {Eff : LeanDev.ITree.Effect}
     {ef : ExternFun Eff} (hflat : ef.isFlatWF = Bool.true) :
     ef.sig.toSymbolicStub.isStage1aFlatSig = Bool.true := by
   dsimp only [ExternFun.isFlatWF] at hflat
-  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, List.all_eq_true,
-    List.contains_iff_mem] at hflat
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at hflat
   exact LLBCSharp.IrisWP.isStage1aFlatSig_of_nestedInnerRegions_nil
-    hflat.1.1.1.1 hflat.1.1.1.2 hflat.1.1.2 hflat.1.2 hflat.2
+    hflat.1.1.1 hflat.1.1.2 hflat.1.2 hflat.2
 
 theorem ExternFun.toNested_toSymbolicStub_of_isStage1aFlatSig {Eff : LeanDev.ITree.Effect}
     {ef : ExternFun Eff} (hflat1a : ef.sig.toSymbolicStub.isStage1aFlatSig = Bool.true) :
@@ -98,7 +97,7 @@ theorem ExternFun.funDeclNestedSigWF_of_isFlatWF {Eff : LeanDev.ITree.Effect}
   simp only [Bool.and_eq_true] at hflat
   dsimp only [funDeclNestedSigWF]
   simp only [Bool.and_eq_true, Bool.or_eq_true]
-  exact ⟨⟨⟨⟨⟨hflat.1.1.1.2, hflat.1.1.2⟩, hws2⟩, hflat.1.2⟩, Or.inl hni_empty⟩, Or.inr ⟨rfl, rfl⟩⟩
+  exact ⟨⟨⟨⟨hflat.1.1.2, hws2⟩, hflat.1.2⟩, Or.inl hni_empty⟩, Or.inr ⟨rfl, rfl⟩⟩
 
 theorem ExternFun.toNested_wellFormed {Eff : LeanDev.ITree.Effect} {ef : ExternFun Eff}
     (hwf : ef.WellFormed) (hflat : ef.isFlatWF = Bool.true) :

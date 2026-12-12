@@ -510,9 +510,9 @@ theorem fromRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     dsimp only [fromRefSigOf,
       LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
       LLBCSharp.wrapReturnData, LLBCSharp.wrapBackTuple,
-      LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
       LLBCSharp.toDataVal, List.isEmpty_cons, List.map]
-    simp only [Bool.true_or, Bool.or_false, Bool.and_true, Bool.not_false, ↓reduceDIte]
+    simp only [Bool.true_or, Bool.and_true, Bool.not_false, ↓reduceDIte]
     rfl
   irevert HΨ; dsimp only; erw [hwrap]; iintro HΨ
   have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC i.fd.retTy (.rawPtr a.blockId a.offset)
@@ -683,7 +683,7 @@ theorem asRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
       dsimp only [asRefSigOf,
         LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
         LLBCSharp.wrapReturnData, LLBCSharp.wrapBackTuple,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+        LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
         LLBCSharp.toDataVal, List.isEmpty_cons, List.map]
       simp only [Bool.true_or, Bool.and_true, Bool.not_false, ↓reduceDIte]
       rfl

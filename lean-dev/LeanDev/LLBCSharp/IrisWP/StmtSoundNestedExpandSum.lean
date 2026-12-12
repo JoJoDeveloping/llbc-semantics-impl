@@ -822,7 +822,14 @@ theorem NestedReorgBaseWF.preserves_expandSymSum_branch {isLeft : Bool}
         obtain ⟨A, hA, rfl⟩ := hA'; exact ⟨A, hA, rfl⟩
     obtain ⟨A, hA, hv_eq⟩ := hB_m
     exact habs_nr₁ A hA u (hv_eq ▸ hu)
-  exact ⟨hwf1, hu', hz', hno', hshr', hwt', hproj', hwaits', hpp', hslot', habs_nr'⟩
+  have hstatic₁ := hwf.staticRegionsWF.of_update_val_rule hlook hupd huniq
+    ⟨fun h => by simp [LLBCSharp.Val.isStaticAbsVal] at h,
+     fun h => by simp [LLBCSharp.Val.isStaticShrPayload] at h⟩
+  have hstatic' : Ω'.StaticRegionsWF := by
+    dsimp only [Ω']; cases isLeft
+    · exact hstatic₁.expandSymSumRightProjs σ σ_new τ₁
+    · exact hstatic₁.expandSymSumLeftProjs σ σ_new τ₀
+  exact ⟨hwf1, hu', hz', hno', hshr', hwt', hproj', hwaits', hpp', hslot', habs_nr', hstatic'⟩
 
 omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem ExtSymCtxPin.of_expandSymSum_branch {isLeft : Bool} {S_sym_ext S_sym S_sym' : SymCtx}
@@ -1060,6 +1067,23 @@ theorem OwnAbsEntryNested.expandSymSum_branch {isLeft : Bool} {γt : LLBC.Thread
       absPendingProjOutputs γt M ctx tbl A.projs hvs := fun tbl hvs => by
     rw [hA'_projs]; exact absPendingProjOutputs_flatMap_eq_es hpend_b (fun _ _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ _ => rfl) A.projs hvs
   dsimp only [OwnAbsEntryNested]
+  have hisStatic_sum : (if isLeft then A.expandSymSumLeft σ σ_new τ₀ else A.expandSymSumRight σ σ_new τ₁).isStatic =
+      A.isStatic := by
+    change A'.isStatic = A.isStatic; rw [hA'_def]; rfl
+  rw [hisStatic_sum]
+  by_cases hs_sum : A.isStatic = Bool.true
+  · simp only [hs_sum, ↓reduceIte]
+    iintro ⟨#Hag, %_, %_, %hq, %hf, %hwf, %heo, %hei, %heso, %hesi⟩
+    have hp := ((RegionAbs.staticWFExt_iff A).mp hwf).1
+    have hA_eq : (if isLeft then A.expandSymSumLeft σ σ_new τ₀ else A.expandSymSumRight σ σ_new τ₁) = A := by
+      change A' = A; rw [hA'_def, hp]; cases A; dsimp only at hp ⊢; subst hp; rfl
+    isplitl []; · rw [hA_eq]; iexact Hag
+    iexists (if isLeft then wrapBackExpandSumLeft σ σ_new τ₀ τ₁ A backA else wrapBackExpandSumRight σ σ_new τ₀ τ₁ A backA)
+    ipureintro
+    rw [hA_eq]
+    exact ⟨hback_new, hq, hf, hwf, heo, hei, heso, hesi⟩
+  have hns_sum : A.isStatic = Bool.false := Bool.eq_false_iff.mpr hs_sum
+  simp only [hns_sum, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
   have hvb : v_back = backA := by rw [hback_old] at hlook; cases hlook; rfl
@@ -2178,6 +2202,8 @@ private theorem expandSymSum_insideAbs_mid_step {isLeft : Bool} {γt : LLBC.Thre
     subst B; simp only [beq_iff_eq.mpr hBid, ↓reduceIte]
     exact OwnAbsEntryNested.update_insideSharedValue_eq (GF := GF) (Eff := Eff) (ρ := ρ)
       (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl) rfl hmut_A hbor_A hbr_A hls_A htrip_A
+      (fun _ hwfA => False.elim (not_isStaticAbsVal_of_lookup_symB hvl
+        (((RegionAbs.staticWFExt_iff A_h).mp hwfA).2.2.2.2 v_r (List.mem_of_getElem? hidx))))
   · simp only [beq_false_of_ne hBid, Bool.false_eq_true, ↓reduceIte]; exact .rfl
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in

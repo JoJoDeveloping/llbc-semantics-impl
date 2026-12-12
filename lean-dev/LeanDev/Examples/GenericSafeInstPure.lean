@@ -129,11 +129,18 @@ private theorem flatSubstWF_single_tp0 {gfd : GFunDecl} {θ : TySubst}
       adtTyArgsNoBorrows gfd.tyParams gfd.retTy = true ∧
       gfd.outlives = [])
     (hnotin : 10 ∉ gfd.regions)
-    (hout_tp : (LLBCSharp.toSymbolicTy (θ 0)).hasBorrows = true → outs = []) :
+    (hout_tp : (LLBCSharp.toSymbolicTy (θ 0)).hasBorrows = true → outs = [])
+    (hs1 : gfd.regions.contains LLBCSharp.staticRegion = false := by decide)
+    (hs2 : gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true := by decide)
+    (hs3 : ∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true := by decide)
+    (hs4 : ∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true := by decide)
+    (hs5 : gfd.retTy.staticShapeOkOf gfd.tyParams = true := by decide)
+    (hs6 : gfd.body.staticShapeOkOf gfd.tyParams = true := by decide) :
     FunDeclFlatSubstWF gfd θ := by
   refine ⟨validTySubstBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
-    h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2, ?_⟩
+    h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2, ?_,
+    hs1, hs2, hs3, hs4, hs5, hs6⟩
   · intro tp htp _; rw [htps, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; rw [htps, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; rw [htps, List.mem_singleton] at htp; subst htp
@@ -165,14 +172,21 @@ private theorem dagSubstWF_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
-      (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
-      fd.isStage1bNested2Sig = false) :
+      (fd.hasNonStaticMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
+      fd.isStage1bNested2Sig = false)
+    (hs1 : gfd.regions.contains LLBCSharp.staticRegion = false := by decide)
+    (hs2 : gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true := by decide)
+    (hs3 : ∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true := by decide)
+    (hs4 : ∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true := by decide)
+    (hs5 : gfd.retTy.staticShapeOkOf gfd.tyParams = true := by decide)
+    (hs6 : gfd.body.staticShapeOkOf gfd.tyParams = true := by decide) :
     FunDeclDagSubstWF gfd θ := by
   refine ⟨validTySubstBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.2,
-    ?_, ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2⟩
+    ?_, ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2,
+    hs1, hs2, hs3, hs4, hs5, hs6⟩
   · intro tp htp _; rw [htps, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; rw [htps, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; rw [htps, List.mem_singleton] at htp; subst htp

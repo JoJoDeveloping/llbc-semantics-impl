@@ -312,30 +312,39 @@ theorem memSwapBorrowExternOf_wellFormed_flat {Eff : LeanDev.ITree.Effect}
     memSwapBorrowExternOf_regions_nodup τ name, ?_⟩
   rw [heq_stub]
   dsimp only [funDeclNestedSigWF]
-  have hall_0 :
-      ∀ x ∈ (LLBCSharp.Ty.refMut 0 (LLBCSharp.toSymbolicTy τ)).allRegions, x = 0 ∨ x = 1 := by
+  have hcr_st : (LLBCSharp.toSymbolicTy τ).containsRegion LLBCSharp.staticRegion = Bool.false :=
+    LLBCSharp.Ty.containsRegion_false_of_hasBorrows_false LLBCSharp.staticRegion hnb_sym
+  have hsh_st : (LLBCSharp.toSymbolicTy τ).staticShapeOk = Bool.true :=
+    LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb_sym
+  have hns_0 :
+      ∀ x ∈ (LLBCSharp.Ty.refMut 0 (LLBCSharp.toSymbolicTy τ)).nonStaticRegions, x = 0 ∨ x = 1 := by
     intro x hx
-    simp only [LLBCSharp.Ty.allRegions, List.mem_cons] at hx
-    rcases hx with rfl | hx
+    have hx' := (LLBCSharp.Ty.mem_nonStaticRegions_iff x _).mp hx
+    simp only [LLBCSharp.Ty.allRegions, List.mem_cons] at hx'
+    rcases hx'.1 with rfl | hrest
     · exact .inl rfl
-    · exact hall x hx
-  have hall_1 :
-      ∀ x ∈ (LLBCSharp.Ty.refMut 1 (LLBCSharp.toSymbolicTy τ)).allRegions, x = 0 ∨ x = 1 := by
+    · exact hall x hrest
+  have hns_1 :
+      ∀ x ∈ (LLBCSharp.Ty.refMut 1 (LLBCSharp.toSymbolicTy τ)).nonStaticRegions, x = 0 ∨ x = 1 := by
     intro x hx
-    simp only [LLBCSharp.Ty.allRegions, List.mem_cons] at hx
-    rcases hx with rfl | hx
+    have hx' := (LLBCSharp.Ty.mem_nonStaticRegions_iff x _).mp hx
+    simp only [LLBCSharp.Ty.allRegions, List.mem_cons] at hx'
+    rcases hx'.1 with rfl | hrest
     · exact .inr rfl
-    · exact hall x hx
-  simp only [LLBC.FunSig.toSymbolicStub, Bool.and_eq_true, Bool.or_eq_true,
-    Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem, List.mem_cons, List.not_mem_nil,
-    _root_.or_false, List.isEmpty_iff, decide_eq_true_eq]
-  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
-  · intro p hp
+    · exact hall x hrest
+  simp only [LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF, Bool.and_eq_true,
+    Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem, List.mem_cons,
+    List.not_mem_nil, _root_.or_false, List.isEmpty_iff, decide_eq_true_eq]
+  refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+  · refine ⟨⟨⟨⟨⟨⟨⟨by decide, .inl (by decide)⟩, fun _ hp => nomatch hp⟩, ?_⟩,
+      fun _ hp => nomatch hp⟩, rfl⟩, fun _ hρ => nomatch hρ⟩, rfl⟩
+    intro p hp
     simp only [List.map, List.mem_cons, List.not_mem_nil, _root_.or_false] at hp
     rcases hp with rfl | rfl
-    · simpa [LLBCSharp.toSymbolicTy] using hall_0
-    · simpa [LLBCSharp.toSymbolicTy] using hall_1
-  · intro x hx; cases hx
+    · refine ⟨by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.staticShapeOk, hcr_st, hsh_st], ?_⟩
+      simpa [LLBCSharp.toSymbolicTy] using hns_0
+    · refine ⟨by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.staticShapeOk, hcr_st, hsh_st]; left; decide, ?_⟩
+      simpa [LLBCSharp.toSymbolicTy] using hns_1
   · simp only [List.map_cons, List.map_nil, LLBCSharp.toSymbolicTy]
     simp [LLBCSharp.wellShapedNested2Sig, LLBCSharp.nestedInnerRegionsOf,
       LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
@@ -354,7 +363,8 @@ theorem memSwapBorrowExternOf_funDeclDagSigWF_refMut {Eff : LeanDev.ITree.Effect
     (hb0 : b ≠ 0) (hb1 : b ≠ 1)
     (hnb : τ_in.hasBorrows = Bool.false)
     (hregs : (LLBCSharp.toSymbolicTy τ_in).allRegions = [])
-    (name : String := "mem_swap") :
+    (name : String := "mem_swap")
+    (hbs : b ≠ LLBCSharp.staticRegion := by decide) :
     funDeclDagSigWF (memSwapBorrowExternOf (Eff := Eff) (.refMut b τ_in) name).toSymbolicStub =
       Bool.true := by
   have hinner : memSwapBorrowInnerRegs (.refMut b τ_in) = [b] :=
@@ -363,6 +373,10 @@ theorem memSwapBorrowExternOf_funDeclDagSigWF_refMut {Eff : LeanDev.ITree.Effect
     (hasBorrows_toSymbolicTy τ_in).trans hnb
   have hflat_sym : (LLBCSharp.toSymbolicTy τ_in).flatMut = Bool.true :=
     Ty.flatMut_of_hasBorrows_false hnb_sym
+  have hsh_sym : (LLBCSharp.toSymbolicTy τ_in).staticShapeOk = Bool.true :=
+    LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb_sym
+  have hcr_st : (LLBCSharp.toSymbolicTy τ_in).containsRegion LLBCSharp.staticRegion = Bool.false :=
+    allRegions_nil_containsRegion_false LLBCSharp.staticRegion _ hregs
   have hgb_b : LLBCSharp.giveBackDataTy? [b] (.refMut b (LLBCSharp.toSymbolicTy τ_in)) =
       some (LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy τ_in)) := by
     simp [LLBCSharp.giveBackDataTy?]
@@ -402,22 +416,27 @@ theorem memSwapBorrowExternOf_funDeclDagSigWF_refMut {Eff : LeanDev.ITree.Effect
   simp only [List.map, Function.comp_def, LLBCSharp.toSymbolicTy,
     show ([0, 1] ++ [b] : List LLBC.RegionVar) = [0, 1, b] from rfl]
   rw [hnir_dag]
-  simp [LLBCSharp.Ty.allRegions, hregs, LLBCSharp.hasSelfNestedMut,
+  simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+    LLBCSharp.FunDecl.regionsStaticWF, LLBCSharp.Ty.staticShapeOk,
+    LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.Ty.allRegions, hregs, LLBCSharp.hasSelfNestedMut,
     LLBCSharp.Ty.hasSelfNestedMut, hself_in,
     LLBCSharp.nestedInnerRegionsOf, LLBCSharp.isNestedInnerRegion,
     LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
     LLBCSharp.Ty.containsRegion, LLBCSharp.FunDecl.nestedInnerRegionsDag,
     LLBCSharp.nestedInnerRegionsDagOf, LLBCSharp.Ty.noRefInRef, hnorir_in,
     LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.flatMut,
-    hnb_sym, hflat_sym, hcr0, hcr1, hcrb, hcol0, hcol1, hcolb, hb0_f, hb1_f, hb0.symm, hb1.symm]
-  left; decide
+    hnb_sym, hflat_sym, hsh_sym, hcr_st, hbs, hbs.symm,
+    hcr0, hcr1, hcrb, hcol0, hcol1, hcolb, hb0_f, hb1_f, hb0.symm, hb1.symm]
+  exact ⟨⟨by decide, by decide⟩, .inl (by decide)⟩
 
 theorem memSwapBorrowExternOf_wellFormedDag_refMut {Eff : LeanDev.ITree.Effect}
     {b : LLBC.RegionVar} {τ_in : LLBC.Ty}
     (hb0 : b ≠ 0) (hb1 : b ≠ 1)
     (hnb : τ_in.hasBorrows = Bool.false)
     (hregs : (LLBCSharp.toSymbolicTy τ_in).allRegions = [])
-    (name : String := "mem_swap") :
+    (name : String := "mem_swap")
+    (hbs : b ≠ LLBCSharp.staticRegion := by decide) :
     (memSwapBorrowExternOf (Eff := Eff) (.refMut b τ_in) name).plDecl.MatchesLLBCSig
         (memSwapBorrowExternOf (Eff := Eff) (.refMut b τ_in) name).sig ∧
       (memSwapBorrowExternOf (Eff := Eff) (.refMut b τ_in) name).sig.regions.Nodup ∧
@@ -425,7 +444,7 @@ theorem memSwapBorrowExternOf_wellFormedDag_refMut {Eff : LeanDev.ITree.Effect}
         Bool.true :=
   ⟨memSwapBorrowExternOf_matchesLLBCSig (.refMut b τ_in) name,
    memSwapBorrowExternOf_regions_nodup (.refMut b τ_in) name,
-   memSwapBorrowExternOf_funDeclDagSigWF_refMut hb0 hb1 hnb hregs name⟩
+   memSwapBorrowExternOf_funDeclDagSigWF_refMut hb0 hb1 hnb hregs name hbs⟩
 
 end WellFormedness
 
@@ -584,10 +603,11 @@ theorem memSwapBorrowExternOf_externFnBodySound_flat {hlc : HasLC} {st : _root_.
         simpa [ExternFunNested.toSymbolicStub, memSwapBorrowExternOf, memSwapBorrowSigOf,
           LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy,
           LLBCSharp.toSymbolicTy] using hnb_sym
-      have hi_fd_mut : i.fd.hasMutSignature = Bool.true := by
+      have hi_fd_mut : i.fd.hasNonStaticMutSignature = Bool.true := by
         rw [hi_fd]
         simp [ExternFunNested.toSymbolicStub, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.toSymbolicTy]
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+          LLBCSharp.toSymbolicTy]
       unfold LLBCSharp.IrisWP.funSpecPostNested
       rw [hflat1a]
       simp only [hi_fd_proj, hi_fd_mut, Bool.false_eq_true, ↓reduceIte]
@@ -984,10 +1004,11 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
       let b1 : LLBCSharp.BackClosure Eff := fun _ => ITree.ret [hv_a]
       let bp : LLBCSharp.BackClosure Eff := fun ins => ITree.ret ins.reverse
       let bm : LLBCSharp.BackClosure Eff := fun ins => ITree.ret ins
-      have hhasmut : i.fd.hasMutSignature = Bool.true := by
+      have hhasmut : i.fd.hasNonStaticMutSignature = Bool.true := by
         rw [hi_fd]
         simp [ExternFunNested.toSymbolicStub, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.toSymbolicTy]
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+          LLBCSharp.toSymbolicTy]
       have hemit : i.fd.emitBack = Bool.false := by
         rw [hi_fd]; rfl
       have hnest_dag : i.fd.nestedInnerRegionsDag = [b] := by

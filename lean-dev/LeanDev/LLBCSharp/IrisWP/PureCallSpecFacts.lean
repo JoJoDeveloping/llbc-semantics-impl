@@ -1543,7 +1543,8 @@ theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions : List RegionVa
     (ht : WellTypedArg Ω regions v τ) (h : ProjInput Ω ρ v τ vals projs) :
     ∀ u ∈ vals,
       (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true ∧
-        ((τ'.hasBorrows = Bool.false ∧ ∃ h_l v_shr, Ω.lookup h_l = some (.loanShr ℓ v_shr) ∧
+        ((τ'.hasBorrows = Bool.false ∧ ∃ h_l v_shr,
+          Ω.lookup h_l = some (.loanShr ℓ v_shr) ∧
           v_shr.isPlainVal = Bool.true ∧ v_shr.ty = τ') ∨
          (τ'.hasBorrows = Bool.true ∧ ∃ h_l σ τ_sv, Ω.lookup h_l = some (.loanShr ℓ (.symB σ τ_sv)) ∧
           EqUpToRegions τ_sv τ') ∨
@@ -1582,12 +1583,17 @@ theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions : List RegionVa
       intro u hu; simp only [List.mem_singleton] at hu; subst hu
       exact Or.inl ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBor,
         Or.inl ⟨hnoBor, _, _, hloan, hplain, hty⟩⟩
+    | staticShared _ _ hloan hplain _ hty =>
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      exact Or.inl ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBor,
+        Or.inl ⟨hnoBor, _, _, hloan, hplain, hty⟩⟩
     | sharedOpaque _ hbor => rw [hbor] at hnoBor; cases hnoBor
     | sharedNested _ hbor => rw [hbor] at hnoBor; cases hnoBor
   | @sharedOpaque ℓ₀ ρ_b _ τ_in _ hflat hbor _ hnoTop =>
     cases ht with
     | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
     | shared _ hnoBor => rw [hnoBor] at hbor; cases hbor
+    | staticShared hnoBor => rw [hnoBor] at hbor; cases hbor
     | sharedOpaque _ _ _ hloan _ heq_sv =>
       intro u hu
       split at hu
@@ -1601,6 +1607,7 @@ theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions : List RegionVa
     cases ht with
     | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
     | shared _ hnoBor => rw [hnoBor] at hbor; cases hbor
+    | staticShared hnoBor => rw [hnoBor] at hbor; cases hbor
     | sharedOpaque _ _ _ _ _ _ _ hnoTop =>
       have hno := Ty.canUnfoldShared_false_of_hasBorrows_of_hasTopRef_false hbor hnoTop
       rw [hno] at hunf; cases hunf
@@ -1617,6 +1624,9 @@ theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions : List RegionVa
     cases ht with
     | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
     | «mut» _ hnoBorTy _ _ _ =>
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      exact Or.inr ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBorTy, hnoBorTy⟩
+    | staticMut hnoBorTy _ _ _ _ _ _ =>
       intro u hu; simp only [List.mem_singleton] at hu; subst hu
       exact Or.inr ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBorTy, hnoBorTy⟩
 
@@ -2476,13 +2486,50 @@ theorem buildNestedAbsList_transpose_coherence
       rw [hlk_p'] at hlk_p; cases hlk_p
       exact hdisj _ hid_mC _ hid_p' rfl
 
+@[simp] theorem mkStaticOutAbs_filter_not_isStatic (staticId : AbsId) (vals : List Val) :
+    (mkStaticOutAbs staticId vals).filter (!·.isStatic) = [] := by
+  dsimp only [mkStaticOutAbs]
+  split
+  · rfl
+  · simp [RegionAbs.isStatic]
+
+theorem mkStaticOutAbs_absId_nodup (staticId : AbsId) (vals : List Val) :
+    ((mkStaticOutAbs staticId vals).map RegionAbs.absId).Nodup := by
+  dsimp only [mkStaticOutAbs]
+  split <;> simp
+
+theorem mem_mkStaticOutAbs_absId {staticId : AbsId} {vals : List Val} {A : RegionAbs}
+    (hA : A ∈ mkStaticOutAbs staticId vals) :
+    A.absId = staticId ∧ A.regions = [staticRegion] ∧ A.vals = vals ∧ A.projs = [] := by
+  dsimp only [mkStaticOutAbs] at hA
+  split at hA
+  · simp at hA
+  · simp only [List.mem_singleton] at hA
+    subst hA
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem filter_not_isStatic_zip_map {absIds : List AbsId} {regions : List RegionVar}
+    (f : AbsId × RegionVar → RegionAbs)
+    (hnoStatic : regions.contains staticRegion = Bool.false)
+    (hreg : ∀ p ∈ absIds.zip regions, (f p).regions = [p.2]) :
+    ((absIds.zip regions).map f).filter (!·.isStatic) = (absIds.zip regions).map f := by
+  rw [List.filter_eq_self]
+  intro A hA
+  rcases List.mem_map.mp hA with ⟨p, hp, rfl⟩
+  have hr : p.2 ∈ regions := (List.of_mem_zip hp).2
+  have hne : p.2 ≠ staticRegion := fun heq => by
+    rw [heq] at hr
+    rw [List.contains_iff_mem.mpr hr] at hnoStatic
+    cases hnoStatic
+  simp [RegionAbs.isStatic, hreg p hp, hne]
+
 theorem InstSig.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
     {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
     (As.map RegionAbs.absId).Nodup := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ _ _ _ noPureShr =>
+  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ _ _ _ noPureShr staticId hstaticDisj _ _ _ _ =>
     have hmap : (((absIds.zip regions).map (fun (id, ρ) =>
         ({ absId := id, regions := [ρ],
            vals := (A_in ρ).1 ++ (A_out ρ).1,
@@ -2491,11 +2538,25 @@ theorem InstSig.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : Li
         RegionAbs.absId) = absIds := by
       rw [List.map_map]
       exact map_fst_zip_eq_left hlen
-    rw [hmap]
-    exact hnodupAbs
-  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr =>
-    exact buildNestedAbsList_absId_nodup regions _ absIds pipeIds _ _ _ _ _
-      hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys outerEdgeTys noPureShr
+    rw [List.map_append, hmap, List.nodup_append]
+    refine ⟨hnodupAbs, mkStaticOutAbs_absId_nodup _ _, ?_⟩
+    intro a ha b hb heq
+    rcases List.mem_map.mp hb with ⟨B, hB, rfl⟩
+    rw [(mem_mkStaticOutAbs_absId hB).1] at heq
+    exact hstaticDisj (heq ▸ ha)
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr staticId hstaticDisj _ _ _ _ =>
+    rw [List.map_append, List.nodup_append]
+    refine ⟨buildNestedAbsList_absId_nodup regions _ absIds pipeIds _ _ _ _ _
+      hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys outerEdgeTys noPureShr,
+      mkStaticOutAbs_absId_nodup _ _, ?_⟩
+    intro a ha b hb heq
+    rcases List.mem_map.mp ha with ⟨A, hA, rfl⟩
+    rcases List.mem_map.mp hb with ⟨B, hB, rfl⟩
+    have hmemA := buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
+      (outerEdgeTys := outerEdgeTys) (noPureShr := noPureShr) hlen hlenPipe hndAbs hndReg
+      (list_nodup_filter _ hndReg) hA
+    rw [(mem_mkStaticOutAbs_absId hB).1] at heq
+    exact hstaticDisj (heq ▸ hmemA)
 
 theorem InstSig.freshAbs {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
@@ -2503,22 +2564,27 @@ theorem InstSig.freshAbs {Ω : State} {regions : List RegionVar}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
     ∀ A ∈ As, Ω.FreshAbsId A.absId := by
   cases hinst with
-  | mk _ _ hfresh _ _ _ _ _ _ _ _ _ _ =>
+  | mk _ _ hfresh _ _ _ _ _ _ _ _ _ _ _ _ hstaticFresh _ _ _ =>
     intro A hA
-    rcases List.mem_map.mp hA with ⟨⟨id, ρ⟩, hz, rfl⟩
-    exact hfresh id (List.of_mem_zip hz).1
-  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr =>
+    rcases List.mem_append.mp hA with hA | hA
+    · rcases List.mem_map.mp hA with ⟨⟨id, ρ⟩, hz, rfl⟩
+      exact hfresh id (List.of_mem_zip hz).1
+    · rw [(mem_mkStaticOutAbs_absId hA).1]; exact hstaticFresh
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys noPureShr _ _ hstaticFresh _ _ _ =>
     intro A hA
-    exact hfresh A.absId (buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
-      (outerEdgeTys := outerEdgeTys) (noPureShr := noPureShr) hlen hlenPipe hndAbs hndReg
-      (list_nodup_filter _ hndReg) hA)
+    rcases List.mem_append.mp hA with hA | hA
+    · exact hfresh A.absId (buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
+        (outerEdgeTys := outerEdgeTys) (noPureShr := noPureShr) hlen hlenPipe hndAbs hndReg
+        (list_nodup_filter _ hndReg) hA)
+    · rw [(mem_mkStaticOutAbs_absId hA).1]; exact hstaticFresh
 
 theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
     {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hnested : nestedInnerRegionsOf regions paramTys retTy = []) :
-    ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj) (noPureShr : Bool),
+    ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj)
+      (noPureShr : Bool) (staticId : AbsId),
       absIds.length = regions.length ∧ absIds.Nodup ∧
       (∀ id ∈ absIds, Ω.FreshAbsId id) ∧
       WellTypedArgs Ω regions argVals paramTys ∧
@@ -2531,16 +2597,22 @@ theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : Lis
         v.containsLoan ℓ = Bool.false) ∧
       InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
       opaqueSharedRetOk argVals paramTys retTy = Bool.true ∧
+      staticId ∉ absIds ∧ Ω.FreshAbsId staticId ∧
+      regions.contains staticRegion = Bool.false ∧
+      paramTys.all Ty.staticShapeOk = Bool.true ∧
+      retTy.staticShapeOk = Bool.true ∧
       As = (absIds.zip regions).map (fun (id, ρ) =>
         { absId := id
           regions := [ρ]
           vals := (A_in ρ).1 ++ (A_out ρ).1
           projs := (A_in ρ).2 ++ (A_out ρ).2
-          noPureShr := noPureShr }) := by
+          noPureShr := noPureShr }) ++
+        mkStaticOutAbs staticId (A_out staticRegion).1 := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnd hf ht hin hout hshr hdisj hpart hopaque _ _ noPureShr =>
-    exact ⟨absIds, A_in, A_out, noPureShr, hlen, hnd, hf, ht, hin, hout, hshr, hdisj, hpart, hopaque, rfl⟩
-  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen hnd hf ht hin hout hshr hdisj hpart hopaque _ _ noPureShr staticId hsd hsf hns hps hrs =>
+    exact ⟨absIds, A_in, A_out, noPureShr, staticId, hlen, hnd, hf, ht, hin, hout, hshr, hdisj,
+      hpart, hopaque, hsd, hsf, hns, hps, hrs, rfl⟩
+  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact False.elim (hne hnested)
 
 theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
@@ -2553,7 +2625,7 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
       (P_in P_out : RegionVar → List AbsProj)
       (pipeChildTys : RegionVar → List DataTy)
       (outerEdgeTys : RegionVar → RegionVar → List DataTy)
-      (noPureShr : Bool),
+      (noPureShr : Bool) (staticId : AbsId),
       hasSelfNestedMutTys paramTys retTy = Bool.false ∧
       regions.Nodup ∧
       absIds.length = regions.length ∧
@@ -2574,35 +2646,40 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
       opaqueSharedRetOk argVals paramTys retTy = Bool.true ∧
       wellShapedNested2Sig regions paramTys retTy = Bool.true ∧
       nestedArgMutOrderOk regions argVals paramTys = Bool.true ∧
+      staticId ∉ absIds ++ pipeIds ∧ Ω.FreshAbsId staticId ∧
+      regions.contains staticRegion = Bool.false ∧
+      paramTys.all Ty.staticShapeOk = Bool.true ∧
+      retTy.staticShapeOk = Bool.true ∧
       As = buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
         (outerRegionsOfInnerTys paramTys retTy)
         (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
         (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-        pipeChildTys outerEdgeTys noPureShr := by
+        pipeChildTys outerEdgeTys noPureShr ++
+        mkStaticOutAbs staticId (A_out staticRegion).1 := by
   cases hinst with
-  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil _ _ =>
+  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil _ _ _ _ _ _ _ _ =>
     exact False.elim (hnested hnil)
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ hself hndReg hlen hlenPipe hndAbs
-      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hws2 hord pipeChildTys outerEdgeTys noPureShr =>
+      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hws2 hord pipeChildTys outerEdgeTys noPureShr
+      staticId hsd hsf hns hps hrs =>
     exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, outerEdgeTys,
-      noPureShr, hself, hndReg, hlen, hlenPipe, hndAbs,
-      hf, ht, hin, hA_in_vals, hout, hshr, hdisj, hpart, hopaque, hws2, hord, rfl⟩
+      noPureShr, staticId, hself, hndReg, hlen, hlenPipe, hndAbs,
+      hf, ht, hin, hA_in_vals, hout, hshr, hdisj, hpart, hopaque, hws2, hord,
+      hsd, hsf, hns, hps, hrs, rfl⟩
 
 /-! ## 4. `BorrowChecksSem` & `BorrowChecksITree` Region Compatibility -/
 
 theorem BorrowChecksSem.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
     {fnEnv : FnEnv E} {fd : FunDecl} {fnSem : FnSem E}
     (hbc : BorrowChecksSem prog fnEnv fd fnSem) :
-    (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) := by
-  rcases hbc with ⟨_, _, _, _, _, _, _, _, _, _, hregs_p, hregs_r, _⟩
-  exact ⟨hregs_p, hregs_r⟩
+    fd.regionsStaticWF = Bool.true := by
+  rcases hbc with ⟨_, _, _, _, _, _, _, _, _, _, hwf, _⟩
+  exact hwf
 
 theorem BorrowChecksITree.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
     {fnEnv : FnEnv E} {fd : FunDecl} {f_lean : FnLean E fd}
     (hbc : BorrowChecksITree prog fnEnv fd f_lean) :
-    (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) :=
+    fd.regionsStaticWF = Bool.true :=
   BorrowChecksSem.fd_sig hbc
 
 end LeanDev.LLBCSharp.IrisWP

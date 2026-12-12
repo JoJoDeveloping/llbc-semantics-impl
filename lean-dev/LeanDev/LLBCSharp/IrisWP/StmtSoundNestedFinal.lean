@@ -302,6 +302,10 @@ private theorem OwnAbsEntryNested.congr_ctx_on {γt : LLBC.ThreadId} {M : CoPset
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ c₀ q_req f_out A extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ c₁ q_req f_out A extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  cases hs : A.isStatic
+  case true => simp only [↓reduceIte]; exact .rfl
+  case false =>
+  simp only [Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hback, %hqreq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, %hfout, Hboth⟩
   isplitl []; · iexact Hag
@@ -1601,7 +1605,8 @@ theorem concreteAbsInterpOuterNestedG_to_ownAbsEntry
     (hshrs_mem : ∀ e ∈ shrs, e.ρ = r → A.containsLoanShr e.ℓ_out = Bool.true)
     (hin_bsr : ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsTopBorrowShrRes ℓ) = Bool.true ↔
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
-    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false) :
+    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false)
+    (hns : A.isStatic = Bool.false) :
     TriplesAddrAgree L' S' (NestedShrTriple A.vals) ∗
       ConcreteAbsInterpOuterNestedG (GF := GF) γt M resBor resLoan outerChildEdge outerChildEdgeShr
         r waitingInners
@@ -1856,6 +1861,7 @@ theorem concreteAbsInterpOuterNestedG_to_ownAbsEntry
       rw [hremShr_eq ρ_in (hsub ρ_in List.mem_cons_self)]
       exact BI.sep_mono .rfl (ih fun x hx => hsub x (List.mem_cons_of_mem _ hx))
   dsimp only [ConcreteAbsInterpOuterNestedG, OwnAbsEntryNested, InterpAbsNested]
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨Htriples, Hconc⟩
   isplitl [Htriples]; · iexact Htriples
   iexists b_main, [], [], iprop(emp), iprop(emp), iprop(emp)
@@ -2216,7 +2222,8 @@ theorem concreteAbsInterpPipeG_to_ownAbsEntry
                       List.length_mapIdx, List.sum_cons, ih]
                 rw [List.length_drop]; omega)
         | _, _ => False)
-    (hexIn_perm : extraIn.Perm (outerParents.map fun ρ' => (id_main ρ', outerChildEdge ρ' r))) :
+    (hexIn_perm : extraIn.Perm (outerParents.map fun ρ' => (id_main ρ', outerChildEdge ρ' r)))
+    (hns : A.isStatic = Bool.false) :
     ConcreteAbsInterpPipeG (GF := GF) γt M resBor resLoan remAbs outerChildEdge
         remAbsShr outerChildEdgeShr r
         pendingLoansIn (outerParents.map fun ρ' => (ρ', (ctx'.edgeChildTys (id_main ρ') A.absId).length))
@@ -2420,6 +2427,7 @@ theorem concreteAbsInterpPipeG_to_ownAbsEntry
       rw [hremShr_in_eq ρ' (hsub ρ' List.mem_cons_self)]
       exact BI.sep_mono .rfl (ih fun x hx => hsub x (List.mem_cons_of_mem _ hx))
   dsimp only [ConcreteAbsInterpPipeG, OwnAbsEntryNested, InterpAbsNested]
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro Hconc
   isplitl []
   · exact htriples_nil
@@ -2757,7 +2765,8 @@ theorem concreteAbsInterpMainNestedG_to_ownAbsEntry
     (hshrs_mem : ∀ e ∈ shrs, e.ρ = r → A.containsLoanShr e.ℓ_out = Bool.true)
     (hin_bsr : ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsTopBorrowShrRes ℓ) = Bool.true ↔
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
-    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false) :
+    (hout_no_bsr : ∀ v ∈ a_out_vals, ∀ ℓ, v.containsTopBorrowShrRes ℓ = Bool.false)
+    (hns : A.isStatic = Bool.false) :
     TriplesAddrAgree L' S' (NestedShrTriple A.vals) ∗
       ConcreteAbsInterpMainNestedG (GF := GF) γt M remAbs remAbsShr r
         loansIn projMutIn projShrIn (ctx'.edgeChildTys id_pipe A.absId).length
@@ -2994,6 +3003,7 @@ theorem concreteAbsInterpMainNestedG_to_ownAbsEntry
     rw [absProjShrOutputs_of_noProjBorrows (fun p hp => (hno_pb_out p hp).1)] at hap
     exact hps_out.trans (BI.sep_emp.mpr.trans hap)
   dsimp only [ConcreteAbsInterpMainNestedG, OwnAbsEntryNested, InterpAbsNested]
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨Htriples, Hconc⟩
   isplitl [Htriples]; · iexact Htriples
   iexists b_main, [], [], iprop(emp), iprop(emp), iprop(emp)
@@ -4037,7 +4047,8 @@ private theorem wrap_to_ownAbsEntry_core_true
     (hmap_shrs : shrs_r.map (fun x => (L' x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) = tok_shrs)
     (hmap_inShrs : inShrs_r.map (fun x => (L' x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) = tok_inShrs)
     (hS_shrs_f : ∀ x ∈ shrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
-    (hS_in_f : ∀ x ∈ inShrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv)) :
+    (hS_in_f : ∀ x ∈ inShrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
+    (hns : A.isStatic = Bool.false) :
     TriplesAddrAgree L' S' (NestedShrTriple A.vals) ∗
       ConcreteAbsInterpMainNestedG (GF := GF) γt M remAbs remAbsShr r
         loansIn projMutIn projShrIn (ctx'.edgeChildTys id_pipe A.absId).length
@@ -4046,6 +4057,7 @@ private theorem wrap_to_ownAbsEntry_core_true
       OwnAbsEntryNested γt M L' S' S_sym' ρ_post ctx'
         (shrFoldNested shrs_r) (shrFoldNested inShrs_r) A [] [] := by
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨Htriples, Hconc⟩
   isplitl [Htriples]; · iexact Htriples
   irevert Hconc; dsimp only [ConcreteAbsInterpMainNestedG]; iintro Hconc
@@ -4269,7 +4281,8 @@ private theorem wrap_to_ownAbsEntry_core_false
     (hmap_shrs : shrs_r.map (fun x => (L' x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) = tok_shrs)
     (hmap_inShrs : inShrs_r.map (fun x => (L' x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) = tok_inShrs)
     (hS_shrs_f : ∀ x ∈ shrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
-    (hS_in_f : ∀ x ∈ inShrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv)) :
+    (hS_in_f : ∀ x ∈ inShrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
+    (hns : A.isStatic = Bool.false) :
     TriplesAddrAgree L' S' (NestedShrTriple A.vals) ∗
       ConcreteAbsInterpMainNestedG (GF := GF) γt M remAbs remAbsShr r
         loansIn projMutIn projShrIn (ctx'.edgeChildTys id_pipe A.absId).length
@@ -4278,6 +4291,7 @@ private theorem wrap_to_ownAbsEntry_core_false
       OwnAbsEntryNested γt M L' S' S_sym' ρ_post ctx'
         (shrFoldNested shrs_r) (shrFoldNested inShrs_r) A [] [] := by
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨Htriples, Hconc⟩
   isplitl [Htriples]; · iexact Htriples
   irevert Hconc; dsimp only [ConcreteAbsInterpMainNestedG]; iintro Hconc
@@ -4501,7 +4515,8 @@ theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
         rawShrTokBag (GF := GF) γt (shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets)) ∗
           concreteProjShr (GF := GF) γt r projShrIn) ∧
       (rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗ concreteProjShr (GF := GF) γt r projShrOut ⊢
-        absProjShrOutputs (GF := GF) γt S_sym' projs_in)) :
+        absProjShrOutputs (GF := GF) γt S_sym' projs_in))
+    (hns : A.isStatic = Bool.false) :
     TriplesAddrAgree L' S' (NestedShrTriple A.vals) ∗
       ConcreteAbsInterpMainNestedG (GF := GF) γt M remAbs remAbsShr r
         loansIn projMutIn projShrIn (ctx'.edgeChildTys id_pipe A.absId).length
@@ -4552,7 +4567,7 @@ theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
       hlen_projLoans hlen_inSlots hlen_pendIn hlen_allIn hlen_bms_dir hlen_bms hallOut_tys
       hlen_allOut hlen_outSlots hbor_fa hbor_nn hpm_out_eq hno_mix_in hfm_conc hfm_sym
       hpm_nest hpm_in' hpm_out' hps_in' hps_out' hp_sout_emp hqreq_dom hfout_dom hshrs_perm
-      hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f
+      hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f hns
   · have hback_f : ρ_post.getBack A.absId =
         some (wrapNestedMainBack srcTys (A.allOutSlotData.map Prod.snd) b_main) := by
       have hback' := hback
@@ -4564,7 +4579,7 @@ theorem concreteAbsInterpMainNestedG_wrap_to_ownAbsEntry
       hlen_projLoans hlen_inSlots hlen_pendIn hlen_allIn hlen_bms_dir hlen_bms hallOut_tys
       hlen_allOut hlen_outSlots hbor_fa hbor_nn hpm_out_eq hno_mix_in hfm_conc hfm_sym
       hpm_nest hpm_in' hpm_out' hps_in' hps_out' hp_sout_emp hqreq_dom hfout_dom hshrs_perm
-      hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f
+      hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f hns
 
 theorem valShrTriples_mkSym_false (σ : SymId) (τ : Ty) (ℓs : Loan) (p : LLBC.ValHole) (ℓ : Loan) :
     ¬ valShrTriples (Val.mkSym σ τ) ℓs p ℓ := by

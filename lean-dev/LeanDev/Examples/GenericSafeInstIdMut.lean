@@ -34,7 +34,8 @@ private theorem idMutLoanOf_inj : Function.Injective idMutLoanOf := by
   exact Nat.add_right_cancel h
 
 private theorem idMutInt_wf : FunDeclFlatSubstWFExpand idGenDecl (θ_mutInt 2) := by
-  refine ⟨validTySubst_id_mutInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_⟩
+  refine ⟨validTySubst_id_mutInt, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
+    by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp _; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; simp at hnb
   · intro tp htp r_tp hr; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide

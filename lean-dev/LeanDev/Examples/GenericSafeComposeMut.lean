@@ -94,11 +94,16 @@ private theorem singleTvarFunDeclFlatWF (gfd : GFunDecl)
     (htps : gfd.tyParams = [{ id := 0, implicitRegion := some 10 }])
     (hregs : gfd.regions = []) (hout : gfd.outlives = [])
     (hparams : ∀ p ∈ gfd.params, p.2 = .tvar 0) (hret : gfd.retTy = .tvar 0)
-    (hval : ValidTySubst gfd.tyParams gfd.regions (θ_mutInt 2)) :
+    (hval : ValidTySubst gfd.tyParams gfd.regions (θ_mutInt 2))
+    (hlocals_shape : ∀ p ∈ gfd.locals, GTy.staticShapeOkOf gfd.tyParams p.2 = true := by decide)
+    (hbody_shape : GStmt.staticShapeOkOf gfd.tyParams gfd.body = true := by decide) :
     FunDeclFlatSubstWFExpand gfd (θ_mutInt 2) := by
   have himp_mem : ∀ {tp}, tp ∈ gfd.tyParams → tp = { id := 0, implicitRegion := some 10 } := by
     intro tp htp; rw [htps, List.mem_singleton] at htp; exact htp
-  refine ⟨hval, by rw [htps]; decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, ?_⟩
+  refine ⟨hval, by rw [htps]; decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, ?_,
+    by rw [hregs]; rfl, by rw [htps]; decide,
+    fun p hp => by rw [hparams p hp, htps]; decide,
+    hlocals_shape, by rw [hret, htps]; decide, hbody_shape⟩
   · intro tp htp _; rw [himp_mem htp]; exact ⟨10, rfl⟩
   · intro tp htp hnb; rw [himp_mem htp] at hnb; cases hnb
   · intro tp htp r_tp hr; rw [himp_mem htp] at hr; cases hr; rw [hregs]; decide
@@ -183,7 +188,10 @@ private theorem applyIdTwice_mutInt_eval_valid :
         simp only [List.mem_singleton] at hv; subst hv; simp only [GVal.containsSym, beq_iff_eq] at hvs; subst hvs
         intro h; dsimp only [GState.FreshSym] at h; rw [(by decide : applyIdTwice_Ω₁_n.containsSym 0 = true)] at h; cases h),
       idMutIntSafeDecl.toSymbolicFunDecl, hfd_id, hregs_id, hparams_id, hret_id, rfl, rfl, (fun _ h => by cases h),
-      by decide, by decide, by decide, hsig_exp, hsig_reg, by decide, (fun _ h => by cases h), hreg10,
+      by decide, by decide, by decide, hsig_exp,
+      (fun τ hτ r hr => .inr (hsig_reg τ hτ r hr)),
+      by decide, (fun _ h => by cases h),
+      (fun r hr => .inr (hreg10 r hr)),
       (fun A hA σ τ R hp => by
         have habs : applyIdTwice_Ω₁_n.abs = [applyIdTwice_init_abs] := rfl
         rw [habs, List.mem_singleton] at hA; subst hA; exact hproj_ok hp),
@@ -197,7 +205,10 @@ private theorem applyIdTwice_mutInt_eval_valid :
         simp only [List.mem_singleton] at hv; subst hv; simp only [GVal.containsSym, beq_iff_eq] at hvs; subst hvs
         intro h; dsimp only [GState.FreshSym] at h; rw [(by decide : applyIdTwice_Ω₂_n.containsSym 2 = true)] at h; cases h),
       idMutIntSafeDecl.toSymbolicFunDecl, hfd_id, hregs_id, hparams_id, hret_id, rfl, rfl, (fun _ h => by cases h),
-      by decide, by decide, by decide, hsig_exp, hsig_reg, by decide, (fun _ h => by cases h), hreg10,
+      by decide, by decide, by decide, hsig_exp,
+      (fun τ hτ r hr => .inr (hsig_reg τ hτ r hr)),
+      by decide, (fun _ h => by cases h),
+      (fun r hr => .inr (hreg10 r hr)),
       (fun A hA σ τ R hp => by
         have habs : applyIdTwice_Ω₂_n.abs = [applyIdTwice_init_abs, applyIdTwice_call1_abs] := rfl
         rw [habs] at hA; simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hA
@@ -584,6 +595,13 @@ private abbrev mutRetSpec {hlc : HasLC} {GF : BundledGFunctors}
   iprop(⌜r.1 = .lit (.int x)⌝ ∗ ∃ back, ⌜r.2 = [back]⌝ ∗
     (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun (outs : List DataVal) => iprop(⌜outs = [.lit (.int z)]⌝))))
 
+private theorem initAbs1_not_isStatic :
+    Option.any LLBCSharp.RegionAbs.isStatic
+      (List.find? (fun x : LLBCSharp.RegionAbs => x.absId == 1)
+        [{ absId := 1, regions := [2],
+           vals := [.borrowMut 101 (.ignored .int), .loanMut 100 .int] }]) = false := by
+  decide
+
 private theorem fSemIdMut_wp {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] (x : Int) :
     ⊢@{IProp GF} wpPure ⊤ (fSemIdMut [.lit (.int x)]) (mutRetSpec x) := by
   istart; unfold wpPure fSemIdMut idMutIntSem synthGenFnSemFlatExpand
@@ -596,7 +614,8 @@ private theorem fSemIdMut_wp {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LL
   dsimp only [LLBCSharp.normalizeBackIn]
   rw [(by decide : LLBCSharp.Ty.mutBorrowDataTysAt 2 (substGFunDecl (θ_mutInt 2) idGenDecl).toSymbolicFunDecl.retTy = [DataTy.int])]
   simp only [LLBCSharp.toDataTupleD, LLBCSharp.fromDataTupleD, LLBCSharp.lookupSlotDataVal,
-    List.zip, List.zipWith, List.findSome?, List.map, List.drop, List.append_nil, h102, ↓reduceIte]
+    List.zip, List.zipWith, List.findSome?, List.map, List.drop, List.append_nil,
+    initAbs1_not_isStatic, Bool.false_eq_true, h102, ↓reduceIte]
   step_wp_itree
 
 private theorem fSemApplyIdTwiceMut_wp_gen {hlc : HasLC} {GF : BundledGFunctors}
@@ -638,7 +657,8 @@ private theorem fSemApplyIdTwiceMut_wp_gen {hlc : HasLC} {GF : BundledGFunctors}
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List DataVal) => iprop(⌜outs = [.lit (.int z)]⌝))) $$ [] Hb1
     iintro %outs1 %houts1; subst houts1
-    simp only [List.zipWith, List.findSome?, List.cons_append, List.nil_append, h100, h101, ↓reduceIte]
+    simp only [List.zipWith, List.findSome?, List.cons_append, List.nil_append,
+      initAbs1_not_isStatic, Bool.false_eq_true, h100, h101, ↓reduceIte]
     step_wp_itree
   · iapply (fSemIdMut_wp x)
 

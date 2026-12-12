@@ -301,6 +301,109 @@ def containsBorrowShrRes (ℓ : Loan) : Val → Bool
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBorrowShrRes ℓ
   | .pair v₀ v₁ => v₀.containsBorrowShrRes ℓ || v₁.containsBorrowShrRes ℓ
 
+/-- Whether `borrow^r ℓ` (reserved borrow only) appears anywhere in `v`. -/
+def containsBorrowRes (ℓ : Loan) : Val → Bool
+  | .borrowRes ℓ' _ => ℓ == ℓ'
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .sym _ _ | .symB _ _ | .ignored _ => Bool.false
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBorrowRes ℓ
+  | .pair v₀ v₁ => v₀.containsBorrowRes ℓ || v₁.containsBorrowRes ℓ
+
+theorem containsBorrowShrRes_of_containsBorrowRes {v : Val} {ℓ : Loan}
+    (h : v.containsBorrowRes ℓ = Bool.true) : v.containsBorrowShrRes ℓ = Bool.true := by
+  induction v with
+  | borrowRes _ _ => exact h
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | sym _ _ | symB _ _ | ignored _ =>
+    simp [containsBorrowRes] at h
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [containsBorrowRes, Bool.or_eq_true] at h
+    simp only [containsBorrowShrRes, Bool.or_eq_true]
+    exact h.imp ih₀ ih₁
+
+/-- Recursive borrow-free plain-or-`loanShr` payload predicate for `'static` shared loans:
+    permits `.lit`, `.rawPtr`, `.sym`, `.pair`, `.left`, `.right`, and non-stacked `.loanShr ℓ' w`
+    where `w.outerLoanShr?.isNone && w.isStaticShrPayload`. -/
+def isStaticShrPayload : Val → Bool
+  | .lit _ | .rawPtr _ _ _ | .sym _ _ => Bool.true
+  | .pair v₀ v₁ => v₀.isStaticShrPayload && v₁.isStaticShrPayload
+  | .left v _ | .right v _ => v.isStaticShrPayload
+  | .loanShr _ w => w.outerLoanShr?.isNone && w.isStaticShrPayload
+  | _ => Bool.false
+
+theorem isStaticShrPayload_of_isPlainVal {v : Val}
+    (h : v.isPlainVal = Bool.true) : v.isStaticShrPayload = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
+  | left _ _ ih | right _ _ ih => exact ih h
+  | pair _ _ ih₀ ih₁ =>
+      simp only [isPlainVal, Bool.and_eq_true] at h
+      simp [isStaticShrPayload, ih₀ h.1, ih₁ h.2]
+  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _
+  | borrowRes _ _ | symB _ _ | ignored _ =>
+      simp [isPlainVal] at h
+
+theorem hasNoBorrows_of_isStaticShrPayload {v : Val}
+    (h : v.isStaticShrPayload = Bool.true) : v.hasNoBorrows = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
+  | left _ _ ih | right _ _ ih => exact ih h
+  | pair _ _ ih₀ ih₁ =>
+      simp only [isStaticShrPayload, Bool.and_eq_true] at h
+      simp [hasNoBorrows, ih₀ h.1, ih₁ h.2]
+  | loanShr _ _ ih =>
+      simp only [isStaticShrPayload, Bool.and_eq_true] at h
+      exact ih h.2
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _
+  | symB _ _ | ignored _ =>
+      simp [isStaticShrPayload] at h
+
+theorem noStackedLoanShr_of_isStaticShrPayload {v : Val}
+    (h : v.isStaticShrPayload = Bool.true) : v.noStackedLoanShr = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
+  | left _ _ ih | right _ _ ih => exact ih h
+  | pair _ _ ih₀ ih₁ =>
+      simp only [isStaticShrPayload, Bool.and_eq_true] at h
+      simp [noStackedLoanShr, ih₀ h.1, ih₁ h.2]
+  | loanShr _ _ ih =>
+      simp only [isStaticShrPayload, Bool.and_eq_true] at h
+      simp [noStackedLoanShr, h.1, ih h.2]
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _
+  | symB _ _ | ignored _ =>
+      simp [isStaticShrPayload] at h
+
+theorem isPlainVal_of_isStaticShrPayload_hasNoLoans {v : Val}
+    (h : v.isStaticShrPayload = Bool.true) (hnl : v.hasNoLoans = Bool.true) :
+    v.isPlainVal = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
+  | left _ _ ih | right _ _ ih => exact ih h hnl
+  | pair _ _ ih₀ ih₁ =>
+      simp only [isStaticShrPayload, hasNoLoans, Bool.and_eq_true] at h hnl
+      simp [isPlainVal, ih₀ h.1 hnl.1, ih₁ h.2 hnl.2]
+  | loanShr _ _ _ =>
+      simp [hasNoLoans] at hnl
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _
+  | symB _ _ | ignored _ =>
+      simp [isStaticShrPayload] at h
+
+/-- Whether `v` is an allowed value entry in a `'static` region abstraction `A_static`:
+    either `.loanMut _ U` (`!U.hasBorrows && U.noRawPtrRegions`) or `.loanShr _ v_s`
+    (`v_s.outerLoanShr?.isNone && v_s.isStaticShrPayload`). -/
+def isStaticAbsVal : Val → Bool
+  | .loanMut _ U => !U.hasBorrows && U.noRawPtrRegions
+  | .loanShr _ v_s => v_s.outerLoanShr?.isNone && v_s.isStaticShrPayload
+  | _ => Bool.false
+
+theorem noStackedLoanShr_of_isStaticAbsVal {v : Val}
+    (h : v.isStaticAbsVal = Bool.true) : v.noStackedLoanShr = Bool.true := by
+  cases v with
+  | loanMut _ _ => rfl
+  | loanShr _ v_s =>
+      simp only [isStaticAbsVal, Bool.and_eq_true] at h
+      simp [noStackedLoanShr, h.1, noStackedLoanShr_of_isStaticShrPayload h.2]
+  | _ => simp [isStaticAbsVal] at h
+
 /-- Whether `loan^s ℓ _` appears anywhere in `v`. -/
 def containsLoanShr (ℓ : Loan) : Val → Bool
   | .loanShr ℓ' v => (ℓ == ℓ') || v.containsLoanShr ℓ
@@ -636,6 +739,11 @@ theorem mkSym_containsBorrowShrRes (σ : SymId) (τ : Ty) (ℓ : Loan) :
   unfold mkSym; split <;> rfl
 
 @[simp]
+theorem mkSym_containsBorrowRes (σ : SymId) (τ : Ty) (ℓ : Loan) :
+    (Val.mkSym σ τ).containsBorrowRes ℓ = Bool.false := by
+  unfold mkSym; split <;> rfl
+
+@[simp]
 theorem mkSym_containsLoanShr (σ : SymId) (τ : Ty) (ℓ : Loan) :
     (Val.mkSym σ τ).containsLoanShr ℓ = Bool.false := by
   unfold mkSym; split <;> rfl
@@ -816,6 +924,16 @@ def containsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
 def containsBorrowShrRes (ℓ : Loan) (A : RegionAbs) : Bool :=
   A.vals.any (fun v => v.containsBorrowShrRes ℓ)
 
+/-- Whether `borrow^r ℓ` (reserved borrow only) appears in any value of `A`. -/
+def containsBorrowRes (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsBorrowRes ℓ)
+
+theorem containsBorrowShrRes_of_containsBorrowRes {ℓ : Loan} {A : RegionAbs}
+    (h : A.containsBorrowRes ℓ = Bool.true) : A.containsBorrowShrRes ℓ = Bool.true := by
+  simp only [containsBorrowRes, List.any_eq_true] at h
+  obtain ⟨v, hv, hbr⟩ := h
+  exact List.any_eq_true.mpr ⟨v, hv, Val.containsBorrowShrRes_of_containsBorrowRes hbr⟩
+
 /-- Whether `loan^s ℓ _` appears in any value of `A`. -/
 def containsLoanShr (ℓ : Loan) (A : RegionAbs) : Bool :=
   A.vals.any (fun v => v.containsLoanShr ℓ)
@@ -886,6 +1004,26 @@ abbrev hasNoActiveLoans : RegionAbs → Bool := hasNoLoans
 /-- Whether `A` can end (`hasNoLoans` and `waitsOn` is empty). -/
 def canEnd (A : RegionAbs) : Bool :=
   A.hasNoLoans && A.waitsOn.isEmpty
+
+/-- Whether `A` is a `'static` region abstraction (`A.regions == [staticRegion]`). -/
+def isStatic (A : RegionAbs) : Bool :=
+  A.regions == [staticRegion]
+
+@[simp]
+theorem isStatic_iff (A : RegionAbs) :
+    A.isStatic = Bool.true ↔ A.regions = [staticRegion] := by
+  simp [isStatic]
+
+/-- Strict flat invariant satisfied by every `'static` region abstraction `A_static`. -/
+def staticWF (A : RegionAbs) : Bool :=
+  A.projs.isEmpty && A.waitsOn.isEmpty && A.edgeOutTys.isEmpty && !A.noPureShr &&
+  A.vals.all Val.isStaticAbsVal
+
+theorem staticWF_iff (A : RegionAbs) :
+    A.staticWF = Bool.true ↔
+      A.projs = [] ∧ A.waitsOn = [] ∧ A.edgeOutTys = [] ∧ A.noPureShr = Bool.false ∧
+      ∀ v ∈ A.vals, Val.isStaticAbsVal v = Bool.true := by
+  simp [staticWF, and_assoc]
 
 /-- Remove abstraction identifier `aid` from `A.waitsOn`. -/
 def removeWaitsOn (aid : AbsId) (A : RegionAbs) : RegionAbs :=
@@ -1003,6 +1141,17 @@ def substSymB (σ_new σ_old : SymId) (A : RegionAbs) : RegionAbs :=
     (A.substSymB σ_new σ_old).childOutTys = A.childOutTys := rfl
 @[simp] theorem substSymB_noPureShr (σ_new σ_old : SymId) (A : RegionAbs) :
     (A.substSymB σ_new σ_old).noPureShr = A.noPureShr := rfl
+
+@[simp] theorem removeWaitsOn_isStatic (aid : AbsId) (A : RegionAbs) :
+    (A.removeWaitsOn aid).isStatic = A.isStatic := rfl
+@[simp] theorem rewriteWaitsOn_isStatic (a_new a_old : AbsId) (A : RegionAbs) :
+    (A.rewriteWaitsOn a_new a_old).isStatic = A.isStatic := rfl
+@[simp] theorem substLoan_isStatic (ℓ_new ℓ_old : Loan) (A : RegionAbs) :
+    (A.substLoan ℓ_new ℓ_old).isStatic = A.isStatic := rfl
+@[simp] theorem substSym_isStatic (σ : SymId) (w : Val) (A : RegionAbs) :
+    (A.substSym σ w).isStatic = A.isStatic := rfl
+@[simp] theorem substSymB_isStatic (σ_new σ_old : SymId) (A : RegionAbs) :
+    (A.substSymB σ_new σ_old).isStatic = A.isStatic := rfl
 
 theorem edgeOutTysFor_of_nodup (edges : List (AbsId × List LeanDev.LLBC.DataTy))
     (hnodup : (edges.map Prod.fst).Nodup) {cid : AbsId}
@@ -1138,6 +1287,19 @@ theorem Val.containsBorrowShrRes_imp_containsLoan {v : Val} {ℓ : Loan}
     rcases h with h₀ | h₁
     · simp [Val.containsLoan, ih₀ h₀]
     · simp [Val.containsLoan, ih₁ h₁]
+
+theorem Val.containsBorrowRes_imp_containsLoan {v : Val} {ℓ : Loan}
+    (h : v.containsBorrowRes ℓ = Bool.true) :
+    v.containsLoan ℓ = Bool.true :=
+  Val.containsBorrowShrRes_imp_containsLoan (Val.containsBorrowShrRes_of_containsBorrowRes h)
+
+theorem RegionAbs.containsLoan_of_containsBorrowRes {ℓ : Loan} {A : RegionAbs}
+    (h : A.containsBorrowRes ℓ = Bool.true) :
+    A.containsLoan ℓ = Bool.true := by
+  simp only [RegionAbs.containsBorrowRes, List.any_eq_true] at h
+  obtain ⟨v, hv, hbr⟩ := h
+  simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, Bool.or_eq_true, List.any_eq_true]
+  exact Or.inl ⟨v, hv, Val.containsBorrowRes_imp_containsLoan hbr⟩
 
 theorem Val.containsLoan_eq_four_or (v : Val) (ℓ : Loan) :
     v.containsLoan ℓ =

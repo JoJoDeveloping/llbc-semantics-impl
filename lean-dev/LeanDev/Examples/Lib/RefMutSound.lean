@@ -79,8 +79,6 @@ theorem refcell3New_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have hret_eq : Nat =
       LLBCSharp.EraseReturn (E := SpecE) (refcellNewSigOf τ name).toSymbolicStub := by
     simp [LLBCSharp.EraseReturn, refcellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-      FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-      hasMutBorrows_eq_false_of_hasBorrows_false hnb,
       LLBCSharp.eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, refCellSpec]
   erw [wpWith_cast_ret _ hret_eq]
   dsimp only [refcell3NewCore]
@@ -247,9 +245,7 @@ theorem refcell3IntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
   dsimp only [refcell3IntoInnerFnOf]
   have hret_eq : eraseTy (toSymbolicTy τ) =
       LLBCSharp.EraseReturn (E := SpecE) (refcellIntoInnerSigOf τ name).toSymbolicStub := by
-    simp [LLBCSharp.EraseReturn, refcellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-      FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-      hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+    simp [LLBCSharp.EraseReturn, refcellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
   erw [wpWith_cast_ret _ hret_eq]
   dsimp only [refcell3IntoInnerCore]
   rw [wpWith_bind_eq]
@@ -602,7 +598,8 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       LLBCSharp.EraseReturn (E := SpecE) (refcellBorrowMutSigOf τ name).toSymbolicStub := by
     have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
     simp [LLBCSharp.EraseReturn, refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
-      LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+      LLBCSharp.Ty.hasNonStaticMutBorrows,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
       LLBC.ModelTy.LeanTy, refMutSpec, refCellSpec, hm_any, LLBCSharp.eraseTy]
   erw [wpWith_cast_ret _ hret_eq]
@@ -722,7 +719,8 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       simp [v_ret_llbc, LLBC.Val.sizeof, refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
         toSymbolicTy, LLBCSharp.Ty.sizeof, refMutSpec_sizeof]
     unfold LLBCSharp.IrisWP.funSpecPost
-    simp only [hno_mut_sig, hproj_sig, Bool.false_eq_true, ↓reduceIte]
+    simp only [hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut_sig, hproj_sig,
+      Bool.false_eq_true, ↓reduceIte]
     iexists v_ret_llbc, hv_ret, [], []
     isplitl []
     · ipureintro
@@ -752,7 +750,8 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
         have hcast_eq : cast hret_eq (rcid_x, rmid) =
             cast (show LLBCSharp.EraseReturn SpecE (refcellBorrowMutSigOf τ name).toSymbolicStub =
               LLBCSharp.eraseTy (refcellBorrowMutSigOf τ name).toSymbolicStub.retTy from by
-                simp only [LLBCSharp.EraseReturn, hno_mut_stub, Bool.false_and,
+                simp only [LLBCSharp.EraseReturn,
+                  hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut_stub, Bool.false_and,
                   Bool.false_eq_true, ↓reduceIte]).symm
               ((rcid_x, rmid) : LLBCSharp.eraseTy (refcellBorrowMutSigOf τ name).toSymbolicStub.retTy) :=
           eq_of_heq ((cast_heq _ _).trans (cast_heq _ _).symm)
@@ -933,7 +932,7 @@ private theorem cast_tuple_pair {α : Type} (h : α = (Nat × Nat)) (args : α) 
   subst h; rfl
 
 private theorem eraseReturnNested_refmutDerefMut {E : LeanDev.ITree.Effect} {fd : LLBCSharp.FunDecl}
-    {ρ₀ ρ₁ : LLBC.RegionVar} (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ₀, ρ₁])
+    {ρ₀ ρ₁ : LLBC.RegionVar} (hm : fd.hasNonStaticMutSignature = Bool.true) (hr : fd.regions = [ρ₀, ρ₁])
     (hi₀ : LLBCSharp.isNestedInnerRegion fd.params fd.retTy ρ₀ = Bool.false)
     (hi₁ : LLBCSharp.isNestedInnerRegion fd.params fd.retTy ρ₁ = Bool.true)
     {in₀ out₀ pin₁ pout₁ min₁ mout₁ : List LLBCSharp.DataTy}
@@ -949,7 +948,7 @@ private theorem eraseReturnNested_refmutDerefMut {E : LeanDev.ITree.Effect} {fd 
     LLBCSharp.EraseBackRegionNested, hi₀, hi₁, hin₀, hout₀, hpin₁, hpout₁, hmin₁, hmout₁]
 
 private theorem wrapReturnDataNested_refmutDerefMut {E : LeanDev.ITree.Effect} (fd : LLBCSharp.FunDecl)
-    {ρ₀ ρ₁ : LLBC.RegionVar} (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ₀, ρ₁])
+    {ρ₀ ρ₁ : LLBC.RegionVar} (hm : fd.hasNonStaticMutSignature = Bool.true) (hr : fd.regions = [ρ₀, ρ₁])
     (hi₀ : LLBCSharp.isNestedInnerRegion fd.params fd.retTy ρ₀ = Bool.false)
     (hi₁ : LLBCSharp.isNestedInnerRegion fd.params fd.retTy ρ₁ = Bool.true)
     {in₀ out₀ pin₁ pout₁ min₁ mout₁ : List LLBCSharp.DataTy}
@@ -968,7 +967,7 @@ private theorem wrapReturnDataNested_refmutDerefMut {E : LeanDev.ITree.Effect} (
          LLBCSharp.wrapBackClosure pin₁ pout₁ bp₁,
          LLBCSharp.wrapBackClosure min₁ mout₁ bm₁]) := by
   subst hin₀; subst hout₀; subst hpin₁; subst hpout₁; subst hmin₁; subst hmout₁
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true := by
+  have hcond : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true := by
     simp [hm, hr]
   suffices hgen :
       ∀ (p : (LLBCSharp.eraseTy fd.retTy ×
@@ -1214,9 +1213,9 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     rw [hwp_rw]
     erw [cast_eq]
     dsimp only [refmutDerefMutFnOf]
-    have hmut_sig : (refmutDerefMutSigOf τ name).toSymbolicStub.hasMutSignature = Bool.true := by
+    have hmut_sig : (refmutDerefMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
       simp [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+        LLBCSharp.FunDecl.hasNonStaticMutSignature, toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows]
     have hreg10 : (refmutDerefMutSigOf τ name).toSymbolicStub.regions = [1, 0] := rfl
     have hi_1 : LLBCSharp.isNestedInnerRegion (refmutDerefMutSigOf τ name).toSymbolicStub.params
         (refmutDerefMutSigOf τ name).toSymbolicStub.retTy 1 = Bool.false := by
@@ -2020,7 +2019,8 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [refmutDropFnOf]
     have hret_eq : Unit = LLBCSharp.EraseReturn (E := SpecE) (refmutDropSigOf τ name).toSymbolicStub := by
       simp [LLBCSharp.EraseReturn, refmutDropSigOf, LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+        LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+        LLBCSharp.Ty.hasNonStaticMutBorrows,
         LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, refMutSpec, hm_any,
         LLBCSharp.eraseTy]
     erw [wpWith_cast_ret _ hret_eq]
@@ -2094,7 +2094,8 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       (giveBackDataTyList?_none_of_noBorrows [0]).2.2 τ
         (by rwa [← LLBCSharp.toSymbolicTy_hasBorrows])
     unfold LLBCSharp.IrisWP.funSpecPost
-    simp only [hno_mut_sig, hproj_sig, Bool.false_eq_true, ↓reduceIte]
+    simp only [hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut_sig, hproj_sig,
+      Bool.false_eq_true, ↓reduceIte]
     iexists (.lit .unit), (.lit .unit), [], []
     isplitl []
     · ipureintro
@@ -2113,7 +2114,8 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have hcast_eq : cast (by rw [← hret_eq]) () =
           cast (show LLBCSharp.EraseReturn SpecE (refmutDropSigOf τ name).toSymbolicStub =
             LLBCSharp.eraseTy (refmutDropSigOf τ name).toSymbolicStub.retTy from by
-              simp only [LLBCSharp.EraseReturn, hno_mut_stub, Bool.false_and,
+              simp only [LLBCSharp.EraseReturn,
+                hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut_stub, Bool.false_and,
                 Bool.false_eq_true, ↓reduceIte]).symm
             (() : LLBCSharp.eraseTy (refmutDropSigOf τ name).toSymbolicStub.retTy) :=
         eq_of_heq ((cast_heq _ _).trans (cast_heq _ _).symm)

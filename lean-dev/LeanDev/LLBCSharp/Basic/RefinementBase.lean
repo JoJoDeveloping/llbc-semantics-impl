@@ -27,7 +27,8 @@ inductive ToAbs : Val → List RegionAbs → Prop where
   /-- `ToAbs-Plain`: a plain value `v` (`no borrows, loans, ⊥ ∈ v`) can be placed into a singleton
       region abstraction `A { v }` (used when ending a mutable loan inside a region abstraction). -/
   | plain (absId : AbsId) (regions : List RegionVar) {v : Val}
-      (hplain : v.isPlainVal = Bool.true) :
+      (hplain : v.isPlainVal = Bool.true)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbs v [{ absId := absId, regions := regions, vals := [v] }]
 
   /-- `ToAbs-Sum` (`Left` case): `⊢ v' ≺_{to-abs} As` implies `⊢ Left v' ≺_{to-abs} As`. -/
@@ -49,15 +50,18 @@ inductive ToAbs : Val → List RegionAbs → Prop where
       ToAbs (.pair v_l v_r) (As_l ++ As_r)
 
   /-- `ToAbs-SharedBorrow`: `⊢ borrow^s ℓ τ ≺_{to-abs} A { borrow^s ℓ τ }`. -/
-  | sharedBorrow (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (τ : Ty) :
+  | sharedBorrow (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (τ : Ty)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbs (.borrowShr ℓ τ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }]
 
   /-- `ToAbs-SharedLoan`: `⊢ loan^s ℓ v ≺_{to-abs} A { loan^s ℓ v }`. -/
-  | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val) :
+  | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbs (.loanShr ℓ v) [{ absId := absId, regions := regions, vals := [.loanShr ℓ v] }]
 
   /-- `ToAbs-MutLoan`: `⊢ loan^m ℓ ≺_{to-abs} A { loan^m ℓ }`. -/
-  | mutLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (τ : Ty := .int) :
+  | mutLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (τ : Ty := .int)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbs (.loanMut ℓ τ) [{ absId := absId, regions := regions, vals := [.loanMut ℓ τ] }]
 
   /-- `ToAbs-MutBorrow`: `no borrows, ⊥ ∈ v` and `⊢ v ≺_{to-abs} As` with `absId` distinct from `As`
@@ -68,7 +72,8 @@ inductive ToAbs : Val → List RegionAbs → Prop where
       (hinner : ToAbs v As)
       (hnotMem : absId ∉ As.map RegionAbs.absId)
       (hsize : v.sizeof = τ.sizeof := by rfl)
-      (hty : v.ty = τ := by first | rfl | assumption) :
+      (hty : v.ty = τ := by first | rfl | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbs (.borrowMut ℓ v)
         [{ absId := absId
            regions := regions
@@ -79,7 +84,9 @@ inductive ToAbs : Val → List RegionAbs → Prop where
       `⊢ symB σ τ ≺_{to-abs} A { ∅; [proj_borrows σ τ [ρ] | ρ ∈ τ.distinctRegions] }`. -/
   | symB (absId : AbsId) (regions : List RegionVar) (σ : SymId) (τ : Ty)
       (hflat : τ.flatMut = Bool.true)
-      (hforget : τ.isFlatSymForget = Bool.true) :
+      (hforget : τ.isFlatSymForget = Bool.true)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hnoStaticTy : τ.containsRegion staticRegion = Bool.false := by decide) :
       ToAbs (.symB σ τ)
         [{ absId := absId
            regions := regions
@@ -100,62 +107,6 @@ theorem ToAbs.nodup_absId {v : Val} {As : List RegionAbs} (h : ToAbs v As) :
     subst hEq
     exact hdisj a ha hb
   | sharedBorrow | sharedLoan | mutLoan | mutBorrow | symB => simp
-
-/-! ## Raw-Pointer Region-Absence Predicates (`Ty.noRawPtrRegions`) -/
-
-mutual
-/-- Whether `τs : LLBC.TyList` contains no region variables anywhere (including under `.rawPtr`). -/
-def llbcListHasNoRegions : LLBC.TyList → Bool
-  | .nil => Bool.true
-  | .cons τ τs => llbcHasNoRegions τ && llbcListHasNoRegions τs
-
-/-- Whether `s : LLBC.AdtSpec` contains no region variables anywhere (including under `.rawPtr`). -/
-def llbcAdtHasNoRegions : LLBC.AdtSpec → Bool
-  | .mk _ args _ _ _ rs _ => rs.isEmpty && llbcListHasNoRegions args
-
-/-- Whether `τ : LLBC.Ty` contains no region variables anywhere (including under `.rawPtr`). -/
-def llbcHasNoRegions : LLBC.Ty → Bool
-  | .bool | .int | .unit => Bool.true
-  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => llbcHasNoRegions τ₀ && llbcHasNoRegions τ₁
-  | .ref _ _ | .refMut _ _ => Bool.false
-  | .rawPtr τ | .unsafeCell τ => llbcHasNoRegions τ
-  | .adt s => llbcAdtHasNoRegions s
-end
-
-/-- Whether `τ : LLBCSharp.Ty` contains no region variables anywhere (including under `.rawPtr`). -/
-def Ty.hasNoRegions : Ty → Bool
-  | .bool | .int | .unit => Bool.true
-  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasNoRegions && τ₁.hasNoRegions
-  | .ref _ _ | .refMut _ _ => Bool.false
-  | .rawPtr τ | .unsafeCell τ => τ.hasNoRegions
-  | .adt s => llbcAdtHasNoRegions s
-
-mutual
-/-- Whether `τs : LLBC.TyList` contains no regions in any `.rawPtr` target. -/
-def llbcTyListNoRawPtrRegions : LLBC.TyList → Bool
-  | .nil => Bool.true
-  | .cons τ τs => llbcTyNoRawPtrRegions τ && llbcTyListNoRawPtrRegions τs
-
-/-- Whether `s : LLBC.AdtSpec` contains no regions in any `.rawPtr` target. -/
-def adtSpecNoRawPtrRegions : LLBC.AdtSpec → Bool
-  | .mk _ args _ _ _ _ _ => llbcTyListNoRawPtrRegions args
-
-/-- Whether `τ : LLBC.Ty` contains no regions in any `.rawPtr` target. -/
-def llbcTyNoRawPtrRegions : LLBC.Ty → Bool
-  | .bool | .int | .unit => Bool.true
-  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => llbcTyNoRawPtrRegions τ₀ && llbcTyNoRawPtrRegions τ₁
-  | .ref _ τ | .refMut _ τ | .unsafeCell τ => llbcTyNoRawPtrRegions τ
-  | .rawPtr τ => llbcHasNoRegions τ
-  | .adt s => adtSpecNoRawPtrRegions s
-end
-
-/-- Whether `τ : LLBCSharp.Ty` contains no regions in any `.rawPtr` target. -/
-def Ty.noRawPtrRegions : Ty → Bool
-  | .bool | .int | .unit => Bool.true
-  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.noRawPtrRegions && τ₁.noRawPtrRegions
-  | .ref _ τ | .refMut _ τ | .unsafeCell τ => τ.noRawPtrRegions
-  | .rawPtr τ => τ.hasNoRegions
-  | .adt s => adtSpecNoRawPtrRegions s
 
 /-! ## Merging Region Abstractions (`⊢ A₀ ⋈ A₁ = A`, Figure 39) -/
 
@@ -210,9 +161,12 @@ theorem nodup_dedupAbsIdsAux (seen xs : List AbsId) :
     Note that `mutCancel` and `projCancel` are intentionally asymmetric (loan in `A₀` on the left
     cancels with borrow in `A₁` on the right, never the reverse and never intra-abstraction) for soundness. -/
 inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
-  /-- `MergeAbs-Union`: `⊢ A₀ ⋈ A₁ = A₀ ∪ A₁`, requiring neither abstraction waits on the other. -/
+  /-- `MergeAbs-Union`: `⊢ A₀ ⋈ A₁ = A₀ ∪ A₁`, requiring neither abstraction waits on the other
+      and static/non-static abstractions never cross-merge. -/
   | union (A₀ A₁ : RegionAbs) (absId : AbsId)
-      (hwaits : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn := by decide) :
+      (hwaits : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn := by decide)
+      (hstatic : ((!A₀.regions.contains staticRegion && !A₁.regions.contains staticRegion) ||
+        (A₀.isStatic && A₁.isStatic)) = Bool.true := by decide) :
       MergeAbs A₀ A₁
         { absId := absId
           regions := (A₀.regions ++ A₁.regions).eraseDups
@@ -461,7 +415,7 @@ theorem MergeAbs.vals_subset {A₀ A₁ A : RegionAbs}
     (h : MergeAbs A₀ A₁ A) {w : Val} (hw : w ∈ A.vals) :
     w ∈ A₀.vals ∨ w ∈ A₁.vals := by
   induction h with
-  | union A₀ A₁ _ _ =>
+  | union A₀ A₁ _ _ _ =>
     exact List.mem_append.mp hw
   | @mutCancel A₀ A₁ A ℓ τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
     rcases ih hw with h₀ | h₁
@@ -487,7 +441,7 @@ theorem MergeAbs.projs_subset {A₀ A₁ A : RegionAbs}
     (h : MergeAbs A₀ A₁ A) {p : AbsProj} (hp : p ∈ A.projs) :
     p ∈ A₀.projs ∨ p ∈ A₁.projs := by
   induction h with
-  | union A₀ A₁ _ _ =>
+  | union A₀ A₁ _ _ _ =>
     exact List.mem_append.mp hp
   | mutCancel _ _ _ ih =>
     exact ih hp
@@ -508,14 +462,71 @@ theorem MergeAbs.waitsOn_disjoint {A₀ A₁ A : RegionAbs}
     (h : MergeAbs A₀ A₁ A) :
     A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn := by
   induction h with
-  | union _ _ _ hwaits => exact hwaits
+  | union _ _ _ hwaits _ => exact hwaits
   | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
+
+theorem MergeAbs.static_compat {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) :
+    ((!A₀.regions.contains staticRegion && !A₁.regions.contains staticRegion) ||
+      (A₀.isStatic && A₁.isStatic)) = Bool.true := by
+  induction h with
+  | union _ _ _ _ hstatic => exact hstatic
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
+
+theorem MergeAbs.regions_eq {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) :
+    A.regions = (A₀.regions ++ A₁.regions).eraseDups := by
+  induction h with
+  | union => rfl
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
+
+private theorem eraseDups_two_singleton_beq (r : RegionVar) :
+    (([r] ++ [r]).eraseDups == [r]) = Bool.true := by
+  simp [List.eraseDups, List.eraseDupsBy, List.eraseDupsBy.loop]
+
+private theorem isStatic_false_of_contains_false {rs : List RegionVar}
+    (h : rs.contains staticRegion = Bool.false) :
+    (rs == [staticRegion]) = Bool.false := by
+  cases heq : (rs == [staticRegion])
+  · rfl
+  · have hrs : rs = [staticRegion] := eq_of_beq heq
+    have hmem : staticRegion ∈ rs := by rw [hrs]; exact List.mem_singleton_self _
+    rw [List.contains_iff_mem.mpr hmem] at h
+    cases h
+
+theorem MergeAbs.isStatic_eq {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) :
+    A.isStatic = A₀.isStatic ∧ A.isStatic = A₁.isStatic := by
+  have hcomp := h.static_compat
+  have hreg := h.regions_eq
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hcomp
+  rcases hcomp with ⟨hnc₀, hnc₁⟩ | ⟨hs₀, hs₁⟩
+  · have hf₀ : A₀.isStatic = Bool.false := isStatic_false_of_contains_false hnc₀
+    have hf₁ : A₁.isStatic = Bool.false := isStatic_false_of_contains_false hnc₁
+    have hncA : A.regions.contains staticRegion = Bool.false := by
+      rw [hreg]
+      cases hc : ((A₀.regions ++ A₁.regions).eraseDups).contains staticRegion
+      · rfl
+      · have hmem : staticRegion ∈ A₀.regions ++ A₁.regions :=
+          List.mem_eraseDups.mp (List.contains_iff_mem.mp hc)
+        rcases List.mem_append.mp hmem with hm₀ | hm₁
+        · rw [List.contains_iff_mem.mpr hm₀] at hnc₀; cases hnc₀
+        · rw [List.contains_iff_mem.mpr hm₁] at hnc₁; cases hnc₁
+    have hfA : A.isStatic = Bool.false := isStatic_false_of_contains_false hncA
+    exact ⟨hfA.trans hf₀.symm, hfA.trans hf₁.symm⟩
+  · have hr₀ : A₀.regions = [staticRegion] := (RegionAbs.isStatic_iff A₀).mp hs₀
+    have hr₁ : A₁.regions = [staticRegion] := (RegionAbs.isStatic_iff A₁).mp hs₁
+    have hsA : A.isStatic = Bool.true := by
+      dsimp only [RegionAbs.isStatic]
+      rw [hreg, hr₀, hr₁]
+      exact eraseDups_two_singleton_beq staticRegion
+    exact ⟨hsA.trans hs₀.symm, hsA.trans hs₁.symm⟩
 
 theorem MergeAbs.waitsOn_subset {A₀ A₁ A : RegionAbs}
     (h : MergeAbs A₀ A₁ A) {w : AbsId} (hw : w ∈ A.waitsOn) :
     (w ∈ A₀.waitsOn ∨ w ∈ A₁.waitsOn) ∧ w ≠ A₀.absId ∧ w ≠ A₁.absId ∧ w ≠ A.absId := by
   induction h with
-  | union A₀ A₁ absId _ =>
+  | union A₀ A₁ absId _ _ =>
     simp only [mem_dedupAbsIdsAux, List.mem_filter, List.mem_append, Bool.and_eq_true,
       bne_iff_ne, ne_eq, List.not_mem_nil, not_false_eq_true, and_true] at hw
     exact ⟨hw.1, hw.2.1.1, hw.2.1.2, hw.2.2⟩
@@ -525,7 +536,7 @@ theorem MergeAbs.waitsOn_subset {A₀ A₁ A : RegionAbs}
 theorem MergeAbs.waitsOn_nodup {A₀ A₁ A : RegionAbs}
     (h : MergeAbs A₀ A₁ A) : A.waitsOn.Nodup := by
   induction h with
-  | union A₀ A₁ absId _ =>
+  | union A₀ A₁ absId _ _ =>
     exact nodup_dedupAbsIdsAux [] _
   | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih =>
     exact ih

@@ -68,8 +68,8 @@ private theorem llbcNestedParamMutSlotsAt_eq_nil_of_wellTypedArg {Ω : LLBCSharp
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
     exact llbcNestedParamMutSlotsAt_eq_nil_of_hasNestedMut_false
       (by simp [Ty.hasNestedMut, hnsum.1.1.1, hnsum.1.1.2])
-  | shared _ _ | sharedOpaque _ _ _ _ _ _ _ | sharedNested _ _ _ _ _ _ _ => rfl
-  | «mut» _ hnb _ _ _ =>
+  | shared _ _ | staticShared _ _ _ _ _ _ _ | sharedOpaque _ _ _ _ _ _ _ | sharedNested _ _ _ _ _ _ _ => rfl
+  | «mut» _ hnb _ _ _ | staticMut hnb _ _ _ _ _ _ _ =>
     obtain ⟨_, rfl, _⟩ := hfacts
     simp [llbcNestedParamMutSlotsAt, hnb]
   | symProj _ hflat _ _ _ _ _ =>
@@ -231,8 +231,9 @@ private theorem llbcNestedParamMutSlots_split_of_wellTyped {Ω : LLBCSharp.State
       rcases List.append_eq_nil_iff.mp hc0.symm with ⟨hc0a, hc0b⟩
       rcases List.append_eq_nil_iff.mp hc1.symm with ⟨hc1a, hc1b⟩
       simp [llbcNestedParamMutSlotsConcrete, llbcNestedParamMutSlotsSym, hc0a, hc0b, hc1a, hc1b]
-    | sumLeft _ _ | sumRight _ _ | shared _ _ | sharedOpaque _ _ _ _ _ _ _ | sharedNested _ _ _ _ _ _ _ => rfl
-    | «mut» _ hnb _ _ _ =>
+    | sumLeft _ _ | sumRight _ _ | shared _ _ | staticShared _ _ _ _ _ _ _
+    | sharedOpaque _ _ _ _ _ _ _ | sharedNested _ _ _ _ _ _ _ => rfl
+    | «mut» _ hnb _ _ _ | staticMut hnb _ _ _ _ _ _ _ =>
       obtain ⟨_, rfl, _⟩ := hfacts
       simp [llbcNestedParamMutSlotsConcrete, llbcNestedParamMutSlotsSym, hnb]
     | @symProj _ _ τ_sp _ _ _ _ hhead _ _ =>
@@ -788,7 +789,7 @@ private theorem projInputNested_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSh
       cases hwt with
       | base hb =>
         cases hb with
-        | «mut» _ hnb _ _ _ => simp [hnb] at hbor
+        | «mut» _ hnb _ _ _ | staticMut hnb _ _ _ _ _ _ _ => simp [hnb] at hbor
         | symbolic _ hplain _ _ => simp [Val.isPlainVal] at hplain
       | mutNested _ _ _ _ hw => exact hw
     have hdm : llbcMutProjSlotsAt r (.refMut ρ' τ_in) (.borrowMut (L ℓ) l_in) = [] := rfl
@@ -1105,7 +1106,10 @@ theorem callArgsNested_extract {hlc : HasLC} {GF : BundledGFunctors}
             ProjInputsNested Ω r vs τs ps_dir ps_nest projs_in pipe_in →
             ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
               ∃ x ∈ envInShrs ++ poolInShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-          (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ Ω.containsLoanShr x.2.1 ∧
+          (∀ x ∈ envInShrs ++ poolInShrs,
+            (x.1 ∈ regions ∨
+              (x.1 = staticRegion ∧ ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr x.2.1 = Bool.true)) ∧
+            Ω.containsLoanShr x.2.1 ∧
             ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
           (∀ x ∈ symShrs, x.1 ∈ regions)⌝ ∗
         ([∗list] p ∈ pls.zip (llbcs.zip us),
@@ -1564,7 +1568,10 @@ theorem callArgsFlatInNested_extract {hlc : HasLC} {GF : BundledGFunctors}
             ProjInputsNested Ω r vs τs ps_dir ps_nest projs_in pipe_in →
             ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
               ∃ x ∈ envInShrs ++ poolInShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-          (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ Ω.containsLoanShr x.2.1 ∧
+          (∀ x ∈ envInShrs ++ poolInShrs,
+            (x.1 ∈ regions ∨
+              (x.1 = staticRegion ∧ ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr x.2.1 = Bool.true)) ∧
+            Ω.containsLoanShr x.2.1 ∧
             ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
           (∀ x ∈ symShrs, x.1 ∈ regions)⌝ ∗
         ([∗list] p ∈ pls.zip (llbcs.zip us),

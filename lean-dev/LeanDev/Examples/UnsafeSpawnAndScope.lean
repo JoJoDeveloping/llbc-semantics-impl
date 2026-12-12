@@ -1238,7 +1238,8 @@ private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFuncto
     rcases res with ⟨v_new, k_cb⟩
     dsimp only at hres1 ⊢
     subst hres1
-    try simp only [LLBCSharp.Ty.hasMutBorrows, Bool.false_eq_true, ↓reduceIte]
+    try simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows,
+      Bool.false_eq_true, ↓reduceIte]
     wp_apply Hk_cb
     iintro %v' %hv'
     subst hv'
@@ -1287,7 +1288,7 @@ private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFuncto
       itree_steps
       imodintro
       isplit; · ipureintro; exact ⟨r_old + delta, rfl⟩
-      isplit; · ipureintro; rfl
+      isplit; · ipureintro; trivial
       iframe Ho_u Hmine'
 
 local macro "llbc_simp" : tactic =>
@@ -1298,7 +1299,11 @@ local macro "llbc_simp" : tactic =>
       LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
       LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
       LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
+      LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
       LLBCSharp.bindCallBacks, LLBCSharp.bindDefaultCallBacks, LLBCSharp.lookupBacksITree,
+      LLBCSharp.initSymWrapITree, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
+      LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+      LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
       LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,
       LLBCSharp.translateUnOpI, LLBCSharp.translateBinOpI,
@@ -1306,7 +1311,10 @@ local macro "llbc_simp" : tactic =>
       LLBCSharp.toSymbolicField, LLBCSharp.toSymbolicLit,
       LLBCSharp.toSymbolicUnOp, LLBCSharp.toSymbolicBinOp,
       LLBCSharp.toSymbolicTy, LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy,
-      LLBCSharp.FunDecl.initSymState, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
+      LLBCSharp.FunDecl.initSymState_abs, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
+      LLBCSharp.mkStaticOutAbs, LLBCSharp.FunDecl.outParamAbs, LLBCSharp.projOutputListAbs,
+      LLBCSharp.FunDecl.extSymCount, LLBCSharp.initExternSymCountList, LLBCSharp.Ty.initExternSymCount,
+      LLBCSharp.FunDecl.paramTys,
       Nat.zero_ne_add_one,
       LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
       LLBCSharp.Val.isBot,
@@ -1321,6 +1329,8 @@ local macro "llbc_simp" : tactic =>
       LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
       LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
       LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
       LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Place.rootVar,
       LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
       LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
@@ -1338,7 +1348,8 @@ local macro "llbc_simp" : tactic =>
       LLBCSharp.Val.activeBorrowsMutData, LLBCSharp.defaultValOfDataTy, List.flatten, Function.comp,
       LLBCSharp.Ty.containsRegion, LLBCSharp.Ty.hasBorrows, LLBCSharp.Val.ty,
       LLBCSharp.Ty.canUnfoldShared, LLBCSharp.Ty.hasTopRef, LLBCSharp.Ty.flatMut,
-      LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
+      LLBCSharp.Ty.isSymProjHead, LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
+      LLBC.Ty.isSend, LLBC.Ty.isSync, LLBC.Ty.sizeof,
       LLBC.Ty.hasBorrows, LLBC.Ty.hasMutBorrowsIn, LLBC.Ty.allRegions, LLBC.Ty.flatMut, LLBC.Ty.containsRegion,
       LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions, LLBC.AdtSpec.regionArgs,
@@ -1348,7 +1359,8 @@ local macro "llbc_simp" : tactic =>
       LLBC.TyList.flatMut, LLBC.TyList.containsRegion,
       mutexSpec,
       LLBCSharp.VarKey.prog.injEq, LLBCSharp.VarKey.sym.injEq, LLBCSharp.VarKey.anon.injEq,
-      Bool.true_and, Bool.and_true, Bool.false_or, Bool.or_false,
+      Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,
+      Bool.false_or, Bool.or_false, Bool.true_or, Bool.or_true, Nat.reduceBEq,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
       _root_.and_self, decide_eq_true_eq, List.isEmpty, reduceCtorEq,
       TypedVar.field, TypedVar.moved, TypedVar.copied, TypedVar.deref,
@@ -1358,7 +1370,9 @@ local macro "llbc_simp" : tactic =>
       ENV_SW1, RX_SW1, RY_SW1, RM_SW1, XV_SW1, YV_SW1, BUMP_SW1, RET_SW1,
       ENV_SW2, RX_SW2, RM_SW2, XV_SW2, C_SW2, BUMP_SW2, RET_SW2,
       scopeWorker1Decl, scopeWorker2Decl,
-      List.foldl, List.foldr, List.map, List.zip, List.zipWith, List.any, ↓reduceIte])
+      List.nil_append, List.cons_append, List.append_nil, List.beq,
+      List.foldl, List.foldr, List.map, List.filter, List.flatMap, List.eraseDups, List.append,
+      List.find?, Option.any, List.zip, List.zipWith, List.any, bne, BEq.beq, ↓reduceIte])
 
 local macro "llbc_conv_simp" : conv =>
   `(conv|
@@ -1368,7 +1382,11 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
       LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
       LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
+      LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
       LLBCSharp.bindCallBacks, LLBCSharp.bindDefaultCallBacks, LLBCSharp.lookupBacksITree,
+      LLBCSharp.initSymWrapITree, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
+      LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+      LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
       LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,
       LLBCSharp.translateUnOpI, LLBCSharp.translateBinOpI,
@@ -1376,7 +1394,10 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.toSymbolicField, LLBCSharp.toSymbolicLit,
       LLBCSharp.toSymbolicUnOp, LLBCSharp.toSymbolicBinOp,
       LLBCSharp.toSymbolicTy, LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy,
-      LLBCSharp.FunDecl.initSymState, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
+      LLBCSharp.FunDecl.initSymState_abs, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
+      LLBCSharp.mkStaticOutAbs, LLBCSharp.FunDecl.outParamAbs, LLBCSharp.projOutputListAbs,
+      LLBCSharp.FunDecl.extSymCount, LLBCSharp.initExternSymCountList, LLBCSharp.Ty.initExternSymCount,
+      LLBCSharp.FunDecl.paramTys,
       Nat.zero_ne_add_one,
       LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
       LLBCSharp.Val.isBot,
@@ -1384,6 +1405,8 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
       LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
       LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
       LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Place.rootVar,
       LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
       LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
@@ -1401,7 +1424,8 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.Val.activeBorrowsMutData, LLBCSharp.defaultValOfDataTy, List.flatten, Function.comp,
       LLBCSharp.Ty.containsRegion, LLBCSharp.Ty.hasBorrows, LLBCSharp.Val.ty,
       LLBCSharp.Ty.canUnfoldShared, LLBCSharp.Ty.hasTopRef, LLBCSharp.Ty.flatMut,
-      LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
+      LLBCSharp.Ty.isSymProjHead, LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
+      LLBC.Ty.isSend, LLBC.Ty.isSync, LLBC.Ty.sizeof,
       LLBC.Ty.hasBorrows, LLBC.Ty.hasMutBorrowsIn, LLBC.Ty.allRegions, LLBC.Ty.flatMut, LLBC.Ty.containsRegion,
       LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions, LLBC.AdtSpec.regionArgs,
@@ -1410,14 +1434,15 @@ local macro "llbc_conv_simp" : conv =>
       LLBC.TyList.allRegions, LLBC.TyList.hasMutBorrowsIn, LLBC.TyList.hasBorrows,
       LLBC.TyList.flatMut, LLBC.TyList.containsRegion,
       mutexSpec,
-      Bool.true_and, Bool.and_true, Bool.false_or, Bool.or_false,
+      Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,
+      Bool.false_or, Bool.or_false, Bool.true_or, Bool.or_true, Nat.reduceBEq,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
       _root_.and_self, decide_eq_true_eq, List.isEmpty,
       LLBCSharp.VarKey.prog.injEq, LLBCSharp.VarKey.sym.injEq, LLBCSharp.VarKey.anon.injEq,
       LLBC.FunSig.toSymbolicStub,
       mutexWithLockBumpExtern, mutexWithLockExtern,
       mutexWithLockBumpSig, mutexWithLockSig,
-      mutexNewSig, mutexIntoInnerSig, scope2Sig,
+      mutexNewSig, mutexIntoInnerSig, scope2Sig, List.beq,
       TypedVar.field, TypedVar.moved, TypedVar.copied, TypedVar.deref, TypedVar.borrowed,
       TypedVar.toPlace, TypedVar.name, TypedVar.ty, TypedVar.decl,
       Place.field, Place.moved, Place.copied, Place.deref, Place.borrowed,
@@ -1476,11 +1501,6 @@ private theorem wp_scope_worker1 {hlc : HasLC} {GF : BundledGFunctors}
     erw [LeanDev.ITree.Iris.wpWith_ret]
     imodintro
     conv => arg 2; arg 4; llbc_conv_simp
-    erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    erw [LeanDev.ITree.Iris.wpWith_ret]
-    imodintro
-    conv => arg 2; arg 4; llbc_conv_simp
-    try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
     erw [LeanDev.ITree.Iris.wpWith_ret]
     imodintro
     isplit; · ipureintro; rfl
@@ -1555,11 +1575,6 @@ private theorem wp_scope_worker2 {hlc : HasLC} {GF : BundledGFunctors}
     try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
     erw [LeanDev.ITree.Iris.wpWith_ret]
     imodintro
-    conv => arg 2; arg 4; llbc_conv_simp
-    try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    erw [LeanDev.ITree.Iris.wpWith_ret]
-    imodintro
-    try ((conv => arg 2; arg 4; llbc_conv_simp); erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
     isplit; · ipureintro; rfl
     isplit; · ipureintro; rfl
     iframe Ho_u Hc2'
@@ -1583,7 +1598,7 @@ private theorem wp_scope_branch1 {hlc : HasLC} {GF : BundledGFunctors}
         ▷ LeanDev.ITree.Iris.wp
             (spawnScopeMSpecsWith mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt1) ⊤
             (scopeBranchITree
-              (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows
+              (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasNonStaticMutBorrows
               scopeWorker1Sem
               (.pair (.lit (.int 10)) (.pair (.lit (.int 20)) (.adt "Mutex" (.nat mid)))))
             (fun (r, hvs) => iprop(⌜r = .lit (.int 1) ∧ hvs = [.lit (.int 30)]⌝ ∗
@@ -1592,7 +1607,7 @@ private theorem wp_scope_branch1 {hlc : HasLC} {GF : BundledGFunctors}
   letI : LLBC.Iris.LLBCGS hlc GF := UnsafeAutomation.lpLLBCGS scopeMutexLinkedProg
   iintro #Hcinv Ho_u1 Hc1_w1 %γt1 !>
   dsimp only [scopeBranchITree]
-  have hm1 : (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows = Bool.true := by decide
+  have hm1 : (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasNonStaticMutBorrows = Bool.true := by decide
   simp only [hm1, ↓reduceIte]
   have hw1 := wp_scope_worker1 (hlc := hlc) (GF := GF)
     scopeMutexLinkedProg.fnEnv γt1 10 20 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
@@ -1628,7 +1643,7 @@ private theorem wp_scope_branch2 {hlc : HasLC} {GF : BundledGFunctors}
         ▷ LeanDev.ITree.Iris.wp
             (spawnScopeMSpecsWith mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt2) ⊤
             (scopeBranchITree
-              (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows
+              (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasNonStaticMutBorrows
               scopeWorker2Sem
               (.pair (.lit (.int 10)) (.adt "Mutex" (.nat mid))))
             (fun (r, hvs) => iprop(⌜r = .lit (.int 2) ∧ hvs = []⌝ ∗
@@ -1637,7 +1652,7 @@ private theorem wp_scope_branch2 {hlc : HasLC} {GF : BundledGFunctors}
   letI : LLBC.Iris.LLBCGS hlc GF := UnsafeAutomation.lpLLBCGS scopeMutexLinkedProg
   iintro #Hcinv Ho_u2 Hc2_w2 %γt2 !>
   dsimp only [scopeBranchITree]
-  have hm2 : (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows = Bool.false := by decide
+  have hm2 : (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasNonStaticMutBorrows = Bool.false := by decide
   simp only [hm2, Bool.false_eq_true, ↓reduceIte]
   have hw2 := wp_scope_worker2 (hlc := hlc) (GF := GF)
     scopeMutexLinkedProg.fnEnv γt2 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
@@ -1740,7 +1755,8 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     conv =>
       arg 2; arg 4
       simp only [mutexSpec, LLBCSharp.toSymbolicTy,
-        LLBCSharp.Ty.hasMutBorrows, List.map, List.any, Bool.false_or, Bool.or_false,
+        LLBCSharp.Ty.hasNonStaticMutBorrows, LLBCSharp.Ty.hasMutBorrows,
+        LLBCSharp.staticRegion, List.filter, List.map, List.any, Bool.false_or, Bool.or_false,
         Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.bind_ret, LeanDev.ITree.bind_assoc]
     itree_steps
     wp_bind
@@ -1768,8 +1784,8 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     ihave Hw2_pf := wp_scope_branch2 (hlc := hlc) (GF := GF) mid γ_u γ_c1 γ_c2 γ_sum $$
       Hcinv Ho_u2 Hc2_w2
     iapply (wp_scope2_ok mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt
-        (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows
-        (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows
+        (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasNonStaticMutBorrows
+        (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasNonStaticMutBorrows
         "scope_worker1" "scope_worker2" scopeWorker1Sem scopeWorker2Sem
         (.pair (.lit (.int 10)) (.pair (.lit (.int 20)) (.adt "Mutex" (.nat mid))))
         (.pair (.lit (.int 10)) (.adt "Mutex" (.nat mid)))

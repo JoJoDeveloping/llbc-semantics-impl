@@ -192,10 +192,10 @@ theorem memSwapExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stuckn
         iexists vs_a; iframe Hsl_b Hown_va
       have hi_fd_proj : i.fd.hasProjSig = Bool.false := by
         rw [hi_fd]; exact hproj_false
-      have hi_fd_mut : i.fd.hasMutSignature = Bool.true := by
+      have hi_fd_mut : i.fd.hasNonStaticMutSignature = Bool.true := by
         rw [hi_fd]
-        simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-          LLBCSharp.Ty.hasMutBorrows, LLBCSharp.toSymbolicTy]
+        simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasNonStaticMutSignature,
+          LLBCSharp.Ty.hasNonStaticMutBorrows, LLBCSharp.toSymbolicTy]
       unfold LLBCSharp.IrisWP.funSpecPost
       simp only [hi_fd_proj, hi_fd_mut, Bool.false_eq_true, ↓reduceIte]
       rw [hi_fd]

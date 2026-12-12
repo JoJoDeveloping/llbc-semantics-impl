@@ -186,7 +186,7 @@ private theorem validSubstLoan_mut_of_2vars {Ω : LLBCSharp.State} {v_ret v_x : 
 
 private theorem idMutPair_wf : FunDeclFlatSubstWFExpandFanout idGenDecl (θ_mutPair 2 3) := by
   refine ⟨validTySubstMultiBool_sound (by decide), by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, rfl, ?_⟩
+    ?_, ?_, ?_, ?_, rfl, ?_, rfl, rfl, by decide, by decide, rfl, by decide⟩
   · intro tp htp _; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; rfl
   · intro tp htp hnb; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide

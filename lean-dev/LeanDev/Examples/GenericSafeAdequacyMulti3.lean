@@ -31,9 +31,24 @@ def mainFMut2MutPairLinkedProg (f_sem_fmut2 : FnSem EmptyE) : LinkedProgNested E
   let baseEnv : FnEnv EmptyE := fun nm => if nm == "f_mut2" then some f_sem_fmut2 else none
   multiCallerLinkedProg fMut2MutPairSafeDecl mainFMut2MutPairDecl f_sem_fmut2 (mainFMut2MutPairSem baseEnv)
 
+local elab "mk_multi_caller_body_fast " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
+  let g ← Lean.Elab.Tactic.getMainGoal
+  let tm ← Lean.Elab.Term.elabTerm stx none
+  let some tm' ← Lean.Meta.unfoldDefinition? tm | throwError "unfold failed"
+  let fnApp := tm'.appFn!
+  let opt := fnApp.appFn!.appArg!
+  let xs := tm'.appArg!
+  let fnTerm ← Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 250000) do
+    match ← Lean.Meta.Tactic.Cbv.cbvEntry opt with
+    | .step e' _ _ _ =>
+      if e'.isAppOfArity ``Option.some 2 then pure e'.appArg!
+      else throwError "expected some"
+    | .rfl _ _ => throwError "cbv rfl"
+  g.assign (fnTerm.beta #[xs])
+
 private def fmut2Body (f_sem_fmut2 : FnSem EmptyE) :
     ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
-  mk_multi_caller_body (mainFMut2MutPairSem (fun nm => if nm == "f_mut2" then some f_sem_fmut2 else none) [])
+  mk_multi_caller_body_fast (mainFMut2MutPairSem (fun nm => if nm == "f_mut2" then some f_sem_fmut2 else none) [])
 
 private theorem fmut2Body_eq (f_sem_fmut2 : FnSem EmptyE) :
     mainFMut2MutPairSem (fun nm => if nm == "f_mut2" then some f_sem_fmut2 else none) [] =

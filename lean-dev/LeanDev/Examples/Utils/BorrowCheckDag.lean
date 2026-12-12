@@ -34,6 +34,10 @@ theorem FunDecl.pipeIdsDag_length (fd : FunDecl) :
     fd.pipeIdsDag.length = fd.nestedInnerRegionsDag.length := by
   simp [FunDecl.pipeIdsDag]
 
+/-- Canonical `staticId` allocated for Stage 2b `InitSymDag.mk`. -/
+def FunDecl.staticInIdDag (fd : FunDecl) : AbsId :=
+  ((fd.regions ++ fd.pipeIdsDag).foldl max 0) + 1
+
 /-- Initial signature region abstractions `A_in` for Stage 2b DAG signatures. -/
 def FunDecl.initAbsDag (fd : FunDecl) : List RegionAbs :=
   buildDagAbsList fd.regions fd.nestedInnerRegionsDag fd.regions fd.pipeIdsDag
@@ -42,7 +46,8 @@ def FunDecl.initAbsDag (fd : FunDecl) : List RegionAbs :=
     (fun ρ => fd.extPipeDag ρ ++ fd.outParamPipeDag ρ)
     (fun ρ => (fd.extAbsDag ρ).1 ++ (fd.outParamAbsDag ρ).1)
     (fun ρ => (fd.extAbsDag ρ).2 ++ (fd.outParamAbsDag ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+  mkStaticOutAbs fd.staticInIdDag (fd.outParamAbsDag staticRegion).1
 
 /-- Construct the canonical initial symbolic parameter values and state `(paramVals, Ω₀)`
     for a Stage 2b DAG signature (`fd.nestedInnerRegionsDag ≠ [] ∨ fd.outlives ≠ []`). -/
@@ -52,6 +57,8 @@ def FunDecl.initStateAutoDag? (fd : FunDecl) : Option (List Val × State) :=
      decide ((fd.regions ++ fd.pipeIdsDag).Nodup) &&
      decide fd.regions.Nodup &&
      decide ((fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) &&
+     !fd.regions.contains staticRegion &&
+     fd.paramTys.all Ty.staticShapeOk &&
      initExternDagListCheck State.empty 0 0 fd.paramTys &&
      wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives then
     match projOutputDagListVal? State.empty fd.extSymCountDag fd.extLoanCount fd.paramTys with
@@ -67,7 +74,7 @@ theorem regions_nodup_of_initStateAutoDag? {fd : FunDecl} {paramVals : List Val}
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-  exact hcond.1.1.1.2
+  exact hcond.1.1.1.1.1.2
 
 theorem wellShapedDagSig_of_initStateAutoDag? {fd : FunDecl} {paramVals : List Val} {Ω₀ : State}
     (h : fd.initStateAutoDag? = some (paramVals, Ω₀)) :
@@ -85,7 +92,7 @@ theorem initSymDag_of_initStateAutoDag? {fd : FunDecl} {paramVals : List Val} {�
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨⟨⟨⟨hdag, hself⟩, hnodupAll⟩, hnodupReg⟩, hnodupVars⟩, hext_chk⟩, hwsDag⟩
+  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨hdag, hself⟩, hnodupAll⟩, hnodupReg⟩, hnodupVars⟩, hnoSt⟩, hpShape⟩, hext_chk⟩, hwsDag⟩
   split at h <;> try contradiction
   rename_i paramVals' hproj_val
   injection h with hEq
@@ -98,6 +105,7 @@ theorem initSymDag_of_initStateAutoDag? {fd : FunDecl} {paramVals : List Val} {�
     simp [h1, h2] at hdag
   refine .mk hdag' hself rfl fd.pipeIdsDag_length
     hnodupAll hext_spec.1 hproj_spec.1 ?_ ?_ rfl hnodupVars hnodupReg hwsDag
+    (foldl_max_add_one_not_mem (fd.regions ++ fd.pipeIdsDag)) hnoSt hpShape
   · intro ℓ hℓ_ext
     have hℓ_lt : (ℓ : Nat) < fd.extLoanCount := by
       have hb := (hext_spec.2.2 ℓ hℓ_ext).2
@@ -318,7 +326,8 @@ def FunDecl.finalDagAbsList (fd : FunDecl) (A_ext : RegionVar → List Val × Li
     (A_out_ret_main : RegionVar → List Val × List AbsProj)
     (A_out_ret_pipe : RegionVar → List AbsProj)
     (pipeLinks : RegionVar → List InternalLink)
-    (outlLinks : RegionVar × RegionVar → List InternalLink) : List RegionAbs :=
+    (outlLinks : RegionVar × RegionVar → List InternalLink)
+    (staticId : AbsId) : List RegionAbs :=
   let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
     fd.outerRegionsOfInnerDag fd.outlives
   buildDagAbsList fd.regions fd.nestedInnerRegionsDag fd.regions fd.pipeIdsDag
@@ -335,7 +344,8 @@ def FunDecl.finalDagAbsList (fd : FunDecl) (A_ext : RegionVar → List Val × Li
       (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
       (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
         (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+  mkStaticOutAbs staticId (A_out_ret_main staticRegion).1
 
 /-- Construct the target `FinalSymDag.mk` return value and post-state `(v_out, Ω₁)`
     for a Stage 2b DAG returning branch `Ω'` starting from `Ω₀`, extracting `pipeLinks`
@@ -345,6 +355,8 @@ def FunDecl.finalDagStateAutoFrom? (fd : FunDecl) (Ω₀ Ω' Ω_links : State) :
   if !(fd.nestedInnerRegionsDag.isEmpty && fd.outlives.isEmpty) &&
      !hasSelfNestedMut fd.params fd.retTy &&
      decide ((fd.regions ++ fd.pipeIdsDag).Nodup) &&
+     !fd.regions.contains staticRegion &&
+     fd.retTy.staticShapeOk &&
      (fd.pipeIdsDag.zip fd.nestedInnerRegionsDag).all (fun (pid, ρ) =>
        Ω₀.abs.any (fun A => A.absId == pid && A.regions == [ρ] &&
          A.projs.filter AbsProj.isPendingProjLoans == fd.extPipeDag ρ)) then
@@ -359,7 +371,7 @@ def FunDecl.finalDagStateAutoFrom? (fd : FunDecl) (Ω₀ Ω' Ω_links : State) :
           fd.outerRegionsOfInnerDag fd.outlives
         let outlLinks := buildOutlLinksDag fd Ω_links
         if fd.nestedInnerRegionsDag.all (fun ρ =>
-             (pipeLinks ρ).all (fun l => fd.hasMutSignature || (l.dataTy ρ).isSome) &&
+             (pipeLinks ρ).all (fun l => fd.hasNonStaticMutSignature || (l.dataTy ρ).isSome) &&
              ((pipeLinks ρ).filterMap (InternalLink.dataTy ρ) == fd.remSlotTysFor ρ) &&
              InternalLink.mutBeforeSymProjDag (pipeLinks ρ)) &&
            fd.regions.all (fun r_long =>
@@ -375,11 +387,12 @@ def FunDecl.finalDagStateAutoFrom? (fd : FunDecl) (Ω₀ Ω' Ω_links : State) :
            fd.regions.all (fun r_long =>
              InternalLink.mutBeforeSymProjDag
                ((outlChildren r_long).flatMap (fun rs => outlLinks (rs, r_long)))) &&
-           (fd.hasMutSignature || (fd.remSlotTys.isEmpty && fd.remEdgeSlotTys.isEmpty)) then
+           (fd.hasNonStaticMutSignature || (fd.remSlotTys.isEmpty && fd.remEdgeSlotTys.isEmpty)) then
           let A_ret_main := projOutputDagAbs σ₀ ℓ₀ fd.retTy
           let A_ret_pipe := projOutputDagPipe ℓ₀ fd.retTy
+          let staticOutId := pickStaticOutId (fd.regions ++ fd.pipeIdsDag) Ω'
           let A_sig := fd.finalDagAbsList fd.extAbsDag fd.extPipeDag A_ret_main A_ret_pipe
-            pipeLinks outlLinks
+            pipeLinks outlLinks staticOutId
           some (v_out, fd.finalSymState v_out A_sig)
         else none
       else none
@@ -399,7 +412,7 @@ theorem finalSymDag_of_finalDagStateAutoFrom? {fd : FunDecl} {Ω₀ Ω' Ω_links
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨hdag, hself⟩, hnodupAll⟩, hpipe₀⟩
+  rcases hcond with ⟨⟨⟨⟨⟨hdag, hself⟩, hnodupAll⟩, hnoSt⟩, hretShape⟩, hpipe₀⟩
   split at h <;> try contradiction
   rename_i v₀ v' hret₀ hret'
   split at h <;> try contradiction
@@ -419,6 +432,7 @@ theorem finalSymDag_of_finalDagStateAutoFrom? {fd : FunDecl} {Ω₀ Ω' Ω_links
     hdag' hself fd.pipeIdsDag_length hnodupAll ?_
     (projOutputDagVal?_spec hret₀).1 (projOutputDagVal?_spec hret').1 ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ (by dsimp only [FunDecl.finalDagAbsList])
+    (pickStaticOutId_not_mem (fd.regions ++ fd.pipeIdsDag) Ω') hnoSt hretShape
   · intro p hp
     have hA := hpipe₀ p hp
     simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hA

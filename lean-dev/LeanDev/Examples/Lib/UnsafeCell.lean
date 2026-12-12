@@ -199,7 +199,7 @@ theorem eraseReturn_noRegions {E : Effect} {fd : LLBCSharp.FunDecl} (h : fd.regi
   simp [EraseReturn, h]
 
 theorem eraseReturn_oneRegion {E : Effect} {fd : LLBCSharp.FunDecl} {ρ : LLBC.RegionVar}
-    (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
+    (hm : fd.hasNonStaticMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
     (hout : fd.backOutDataTysAt ρ = outTys) :
@@ -241,7 +241,7 @@ private theorem wrapReturnData_eq_of_noRegions (fd : LLBCSharp.FunDecl) (h : fd.
     (x : eraseTy fd.retTy) :
     wrapReturnData fd (cast (eraseReturn_noRegions (E := SpecE) h).symm x) =
       (toDataVal fd.retTy x, []) := by
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
+  have hcond : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
   unfold wrapReturnData
   simp only [hcond, Bool.false_eq_true, ↓reduceDIte]
   congr 1
@@ -266,7 +266,7 @@ private theorem prod_heq_fst_snd {A B A' B' : Type} (hA : A = A') (hB : B = B')
   exact ⟨HEq.rfl, HEq.rfl⟩
 
 private theorem wrapReturnData_oneRegion (fd : LLBCSharp.FunDecl) {ρ : LLBC.RegionVar}
-    (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
+    (hm : fd.hasNonStaticMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
     (hout : fd.backOutDataTysAt ρ = outTys)
@@ -275,7 +275,7 @@ private theorem wrapReturnData_oneRegion (fd : LLBCSharp.FunDecl) {ρ : LLBC.Reg
       (cast (eraseReturn_oneRegion (E := SpecE) hm hr hin hout).symm (x, b)) =
       (toDataVal fd.retTy x, [wrapBackClosure inTys outTys b]) := by
   subst hin; subst hout
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true := by simp [hm, hr]
+  have hcond : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true := by simp [hm, hr]
   unfold wrapReturnData
   simp only [hcond, ↓reduceDIte]
   have hpair :
@@ -429,18 +429,18 @@ end SignaturesAndPL
 section ITreeSpecs
 
 private theorem getMutSig_hasMut (τ : LLBC.Ty) (name : String) :
-    (unsafeCellGetMutSigOf τ name).toSymbolicStub.hasMutSignature = Bool.true := by
+    (unsafeCellGetMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
   simp [unsafeCellGetMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
+    FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows]
 
 private theorem fromMutSig_hasMut (τ : LLBC.Ty) (name : String) :
-    (unsafeCellFromMutSigOf τ name).toSymbolicStub.hasMutSignature = Bool.true := by
+    (unsafeCellFromMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
   simp [unsafeCellFromMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
+    FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows]
 
 private theorem getShrSig_hasMut (τ : LLBC.Ty) (name : String) :
-    (unsafeCellGetSigOf τ name).toSymbolicStub.hasMutSignature = Bool.true := by
-  simp [unsafeCellGetSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature]
+    (unsafeCellGetSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
+  simp [unsafeCellGetSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasNonStaticMutSignature]
 
 private theorem getMutBackInTys_eq {τ : LLBC.Ty}
     (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
@@ -1285,9 +1285,7 @@ theorem unsafeCellNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   dsimp only [unsafeCellNewFnOf]
   have hret_eq : LLBC.CellId =
       LLBCSharp.EraseReturn (E := SpecE) (unsafeCellNewSigOf τ name).toSymbolicStub := by
-    simp [LLBCSharp.EraseReturn, unsafeCellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-      FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-      hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+    simp [LLBCSharp.EraseReturn, unsafeCellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
   erw [wpWith_cast_ret _ hret_eq]
   dsimp only [unsafeCellNewCore, SpecE.call]
   iintro Hwp
@@ -1371,9 +1369,7 @@ theorem unsafeCellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [unsafeCellIntoInnerFnOf]
     have hret_eq : eraseTy (toSymbolicTy τ) =
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellIntoInnerSigOf τ name).toSymbolicStub := by
-      simp [LLBCSharp.EraseReturn, unsafeCellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-        hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+      simp [LLBCSharp.EraseReturn, unsafeCellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [unsafeCellIntoInnerCore, SpecE.call]
     rw [wpWith_bind_eq]
@@ -1919,9 +1915,7 @@ theorem unsafeCellPtrRead_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [unsafeCellPtrReadFnOf]
     have hret_eq : eraseTy (toSymbolicTy τ) =
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellPtrReadSigOf τ name).toSymbolicStub := by
-      simp [LLBCSharp.EraseReturn, unsafeCellPtrReadSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-        hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+      simp [LLBCSharp.EraseReturn, unsafeCellPtrReadSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [unsafeCellPtrReadCore, SpecE.call]
     rw [wpWith_bind_eq]
@@ -2042,9 +2036,7 @@ theorem unsafeCellPtrWrite_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [unsafeCellPtrWriteFnOf]
     have hret_eq : Unit =
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellPtrWriteSigOf τ name).toSymbolicStub := by
-      simp [LLBCSharp.EraseReturn, unsafeCellPtrWriteSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-        hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+      simp [LLBCSharp.EraseReturn, unsafeCellPtrWriteSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [unsafeCellPtrWriteCore, SpecE.call]
     iintro Hwp

@@ -120,8 +120,8 @@ private theorem applyIdTwice_eval_valid (prog : LLBCSharp.Prog) (θ : TySubst)
         (fun τ hτ r hr => by
           simp only [idGenSig, Decls.idGenDecl, List.mem_map, Prod.exists,
             List.mem_singleton] at hτ
-          rcases hτ with ⟨_, _, ⟨rfl, rfl⟩, rfl⟩; exact hreg10 r hr),
-        by decide, (fun _ h => by cases h), hreg10,
+          rcases hτ with ⟨_, _, ⟨rfl, rfl⟩, rfl⟩; exact Or.inr (hreg10 r hr)),
+        by decide, (fun _ h => by cases h), (fun r hr => Or.inr (hreg10 r hr)),
         (fun tp htp _ r_tp _ hne => by cases hne),
         ?_, (fun A hA id hid => by
           have : applyIdTwice_Ω₁_n.abs = [applyIdTwice_init_abs] := rfl
@@ -145,8 +145,8 @@ private theorem applyIdTwice_eval_valid (prog : LLBCSharp.Prog) (θ : TySubst)
         (fun τ hτ r hr => by
           simp only [idGenSig, Decls.idGenDecl, List.mem_map, Prod.exists,
             List.mem_singleton] at hτ
-          rcases hτ with ⟨_, _, ⟨rfl, rfl⟩, rfl⟩; exact hreg10 r hr),
-        by decide, (fun _ h => by cases h), hreg10,
+          rcases hτ with ⟨_, _, ⟨rfl, rfl⟩, rfl⟩; exact Or.inr (hreg10 r hr)),
+        by decide, (fun _ h => by cases h), (fun r hr => Or.inr (hreg10 r hr)),
         (fun tp htp _ r_tp _ hne => by cases hne),
         ?_, (fun A hA id hid => by
           have : applyIdTwice_Ω₂_n.abs = [applyIdTwice_init_abs, applyIdTwice_call1_abs] := rfl

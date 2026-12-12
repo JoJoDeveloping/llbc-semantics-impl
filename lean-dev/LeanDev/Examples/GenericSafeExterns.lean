@@ -43,8 +43,8 @@ open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 theorem substGFunSig_gMemSwapSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = false) :
     substGFunSig (fun _ => τ) gMemSwapSig = memSwapSigOf τ := by
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
-  simp [substGFunSig, gMemSwapSig, instRegions, instOutlives, dedupRegionsAux, har,
-    substGTy, memSwapSigOf]
+  simp [substGFunSig, gMemSwapSig, instRegions, instOutlives, dedupRegionsAux,
+    LLBCSharp.Ty.nonStaticRegions, har, substGTy, memSwapSigOf]
 
 theorem substGFunSigList_gMutexGuardExternSigs_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = false) :
     gMutexGuardExternSigs.map (substGFunSig (fun _ => τ)) =
@@ -258,39 +258,58 @@ private theorem llbcTy_allRegions_eq_nil_of_hasBorrows_false (τ : LLBC.Ty) (ht_
     τ.allRegions = [] :=
   (toSymbolicTy_allRegions τ).symm.trans (allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ ht_hb)
 
+private theorem llbcTy_containsStatic_false_of_hasBorrows_false (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) :
+    τ.containsRegion LLBCSharp.staticRegion = false := by
+  rw [LLBCSharp.llbcTyContainsRegion_eq_ofLLBCTy]
+  refine LLBCSharp.Ty.containsRegion_false_of_hasBorrows_false LLBCSharp.staticRegion ?_
+  rwa [← LLBCSharp.llbcTyHasBorrows_eq_ofLLBCTy]
+
 private theorem mutex3NewExtern_isFlatWF (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) (name : String) :
     (mutex3NewExternOf τ name).isFlatWF = true := by
+  have hnb := (hasBorrows_toSymbolicTy τ).trans ht_hb
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ ht_hb
   have har_llbc := llbcTy_allRegions_eq_nil_of_hasBorrows_false τ ht_hb
-  have hsnm := hasSelfNestedMut_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ).trans ht_hb)
+  have hsnm := hasSelfNestedMut_false_of_hasBorrows_false hnb
+  have hsh := LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb
+  have hcr_l := llbcTy_containsStatic_false_of_hasBorrows_false τ ht_hb
   simp [ExternFun.isFlatWF, mutex3NewExternOf, ExternFun.ofFnLean, mutexNewSigOf,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.nestedInnerRegions,
-    LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.allRegions,
-    LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexSpec, har, har_llbc,
-    LLBCSharp.Ty.hasSelfNestedMut, hsnm]
+    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF,
+    LLBCSharp.Ty.staticShapeOk, LLBC.AdtSpec.containsRegion,
+    LLBC.TyList.containsRegion, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy,
+    LLBCSharp.Ty.allRegions, LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexSpec,
+    har, har_llbc, LLBCSharp.Ty.hasSelfNestedMut, hsnm, hsh, hcr_l]
 
 private theorem mutex3IntoInnerExtern_isFlatWF (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) (name : String) :
     (mutex3IntoInnerExternOf τ name).isFlatWF = true := by
+  have hnb := (hasBorrows_toSymbolicTy τ).trans ht_hb
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ ht_hb
   have har_llbc := llbcTy_allRegions_eq_nil_of_hasBorrows_false τ ht_hb
-  have hsnm := hasSelfNestedMut_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ).trans ht_hb)
+  have hsnm := hasSelfNestedMut_false_of_hasBorrows_false hnb
+  have hsh := LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb
+  have hcr_l := llbcTy_containsStatic_false_of_hasBorrows_false τ ht_hb
   simp [ExternFun.isFlatWF, mutex3IntoInnerExternOf, ExternFun.ofFnLean, mutexIntoInnerSigOf,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.nestedInnerRegions,
-    LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.allRegions,
-    LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexSpec, har, har_llbc,
-    LLBCSharp.Ty.hasSelfNestedMut, hsnm]
+    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF,
+    LLBCSharp.Ty.staticShapeOk, LLBC.AdtSpec.containsRegion,
+    LLBC.TyList.containsRegion, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy,
+    LLBCSharp.Ty.allRegions, LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexSpec,
+    har, har_llbc, LLBCSharp.Ty.hasSelfNestedMut, hsnm, hsh, hcr_l]
 
 private theorem mutex3LockExtern_isFlatWF (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (ht_hb : τ.hasBorrows = false) (name : String) :
     (mutex3LockExternOf τ hnb name).isFlatWF = true := by
   have har_llbc := llbcTy_allRegions_eq_nil_of_hasBorrows_false τ ht_hb
+  have hcr_l := llbcTy_containsStatic_false_of_hasBorrows_false τ ht_hb
   simp [ExternFun.isFlatWF, mutex3LockExternOf, ExternFun.ofFnLean, mutexLockSigOf,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.nestedInnerRegions,
-    LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
-    LLBCSharp.Ty.collectNestedOuterRegions,
+    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF,
+    LLBCSharp.Ty.staticShapeOk, LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion,
+    LLBC.TyList.containsRegion, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+    LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
     LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.allRegions,
     LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexSpec, mutexGuardSpec, har_llbc,
-    LLBCSharp.Ty.hasSelfNestedMut]
+    LLBCSharp.Ty.hasSelfNestedMut, hcr_l]
 
 private theorem guardDerefExtern_isFlatWF (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (ht_hb : τ.hasBorrows = false) (name : String) :
@@ -299,25 +318,34 @@ private theorem guardDerefExtern_isFlatWF (τ : LLBC.Ty) (hnb : (toSymbolicTy τ
   have har_llbc := llbcTy_allRegions_eq_nil_of_hasBorrows_false τ ht_hb
   have hcor := (hasBorrows_false_sym_helpers hnb).1
   have hsnm := hasSelfNestedMut_false_of_hasBorrows_false hnb
+  have hsh := LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb
+  have hcr := LLBCSharp.Ty.containsRegion_false_of_hasBorrows_false LLBCSharp.staticRegion hnb
+  have hcr_l := llbcTy_containsStatic_false_of_hasBorrows_false τ ht_hb
+  have hne1 : LLBCSharp.staticRegion ≠ 1 := by decide
   simp [ExternFun.isFlatWF, guardDerefExternOf, ExternFun.ofFnLean, guardDerefSigOf,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.nestedInnerRegions,
-    LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
-    LLBCSharp.Ty.collectNestedOuterRegions, hcor,
+    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF,
+    LLBCSharp.Ty.staticShapeOk, LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion,
+    LLBC.TyList.containsRegion, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+    LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions, hcor,
     LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.allRegions,
     LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexGuardSpec, har, har_llbc,
-    LLBCSharp.Ty.hasSelfNestedMut, hsnm]
+    LLBCSharp.Ty.hasSelfNestedMut, hsnm, hsh, hcr, hcr_l, hne1, hne1.symm]
 
 private theorem guardDropExtern_isFlatWF (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (ht_hb : τ.hasBorrows = false) (name : String) :
     (guardDropExternOf τ hnb name).isFlatWF = true := by
   have har_llbc := llbcTy_allRegions_eq_nil_of_hasBorrows_false τ ht_hb
+  have hcr_l := llbcTy_containsStatic_false_of_hasBorrows_false τ ht_hb
   simp [ExternFun.isFlatWF, guardDropExternOf, ExternFun.ofFnLean, guardDropSigOf,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.nestedInnerRegions,
-    LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
-    LLBCSharp.Ty.collectNestedOuterRegions,
+    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF,
+    LLBCSharp.Ty.staticShapeOk, LLBC.AdtSpec.containsRegion,
+    LLBC.TyList.containsRegion, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+    LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
     LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.allRegions,
     LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, mutexGuardSpec, har_llbc,
-    LLBCSharp.Ty.hasSelfNestedMut]
+    LLBCSharp.Ty.hasSelfNestedMut, hcr_l]
 
 private theorem memSwapExtern_isFlatWF (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) (name : String) :
     (memSwapExternOf (Eff := SpecE) τ name).isFlatWF = true := by
@@ -325,12 +353,15 @@ private theorem memSwapExtern_isFlatWF (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = f
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ ht_hb
   have hcor := (hasBorrows_false_sym_helpers hnb).1
   have hsnm := hasSelfNestedMut_false_of_hasBorrows_false hnb
-  simp [ExternFun.isFlatWF,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.nestedInnerRegions,
-    LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
-    LLBCSharp.Ty.collectNestedOuterRegions, hcor,
+  have hsh := LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb
+  have hcr := LLBCSharp.Ty.containsRegion_false_of_hasBorrows_false LLBCSharp.staticRegion hnb
+  have hne1 : LLBCSharp.staticRegion ≠ 1 := by decide
+  simp [ExternFun.isFlatWF, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.regionsStaticWF,
+    LLBCSharp.Ty.staticShapeOk, LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+    LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions, hcor,
     LLBCSharp.hasSelfNestedMut, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.allRegions, har,
-    LLBCSharp.Ty.hasSelfNestedMut, hnb, hsnm]
+    LLBCSharp.Ty.hasSelfNestedMut, hnb, hsnm, hsh, hcr, hne1, hne1.symm]
 
 /-- Parametric 6-extern `Mutex<T>` / `MutexGuard<'0, T>` table for any borrow-free `τ`. -/
 def mgExternFunsOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)

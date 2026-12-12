@@ -2,15 +2,18 @@ import LeanDev.LLBCSharp.Generic.BorrowCheck
 import LeanDev.LLBCSharp.Generic.Decls
 
 /-!
-# Polymorphic `Box::leak` Generic Signature, Client, & Single-Pass `GenDeriv` (`Generic/BoxLeakGenDeriv.lean`)
+# Polymorphic `'static` `Box::leak` Generic Signature, Client, & Single-Pass `GenDeriv` (`Generic/BoxLeakGenDeriv.lean`)
 
-Stage 4 generic formalization of `box_leak_val<'0, T: 'static>(x: T) -> &'0 mut T` and its
-polymorphic safe client `leak_and_swap<'0, T: 'static>(x: T, y: T) -> &'0 mut T`:
-1. `gBoxLeakValSig` & `gBoxLeakExternSigs := [gBoxLeakValSig, Decls.gMemSwapSig]`.
-2. `leakAndSwapGenDecl`: single polymorphic `GFunDecl` with `noBorrows := true` (`T: 'static`).
+Stage 4 generic formalization of regionless `box_leak_val<T: 'static>(x: T) -> &'static mut T`
+(`0` backward closures) and its regionless polymorphic safe client
+`leak_and_swap<T: 'static>(x: T, y: T) -> &'static mut T`:
+1. `gBoxLeakValSig` (`regions := []`, `retTy := .refMut LLBCSharp.staticRegion (.tvar 0)`) &
+   `gBoxLeakExternSigs := [gBoxLeakValSig, Decls.gMemSwapSig]`.
+2. `leakAndSwapGenDecl`: single polymorphic `GFunDecl` (`regions := []`) with
+   `tyParams := [{ id := 0, noBorrows := true, isStatic := true }]`.
 3. `leakAndSwapGenDeriv : GenDeriv [leakAndSwapGenDecl] gBoxLeakExternSigs leakAndSwapGenDecl` &
-   `leakAndSwapGen_borrowChecksGen`, checked once at the generic level for instantiation at
-   multiple concrete `'static` types (`Int`, `Cell<Int>`).
+   `leakAndSwapGen_borrowChecksGen` (`leakAndSwap_borrowChecksGen`), checked once at the generic
+   level (`mkStaticOutGAbs` holds the returned `.loanMut 3 (.tvar 0)` at exit).
 -/
 
 namespace LeanDev.LLBCSharp.Generic.BoxLeak
@@ -19,29 +22,30 @@ open LeanDev.LLBCSharp.Generic
 
 /-! ## Section 1: `gBoxLeakValSig`, `leakAndSwapGenDecl`, & `InitSymGen` -/
 
-/-- Generic signature for `box_leak_val<'0, T: 'static>(x: T) -> &'0 mut T` (`emitBack := false`). -/
+/-- Generic signature for `box_leak_val<T: 'static>(x: T) -> &'static mut T`
+    (`regions := []`, `emitBack := false`). -/
 def gBoxLeakValSig : GFunSig :=
   { name := "box_leak_val"
-    tyParams := [{ id := 0, noBorrows := true }]
-    regions := [0]
+    tyParams := [{ id := 0, noBorrows := true, isStatic := true }]
+    regions := []
     params := [("x", .tvar 0)]
-    retTy := .refMut 0 (.tvar 0)
+    retTy := .refMut LLBCSharp.staticRegion (.tvar 0)
     emitBack := false }
 
 /-- Generic extern signatures used by `leak_and_swap`: `box_leak_val` and `mem_swap`. -/
 def gBoxLeakExternSigs : List GFunSig :=
   [gBoxLeakValSig, Decls.gMemSwapSig]
 
-/-- Polymorphic client:
-    `fn leak_and_swap<'0, T: 'static>(x: T, y: T) -> &'0 mut T`
+/-- Polymorphic regionless client:
+    `fn leak_and_swap<T: 'static>(x: T, y: T) -> &'static mut T`
     leaks `x` via `box_leak_val`, swaps `*r1` with local `y_loc` via `mem_swap`, and returns `r1`. -/
 def leakAndSwapGenDecl : GFunDecl :=
-  let rTy : GTy := .refMut 0 (.tvar 0)
+  let rTy : GTy := .refMut LLBCSharp.staticRegion (.tvar 0)
   let rbTy : GTy := .refMut 1 (.tvar 0)
   let r2Ty : GTy := .refMut 2 (.tvar 0)
   { name := "leak_and_swap"
-    tyParams := [{ id := 0, noBorrows := true }]
-    regions := [0]
+    tyParams := [{ id := 0, noBorrows := true, isStatic := true }]
+    regions := []
     params := [("x", .tvar 0), ("y", .tvar 0)]
     locals := [("r1", rTy), ("y_loc", .tvar 0), ("r1_rb", rbTy), ("r2", r2Ty), ("u", .unit)]
     retVar := "ret"
@@ -56,7 +60,7 @@ def leakAndSwapGenDecl : GFunDecl :=
                 (.seq (.assign (.var "ret" rTy) (.op (.move (.var "r1" rTy)))) .ret))))) }
 
 private abbrev las_tps : List TyParamDecl := leakAndSwapGenDecl.tyParams
-private abbrev las_rTy : GTy := .refMut 0 (.tvar 0)
+private abbrev las_rTy : GTy := .refMut LLBCSharp.staticRegion (.tvar 0)
 private abbrev las_rbTy : GTy := .refMut 1 (.tvar 0)
 private abbrev las_r2Ty : GTy := .refMut 2 (.tvar 0)
 private def las_prog : GProg := [leakAndSwapGenDecl]
@@ -106,24 +110,23 @@ def las_Ω₀ : GState :=
         (.var "r1", .bot las_rTy), (.var "y_loc", .bot (.tvar 0)),
         (.var "r1_rb", .bot las_rbTy), (.var "r2", .bot las_r2Ty),
         (.var "u", .bot .unit), (.var "ret", .bot las_rTy) ]
-    abs :=
-      [ { absId := 0, regions := [0], vals := [], projs := [],
-          waitsOn := [], edgeOutIds := [], isImplicit := false, isPipe := false, noPureShr := false } ]
+    abs := []
     nextLoan := 0, nextSym := 0, nextAbs := 0 }
 
 private theorem las_Ω₀_eq :
     ((((GState.mk [] [] 0 0 0).bindVars
         ((leakAndSwapGenDecl.params.map Prod.fst).zip [.sym 0 (.tvar 0), .sym 1 (.tvar 0)])).bindBotVars
         leakAndSwapGenDecl.locals).setIdent (.var leakAndSwapGenDecl.retVar) (.bot las_rTy)).pushAbsList
-      (buildGenAbsList leakAndSwapGenDecl [0] [] [] (fun _ => ([], [])) (fun _ => []) (fun _ => [])) =
+      (buildGenAbsList leakAndSwapGenDecl [] [] [] (fun _ => ([], [])) (fun _ => []) (fun _ => []) ++
+        mkStaticOutGAbs 0 []) =
     las_Ω₀ := by decide
 
 private def las_init :
-    InitSymGen leakAndSwapGenDecl [0] las_A_ext las_P_ext las_M_ext
+    InitSymGen leakAndSwapGenDecl [] las_A_ext las_P_ext las_M_ext
       [.sym 0 (.tvar 0), .sym 1 (.tvar 0)] las_Ω₀ := by
-  refine InitSymGen.mk (pipeIds := []) (mainImpIds := [])
+  refine InitSymGen.mk (pipeIds := []) (mainImpIds := []) (staticId := 0)
     (A_out := fun _ => ([], [])) (P_out := fun _ => []) (M_out := fun _ => [])
-    (A_in := buildGenAbsList leakAndSwapGenDecl [0] [] [] (fun _ => ([], [])) (fun _ => []) (fun _ => []))
+    (A_in := [])
     rfl (by decide) (by decide) (by decide) (by decide) (by decide) ?_ ?_ ?_ ?_ rfl las_Ω₀_eq.symm
   · refine las_initExternList_cast (by funext _; rfl) (by funext _; rfl) (by funext _; rfl)
       (InitExternGenList.cons (.symbolic rfl)
@@ -146,32 +149,18 @@ private def las_init :
 
 /-! ## Section 2: Symbolic Steps 1–4 (`box_leak_val`, `y_loc`, Reborrow `*r1`, Borrow `y_loc`) -/
 
-private theorem las_validTyInst_boxLeak (sigRegs : List LLBC.RegionVar)
-    (regMap : LLBC.RegionVar → LLBC.RegionVar) :
-    ValidTyInstGen las_tps sigRegs gBoxLeakValSig.tyParams (fun _ => .tvar 0) regMap := by
-  intro tp htp
-  simp only [gBoxLeakValSig, List.mem_singleton] at htp
-  subst htp
-  refine ⟨rfl, rfl, rfl, rfl, Nat.zero_le 1, (fun h => by cases h),
-    (fun h => by cases h), (fun h => by cases h), (fun h => by cases h), fun _ => rfl, fun _ => rfl,
-    (fun ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h),
-    (fun _ _ _ ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h)⟩
+private theorem las_validTyInst_boxLeak :
+    ValidTyInstGen las_tps [] gBoxLeakValSig.tyParams (fun _ => .tvar 0) id :=
+  validTyInstGen_of_bool (by decide)
 
-private theorem las_validTyInst_memSwap (sigRegs : List LLBC.RegionVar)
-    (regMap : LLBC.RegionVar → LLBC.RegionVar) :
-    ValidTyInstGen las_tps sigRegs Decls.gMemSwapSig.tyParams (fun _ => .tvar 0) regMap := by
-  intro tp htp
-  simp only [Decls.gMemSwapSig, List.mem_singleton] at htp
-  subst htp
-  refine ⟨rfl, rfl, rfl, rfl, Nat.zero_le 1, (fun h => by cases h),
-    (fun h => by cases h), (fun h => by cases h), (fun h => by cases h), fun _ => rfl, fun _ => rfl,
-    (fun ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h),
-    (fun _ _ _ ρ h => by simp [las_tps, leakAndSwapGenDecl, GTy.allRegionsGen, mapRegionsGTy] at h)⟩
+private theorem las_validTyInst_memSwap :
+    ValidTyInstGen las_tps [0, 1] Decls.gMemSwapSig.tyParams (fun _ => .tvar 0) id :=
+  validTyInstGen_of_bool (by decide)
 
 private def las_Ω₁_n : GState :=
   (las_Ω₀.updateHole? (.inVar (.var "x") .hole) (.bot (.tvar 0))).getD las_Ω₀
 private def las_abs₁ : GRegionAbs :=
-  { absId := 1, regions := [0], vals := [.loanMut 0 (.tvar 0)],
+  { absId := 0, regions := [LLBCSharp.staticRegion], vals := [.loanMut 0 (.tvar 0)],
     projs := [], waitsOn := [], edgeOutIds := [], isImplicit := false, isPipe := false, noPureShr := false }
 private def las_Ω₁_abs : GState := las_Ω₁_n.pushAbsList [las_abs₁]
 private def las_Ω₁_u : GState :=
@@ -182,24 +171,25 @@ private def las_step1 : SymEvalStmtGen las_tps las_prog gBoxLeakExternSigs
     las_Ω₀ (.call (.var "r1" las_rTy) "box_leak_val" [.move (.var "x" (.tvar 0))]) [(.unit, las_Ω₁)] := by
   have hx : EvalOpGen las_tps las_Ω₀ (.move (.var "x" (.tvar 0))) (.sym 0 (.tvar 0)) las_Ω₁_n :=
     EvalOpGen.move rfl (ResolvePlaceGen.base rfl) rfl rfl rfl (sizeEqBool_of_eqUpToRegions (by decide))
-  have hwt : WellTypedArgsGen las_tps las_Ω₁_n [0] [.sym 0 (.tvar 0)] [.tvar 0] :=
+  have hwt : WellTypedArgsGen las_tps las_Ω₁_n [] [.sym 0 (.tvar 0)] [.tvar 0] :=
     WellTypedArgsGen.cons (.symbolic rfl rfl (sizeEqBool_of_eqUpToRegions (by decide)) rfl) .nil
-  have hin : ∀ ρ ∈ [0], Nonempty (ProjInputsGen las_tps ρ [.sym 0 (.tvar 0)] [.tvar 0] [] [] []) := by
-    intro ρ hρ; simp at hρ; subst hρ
-    exact ⟨ProjInputsGen.cons (.ignore (by decide)) .nil⟩
+  have hin : ∀ ρ ∈ ([] : List LLBC.RegionVar),
+      Nonempty (ProjInputsGen las_tps ρ [.sym 0 (.tvar 0)] [.tvar 0] [] [] []) :=
+    fun _ h => by cases h
   let A_out₁ : LLBC.RegionVar → List GVal × List GAbsProj :=
-    fun r => (if r == 0 then [.loanMut 0 (.tvar 0)] else [], [])
-  have hout : ProjOutputGen las_tps las_Ω₁_n (.refMut 0 (.tvar 0)) (.borrowMut 0 (.sym 2 (.tvar 0)))
+    fun r => (if r == LLBCSharp.staticRegion then [.loanMut 0 (.tvar 0)] else [], [])
+  have hout : ProjOutputGen las_tps las_Ω₁_n las_rTy (.borrowMut 0 (.sym 2 (.tvar 0)))
       A_out₁ (fun _ => []) (fun _ => []) :=
-    ProjOutputGen.mutPlain (ρ := 0) (τ := .tvar 0) (σ := 2) (ℓ := 0) rfl
+    ProjOutputGen.mutPlain (ρ := LLBCSharp.staticRegion) (τ := .tvar 0) (σ := 2) (ℓ := 0) rfl
       (by unfold GState.FreshSym; decide) (by unfold GState.FreshLoan; decide)
   have hinst : GInstSig las_tps gBoxLeakValSig (fun _ => .tvar 0) id las_Ω₁_n
       [.sym 0 (.tvar 0)] (.borrowMut 0 (.sym 2 (.tvar 0))) [las_abs₁] las_Ω₁_abs := by
-    refine GInstSig.mk (absIds := [1]) (pipeIds := []) (mainImpIds := [])
-      rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
+    refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := []) (staticId := 0)
+      (A_in_vals := fun _ => []) (A_in_projs := fun _ => []) (P_in := fun _ => [])
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
+      rfl rfl (by decide) rfl rfl rfl (by decide) (fun _ h => by cases h) hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
-    · intro id hm; simp at hm; subst hm; rfl
     · intro v hv _ hc; simp at hv; subst hv; cases hc
     · intro v hv _ _; simp at hv; subst hv; rfl
   have hupd : UpdatePlaceGen las_Ω₁_abs (.var "r1" las_rTy) (.borrowMut 0 (.sym 2 (.tvar 0)))
@@ -209,7 +199,7 @@ private def las_step1 : SymEvalStmtGen las_tps las_prog gBoxLeakExternSigs
   exact SymEvalStmtGen.callSymbolic (sig := gBoxLeakValSig) (tyInst := fun _ => .tvar 0) (regMap := id) (u := 0)
     rfl (Or.inl (by decide)) rfl (by decide)
     (fun tp htp hnb => by simp [las_tps, leakAndSwapGenDecl] at htp; subst htp; cases hnb)
-    (las_validTyInst_boxLeak [0] id) (fun _ h => by simp [gBoxLeakValSig] at h; exact h)
+    las_validTyInst_boxLeak (by decide)
     (EvalArgsGen.cons hx (.nil _)) hinst hupd rfl
 
 private def las_Ω₂_n : GState :=
@@ -251,7 +241,7 @@ private def las_Ω₄_n : GState :=
   (las_Ω₃.updateHole? (.inVar (.var "y_loc") .hole) (.loanMut 2 (.tvar 0))).getD las_Ω₃
 private def las_Ω₄_u : GState :=
   (las_Ω₄_n.updateHole? (.inVar (.var "r2") .hole) (.borrowMut 2 (.sym 1 (.tvar 0)))).getD las_Ω₄_n
-private def las_Ω₄ : GState := las_Ω₄_u.setIdent (.unnamed 3) (.bot las_r2Ty)
+def las_Ω₄ : GState := las_Ω₄_u.setIdent (.unnamed 3) (.bot las_r2Ty)
 
 private def las_step4 : SymEvalStmtGen las_tps las_prog gBoxLeakExternSigs
     las_Ω₃ (.assign (.var "r2" las_r2Ty) (.mutBorrow (.var "y_loc" (.tvar 0)))) [(.unit, las_Ω₄)] := by
@@ -281,7 +271,7 @@ private def las_abs₃ : GRegionAbs :=
 private def las_Ω₅_abs : GState := las_Ω₅_n2.pushAbsList [las_abs₂, las_abs₃]
 private def las_Ω₅_u : GState :=
   (las_Ω₅_abs.updateHole? (.inVar (.var "u") .hole) (.sym 3 .unit)).getD las_Ω₅_abs
-private def las_Ω₅ : GState := las_Ω₅_u.setIdent (.unnamed 4) (.bot .unit)
+def las_Ω₅ : GState := las_Ω₅_u.setIdent (.unnamed 4) (.bot .unit)
 
 private def las_step5 : SymEvalStmtGen las_tps las_prog gBoxLeakExternSigs
     las_Ω₄ (.call (.var "u" .unit) "mem_swap" [.move (.var "r1_rb" las_rbTy), .move (.var "r2" las_r2Ty)])
@@ -313,7 +303,8 @@ private def las_step5 : SymEvalStmtGen las_tps las_prog gBoxLeakExternSigs
   have hinst : GInstSig las_tps Decls.gMemSwapSig (fun _ => .tvar 0) id
       las_Ω₅_n2 [.borrowMut 1 (.sym 2 (.tvar 0)), .borrowMut 2 (.sym 1 (.tvar 0))] (.sym 3 .unit)
       [las_abs₂, las_abs₃] las_Ω₅_abs := by
-    refine GInstSig.mk (absIds := [2, 3]) (pipeIds := []) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [2, 3]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -331,7 +322,7 @@ private def las_step5 : SymEvalStmtGen las_tps las_prog gBoxLeakExternSigs
     (regMap := id) (u := 4)
     rfl (Or.inl (by decide))
     rfl (by decide) (fun tp htp hnb => by simp [las_tps, leakAndSwapGenDecl] at htp; subst htp; cases hnb)
-    (las_validTyInst_memSwap [0, 1] id) (fun _ h => by cases h)
+    las_validTyInst_memSwap (fun _ h => by cases h)
     (EvalArgsGen.cons hr1 (EvalArgsGen.cons hr2 (.nil _))) hinst hupd rfl
 
 private def las_Ω₅_a : GState :=
@@ -344,7 +335,7 @@ private def las_Ω₅_c : GState :=
   (las_Ω₅_c1.updateHole? (.inVar (.var "r1") (.borrowMut 0 .hole)) (.sym 4 (.tvar 0))).getD las_Ω₅_c1
 private def las_Ω₅_d1 : GState :=
   (las_Ω₅_c.updateHole? (.inVar (.unnamed 6) .hole) (.bot (.refMut 0 (.tvar 0)))).getD las_Ω₅_c
-private def las_Ω₅_d : GState :=
+def las_Ω₅_d : GState :=
   (las_Ω₅_d1.updateHole? (.inVar (.var "y_loc") .hole) (.sym 5 (.tvar 0))).getD las_Ω₅_d1
 
 def las_reorg : ReorgGen las_tps las_Ω₅ las_Ω₅_d := by
@@ -455,12 +446,13 @@ private theorem las_validSubstLoan_mut {Ω : GState} {ℓ : LLBC.Loan}
   · rintro ⟨_, hlt⟩; omega
 
 private def las_A_out_f : LLBC.RegionVar → List GVal × List GAbsProj :=
-  fun r => (if r == 0 then [.loanMut 3 (.tvar 0)] else [], [])
+  fun r => (if r == LLBCSharp.staticRegion then [.loanMut 3 (.tvar 0)] else [], [])
 
 private def las_A_sig : List GRegionAbs :=
-  buildGenAbsList leakAndSwapGenDecl [0] [] []
+  buildGenAbsList leakAndSwapGenDecl [] [] []
     (fun r => ((las_A_out_f r).1 ++ (las_A_ext r).1, (las_A_out_f r).2 ++ (las_A_ext r).2))
-    (fun r => las_P_ext r) (fun r => las_M_ext r)
+    (fun r => las_P_ext r) (fun r => las_M_ext r) ++
+  mkStaticOutGAbs 0 (las_A_out_f LLBCSharp.staticRegion).1
 
 def lasFinalState : GState :=
   ((((GState.mk [] [] 0 0 0).bindBotVars leakAndSwapGenDecl.params).bindBotVars
@@ -476,15 +468,7 @@ private def las_Ω_clean_vars : GState :=
     abs := las_Ω_exit.abs
     nextLoan := 0, nextSym := 0, nextAbs := 0 }
 
-private def las_abs₀ : GRegionAbs :=
-  { absId := 0, regions := [0], vals := [], projs := [],
-    waitsOn := [], edgeOutIds := [], isImplicit := false, isPipe := false, noPureShr := false }
-private def las_abs_m : GRegionAbs :=
-  { absId := 0, regions := [0], vals := [.loanMut 0 (.tvar 0)], projs := [],
-    waitsOn := [], edgeOutIds := [], isImplicit := false, isPipe := false, noPureShr := false }
-private def las_Ω_merged : GState :=
-  ((las_Ω_clean_vars.removeAbs 0).removeAbs 1).pushAbs las_abs_m
-private def las_Ω_loan3 : GState := las_Ω_merged.substLoan 3 0
+private def las_Ω_loan3 : GState := las_Ω_clean_vars.substLoan 3 0
 
 private theorem las_Ω_final_eq :
     (las_Ω_loan3.updateHole? (.inVar (.var "ret") (.borrowMut 3 .hole)) (.sym 6 (.tvar 0))).getD las_Ω_loan3 =
@@ -557,32 +541,17 @@ private def las_rel_vars2 : StateRelGen las_tps las_Ω_u7 las_Ω_clean_vars := b
 def las_rel_final : StateRelGen las_tps las_Ω_exit lasFinalState := by
   have hclean : StateRelGen las_tps las_Ω_exit las_Ω_clean_vars :=
     .trans las_rel_vars1 las_rel_vars2
-  have hm : StateRelGen las_tps las_Ω_clean_vars las_Ω_merged := by
-    refine StateRelGen.mergeAbs (A₀ := las_abs₀) (A₁ := las_abs₁) (A := las_abs_m)
-      rfl rfl (by decide) ?_ (by unfold GState.UniqueAbsAt; decide) (by unfold GState.UniqueAbsAt; decide)
-      (by unfold GState.FreshAbsId GState.hasAbsId; decide) ?_ ?_ ?_ ?_ ?_ (by decide) rfl rfl
-      (by intro C hC _ _; revert C hC; decide) ?_ ?_ (fun _ h => by cases h) (fun _ h => by cases h) rfl rfl
-    · exact MergeAbsGen.union las_abs₀ las_abs₁ 0 ⟨(fun h => by cases h), (fun h => by cases h)⟩ ⟨rfl, rfl⟩
-    · intro ℓ hc; cases hc
-    · intro ℓ hc; cases hc
-    · intro ℓ hc _; cases hc
-    · intro _ _ _ _ _ h _; cases h
-    · intro p hp; cases hp
-    · intro _ _ _ _ h; rcases h with h | h; cases h; cases h with | tail _ ht => cases ht
-    · intro _ _ _ ⟨C, hC, hp⟩ _
-      have hp_nil : ∀ C ∈ las_Ω_clean_vars.abs, C.projs = [] := by decide
-      rw [hp_nil C hC] at hp; cases hp
-  have hsl : StateRelGen las_tps las_Ω_merged las_Ω_loan3 :=
+  have hsl : StateRelGen las_tps las_Ω_clean_vars las_Ω_loan3 :=
     StateRelGen.substLoan 3 0 (by unfold GState.FreshLoan; decide)
       (las_validSubstLoan_mut rfl (by decide) (by decide) (by unfold GState.absCountBorrowMut; decide) rfl rfl)
   have hts : StateRelGen las_tps las_Ω_loan3 lasFinalState := las_Ω_final_eq ▸
     StateRelGen.toSymbolic (h := .inVar (.var "ret") (.borrowMut 3 .hole)) (σ := 6) (τ := .tvar 0)
       rfl rfl rfl (by unfold GState.FreshSym; decide) rfl (sizeEqBool_of_eqUpToRegions (by decide)) rfl trivial
-  exact .trans hclean (.trans hm (.trans hsl hts))
+  exact .trans hclean (.trans hsl hts)
 
 def lasFinal :
-    FinalSymGen leakAndSwapGenDecl [0] las_A_ext las_P_ext las_M_ext las_Ω₀ las_Ω_exit lasFinalState := by
-  refine FinalSymGen.mk (pipeIds := []) (mainImpIds := [])
+    FinalSymGen leakAndSwapGenDecl [] las_A_ext las_P_ext las_M_ext las_Ω₀ las_Ω_exit lasFinalState := by
+  refine FinalSymGen.mk (pipeIds := []) (mainImpIds := []) (staticId := 0)
     (A_out := las_A_out_f) (P_out := fun _ => []) (M_out := fun _ => [])
     (impLinks := fun _ => []) (v_out := .borrowMut 3 (.sym 6 (.tvar 0))) (A_sig := las_A_sig)
     rfl rfl (by decide) (fun p hp => by simp [leakAndSwapGenDecl, GFunDecl.implicitRegions] at hp)
@@ -602,7 +571,7 @@ def leakAndSwapRelHint (Ω₀ Ω₁ : GState) : Option (StateRelGen leakAndSwapG
   else none
 
 def leakAndSwapFinalHint (Ω' : GState) :
-    Option (PSigma fun Ω₁ => FinalSymGen leakAndSwapGenDecl [0] las_A_ext las_P_ext las_M_ext las_Ω₀ Ω' Ω₁) :=
+    Option (PSigma fun Ω₁ => FinalSymGen leakAndSwapGenDecl [] las_A_ext las_P_ext las_M_ext las_Ω₀ Ω' Ω₁) :=
   if h : Ω' = las_Ω_exit then some (h ▸ ⟨lasFinalState, lasFinal⟩) else none
 
 def leakAndSwapGenDeriv : GenDeriv [leakAndSwapGenDecl] gBoxLeakExternSigs leakAndSwapGenDecl := by
@@ -615,5 +584,7 @@ def leakAndSwapGenDeriv : GenDeriv [leakAndSwapGenDecl] gBoxLeakExternSigs leakA
 theorem leakAndSwapGen_borrowChecksGen :
     BorrowChecksGen [leakAndSwapGenDecl] gBoxLeakExternSigs leakAndSwapGenDecl :=
   ⟨leakAndSwapGenDeriv⟩
+
+alias leakAndSwap_borrowChecksGen := leakAndSwapGen_borrowChecksGen
 
 end LeanDev.LLBCSharp.Generic.BoxLeak

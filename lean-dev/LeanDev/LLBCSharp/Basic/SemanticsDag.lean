@@ -1418,7 +1418,8 @@ theorem WellTypedArgDag.hasOuterLoan_false {Ω : State} {regions : List RegionVa
   | sumLeft _ _ ih | sumRight _ _ ih => simpa [Val.hasOuterLoan] using ih
   | shared _ _ _ _ _ _ | sharedOpaque _ _ _ _ _ _ _ _ | sharedNested _ _ _ _ _ _
   | «mut» _ _ _ _ _ | mutNested _ _ _ _ _ _ | symProj _ _ _ _ _ _ _
-  | symProjInner _ _ _ _ _ _ => rfl
+  | symProjInner _ _ _ _ _ _
+  | staticShared _ _ _ _ _ _ _ | staticMut _ _ _ _ _ _ _ _ => rfl
 
 @[simp]
 theorem Ty.nestedMutShapeOk_pair (τ₀ τ₁ : Ty) :
@@ -1448,64 +1449,102 @@ theorem FunDecl.nestedInnerRegionsDag_sub (fd : FunDecl) :
 theorem InitSym.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
-    ∀ A ∈ Ω₀.abs, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee)) := by
+    ∀ A ∈ Ω₀.abs, A.noPureShr =
+      (if A.isStatic then Bool.false
+       else if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+       else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by
   cases h with
-  | mk _ _ _ _ _ _ hA_in _ _ hnested _ _ =>
+  | mk _ _ _ _ _ _ hA_in _ _ hnested _ _ _ hnoStatic _ =>
     subst hA_in
     intro A hA
-    rw [FunDecl.initSymState_abs, List.mem_map] at hA
-    obtain ⟨⟨_, _⟩, _, rfl⟩ := hA
-    simp [hnested]
-  | mkNested _ _ _ _ _ _ _ _ _ hA_in _ _ _ =>
+    rw [FunDecl.initSymState_abs, List.mem_append] at hA
+    rcases hA with hA | hAs
+    · rw [List.mem_map] at hA
+      obtain ⟨⟨id, ρ⟩, hmem, rfl⟩ := hA
+      have hρ : ρ ∈ fd.regions := List.of_mem_zip hmem |>.2
+      have hne : ρ ≠ staticRegion := fun heq => by
+        subst heq; rw [List.contains_iff_mem.mpr hρ] at hnoStatic; cases hnoStatic
+      simp [RegionAbs.isStatic, hne, hnested]
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+      simp [RegionAbs.isStatic]
+  | mkNested _ _ _ _ _ _ _ _ _ hA_in _ _ _ _ _ hnoStatic _ =>
     subst hA_in
     intro A hA
-    rw [FunDecl.initSymState_abs] at hA
-    have hnested : fd.nestedInnerRegions ≠ [] := by assumption
-    have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
-    rw [hne]
-    exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    rw [FunDecl.initSymState_abs, List.mem_append] at hA
+    rcases hA with hA | hAs
+    · have his := not_isStatic_of_mem_buildNestedAbsList hnoStatic hA
+      have hnested : fd.nestedInnerRegions ≠ [] := by assumption
+      have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
+      rw [his, hne]
+      exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+      simp [RegionAbs.isStatic]
 
 theorem InitSymDag.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
-    ∀ A ∈ Ω₀.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := by
+    ∀ A ∈ Ω₀.abs, A.noPureShr =
+      (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ hA_in _ _ _ =>
+  | mk _ _ _ _ _ _ _ _ _ hA_in _ _ _ _ hnoStatic _ =>
     subst hA_in
     intro A hA
-    rw [FunDecl.initSymState_abs] at hA
-    exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    rw [FunDecl.initSymState_abs, List.mem_append] at hA
+    rcases hA with hA | hAs
+    · rw [not_isStatic_of_mem_buildDagAbsList hnoStatic hA]
+      exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+      simp [RegionAbs.isStatic]
 
 theorem FinalSym.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
     (h : FinalSym fd absIds A_ext Ω₀ Ω' Ω_fin) :
-    ∀ A ∈ Ω_fin.abs, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee)) := by
+    ∀ A ∈ Ω_fin.abs, A.noPureShr =
+      (if A.isStatic then Bool.false
+       else if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+       else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by
   cases h with
-  | mk _ _ hA_sig hnested _ =>
+  | mk _ _ hA_sig hnested _ _ hnoStatic _ =>
     subst hA_sig
     intro A hA
-    rw [FunDecl.finalSymState_abs, List.mem_map] at hA
-    obtain ⟨⟨_, _⟩, _, rfl⟩ := hA
-    simp [hnested]
-  | mkNested _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
+    rw [FunDecl.finalSymState_abs, List.mem_append] at hA
+    rcases hA with hA | hAs
+    · rw [List.mem_map] at hA
+      obtain ⟨⟨id, ρ⟩, hmem, rfl⟩ := hA
+      have hρ : ρ ∈ fd.regions := List.of_mem_zip hmem |>.2
+      have hne : ρ ≠ staticRegion := fun heq => by
+        subst heq; rw [List.contains_iff_mem.mpr hρ] at hnoStatic; cases hnoStatic
+      simp [RegionAbs.isStatic, hne, hnested]
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+      simp [RegionAbs.isStatic]
+  | mkNested _ _ _ _ _ _ _ _ _ _ _ hA_sig _ hnoStatic _ =>
     subst hA_sig
     intro A hA
-    rw [FunDecl.finalSymState_abs] at hA
-    have hnested : fd.nestedInnerRegions ≠ [] := by assumption
-    have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
-    rw [hne]
-    exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    rw [FunDecl.finalSymState_abs, List.mem_append] at hA
+    rcases hA with hA | hAs
+    · have his := not_isStatic_of_mem_buildNestedAbsList hnoStatic hA
+      have hnested : fd.nestedInnerRegions ≠ [] := by assumption
+      have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
+      rw [his, hne]
+      exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+      simp [RegionAbs.isStatic]
 
 theorem FinalSymDag.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
     (h : FinalSymDag fd absIds A_ext Ω₀ Ω' Ω_fin) :
-    ∀ A ∈ Ω_fin.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := by
+    ∀ A ∈ Ω_fin.abs, A.noPureShr =
+      (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
+  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig _ hnoStatic _ =>
     subst hA_sig
     intro A hA
-    rw [FunDecl.finalSymState_abs] at hA
-    exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    rw [FunDecl.finalSymState_abs, List.mem_append] at hA
+    rcases hA with hA | hAs
+    · rw [not_isStatic_of_mem_buildDagAbsList hnoStatic hA]
+      exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs
+      simp [RegionAbs.isStatic]
 
 private theorem outerRegionsOfInnerDag_eq_tys (params : List (Var × Ty)) (retTy : Ty) :
     outerRegionsOfInnerDag params retTy = outerRegionsOfInnerDagTys (params.map Prod.snd) retTy := by
@@ -1549,82 +1588,160 @@ private theorem buildDagAbsList_waitsOn_ranked_of_ws
     exact ⟨(fun A hA w hw => by rw [hno_waits A hA] at hw; cases hw),
       ⟨fun _ => 0, fun A hA w hw => by rw [hno_waits A hA] at hw; cases hw⟩⟩
 
+private theorem dagAbsList_append_static_spec
+    {regions : List RegionVar} {paramTys : List Ty} {retTy : Ty}
+    {absIds pipeIds : List AbsId} {outlives : List (RegionVar × RegionVar)}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys outlivesEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool} {staticId : AbsId} {staticVals : List Val}
+    (hndReg : regions.Nodup)
+    (hlenMain : absIds.length = regions.length)
+    (hlenPipe : pipeIds.length = (nestedInnerRegionsDagOf regions paramTys retTy).length)
+    (hnodupAll : (absIds ++ pipeIds).Nodup)
+    (hwsDag : wellShapedDagSig regions paramTys retTy outlives = Bool.true)
+    (hstaticDisj : staticId ∉ absIds ++ pipeIds)
+    (hnoStaticReg : regions.contains staticRegion = Bool.false) :
+    let As₀ := buildDagAbsList regions (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
+      (outerRegionsOfInnerDagTys paramTys retTy) outlives
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    let As := As₀ ++ mkStaticOutAbs staticId staticVals
+    (As.filter (!·.isStatic)).length =
+      regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
+    (As.map RegionAbs.absId).Nodup ∧
+    (∀ A ∈ As, A.noPureShr = if A.isStatic then Bool.false else noPureShr) ∧
+    (∀ A ∈ As, ∀ w ∈ A.waitsOn, ∃ B ∈ As, B.absId = w) ∧
+    (∃ rank : AbsId → Nat, ∀ A ∈ As, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
+    (∀ P ∈ As, ∀ cid ∈ P.consumers, ∃ C ∈ As, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+    (∀ C ∈ As, ∀ w ∈ C.waitsOn, ∃ P ∈ As, P.absId = w ∧ C.absId ∈ P.consumers) ∧
+    (∀ P ∈ As, ∀ (cid : AbsId) (tys : List DataTy), (cid, tys) ∈ P.edgeOutTys →
+      P.edgeOutTysFor cid = tys) := by
+  intro As₀ As
+  have hndNi : (nestedInnerRegionsDagOf regions paramTys retTy).Nodup :=
+    nestedInnerRegionsDagOf_nodup hndReg paramTys retTy
+  have hsub : ∀ ρ ∈ nestedInnerRegionsDagOf regions paramTys retTy, ρ ∈ regions :=
+    fun _ h => (List.mem_filter.mp h).1
+  have hlen₀ := buildDagAbsList_length regions (nestedInnerRegionsDagOf regions paramTys retTy)
+    absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
+    pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    hndReg hndNi hsub
+  have ⟨hnd₀, hmem₀⟩ := buildDagAbsList_nodup_absId regions
+    (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
+    (outerRegionsOfInnerDagTys paramTys retTy) outlives
+    pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    hndReg hsub hndNi hlenMain hlenPipe hnodupAll
+  have hrank := buildDagAbsList_waitsOn_ranked_of_ws regions paramTys retTy absIds pipeIds outlives
+    pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    hndReg hlenMain hlenPipe hnodupAll hwsDag hsub
+  have hmatch := buildDagAbsList_consumers_match_waitsOn
+    (outerOf := outerRegionsOfInnerDagTys paramTys retTy) (outlives := outlives)
+    (pipeVals := pipeVals) (pipeProjs := pipeProjs) (mainVals := mainVals) (mainProjs := mainProjs)
+    (pipeChildTys := pipeChildTys) (outerEdgeTys := outerEdgeTys) (outlivesEdgeTys := outlivesEdgeTys)
+    (noPureShr := noPureShr) hlenMain hlenPipe hnodupAll hndReg hndNi hsub
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · dsimp only [As, As₀]
+    rw [List.filter_append, filter_not_isStatic_buildDagAbsList _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStaticReg,
+      filter_not_isStatic_mkStaticOutAbs, List.append_nil]
+    exact hlen₀
+  · dsimp only [As]; rw [List.map_append, List.nodup_append]
+    refine ⟨hnd₀, ?_, ?_⟩
+    · cases staticVals <;> simp [mkStaticOutAbs]
+    · intro id₁ h₁ id₂ h₂ heq; subst heq
+      obtain ⟨A₁, hA₁, rfl⟩ := List.mem_map.mp h₁
+      obtain ⟨A₂, hA₂, hEq₂⟩ := List.mem_map.mp h₂
+      obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hA₂
+      dsimp only at hEq₂; subst hEq₂
+      exact hstaticDisj (hmem₀ A₁ hA₁)
+  · intro A hA
+    rcases List.mem_append.mp hA with hA₀ | hAs
+    · rw [not_isStatic_of_mem_buildDagAbsList hnoStaticReg hA₀]
+      exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA₀
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs; simp [RegionAbs.isStatic]
+  · intro A hA w hw
+    rcases List.mem_append.mp hA with hA₀ | hAs
+    · obtain ⟨B, hB, hBw⟩ := hrank.1 A hA₀ w hw
+      exact ⟨B, List.mem_append_left _ hB, hBw⟩
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs; cases hw
+  · obtain ⟨rk, hrk⟩ := hrank.2
+    refine ⟨rk, fun A hA w hw => ?_⟩
+    rcases List.mem_append.mp hA with hA₀ | hAs
+    · exact hrk A hA₀ w hw
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hAs; cases hw
+  · intro P hP cid hcid
+    rcases List.mem_append.mp hP with hP₀ | hPs
+    · obtain ⟨C, hC, hCeq, hw⟩ := hmatch.1 P hP₀ cid hcid
+      exact ⟨C, List.mem_append_left _ hC, hCeq, hw⟩
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hPs; cases hcid
+  · intro C hC w hw
+    rcases List.mem_append.mp hC with hC₀ | hCs
+    · obtain ⟨P, hP, hPeq, hc⟩ := hmatch.2.1 C hC₀ w hw
+      exact ⟨P, List.mem_append_left _ hP, hPeq, hc⟩
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hCs; cases hw
+  · intro P hP cid tys hmem
+    rcases List.mem_append.mp hP with hP₀ | hPs
+    · exact hmatch.2.2 P hP₀ cid tys hmem
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hPs; cases hmem
+
 theorem InitSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
     {A_ext A_out_params : RegionVar → List Val × List AbsProj}
     {P_ext P_out_params : RegionVar → List AbsProj}
-    {A_in : List RegionAbs}
+    {A_in : List RegionAbs} {staticId : AbsId}
     (hlenAbs : absIds.length = fd.regions.length)
     (hlenPipe : pipeIds.length = fd.nestedInnerRegionsDag.length)
     (hnodupAbs : (absIds ++ pipeIds).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true)
+    (hstaticDisj : staticId ∉ absIds ++ pipeIds)
+    (hnoStaticReg : fd.regions.contains staticRegion = Bool.false)
     (hA_in : A_in = buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
       fd.outerRegionsOfInnerDag fd.outlives
       (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
-    A_in.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+      mkStaticOutAbs staticId (A_out_params staticRegion).1) :
+    (A_in.filter (!·.isStatic)).length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (A_in.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ A_in, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
+    (∀ A ∈ A_in, A.noPureShr =
+      if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ A_in, ∀ w ∈ A.waitsOn, ∃ B ∈ A_in, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ A_in, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ A_in, ∀ cid ∈ P.consumers, ∃ C ∈ A_in, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
     (∀ C ∈ A_in, ∀ w ∈ C.waitsOn, ∃ P ∈ A_in, P.absId = w ∧ C.absId ∈ P.consumers) := by
   subst hA_in
-  have hsub := fd.nestedInnerRegionsDag_sub
-  have hndNi : fd.nestedInnerRegionsDag.Nodup := fd.nestedInnerRegionsDag_nodup hnodupRegions
-  have hlen := buildDagAbsList_length fd.regions fd.nestedInnerRegionsDag absIds pipeIds
-    fd.outerRegionsOfInnerDag fd.outlives
-    (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-    (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
-    hnodupRegions hndNi hsub
-  have hnd := (buildDagAbsList_nodup_absId fd.regions fd.nestedInnerRegionsDag absIds pipeIds
-    fd.outerRegionsOfInnerDag fd.outlives
-    (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-    (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
-    hnodupRegions hsub hndNi hlenAbs hlenPipe hnodupAbs).1
-  have hnps : ∀ A ∈ buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
-      fd.outerRegionsOfInnerDag fd.outlives
-      (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-      (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee),
-      A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) :=
-    fun A hA => mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
-  have hrank := buildDagAbsList_waitsOn_ranked_of_ws fd.regions (fd.params.map Prod.snd) fd.retTy
-    absIds pipeIds fd.outlives
-    (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
-    (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
-    hnodupRegions hlenAbs hlenPipe hnodupAbs hwsDag hsub
   have houter_eq : fd.outerRegionsOfInnerDag = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy :=
     outerRegionsOfInnerDag_eq_tys fd.params fd.retTy
-  rw [← houter_eq] at hrank
-  have hmatch := buildDagAbsList_consumers_match_waitsOn
-    (outerOf := fd.outerRegionsOfInnerDag) (outlives := fd.outlives)
+  have hni_eq : fd.nestedInnerRegionsDag = nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy := by
+    simp [FunDecl.nestedInnerRegionsDag, nestedInnerRegionsDagOf, isNestedInnerRegionDag,
+      outerRegionsOfInnerDag_eq_tys]
+  rw [hni_eq, houter_eq]
+  rw [hni_eq] at hlenPipe
+  have hsp := dagAbsList_append_static_spec
     (pipeVals := fun _ => []) (pipeProjs := fun ρ => P_ext ρ ++ P_out_params ρ)
     (mainVals := fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1)
     (mainProjs := fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
     (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-    (noPureShr := (fd.hasMutSignature || !fd.isPureShrCallee))
-    hlenAbs hlenPipe hnodupAbs hnodupRegions hndNi hsub
-  exact ⟨hlen, hnd, hnps, hrank.1, hrank.2, hmatch.1, hmatch.2.1⟩
+    (noPureShr := (fd.hasNonStaticMutSignature || !fd.isPureShrCallee))
+    (staticVals := (A_out_params staticRegion).1)
+    hnodupRegions hlenAbs hlenPipe hnodupAbs hwsDag hstaticDisj hnoStaticReg
+  exact ⟨hsp.1, hsp.2.1, hsp.2.2.1, hsp.2.2.2.1, hsp.2.2.2.2.1, hsp.2.2.2.2.2.1, hsp.2.2.2.2.2.2.1⟩
 
 theorem InitSymDag.abs_spec {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (h : InitSymDag fd absIds A_ext paramVals Ω₀) :
-    Ω₀.abs.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
+    (Ω₀.abs.filter (!·.isStatic)).length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (Ω₀.abs.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ Ω₀.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
+    (∀ A ∈ Ω₀.abs, A.noPureShr =
+      if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ Ω₀.abs, ∀ w ∈ A.waitsOn, ∃ B ∈ Ω₀.abs, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ Ω₀.abs, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ Ω₀.abs, ∀ cid ∈ P.consumers, ∃ C ∈ Ω₀.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
     (∀ C ∈ Ω₀.abs, ∀ w ∈ C.waitsOn, ∃ P ∈ Ω₀.abs, P.absId = w ∧ C.absId ∈ P.consumers) := by
   cases h with
-  | mk _ _ hlenAbs hlenPipe hnodupAbs _ _ _ _ hA_in _ hnodupRegions hwsDag =>
+  | mk _ _ hlenAbs hlenPipe hnodupAbs _ _ _ _ hA_in _ hnodupRegions hwsDag hstaticDisj hnoStaticReg _ =>
     rw [FunDecl.initSymState_abs]
-    exact InitSymDag.mk_abs_spec hlenAbs hlenPipe hnodupAbs hnodupRegions hwsDag hA_in
+    exact InitSymDag.mk_abs_spec hlenAbs hlenPipe hnodupAbs hnodupRegions hwsDag
+      hstaticDisj hnoStaticReg hA_in
 
 theorem InstSigDag.mk_abs_spec {regions : List RegionVar} {paramTys : List Ty} {retTy : Ty}
     {outlives : List (RegionVar × RegionVar)}
@@ -1633,66 +1750,40 @@ theorem InstSigDag.mk_abs_spec {regions : List RegionVar} {paramTys : List Ty} {
     {P_in P_out : RegionVar → List AbsProj}
     {pipeChildTys : RegionVar → List DataTy}
     {outerEdgeTys outlEdgeTys : RegionVar → RegionVar → List DataTy}
-    {noPureShr : Bool}
+    {noPureShr : Bool} {staticId : AbsId}
     (hnodupReg : regions.Nodup)
     (hlen : absIds.length = regions.length)
     (hlenPipe : pipeIds.length = (nestedInnerRegionsDagOf regions paramTys retTy).length)
     (hnodupAbs : (absIds ++ pipeIds).Nodup)
-    (hwsDag : wellShapedDagSig regions paramTys retTy outlives = Bool.true) :
+    (hwsDag : wellShapedDagSig regions paramTys retTy outlives = Bool.true)
+    (hstaticDisj : staticId ∉ absIds ++ pipeIds)
+    (hnoStaticReg : regions.contains staticRegion = Bool.false) :
     let As := buildDagAbsList regions (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
       (outerRegionsOfInnerDagTys paramTys retTy) outlives
       (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
       (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-      pipeChildTys outerEdgeTys outlEdgeTys noPureShr
-    As.length = regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
+      pipeChildTys outerEdgeTys outlEdgeTys noPureShr ++
+      mkStaticOutAbs staticId (A_out staticRegion).1
+    (As.filter (!·.isStatic)).length =
+      regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
     (As.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ As, A.noPureShr = noPureShr) ∧
+    (∀ A ∈ As, A.noPureShr = if A.isStatic then Bool.false else noPureShr) ∧
     (∀ A ∈ As, ∀ w ∈ A.waitsOn, ∃ B ∈ As, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ As, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ As, ∀ cid ∈ P.consumers, ∃ C ∈ As, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
     (∀ C ∈ As, ∀ w ∈ C.waitsOn, ∃ P ∈ As, P.absId = w ∧ C.absId ∈ P.consumers) ∧
     (∀ P ∈ As, ∀ (cid : AbsId) (tys : List DataTy), (cid, tys) ∈ P.edgeOutTys →
-      P.edgeOutTysFor cid = tys) := by
-  intro As
-  have hndNi : (nestedInnerRegionsDagOf regions paramTys retTy).Nodup :=
-    nestedInnerRegionsDagOf_nodup hnodupReg paramTys retTy
-  have hsub : ∀ ρ ∈ nestedInnerRegionsDagOf regions paramTys retTy, ρ ∈ regions := by
-    intro ρ hρ
-    dsimp only [nestedInnerRegionsDagOf] at hρ
-    exact (List.mem_filter.mp hρ).1
-  have hlenAs := buildDagAbsList_length regions (nestedInnerRegionsDagOf regions paramTys retTy)
-    absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
-    (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
-    (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-    pipeChildTys outerEdgeTys outlEdgeTys noPureShr hnodupReg hndNi hsub
-  have hnd := (buildDagAbsList_nodup_absId regions (nestedInnerRegionsDagOf regions paramTys retTy)
-    absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
-    (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
-    (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-    pipeChildTys outerEdgeTys outlEdgeTys noPureShr hnodupReg hsub hndNi hlen hlenPipe hnodupAbs).1
-  have hnps : ∀ A ∈ As, A.noPureShr = noPureShr :=
-    fun A hA => mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
-  have hrank := buildDagAbsList_waitsOn_ranked_of_ws regions paramTys retTy absIds pipeIds outlives
-    (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
-    (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-    pipeChildTys outerEdgeTys outlEdgeTys noPureShr
-    hnodupReg hlen hlenPipe hnodupAbs hwsDag hsub
-  have hmatch := buildDagAbsList_consumers_match_waitsOn
-    (outerOf := outerRegionsOfInnerDagTys paramTys retTy) (outlives := outlives)
-    (pipeVals := fun _ => []) (pipeProjs := fun ρ => P_in ρ ++ P_out ρ)
-    (mainVals := fun ρ => (A_in ρ).1 ++ (A_out ρ).1)
-    (mainProjs := fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-    (pipeChildTys := pipeChildTys) (outerEdgeTys := outerEdgeTys) (outlivesEdgeTys := outlEdgeTys)
-    (noPureShr := noPureShr) hlen hlenPipe hnodupAbs hnodupReg hndNi hsub
-  exact ⟨hlenAs, hnd, hnps, hrank.1, hrank.2, hmatch.1, hmatch.2.1, hmatch.2.2⟩
+      P.edgeOutTysFor cid = tys) :=
+  dagAbsList_append_static_spec hnodupReg hlen hlenPipe hnodupAbs hwsDag hstaticDisj hnoStaticReg
 
 theorem InstSigDag.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
     {argVals : List Val} {retTy : Ty} {outlives : List (RegionVar × RegionVar)}
     {As : List RegionAbs} {v_out : Val}
     (h : InstSigDag Ω regions paramTys argVals retTy outlives As v_out) :
-    As.length = regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
+    (As.filter (!·.isStatic)).length =
+      regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
     (As.map RegionAbs.absId).Nodup ∧
-    (∃ noPureShr : Bool, ∀ A ∈ As, A.noPureShr = noPureShr) ∧
+    (∃ noPureShr : Bool, ∀ A ∈ As, A.noPureShr = if A.isStatic then Bool.false else noPureShr) ∧
     (∀ A ∈ As, ∀ w ∈ A.waitsOn, ∃ B ∈ As, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ As, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ As, ∀ cid ∈ P.consumers, ∃ C ∈ As, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
@@ -1701,11 +1792,13 @@ theorem InstSigDag.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : 
       P.edgeOutTysFor cid = tys) := by
   cases h with
   | @mk A_in A_out _ _ P_in P_out _ _ _ _ _ hnodupReg hlen hlenPipe hnodupAbs
-      _ _ _ _ _ _ _ _ _ hwsDag _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr =>
+      _ _ _ _ _ _ _ _ _ hwsDag _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr
+      staticId hstaticDisj _ hnoStaticReg _ _ =>
     have hsp := InstSigDag.mk_abs_spec (A_in := A_in) (A_out := A_out)
       (P_in := P_in) (P_out := P_out) (pipeChildTys := pipeChildTys)
       (outerEdgeTys := outerEdgeTys) (outlEdgeTys := outlEdgeTys) (noPureShr := noPureShr)
-      hnodupReg hlen hlenPipe hnodupAbs hwsDag
+      (staticId := staticId)
+      hnodupReg hlen hlenPipe hnodupAbs hwsDag hstaticDisj hnoStaticReg
     exact ⟨hsp.1, hsp.2.1, ⟨noPureShr, hsp.2.2.1⟩, hsp.2.2.2.1, hsp.2.2.2.2.1,
       hsp.2.2.2.2.2.1, hsp.2.2.2.2.2.2.1, hsp.2.2.2.2.2.2.2⟩
 
@@ -1715,12 +1808,14 @@ theorem FinalSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
     {A_out_ret_pipe : RegionVar → List AbsProj}
     {pipeLinks : RegionVar → List InternalLink}
     {outlLinks : RegionVar × RegionVar → List InternalLink}
-    {A_sig : List RegionAbs}
+    {A_sig : List RegionAbs} {staticId : AbsId}
     (hlenAbs : absIds.length = fd.regions.length)
     (hlenPipe : pipeIds.length = fd.nestedInnerRegionsDag.length)
     (hnodupAll : (absIds ++ pipeIds).Nodup)
     (hnodupRegions : fd.regions.Nodup)
     (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true)
+    (hstaticDisj : staticId ∉ absIds ++ pipeIds)
+    (hnoStaticReg : fd.regions.contains staticRegion = Bool.false)
     (hA_sig : A_sig =
       let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
         fd.outerRegionsOfInnerDag fd.outlives
@@ -1738,59 +1833,28 @@ theorem FinalSymDag.mk_abs_spec {fd : FunDecl} {absIds pipeIds : List AbsId}
           (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
           (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
             (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
-        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
-    A_sig.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+      mkStaticOutAbs staticId (A_out_ret_main staticRegion).1) :
+    (A_sig.filter (!·.isStatic)).length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (A_sig.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ A_sig, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
+    (∀ A ∈ A_sig, A.noPureShr =
+      if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ A_sig, ∀ w ∈ A.waitsOn, ∃ B ∈ A_sig, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ A_sig, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ A_sig, ∀ cid ∈ P.consumers, ∃ C ∈ A_sig, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
     (∀ C ∈ A_sig, ∀ w ∈ C.waitsOn, ∃ P ∈ A_sig, P.absId = w ∧ C.absId ∈ P.consumers) := by
   subst hA_sig
   dsimp only
-  have hsub := fd.nestedInnerRegionsDag_sub
-  have hndNi : fd.nestedInnerRegionsDag.Nodup := fd.nestedInnerRegionsDag_nodup hnodupRegions
-  let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
-    fd.outerRegionsOfInnerDag fd.outlives
-  let pv := fun ρ => (pipeLinks ρ).flatMap InternalLink.pipeVals
-  let pp := fun ρ => A_out_ret_pipe ρ ++ A_ext_pipe ρ ++ (pipeLinks ρ).flatMap (InternalLink.pipeProjs ρ)
-  let mv := fun ρ => (A_out_ret_main ρ).1 ++ (A_ext ρ).1 ++
-    (pipeLinks ρ).flatMap InternalLink.mainVals ++
-    (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap InternalLink.mainVals) ++
-    (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
-      (fun rl => (outlLinks (ρ, rl)).flatMap InternalLink.pipeVals)
-  let mp := fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++
-    (pipeLinks ρ).flatMap (InternalLink.mainProjs ρ) ++
-    (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
-    (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
-      (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ))
-  have hlen := buildDagAbsList_length fd.regions fd.nestedInnerRegionsDag absIds pipeIds
-    fd.outerRegionsOfInnerDag fd.outlives pv pp mv mp
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
-    hnodupRegions hndNi hsub
-  have hnd := (buildDagAbsList_nodup_absId fd.regions fd.nestedInnerRegionsDag absIds pipeIds
-    fd.outerRegionsOfInnerDag fd.outlives pv pp mv mp
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
-    hnodupRegions hsub hndNi hlenAbs hlenPipe hnodupAll).1
-  have hnps : ∀ A ∈ buildDagAbsList fd.regions fd.nestedInnerRegionsDag absIds pipeIds
-      fd.outerRegionsOfInnerDag fd.outlives pv pp mv mp
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee),
-      A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) :=
-    fun A hA => mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
-  have hrank := buildDagAbsList_waitsOn_ranked_of_ws fd.regions (fd.params.map Prod.snd) fd.retTy
-    absIds pipeIds fd.outlives pv pp mv mp
-    (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
-    hnodupRegions hlenAbs hlenPipe hnodupAll hwsDag hsub
   have houter_eq : fd.outerRegionsOfInnerDag = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy :=
     outerRegionsOfInnerDag_eq_tys fd.params fd.retTy
-  rw [← houter_eq] at hrank
-  have hmatch := buildDagAbsList_consumers_match_waitsOn
-    (outerOf := fd.outerRegionsOfInnerDag) (outlives := fd.outlives)
-    (pipeVals := pv) (pipeProjs := pp) (mainVals := mv) (mainProjs := mp)
-    (pipeChildTys := fun _ => []) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := fun _ _ => [])
-    (noPureShr := (fd.hasMutSignature || !fd.isPureShrCallee))
-    hlenAbs hlenPipe hnodupAll hnodupRegions hndNi hsub
-  exact ⟨hlen, hnd, hnps, hrank.1, hrank.2, hmatch.1, hmatch.2.1⟩
+  have hni_eq : fd.nestedInnerRegionsDag = nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy := by
+    simp [FunDecl.nestedInnerRegionsDag, nestedInnerRegionsDagOf, isNestedInnerRegionDag,
+      outerRegionsOfInnerDag_eq_tys]
+  rw [hni_eq, houter_eq]
+  rw [hni_eq] at hlenPipe
+  refine (fun hsp =>
+    ⟨hsp.1, hsp.2.1, hsp.2.2.1, hsp.2.2.2.1, hsp.2.2.2.2.1, hsp.2.2.2.2.2.1, hsp.2.2.2.2.2.2.1⟩)
+    (dagAbsList_append_static_spec hnodupRegions hlenAbs hlenPipe hnodupAll hwsDag hstaticDisj hnoStaticReg)
 
 theorem FinalSymDag.abs_spec {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
@@ -1798,16 +1862,18 @@ theorem FinalSymDag.abs_spec {fd : FunDecl} {absIds : List AbsId}
     (hlenAbs : absIds.length = fd.regions.length)
     (hnodupRegions : fd.regions.Nodup)
     (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true) :
-    Ω_fin.abs.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
+    (Ω_fin.abs.filter (!·.isStatic)).length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
     (Ω_fin.abs.map RegionAbs.absId).Nodup ∧
-    (∀ A ∈ Ω_fin.abs, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) ∧
+    (∀ A ∈ Ω_fin.abs, A.noPureShr =
+      if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) ∧
     (∀ A ∈ Ω_fin.abs, ∀ w ∈ A.waitsOn, ∃ B ∈ Ω_fin.abs, B.absId = w) ∧
     (∃ rank : AbsId → Nat, ∀ A ∈ Ω_fin.abs, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
     (∀ P ∈ Ω_fin.abs, ∀ cid ∈ P.consumers, ∃ C ∈ Ω_fin.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
     (∀ C ∈ Ω_fin.abs, ∀ w ∈ C.waitsOn, ∃ P ∈ Ω_fin.abs, P.absId = w ∧ C.absId ∈ P.consumers) := by
   cases h with
-  | mk _ _ hlenPipe hnodupAll _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
+  | mk _ _ hlenPipe hnodupAll _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig hstaticDisj hnoStaticReg _ =>
     rw [FunDecl.finalSymState_abs]
-    exact FinalSymDag.mk_abs_spec hlenAbs hlenPipe hnodupAll hnodupRegions hwsDag hA_sig
+    exact FinalSymDag.mk_abs_spec hlenAbs hlenPipe hnodupAll hnodupRegions hwsDag
+      hstaticDisj hnoStaticReg hA_sig
 
 end LeanDev.LLBCSharp

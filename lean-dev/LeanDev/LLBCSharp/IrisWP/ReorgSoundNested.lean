@@ -401,42 +401,34 @@ theorem OwnStateNestedOpen.extract_backs {retiredId? : Option AbsId} {edges : Li
         OwnAbsListNested γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut Ω.abs
           (edgesExtraOuts edges) (edgesExtraIns edges)
           (edgesExtraShrOuts edges) (edgesExtraShrIns edges) := by
-    suffices h : ∀ abs : List RegionAbs,
-        OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut abs
-          (edgesExtraOuts edges) (edgesExtraIns edges)
-          (edgesExtraShrOuts edges) (edgesExtraShrIns edges) ⊢
-          ⌜∀ B ∈ abs, (ρ.getBack B.absId).isSome = Bool.true⌝ ∗
-            OwnAbsListNested γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut abs
-              (edgesExtraOuts edges) (edgesExtraIns edges)
-              (edgesExtraShrOuts edges) (edgesExtraShrIns edges) from
-      h Ω.abs
-    intro abs; induction abs with
-    | nil =>
-      dsimp only [OwnAbsListNested, BI.bigSepL]
-      iintro H; isplitl []; · ipureintro; intro _ hm; cases hm
-      · iexact H
-    | cons B Bs ih =>
-      dsimp only [OwnAbsListNested, BI.bigSepL]
-      iintro ⟨HB, HBs⟩
-      ihave HBs₀ : OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut Bs
-          (edgesExtraOuts edges) (edgesExtraIns edges)
-          (edgesExtraShrOuts edges) (edgesExtraShrIns edges) $$ [HBs]
-      · dsimp only [OwnAbsListNested]; iexact HBs
-      icases ih $$ HBs₀ with ⟨%hBs, HBs⟩
-      irevert HB; dsimp only [OwnAbsEntryNested]
-      iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-        ⟨%hlook, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
-      isplitl []
-      · ipureintro; intro C hC
-        rcases List.mem_cons.mp hC with rfl | hC'
-        · simp [hlook]
-        · exact hBs C hC'
-      isplitr [HBs]
-      · isplitl []; · iexact Hag
+    have hent : ∀ (B : RegionAbs),
+        OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsAbsReq B.absId) (fracsAbsOut B.absId) B
+          (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+          (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId) ⊢
+          ⌜(ρ.getBack B.absId).isSome = Bool.true⌝ ∗
+          OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsAbsReq B.absId) (fracsAbsOut B.absId) B
+            (edgesExtraOuts edges B.absId) (edgesExtraIns edges B.absId)
+            (edgesExtraShrOuts edges B.absId) (edgesExtraShrIns edges B.absId) := by
+      intro B; dsimp only [OwnAbsEntryNested]
+      cases hs : B.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+      · iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+          ⟨%hlook, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
+        isplitl []; · ipureintro; simp [hlook]
+        isplitl []; · iexact Hag
         iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
         isplitl []; · ipureintro; exact ⟨hlook, hq, hdisj, hexIn⟩
         iframe Hraw Hpsh Hpmut Hres Hinter
-      · irevert HBs; dsimp only [OwnAbsListNested, OwnAbsEntryNested]; iintro HBs; iexact HBs
+      · iintro ⟨#Hag, %v_back, %hlook, %hpure⟩
+        isplitl []; · ipureintro; simp [hlook]
+        isplitl []; · iexact Hag
+        iexists v_back
+        ipureintro; exact ⟨hlook, hpure⟩
+    dsimp only [OwnAbsListNested]
+    refine (BI.BigSepL.bigSepL_mono fun {_ B} _ => hent B).trans ?_
+    refine BI.BigSepL.bigSepL_sep_eqv.1.trans (BI.sep_mono_left ?_)
+    refine BI.BigSepL.bigSepL_pure_intro.trans (BI.pure_mono fun h B hB => ?_)
+    obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hB
+    exact h k B hk
   icases hbacks $$ Habs with ⟨%hb, Habs⟩
   isplitl []; · ipureintro; exact hb
   isplitl []; · ipureintro; exact ⟨hp, hedges⟩
@@ -477,7 +469,9 @@ theorem OwnStateNestedOpen.congr_env {retiredId? : Option AbsId} {edges : List (
     (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ'.getVar (.sym σ) = ρ.getVar (.sym σ))
     (hid : ∀ id v, Ω id = some v → v.isBot = Bool.false →
       ρ'.getVar (identKey id) = ρ.getVar (identKey id))
-    (hback : ∀ B ∈ Ω.abs, ρ'.getBack B.absId = ρ.getBack B.absId) :
+    (hback : ∀ B ∈ Ω.abs,
+      if B.isStatic then (ρ'.getBack B.absId).isSome = (ρ.getBack B.absId).isSome
+      else ρ'.getBack B.absId = ρ.getBack B.absId) :
     OwnStateNestedOpen (GF := GF) retiredId? edges γt M L S S_sym uMap bMap ctx
         fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
       OwnStateNestedOpen retiredId? edges γt M L S S_sym uMap bMap ctx
@@ -499,7 +493,7 @@ theorem OwnStateNestedOpen.congr_env {retiredId? : Option AbsId} {edges : List (
       OwnIdEntry.congr_env (fun hnb => by simpa [SemEnv.getVar] using hid id v hget hnb) fun σ hcs => by
         simpa [SemEnv.getVar] using (hsym σ (fun hf => hf (Or.inl ⟨id, v, hget, hcs⟩))).symm) $$ Henv
   isplitl [Habs]
-  · iapply (OwnAbsListNested.congr_env hback) $$ Habs
+  · iapply (OwnAbsListNested.congr_env_back hback) $$ Habs
   · iframe Hpool Hsb
 
 theorem OwnStateNested.congr_env_n {γt : LLBC.ThreadId} {M : CoPset}
@@ -515,7 +509,9 @@ theorem OwnStateNested.congr_env_n {γt : LLBC.ThreadId} {M : CoPset}
     (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ'.getVar (.sym σ) = ρ.getVar (.sym σ))
     (hid : ∀ id v, Ω id = some v → v.isBot = Bool.false →
       ρ'.getVar (identKey id) = ρ.getVar (identKey id))
-    (hback : ∀ B ∈ Ω.abs, ρ'.getBack B.absId = ρ.getBack B.absId) :
+    (hback : ∀ B ∈ Ω.abs,
+      if B.isStatic then (ρ'.getBack B.absId).isSome = (ρ.getBack B.absId).isSome
+      else ρ'.getBack B.absId = ρ.getBack B.absId) :
     OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
       OwnStateNested γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
@@ -4018,7 +4014,24 @@ theorem OwnAbsEntryNested.resolvePendingLoan {γt : LLBC.ThreadId} {M : CoPset}
   have hnout : B_new.numOutSlots = B.numOutSlots := by
     have hbmI : B_new.numBorrowsMutI = B.numBorrowsMutI := rfl
     simp [RegionAbs.numOutSlots, RegionAbs.outSlotData, hbmI, hpb_eq]
+  have hisStatic : B_new.isStatic = B.isStatic := rfl
   dsimp only [OwnAbsEntryNested]
+  rw [hisStatic]
+  by_cases hs : B.isStatic = Bool.true
+  · simp only [hs, ↓reduceIte]
+    iintro _Hrep ⟨#Hag, %v_back, %hback, %hq, %hf, %hwf, %heo, %hei, %heso, %hesi⟩
+    have hback_new := foldl_resolvePending_getBack_mem ctx.edgeChildTys ℓ σ_new absList ρ hnd_abs hmem hback
+    rw [← hρ'] at hback_new
+    obtain ⟨hp_nil, hw_nil, heo_nil, hnp_f, hvals_ok⟩ := (RegionAbs.staticWFExt_iff B).mp hwf
+    have hwf_new : RegionAbs.staticWFExt B_new = Bool.true := (RegionAbs.staticWFExt_iff B_new).mpr
+      ⟨by simp [B_new, hp_nil], hw_nil, heo_nil, hnp_f, hvals_ok⟩
+    isplitl []; · rw [show B_new.vals = B.vals from rfl]; iexact Hag
+    iexists (if B.projs.any (fun p => p.isPendingProjLoans && p.containsLoan ℓ) then
+        wrapBackResolvePendingLoan ℓ σ_new B ctx.edgeChildTys v_back else v_back)
+    ipureintro
+    exact ⟨hback_new, hq, hf, hwf_new, heo, hei, heso, hesi⟩
+  have hns : B.isStatic = Bool.false := Bool.eq_false_iff.mpr hs
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro Hrep ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hback, %hqreq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
   have hback_new := foldl_resolvePending_getBack_mem ctx.edgeChildTys ℓ σ_new absList ρ hnd_abs hmem hback

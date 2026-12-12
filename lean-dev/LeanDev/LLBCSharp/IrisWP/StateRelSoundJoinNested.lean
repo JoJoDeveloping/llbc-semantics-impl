@@ -577,12 +577,22 @@ private theorem ownAbsEntryNested_perm_extra {γt : LLBC.ThreadId} {M : CoPset}
     {extraShrOuts₀ extraShrOuts₁ extraShrIn₀ extraShrIn₁ : List (AbsId × IProp GF)}
     (hp_out : extraOuts₀.Perm extraOuts₁) (hp_in : extraIn₀.Perm extraIn₁)
     (hp_sout : extraShrEval (GF := GF) extraShrOuts₀ ⊢ extraShrEval extraShrOuts₁)
-    (hp_sin : extraShrEval (GF := GF) extraShrIn₁ ⊢ extraShrEval extraShrIn₀) :
+    (hp_sin : extraShrEval (GF := GF) extraShrIn₁ ⊢ extraShrEval extraShrIn₀)
+    (hnil_sout : extraShrOuts₀ = [] → extraShrOuts₁ = [])
+    (hnil_sin : extraShrIn₀ = [] → extraShrIn₁ = []) :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A
         extraOuts₀ extraIn₀ extraShrOuts₀ extraShrIn₀ ⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
         extraOuts₁ extraIn₁ extraShrOuts₁ extraShrIn₁ := by
   dsimp only [OwnAbsEntryNested]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#Hag, %v_back, %hb, %hq, %hf, %hwf, %heo, %hei, %heso, %hesi⟩
+    isplitl []; · iexact Hag
+    iexists v_back
+    ipureintro
+    exact ⟨hb, hq, hf, hwf, (heo ▸ hp_out).nil_eq.symm, (hei ▸ hp_in).nil_eq.symm,
+      hnil_sout heso, hnil_sin hesi⟩
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hb, %hq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
   isplitl []; · iexact Hag
@@ -954,15 +964,13 @@ private theorem ownAbsEntryNested_extract_getBack {γt : LLBC.ThreadId} {M : CoP
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
         extraOuts extraIn extraShrOuts extraShrIn ∗
       ⌜(ρ.getBack A.absId).isSome = Bool.true⌝ := by
+  refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hback, %hq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
-  isplitr []
-  · isplitl []; · iexact Hag
-    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-    isplitl []; · ipureintro; exact ⟨hback, hq, hdisj_tbl, hin_w⟩
-    iframe Hraw Hpsh Hpmut Hres Hinter
-  · ipureintro; simp [hback]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld, ⟨%hback, _⟩, _⟩
+    ipureintro; simp [hback]
+  · iintro ⟨_, %v_back, %hback, _⟩
+    ipureintro; simp [hback]
 
 private theorem MergeAbs.containsBorrowShrRes_left_or_right_of_no_loanShr {A₀ A₁ A : RegionAbs}
     (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan}
@@ -2254,7 +2262,8 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
       (edgesExtraOuts edges' A.absId) (edgesExtraIns edges' A.absId)
       (edgesExtraShrOuts edges' A.absId) (edgesExtraShrIns edges' A.absId) $$ [HA_raw]
   · iapply (ownAbsEntryNested_perm_extra hp_out_A hp_in_A
-      (extraShrEval_perm hp_sout_A).mp (extraShrEval_perm hp_sin_A.symm).mp)
+      (extraShrEval_perm hp_sout_A).mp (extraShrEval_perm hp_sin_A.symm).mp
+      (fun h => (h ▸ hp_sout_A).nil_eq.symm) (fun h => (h ▸ hp_sin_A).nil_eq.symm))
     iexact HA_raw
   ihave Hrest_rw : OwnAbsListNested (GF := GF) γt M L S S_sym ρ' ctx' fracsAbsReq' fracsAbsOut' Ω_rw.abs
       (edgesExtraOuts edges') (edgesExtraIns edges')
@@ -2339,6 +2348,8 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
           if id == A₀.absId || id == A₁.absId then A.absId else id)])
         (by rw [hrest_sin B hBm, extraShrEval_map_fst (f := fun id =>
           if id == A₀.absId || id == A₁.absId then A.absId else id)])
+        (fun h => by simp [hrest_sout B hBm, h])
+        (fun h => by simp [hrest_sin B hBm, h])
     · iexact Hrest2
   imodintro
   iexists ctx', ρ', fracsAbsReq', fracsAbsOut'

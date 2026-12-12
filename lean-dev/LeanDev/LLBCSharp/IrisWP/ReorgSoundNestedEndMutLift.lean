@@ -923,7 +923,8 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
       simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, (identKey_ne_sym id₀ σ).symm]
     have hwf' := hwf.preserves_endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
       (fun h => by rw [hna_loan] at h; cases h) huniq hty hnoPending
-      (fun h => by rw [hna_loan] at h; cases h) (fun σ => (hsym_ρ σ).symm)
+      (fun h => by rw [hna_loan] at h; cases h) (Hole.insideStaticAbs_of_insideAbs_false hna_loan)
+      (fun σ => (hsym_ρ σ).symm)
     have hid_ρ : ∀ (id' : Ident), id' ≠ id₀ → ρ'.vars.lookup? (identKey id') = ρ.vars.lookup? (identKey id') :=
       fun id' hne => by simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, identKey_inj, hne]
     have hback_ρ : ∀ B ∈ Ω.abs, ρ'.getBack B.absId = ρ.getBack B.absId := fun _ _ => rfl
@@ -1135,7 +1136,8 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
         simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, (identKey_ne_sym id_l σ).symm]
       have hwf' := hwf.preserves_endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
         (fun h => by rw [hna_loan] at h; cases h) huniq hty hnoPending
-        (fun h => by rw [hna_loan] at h; cases h) (fun σ => (hsym_ρ σ).symm)
+        (fun h => by rw [hna_loan] at h; cases h) (Hole.insideStaticAbs_of_insideAbs_false hna_loan)
+        (fun σ => (hsym_ρ σ).symm)
       have hid_ρ : ∀ (id' : Ident), id' ≠ id_l → ρ'.vars.lookup? (identKey id') = ρ.vars.lookup? (identKey id') :=
         fun id' hne' => by simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, identKey_inj, hne']
       have hback_ρ : ∀ B ∈ Ω.abs, ρ'.getBack B.absId = ρ.getBack B.absId := fun _ _ => rfl
@@ -1421,6 +1423,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
     (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
     (hnonNestedSlot : isNestedMutSlot τ = Bool.false)
+    (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false)
     (hroot : h_loan.root = .abs absId idx) (hfindA : Ω.findAbs? absId = some A)
     (hloanChild : ∀ ℓ₁ k, ctx.loanChildSlot? ℓ₁ = some k → ∃ pid cid i, k = .childOut pid cid i) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
@@ -1564,8 +1567,16 @@ theorem reorg_endMutBorrow_abs_nested_sound
     have hA'_props := RegionAbs.endMutBorrow_split hidx hvl_l hvu_l hplain
     obtain ⟨hA'_bm, hA'_nb, hA'_br, hA'_ls, L₁, L₂, hL_A, hL_A'⟩ := hA'_props
     have hnd_A := RegionAbs.loansMut_nodup_of_uniqueLoanMut hwf.wf.uniqueLoanMut hA
+    have hA_notStatic : A.isStatic = Bool.false := by
+      have habsId : ∀ h : Hole, h.root = .abs absId idx → h.absId? = some absId := fun h hr => by
+        induction h with
+        | id _ => cases hr
+        | abs _ _ => injection hr with h1 _; subst h1; rfl
+        | step _ _ ih => exact ih hr
+      simpa [Hole.insideStaticAbs, habsId h_loan hroot, hfindA] using hnotStatic
+    have hA'_notStatic : A'.isStatic = Bool.false := hA_notStatic
     icases (OwnAbsListNested.focus_abs habs_nodup hA).1 $$ Habs with ⟨HabsA, HabsRest⟩
-    irevert HabsA; dsimp only [OwnAbsEntryNested]
+    irevert HabsA; dsimp only [OwnAbsEntryNested]; rw [hA_notStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
     iintro ⟨#HagA, %oldBack, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
       ⟨%hv_back, %hq_req, %happlied_no, %hexIn_mem⟩, Hraw, Hpsh_own, Hpmh_own, Hres_own, Hinterp⟩
     irevert Hinterp; dsimp only [InterpAbsNested]; iintro ⟨%hbr_old, Hinterp_both⟩
@@ -1585,7 +1596,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
       exact wpWith_applyReorgEndMutITree_abs _ M Φ_panic k ρ hf_v hfv_ret hr_l hfindA hloan hbor hupd₁ hupd₂ hfind_A' hback_abs Φ
     have hsym_ρ : ∀ σ, ρ.vars.lookup? (.sym σ) = ρ'.vars.lookup? (.sym σ) := fun _ => rfl
     have hwf' := hwf.preserves_endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
-      (fun _ => hplain) huniq hty hnoPending (fun _ => hnonNestedSlot) (fun σ => (hsym_ρ σ).symm)
+      (fun _ => hplain) huniq hty hnoPending (fun _ => hnonNestedSlot) hnotStatic (fun σ => (hsym_ρ σ).symm)
     have hback_ne : ∀ B : RegionAbs, B ∈ Ω.abs.filter (fun B => B.absId != A.absId) →
         ρ'.getBack B.absId = ρ.getBack B.absId := fun B hB => by
       simp only [List.mem_filter, bne_iff_ne, ne_eq] at hB
@@ -1606,7 +1617,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
     ihave HabsA' : OwnAbsEntryNested γt M L S S_sym ρ' ctx (fracsReq A.absId) (fracsOut A.absId)
         A' (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId)
         (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) $$ [Hraw Hpsh_own Hpmh_own Hres_own Hmut Hinterp_both]
-    · dsimp only [OwnAbsEntryNested]
+    · dsimp only [OwnAbsEntryNested]; rw [hA'_notStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
       isplitl []
       · iapply (TriplesAddrAgree.mono (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl_l hvu_l
           (ShrSkelLe.of_noLoanShr (valHasNoLoanShr_of_canEndMutBor hvalid))))) $$ HagA
@@ -2101,6 +2112,7 @@ theorem reorg_endMutBorrow_nested_sound
     (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
     (hnonNestedSlot : h_loan.insideAbs = Bool.true → isNestedMutSlot τ = Bool.false)
+    (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false)
     (hctx : UniversalNestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
@@ -2129,7 +2141,7 @@ theorem reorg_endMutBorrow_nested_sound
       | none => simp [hf] at hlo
       | some A =>
         exact reorg_endMutBorrow_abs_nested_sound hwf hloan hbor hnotInBor hnotInAbs hia
-          hvalid hupd₁ hupd₂ hsize (hplain_abs hia) huniq hty hnoPending (hnonNestedSlot hia) hr hf
+          hvalid hupd₁ hupd₂ hsize (hplain_abs hia) huniq hty hnoPending (hnonNestedSlot hia) hnotStatic hr hf
           hctx.loanChildSlot_isChildOut
 
 end NestedEndMutHelpers

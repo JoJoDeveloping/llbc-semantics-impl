@@ -435,29 +435,45 @@ def wellTypedArg? (Ω : State) (regions : List RegionVar) :
     wellTypedArg? Ω regions v₀ τ₀ && decide (EqUpToRegions τ₁' τ₁)
   | .right v₁ τ₀', .sum τ₀ τ₁ =>
     wellTypedArg? Ω regions v₁ τ₁ && decide (EqUpToRegions τ₀' τ₀)
-  | .borrowMut _ v₀, .refMut ρ τ =>
-    decide (ρ ∈ regions) && !τ.hasBorrows && v₀.isPlainVal && decide (v₀.sizeof = τ.sizeof) &&
-    decide (v₀.ty = τ)
+  | .borrowMut ℓ v₀, .refMut ρ τ =>
+    if ρ == staticRegion then
+      !τ.hasBorrows && τ.noRawPtrRegions && v₀.isPlainVal && decide (v₀.sizeof = τ.sizeof) &&
+      decide (v₀.ty = τ) &&
+      Ω.abs.any (fun A => A.isStatic && A.vals.contains (.loanMut ℓ τ))
+    else
+      decide (ρ ∈ regions) && !τ.hasBorrows && v₀.isPlainVal && decide (v₀.sizeof = τ.sizeof) &&
+      decide (v₀.ty = τ)
   | .borrowShr ℓ τ_b, .ref ρ τ =>
-    match Ω.findSharedLoanHole? ℓ with
-    | some h_loan =>
-      if τ.hasBorrows && τ.canUnfoldShared then
+    if ρ == staticRegion then
+      τ_b == τ && !τ.hasBorrows && τ.noRawPtrRegions &&
+      match Ω.findSharedLoanHole? ℓ with
+      | some h_loan =>
+        h_loan.insideStaticAbs Ω &&
         match Ω.lookup h_loan with
         | some (.loanShr ℓ' v_shr) =>
-          ℓ' == ℓ && decide (ρ ∈ regions) && decide (EqUpToRegions τ_b τ) &&
-          wellTypedArg? Ω regions v_shr τ
+          ℓ' == ℓ && v_shr.isPlainVal && decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
         | _ => Bool.false
-      else
-        match Ω.lookup h_loan with
-        | some (.loanShr ℓ' (.symB _ τ_sv)) =>
-          ℓ' == ℓ && decide (ρ ∈ regions) && τ.hasBorrows && τ.flatMut &&
-          decide (EqUpToRegions τ_b τ) && decide (EqUpToRegions τ_sv τ) && τ.noRawPtrRegions &&
-          !τ.hasTopRef
-        | some (.loanShr ℓ' v_shr) =>
-          ℓ' == ℓ && τ_b == τ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
-          decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
-        | _ => Bool.false
-    | none => Bool.false
+      | none => Bool.false
+    else
+      match Ω.findSharedLoanHole? ℓ with
+      | some h_loan =>
+        if τ.hasBorrows && τ.canUnfoldShared then
+          match Ω.lookup h_loan with
+          | some (.loanShr ℓ' v_shr) =>
+            ℓ' == ℓ && decide (ρ ∈ regions) && decide (EqUpToRegions τ_b τ) &&
+            wellTypedArg? Ω regions v_shr τ
+          | _ => Bool.false
+        else
+          match Ω.lookup h_loan with
+          | some (.loanShr ℓ' (.symB _ τ_sv)) =>
+            ℓ' == ℓ && decide (ρ ∈ regions) && τ.hasBorrows && τ.flatMut &&
+            decide (EqUpToRegions τ_b τ) && decide (EqUpToRegions τ_sv τ) && τ.noRawPtrRegions &&
+            !τ.hasTopRef
+          | some (.loanShr ℓ' v_shr) =>
+            ℓ' == ℓ && τ_b == τ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
+            decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
+          | _ => Bool.false
+      | none => Bool.false
   | .symB _ τ_sv, τ =>
     τ.isSymProjHead && τ.hasBorrows && τ.flatMut && τ.allRegions.all (fun r => regions.contains r) &&
     decide (EqUpToRegions τ_sv τ) && τ.noRefInRef && τ.noRawPtrRegions
@@ -512,25 +528,38 @@ theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar}
     cases v with
     | borrowShr ℓ τ_b =>
       simp only [wellTypedArg?] at h
-      split at h <;> try contradiction
-      rename_i h_loan hfind
       split at h
-      · rename_i hcond
-        simp only [Bool.and_eq_true] at hcond
-        split at h <;> try contradiction
+      · rename_i hst
+        rw [beq_iff_eq.mp hst]
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+        rcases h with ⟨⟨⟨rfl, hnoBor⟩, hnr⟩, hm⟩
+        split at hm <;> try contradiction
+        rename_i h_loan _
+        rcases (Bool.and_eq_true _ _).mp hm with ⟨hinSt, hlookM⟩
+        split at hlookM <;> try contradiction
         rename_i ℓ' v_shr hlook
-        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-        rcases h with ⟨⟨⟨rfl, hmem⟩, heqb⟩, hinner⟩
-        exact .sharedNested hmem hcond.1 hcond.2 hlook (ih hinner) heqb
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hlookM
+        rcases hlookM with ⟨⟨⟨rfl, hplain⟩, hsz⟩, hty⟩
+        exact .staticShared hnoBor hinSt hlook hplain hsz hty hnr
       · split at h <;> try contradiction
-        · rename_i ℓ' σ τ_sv hlook
-          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
-          rcases h with ⟨⟨⟨⟨⟨⟨⟨rfl, hmem⟩, hbor⟩, hflat⟩, heqb⟩, heqsv⟩, hnoRawPtr⟩, hnoTopRef⟩
-          exact .sharedOpaque hmem hbor hflat hlook heqb heqsv hnoRawPtr hnoTopRef
-        · rename_i ℓ' v_shr hlook
-          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
-          rcases h with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩
-          exact .shared hmem hnoBor hlook hplain hsz hty
+        rename_i h_loan hfind
+        split at h
+        · rename_i hcond
+          simp only [Bool.and_eq_true] at hcond
+          split at h <;> try contradiction
+          rename_i ℓ' v_shr hlook
+          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+          rcases h with ⟨⟨⟨rfl, hmem⟩, heqb⟩, hinner⟩
+          exact .sharedNested hmem hcond.1 hcond.2 hlook (ih hinner) heqb
+        · split at h <;> try contradiction
+          · rename_i ℓ' σ τ_sv hlook
+            simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
+            rcases h with ⟨⟨⟨⟨⟨⟨⟨rfl, hmem⟩, hbor⟩, hflat⟩, heqb⟩, heqsv⟩, hnoRawPtr⟩, hnoTopRef⟩
+            exact .sharedOpaque hmem hbor hflat hlook heqb heqsv hnoRawPtr hnoTopRef
+          · rename_i ℓ' v_shr hlook
+            simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
+            rcases h with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩
+            exact .shared hmem hnoBor hlook hplain hsz hty
     | symB σ τ_sv =>
       simp [wellTypedArg?, Ty.isSymProjHead] at h
     | _ =>
@@ -539,8 +568,16 @@ theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar}
   | refMut ρ τ₀ _ =>
     cases v with
     | borrowMut ℓ v₀ =>
-      simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-      exact .mut h.1.1.1.1 h.1.1.1.2 h.1.1.2 h.1.2 h.2
+      simp only [wellTypedArg?] at h
+      split at h
+      · rename_i hst
+        rw [beq_iff_eq.mp hst]
+        simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_true, List.contains_eq_mem,
+          decide_eq_true_eq] at h
+        rcases h with ⟨⟨⟨⟨⟨hnoBor, hnr⟩, hplain⟩, hsz⟩, hty⟩, A, hA, hAs, hloan⟩
+        exact .staticMut hnoBor hA hAs hloan hplain hsz hty hnr
+      · simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+        exact .mut h.1.1.1.1 h.1.1.1.2 h.1.1.2 h.1.2 h.2
     | symB σ τ_sv =>
       simp [wellTypedArg?, Ty.isSymProjHead] at h
     | _ =>
@@ -2623,7 +2660,9 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State)
     if !A.waitsOn.isEmpty then
       A.waitsOn.findSome? fun waitId =>
         if !fixedAbs.contains waitId then
-          (Ω.findAbs? waitId).bind (fun B => stepToClearAbsProjsOrLoan? fixedAbs Ω fuel' B skipRetVar? skipLoans)
+          (Ω.findAbs? waitId).bind (fun B =>
+            if !B.isStatic then stepToClearAbsProjsOrLoan? fixedAbs Ω fuel' B skipRetVar? skipLoans
+            else none)
         else none
     else if A.hasNoActiveLoans then some (.inl (endAbsStepFor Ω A))
     else
@@ -2633,7 +2672,7 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State)
         A.projs.findSome? fun
           | .projLoans σ _ _ =>
             (Ω.abs.findSome? fun B =>
-              if B.absId != A.absId && !fixedAbs.contains B.absId &&
+              if B.absId != A.absId && !fixedAbs.contains B.absId && !B.isStatic &&
                  B.projs.any (fun p => p.isProjBorrows && (p.symId == σ)) then
                 stepToClearAbsProjsOrLoan? fixedAbs Ω fuel' B skipRetVar? skipLoans
               else none).orElse fun _ =>
@@ -2664,7 +2703,7 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State)
       | some (.inr ℓ') => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
       | none => none
     match Ω.findMutLoanHole? ℓ with
-    | some _ =>
+    | some h_loan =>
       match Ω.findAnyMutBorrowHole? ℓ with
       | some h_bor =>
         if skipRetVar?.any (fun rv => holeRootIdent? h_bor == some (.var rv)) then none else
@@ -2679,6 +2718,12 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State)
                 match v.firstLoan? with
                 | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
                 | none => none
+            else if h_loan.insideStaticAbs Ω then
+              if v.isPlainVal then some (.dropStaticMut h_bor)
+              else
+                match v.firstLoan? with
+                | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
+                | none => none
             else if v.canEndMutBor then some (.endMut ℓ)
             else
               match v.firstLoan? with
@@ -2686,15 +2731,24 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State)
               | none => none
           | _ => none
       | none =>
-        match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.vals.any (fun w => match w with | .borrowMut ℓ' _ => ℓ' == ℓ | _ => Bool.false)) with
+        match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && !A.isStatic &&
+            A.vals.any (fun w => match w with | .borrowMut ℓ' _ => ℓ' == ℓ | _ => Bool.false)) with
         | some A =>
           match A.vals.findSome? (Val.firstLoanExcept? skipLoans) with
           | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
           | none => clearAbs A
-        | none => none
+        | none =>
+          match h_loan with
+          | .abs absId idx =>
+            if h_loan.insideStaticAbs Ω && !Ω.hasBorrowMut ℓ then
+              withNat absId fun absId =>
+              withNat idx fun idx =>
+              some (.dropStaticLoanMut absId idx)
+            else none
+          | _ => none
     | none =>
       match Ω.findSharedLoanHole? ℓ with
-      | some _ =>
+      | some h_shr_loan =>
         match Ω.findAnyShrBorrowHole? ℓ with
         | some h_bor =>
           if skipRetVar?.any (fun rv => holeRootIdent? h_bor == some (.var rv)) then none else
@@ -2702,13 +2756,15 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State)
           | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel' ℓ_outer skipRetVar? skipLoans
           | none => some (.endShrBor ℓ)
         | none =>
-          match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.containsBorrowShrRes ℓ) with
+          match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && !A.isStatic && A.containsBorrowShrRes ℓ) with
           | some A =>
             match A.vals.findSome? (Val.firstLoanExcept? skipLoans) with
             | some ℓ' => stepToEndLoan? fixedAbs Ω fuel' ℓ' skipRetVar? skipLoans
             | none => clearAbs A
           | none =>
-            if !Ω.hasBorrowShrRes ℓ then some (.endShrLoan ℓ) else none
+            if !Ω.hasBorrowShrRes ℓ && (!h_shr_loan.insideStaticAbs Ω || h_shr_loan.insideSharedValue) then
+              some (.endShrLoan ℓ)
+            else none
       | none => none
 
 /-- Heuristic to find the next `ReorgStep` needed to activate reserved borrow `borrow^r ℓ` in `Ω`. -/
@@ -2731,7 +2787,7 @@ def stepToActivateReserved? (fixedAbs : List AbsId) (Ω : State) (fuel : Nat) (�
               | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel ℓ_outer
               | none => some (.endShrBor ℓ)
             | none =>
-              match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.containsBorrowShrRes ℓ) with
+              match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && !A.isStatic && A.containsBorrowShrRes ℓ) with
               | some A =>
                 match A.vals.findSome? Val.firstLoan? with
                 | some ℓ' => stepToEndLoan? fixedAbs Ω fuel ℓ'
@@ -2947,9 +3003,141 @@ def findExpandSymStepForRval? (Ω : State) : Rval → Option ReorgStep
   | .mutBorrow p | .reservedBorrow p => findExpandSymStepForPlace? Ω .mut p
   | .sharedBorrow p | .rawPtr p => findExpandSymStepForPlace? Ω .imm p
 
+/-- All holes `(h, w)` in `v` (starting from `base`) that are not inside a borrowed value (`!h.insideBorrowedValue`). -/
+def Val.nonBorrowedHoles (base : Hole) : Val → List (Hole × Val)
+  | .pair v₀ v₁ =>
+    (base, .pair v₀ v₁) ::
+      (v₀.nonBorrowedHoles (.step base .fst) ++ v₁.nonBorrowedHoles (.step base .snd))
+  | .left v τ => (base, .left v τ) :: v.nonBorrowedHoles (.step base .left)
+  | .right v τ => (base, .right v τ) :: v.nonBorrowedHoles (.step base .right)
+  | v => [(base, v)]
+
+/-- Whether `τ` contains any `'static` shared reference `.ref staticRegion _`. -/
+def Ty.hasStaticSharedRef : Ty → Bool
+  | .ref ρ τ => (ρ == staticRegion) || τ.hasStaticSharedRef
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasStaticSharedRef || τ₁.hasStaticSharedRef
+  | .refMut _ τ | .unsafeCell τ => τ.hasStaticSharedRef
+  | _ => Bool.false
+
+private def valBorrowShrLoans : Val → List Loan
+  | .borrowShr ℓ _ => [ℓ]
+  | .pair a b => valBorrowShrLoans a ++ valBorrowShrLoans b
+  | .left a _ | .right a _ | .borrowMut _ a | .loanShr _ a => valBorrowShrLoans a
+  | _ => []
+
+/-- Check if `h_bor` holds `.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)` backed by
+    `.loanMut ℓ_leak τ ∈ A_static.vals` and can be frozen via `ReorgStep.freezeStatic`. -/
+def tryFreezeStaticAtHole? (Ω : State) (h_bor : Hole) : Option ReorgStep :=
+  match Ω.lookup h_bor with
+  | some (.borrowMut ℓ_leak (.loanShr _ _)) =>
+    if !h_bor.insideBorrowedValue && !h_bor.insideAbs then
+      match findStaticLoanMutIdx? Ω ℓ_leak with
+      | some (absId, idx, _) =>
+        withNat absId fun absId =>
+        withNat idx fun idx =>
+        let step := ReorgStep.freezeStatic h_bor absId idx
+        if (runReorgStep? Ω step).isSome then some step else none
+      | none => none
+    else none
+  | _ => none
+
+/-- Check if shared loan `ℓ_s` sits directly inside `h_bor : .borrowMut ℓ_leak (.loanShr ℓ_s v_plain)`
+    backed by `A_static` and can be frozen via `ReorgStep.freezeStatic`. -/
+def findFreezeStaticForShrLoan? (Ω : State) (ℓ_s : Loan) : Option ReorgStep :=
+  match Ω.findSharedLoanHole? ℓ_s with
+  | some (.step h_bor .borrowMut) => tryFreezeStaticAtHole? Ω h_bor
+  | _ => none
+
+/-- Check if `h_bor` holds `.borrowMut ℓ_leak (.loanShr ℓ_s v_shr)` backed by
+    `.loanMut ℓ_leak τ ∈ A_static.vals`, ending any dead inner sub-loans inside `v_shr` first
+    and then freezing via `ReorgStep.freezeStatic`. -/
+def prepOrFreezeStaticAtHole? (fixedAbs : List AbsId) (Ω : State) (h_bor : Hole)
+    (skipRetVar? : Option Var := none) (skipLoans : List Loan := []) : Option ReorgStep :=
+  match Ω.lookup h_bor with
+  | some (.borrowMut ℓ_leak (.loanShr _ v_shr)) =>
+    if !h_bor.insideBorrowedValue && !h_bor.insideAbs &&
+       (findStaticLoanMutIdx? Ω ℓ_leak).isSome then
+      if !v_shr.isPlainVal then
+        match v_shr.firstLoanExcept? skipLoans with
+        | some ℓ_sub =>
+          (stepToEndLoan? fixedAbs Ω 10 ℓ_sub skipRetVar? skipLoans).filter
+            (fun step => (runReorgStep? Ω step).isSome)
+        | none => none
+      else
+        tryFreezeStaticAtHole? Ω h_bor
+    else none
+  | _ => none
+
+/-- End any dead inner sub-loans inside `.loanShr ℓ_s v_shr` (whether in `A_static` or in an
+    unfrozen `'static` `.borrowMut`), and when `needStatic = true` freeze `ℓ_s` into `A_static`. -/
+def prepOrFreezeStaticForShrLoan? (fixedAbs : List AbsId) (Ω : State) (ℓ_s : Loan)
+    (needStatic : Bool) (skipRetVar? : Option Var := none) (skipLoans : List Loan := []) :
+    Option ReorgStep :=
+  match Ω.findSharedLoanHole? ℓ_s with
+  | some h_loan =>
+    let endInner? : Option ReorgStep :=
+      match Ω.lookup h_loan with
+      | some (.loanShr _ v_shr) =>
+        if !v_shr.isPlainVal then
+          match v_shr.firstLoanExcept? skipLoans with
+          | some ℓ_sub =>
+            (stepToEndLoan? fixedAbs Ω 10 ℓ_sub skipRetVar? skipLoans).filter
+              (fun step => (runReorgStep? Ω step).isSome)
+          | none => none
+        else none
+      | _ => none
+    endInner?.orElse fun _ =>
+      if needStatic then findFreezeStaticForShrLoan? Ω ℓ_s else none
+  | none => none
+
+private def findCallShrArgReorgInVal? (fixedAbs : List AbsId) (Ω : State) (skipLoans : List Loan) :
+    Val → Ty → Option ReorgStep
+  | .pair v₀ v₁, .pair τ₀ τ₁ =>
+    (findCallShrArgReorgInVal? fixedAbs Ω skipLoans v₀ τ₀).orElse fun _ =>
+      findCallShrArgReorgInVal? fixedAbs Ω skipLoans v₁ τ₁
+  | .left v₀ _, .sum τ₀ _ =>
+    findCallShrArgReorgInVal? fixedAbs Ω skipLoans v₀ τ₀
+  | .right v₁ _, .sum _ τ₁ =>
+    findCallShrArgReorgInVal? fixedAbs Ω skipLoans v₁ τ₁
+  | .borrowShr ℓ_s _, .ref ρ τ_in =>
+    if !τ_in.hasBorrows then
+      prepOrFreezeStaticForShrLoan? fixedAbs Ω ℓ_s (ρ == staticRegion) none skipLoans
+    else none
+  | _, _ => none
+
+private def evalOrReadArgOp? (Ω : State) (op : Operand) : Option Val :=
+  match evalOp? Ω Ω.nextSym op with
+  | some (v, _) => some v
+  | none =>
+    match op with
+    | .move p | .copy p => (resolvePlace? Ω .imm p).bind Ω.lookup
+    | _ => none
+
+private def collectOpBorrowShrLoans (Ω : State) : Operand → List Loan
+  | .pair op₀ op₁ => collectOpBorrowShrLoans Ω op₀ ++ collectOpBorrowShrLoans Ω op₁
+  | .left op₀ _ | .right op₀ _ => collectOpBorrowShrLoans Ω op₀
+  | op =>
+    match evalOrReadArgOp? Ω op with
+    | some v => valBorrowShrLoans v
+    | none => []
+
+private def findCallShrArgReorgInOp? (fixedAbs : List AbsId) (Ω : State) (skipLoans : List Loan) :
+    Operand → Ty → Option ReorgStep
+  | .pair op₀ op₁, .pair τ₀ τ₁ =>
+    (findCallShrArgReorgInOp? fixedAbs Ω skipLoans op₀ τ₀).orElse fun _ =>
+      findCallShrArgReorgInOp? fixedAbs Ω skipLoans op₁ τ₁
+  | .left op₀ _, .sum τ₀ _ =>
+    findCallShrArgReorgInOp? fixedAbs Ω skipLoans op₀ τ₀
+  | .right op₁ _, .sum _ τ₁ =>
+    findCallShrArgReorgInOp? fixedAbs Ω skipLoans op₁ τ₁
+  | op, τ =>
+    (evalOrReadArgOp? Ω op).bind fun v =>
+      findCallShrArgReorgInVal? fixedAbs Ω skipLoans v τ
+
 /-- Heuristic selecting the next `ReorgStep` when statement `s` is blocked by a loan,
-    reserved borrow, symbolic pair, or `Val.symB` in `Ω`. -/
-def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var := "ret") : Option ReorgStep :=
+    reserved borrow, symbolic pair, `Val.symB`, or un-frozen `'static` shared borrow in `Ω`. -/
+def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var := "ret")
+    (prog : Prog := []) : Option ReorgStep :=
   match s with
   | .assign p rv =>
     match (findBlockingLoanForRval? Ω rv).orElse (fun _ => findBlockingLoanForPlace? Ω .mut p) with
@@ -2981,7 +3169,7 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
         match findResBorrowForOp? Ω cond with
         | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
         | none => none
-  | .call dest _ args =>
+  | .call dest fnName args =>
     match (args.findSome? (findBlockingLoanForOp? Ω)).orElse (fun _ => findBlockingLoanForPlace? Ω .mut dest) with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
     | none =>
@@ -2990,55 +3178,135 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
       | none =>
         match (args.findSome? (findResBorrowForOp? Ω)).orElse (fun _ => findResBorrowForPlace? Ω .mut dest) with
         | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
-        | none => none
+        | none =>
+          match prog.findFun? fnName with
+          | some fd =>
+            let callArgLoans := args.flatMap (collectOpBorrowShrLoans Ω)
+            (args.zip (fd.params.map Prod.snd)).findSome? fun (op, τ_p) =>
+              findCallShrArgReorgInOp? fixedAbs Ω callArgLoans op τ_p
+          | none => none
   | .ret =>
+    let tryRunStep? (step : ReorgStep) : Option ReorgStep :=
+      if (runReorgStep? Ω step).isSome then some step else none
     let v_ret? := Ω (.var retVar)
-    match v_ret?.bind Val.firstResBorrow? with
-    | some ℓ_res => stepToActivateReserved? fixedAbs Ω 10 ℓ_res
+    match (v_ret?.bind Val.firstResBorrow?).bind (fun ℓ_res =>
+        (stepToActivateReserved? fixedAbs Ω 10 ℓ_res).bind tryRunStep?) with
+    | some step => some step
     | none =>
       let retLoans := match v_ret? with | some v_ret => v_ret.allLoans | none => []
-      let tryRunStep? (step : ReorgStep) : Option ReorgStep :=
-        if (runReorgStep? Ω step).isSome then some step else none
-      let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
-        (stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := some retVar) (skipLoans := retLoans)).bind tryRunStep?
-      let envFast? :=
-        (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) =>
-          (v.firstLoanExcept? retLoans).bind tryEndStep?)
-      envFast?.orElse fun _ =>
-        let pendingSplitStep? :=
-          (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? fun (id, v) =>
-            if id == .var retVar then none
-            else v.allBorrowMutLoans.findSome? fun ℓ =>
-              if Ω.abs.any (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ)) then
-                tryEndStep? ℓ
-              else none
-        pendingSplitStep?.orElse fun _ =>
-        (Ω.abs.findSome? fun A =>
-          if !fixedAbs.contains A.absId && A.hasNoActiveLoans && A.waitsOn.isEmpty then
-            tryRunStep? (endAbsStepFor Ω A)
-          else none)
-        |>.orElse fun _ =>
-        (Ω.abs.findSome? fun A =>
-          if !fixedAbs.contains A.absId then
-            match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A (skipRetVar? := some retVar) (skipLoans := retLoans) with
-            | some (.inl step) => tryRunStep? step
-            | some (.inr ℓ') => tryEndStep? ℓ'
-            | none => none
-          else none).orElse fun _ =>
-        (Ω.abs.findSome? fun A =>
-          if !fixedAbs.contains A.absId && A.waitsOn.isEmpty then
-            (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind tryEndStep?
-          else none).orElse fun _ =>
-        (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) =>
-          (valAllLoanIds v).findSome? fun ℓ =>
-            if retLoans.contains ℓ then none else tryEndStep? ℓ)
-        |>.orElse fun _ =>
-        Ω.abs.findSome? fun A =>
-          if !fixedAbs.contains A.absId && A.waitsOn.isEmpty then
-            ((A.vals.flatMap valAllLoanIds).findSome? fun ℓ' =>
-              if retLoans.contains ℓ' then none else tryEndStep? ℓ').orElse fun _ =>
+      match retLoans.findSome? (fun ℓ_s =>
+          prepOrFreezeStaticForShrLoan? fixedAbs Ω ℓ_s Bool.true (some retVar) retLoans) with
+      | some step => some step
+      | none =>
+        let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
+          (stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := some retVar) (skipLoans := retLoans)).bind tryRunStep?
+        let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
+        let envFast? :=
+          envList.findSome? (fun (_, v) =>
+            (v.firstLoanExcept? retLoans).bind tryEndStep?)
+        envFast?.orElse fun _ =>
+          let pendingSplitStep? :=
+            envList.findSome? fun (id, v) =>
+              if id == .var retVar then none
+              else v.allBorrowMutLoans.findSome? fun ℓ =>
+                if Ω.abs.any (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ)) then
+                  tryEndStep? ℓ
+                else none
+          pendingSplitStep?.orElse fun _ =>
+          (Ω.abs.findSome? fun A =>
+            if !fixedAbs.contains A.absId && !A.isStatic && A.hasNoActiveLoans && A.waitsOn.isEmpty then
               tryRunStep? (endAbsStepFor Ω A)
-          else none
+            else none)
+          |>.orElse fun _ =>
+          (Ω.abs.findSome? fun A =>
+            if !fixedAbs.contains A.absId && !A.isStatic then
+              match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A (skipRetVar? := some retVar) (skipLoans := retLoans) with
+              | some (.inl step) => tryRunStep? step
+              | some (.inr ℓ') => tryEndStep? ℓ'
+              | none => none
+            else none).orElse fun _ =>
+          (Ω.abs.findSome? fun A =>
+            if !fixedAbs.contains A.absId && !A.isStatic && A.waitsOn.isEmpty then
+              (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind tryEndStep?
+            else none).orElse fun _ =>
+          (envList.findSome? (fun (_, v) =>
+            (valAllLoanIds v).findSome? fun ℓ =>
+              if retLoans.contains ℓ then none else tryEndStep? ℓ))
+          |>.orElse fun _ =>
+          (Ω.abs.findSome? fun A =>
+            if !fixedAbs.contains A.absId && !A.isStatic && A.waitsOn.isEmpty then
+              ((A.vals.flatMap valAllLoanIds).findSome? fun ℓ' =>
+                if retLoans.contains ℓ' then none else tryEndStep? ℓ').orElse fun _ =>
+                tryRunStep? (endAbsStepFor Ω A)
+            else none).orElse fun _ =>
+          -- Post-finite `.ret` fallback: drop remaining non-returned `'static` borrows, end inner
+          -- `.loanShr` sub-loans inside `A_static` bottom-up, and drop orphaned `'static` loans/abs
+          let dropStaticShrRet? :=
+            envList.findSome? fun (id, v) =>
+              if id == .var retVar then none
+              else
+                (v.nonBorrowedHoles (.id id)).findSome? fun (h_bor, w) =>
+                  match w with
+                  | .borrowShr ℓ_s _ | .borrowRes ℓ_s _ =>
+                    if !retLoans.contains ℓ_s && (findStaticLoanShrAbs? Ω ℓ_s).isSome then
+                      (Ω.findSharedLoanHole? ℓ_s).bind (fun h_loan =>
+                        tryRunStep? (.endShrBorHole h_bor h_loan))
+                    else none
+                  | _ => none
+          dropStaticShrRet?.orElse fun _ =>
+          let endStaticInnerShrLoanRet? :=
+            Ω.abs.findSome? fun A =>
+              if !A.isStatic then none
+              else
+                (List.range A.vals.length).findSome? fun idx =>
+                  match (A.vals[idx]? : Option Val) with
+                  | some v =>
+                    (v.allSubHoles (.abs A.absId idx)).reverse.findSome? fun h =>
+                      if h.insideSharedValue then
+                        match Ω.lookup h with
+                        | some (.loanShr ℓ' _) =>
+                          if !retLoans.contains ℓ' && !Ω.hasBorrowShrRes ℓ' then
+                            tryRunStep? (.endShrLoan ℓ')
+                          else none
+                        | _ => none
+                      else none
+                  | none => none
+          endStaticInnerShrLoanRet?.orElse fun _ =>
+          let dropOrFreezeStaticMutRet? :=
+            envList.findSome? fun (id, v) =>
+              if id == .var retVar then none
+              else
+                (v.nonBorrowedHoles (.id id)).findSome? fun (h_bor, w) =>
+                  match w with
+                  | .borrowMut ℓ v_in =>
+                    if !retLoans.contains ℓ && (findStaticLoanMut? Ω ℓ).isSome then
+                      if v_in.isPlainVal then tryRunStep? (.dropStaticMut h_bor)
+                      else
+                        match v_in.firstLoanExcept? retLoans with
+                        | some ℓ_in => tryEndStep? ℓ_in
+                        | none => prepOrFreezeStaticAtHole? fixedAbs Ω h_bor (some retVar) retLoans
+                    else none
+                  | _ => none
+          dropOrFreezeStaticMutRet?.orElse fun _ =>
+          let dropStaticLoanMutRet? :=
+            Ω.abs.findSome? fun A =>
+              if !A.isStatic then none
+              else
+                (List.range A.vals.length).findSome? fun idx =>
+                  match (A.vals[idx]? : Option Val) with
+                  | some (.loanMut ℓ _) =>
+                    if !retLoans.contains ℓ && !Ω.hasBorrowMut ℓ then
+                      withNat A.absId fun aid =>
+                      withNat idx fun i =>
+                      tryRunStep? (.dropStaticLoanMut aid i)
+                    else none
+                  | _ => none
+          dropStaticLoanMutRet?.orElse fun _ =>
+            Ω.abs.findSome? fun A =>
+              if A.isStatic && A.vals.isEmpty && A.projs.isEmpty then
+                withNat A.absId fun aid =>
+                tryRunStep? (.clearStaticAbs aid)
+              else none
   | _ => none
 
 /-- Continuation evaluator for `loop s` over exit outcome branches (`r ≠ .cont 0`). -/
@@ -3070,7 +3338,7 @@ def evalLoopContAuto? : List (Outcome × State) → Option (List (Outcome × Sta
 def pickLoopInvariant (fixedAbs : List AbsId) (Ω : State) (p : Var) (ℓ_cur : Loan) (v₀ : Val) :
     AbsId × Loan × List StateRelStep :=
   let τ := v₀.ty
-  match Ω.abs.find? (fun A => !fixedAbs.contains A.absId) with
+  match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && !A.isStatic) with
   | some A =>
     if v₀ == .sym 0 τ then
       (A.absId, ℓ_cur, [])
@@ -3134,15 +3402,6 @@ def State.allLoansInNamedVars (Ω : State) : List Loan :=
     | .var _ => v.allLoans
     | .unnamed _ => []
 
-/-- All holes `(h, w)` in `v` (starting from `base`) that are not inside a borrowed value (`!h.insideBorrowedValue`). -/
-def Val.nonBorrowedHoles (base : Hole) : Val → List (Hole × Val)
-  | .pair v₀ v₁ =>
-    (base, .pair v₀ v₁) ::
-      (v₀.nonBorrowedHoles (.step base .fst) ++ v₁.nonBorrowedHoles (.step base .snd))
-  | .left v τ => (base, .left v τ) :: v.nonBorrowedHoles (.step base .left)
-  | .right v τ => (base, .right v τ) :: v.nonBorrowedHoles (.step base .right)
-  | v => [(base, v)]
-
 /-- Find a shared or reserved borrow `.borrowShr ℓ` or `.borrowRes ℓ` at a non-borrowed hole in
     an anonymous `.unnamed u` variable of `Ω`, together with the hole of `.loanShr ℓ`. -/
 def findAnonShrResBorrow? (Ω : State) : Option (Hole × Hole) :=
@@ -3205,7 +3464,7 @@ private def findDeadSymBExpandStep? (fixedAbs : List AbsId) (botVars : List Var)
       match Ω.lookup h with
       | some (.symB σ τ) =>
         let hasProjLoan := Ω.abs.any fun A =>
-          !fixedAbs.contains A.absId && A.projs.any (fun p => p.isProjLoans && p.symId == σ)
+          !fixedAbs.contains A.absId && !A.isStatic && A.projs.any (fun p => p.isProjLoans && p.symId == σ)
         if hasProjLoan && !symHasLiveRefOutsideBotVars Ω botVars σ then
           let step? := match τ with
             | .refMut _ τ₀ => some (if τ₀.hasBorrows then ReorgStep.expandSymRefMutNested h else ReorgStep.expandSymRefMut h)
@@ -3214,6 +3473,22 @@ private def findDeadSymBExpandStep? (fixedAbs : List AbsId) (botVars : List Var)
             | _ => none
           step?.bind fun step => if (runReorgStep? Ω step).isSome then some step else none
         else none
+      | _ => none
+
+/-- Freeze a dead `'static` mutable borrow `h_bor : .borrowMut ℓ_leak (.loanShr ℓ_s v_plain)` rooted
+    in `botVars` or `.unnamed u` when `ℓ_s` still has a live shared/reserved borrow in `Ω`. -/
+private def findDeadFreezeStaticStep? (fixedAbs : List AbsId) (botVars : List Var) (Ω : State) :
+    Option ReorgStep :=
+  Ω.allHoles.findSome? fun h_bor =>
+    let isDeadRoot := match holeRootIdent? h_bor with
+      | some (.var x) => botVars.contains x
+      | some (.unnamed _) => Bool.true
+      | none => Bool.false
+    if !isDeadRoot then none
+    else
+      match Ω.lookup h_bor with
+      | some (.borrowMut _ (.loanShr ℓ_s _)) =>
+        if Ω.hasBorrowShrRes ℓ_s then prepOrFreezeStaticAtHole? fixedAbs Ω h_bor else none
       | _ => none
 
 /-- Select a post-statement `ReorgStep` to clean up dead borrows (`botVars`),
@@ -3246,8 +3521,8 @@ def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans :
         (envList.findSome? fun (_, v) =>
           v.allLoansShr.findSome? tryEndShrLoan?).orElse fun _ =>
         Ω.abs.findSome? fun A =>
-          if !fixedAbs.contains A.absId then
-            (A.vals.flatMap Val.allLoansShr).findSome? tryEndShrLoan?
+          if !fixedAbs.contains A.absId || A.isStatic then
+            (A.vals.flatMap Val.allLoansShr).reverse.findSome? tryEndShrLoan?
           else none
       orphanShrStep?.orElse fun _ =>
         let anonBorrow? := envList.findSome? fun (id, v) =>
@@ -3258,14 +3533,15 @@ def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans :
               (stepToEndLoan? fixedAbs Ω 10 ℓ).filter (fun step => (runReorgStep? Ω step).isSome))
           | .var _ => none
         anonBorrow?.orElse fun _ =>
-          (findDeadSymBExpandStep? fixedAbs botVars Ω).orElse fun _ =>
-            Ω.abs.findSome? fun A =>
-              if !(fixedAbs.contains A.absId) && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
-                 (!A.regions.isEmpty ||
-                  Ω.abs.any (fun C => C.waitsOn.contains A.absId)) then
-                let step := endAbsStepFor Ω A
-                if (runReorgStep? Ω step).isSome then some step else none
-              else none
+          (findDeadFreezeStaticStep? fixedAbs botVars Ω).orElse fun _ =>
+            (findDeadSymBExpandStep? fixedAbs botVars Ω).orElse fun _ =>
+              Ω.abs.findSome? fun A =>
+                if !(fixedAbs.contains A.absId) && !A.isStatic && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
+                   (!A.regions.isEmpty ||
+                    Ω.abs.any (fun C => C.waitsOn.contains A.absId)) then
+                  let step := endAbsStepFor Ω A
+                  if (runReorgStep? Ω step).isSome then some step else none
+                else none
 
 /-- Select a post-`break` `ReorgStep` after ending regionless loop abstractions:
     discharges released `.unnamed` shared/reserved/mutable borrows (whose loans live in `Ω.env`
@@ -3328,10 +3604,15 @@ def clearVarsToTargetBotSteps (Ω_target Ω₀ : State) : List StateRelStep :=
           else
             withNat Ω.nextUnnamed fun u =>
             let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
-            emitStep Ω' acc' (.anonToAbs u [])
+            anonDropStaticAndToAbsSteps Ω' acc' u []
         | _, _ => (Ω, acc)
       | .unnamed _ => (Ω, acc)) (Ω₀, [])
-  let (Ω₂, acc₂) := emitStep Ω₁ acc₁ .eraseAllAnons
+  let (Ω₁', acc₁') :=
+    Ω₁.allUnnamed.foldl (fun (Ω, acc) u =>
+      match Ω (.unnamed u) with
+      | some v => if v.hasNoLoansOrBorrows then (Ω, acc) else anonDropStaticAndToAbsSteps Ω acc u []
+      | none => (Ω, acc)) (Ω₁, acc₁)
+  let (Ω₂, acc₂) := emitStep Ω₁' acc₁' .eraseAllAnons
   let (_, acc₃) := simplifyAbsSteps Ω_target 6 Ω₂ acc₂
   acc₃
 
@@ -3484,6 +3765,9 @@ private def forceListAux {β α : Type} (f : β → (β → α) → α) :
 private def forceList {β α : Type} (f : β → (β → α) → α) (xs : List β) (k : List β → α) : α :=
   forceListAux f xs [] k
 
+private def forceRegionVar {α : Type} (r : RegionVar) (k : RegionVar → α) : α :=
+  if r == staticRegion then k staticRegion else withNat r k
+
 private def forceTy {α : Type} : LLBCSharp.Ty → (LLBCSharp.Ty → α) → α
   | .int, k => k .int
   | .bool, k => k .bool
@@ -3492,8 +3776,8 @@ private def forceTy {α : Type} : LLBCSharp.Ty → (LLBCSharp.Ty → α) → α
   | .unsafeCell τ, k => forceTy τ fun τ' => k (.unsafeCell τ')
   | .sum τ₀ τ₁, k => forceTy τ₀ fun τ₀' => forceTy τ₁ fun τ₁' => k (.sum τ₀' τ₁')
   | .pair τ₀ τ₁, k => forceTy τ₀ fun τ₀' => forceTy τ₁ fun τ₁' => k (.pair τ₀' τ₁')
-  | .ref r τ, k => withNat r fun r' => forceTy τ fun τ' => k (.ref r' τ')
-  | .refMut r τ, k => withNat r fun r' => forceTy τ fun τ' => k (.refMut r' τ')
+  | .ref r τ, k => forceRegionVar r fun r' => forceTy τ fun τ' => k (.ref r' τ')
+  | .refMut r τ, k => forceRegionVar r fun r' => forceTy τ fun τ' => k (.refMut r' τ')
   | .adt spec, k => k (.adt spec)
 
 private def forceVal {α : Type} : LLBCSharp.Val → (LLBCSharp.Val → α) → α
@@ -3517,14 +3801,14 @@ private def forceIdent {α : Type} : LLBCSharp.Ident → (LLBCSharp.Ident → α
   | .unnamed n, k => withNat n fun n' => k (.unnamed n')
 
 private def forceAbsProj {α : Type} : AbsProj → (AbsProj → α) → α
-  | .projLoans σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.projLoans σ' τ' R')
-  | .projBorrows σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.projBorrows σ' τ' R')
-  | .pendingProjLoans σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.pendingProjLoans σ' τ' R')
-  | .pendingProjBorrows σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList withNat R fun R' => k (.pendingProjBorrows σ' τ' R')
+  | .projLoans σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList forceRegionVar R fun R' => k (.projLoans σ' τ' R')
+  | .projBorrows σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList forceRegionVar R fun R' => k (.projBorrows σ' τ' R')
+  | .pendingProjLoans σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList forceRegionVar R fun R' => k (.pendingProjLoans σ' τ' R')
+  | .pendingProjBorrows σ τ R, k => withNat σ fun σ' => forceTy τ fun τ' => forceList forceRegionVar R fun R' => k (.pendingProjBorrows σ' τ' R')
 
 private def forceRegionAbs {α : Type} (A : RegionAbs) (k : RegionAbs → α) : α :=
   withNat A.absId fun id' =>
-  forceList withNat A.regions fun regs' =>
+  forceList forceRegionVar A.regions fun regs' =>
   forceList forceVal A.vals fun vals' =>
   forceList forceAbsProj A.projs fun projs' =>
   forceList withNat A.waitsOn fun waits' =>

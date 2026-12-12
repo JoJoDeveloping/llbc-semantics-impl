@@ -1391,11 +1391,66 @@ theorem PartialStateWF.sharedLoanStep {Ω Ω' : State} {k : Cap} {p : Place} {h 
     injection hupd with heq
     subst heq
     exact hΩ
-  · have hrel := StateRelCoreI.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
-      (fun h' heq => ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook)
-        (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl))
-      hvalid
-    exact StateRelCoreI.preserves_partialWF hrel hΩ
+  · have hnotStep : ∀ h', h ≠ .step h' .loanShr := fun h' heq =>
+      ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook)
+        (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl)
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · have hall := hΩ.allUniqueAbs
+      unfold State.AllUniqueAbs at hall ⊢; rwa [State.abs_map_absId_update hupd]
+    · intro ℓ' hshr
+      have hlm_imp : Ω'.containsLoanMut ℓ' → Ω.containsLoanMut ℓ' := by
+        intro hm; rw [State.containsLoanMut_iff_anyValTree] at hm ⊢
+        rcases State.AnyValTree.of_update hupd hm with h0 | hv
+        · exact h0
+        · simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hv
+          exact State.AnyValTree.of_lookup hlook hv
+      have hbm_imp : Ω'.containsBorrowMut ℓ' → Ω.containsBorrowMut ℓ' := by
+        intro hm; rw [State.containsBorrowMut_iff_anyValTree] at hm ⊢
+        rcases State.AnyValTree.of_update hupd hm with h0 | hv
+        · exact h0
+        · simp only [Val.treeSum, fBorMut, Nat.zero_add] at hv
+          exact State.AnyValTree.of_lookup hlook hv
+      by_cases heq : ℓ' = ℓ
+      · subst heq
+        exact ⟨fun hm => hfresh (State.containsLoan_of_containsLoanMut (hlm_imp hm)),
+          fun hm => hfresh (State.containsLoan_of_containsBorrowMut (hbm_imp hm))⟩
+      · have hbeq : (ℓ' == ℓ) = Bool.false := beq_false_of_ne heq
+        have hshr_l : Ω.containsLoanShr ℓ' := by
+          rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
+          rcases State.AnyValTree.of_update hupd hshr with h0 | hv
+          · exact h0
+          · simp only [Val.treeSum, fLoanShr, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
+            exact State.AnyValTree.of_lookup hlook hv
+        exact ⟨fun hm => (hΩ.noMixedLoans ℓ' hshr_l).1 (hlm_imp hm),
+          fun hm => (hΩ.noMixedLoans ℓ' hshr_l).2 (hbm_imp hm)⟩
+    · intro σ'
+      rw [atMostOneSym_iff]
+      exact ((atMostOneSym_iff).mp (hΩ.uniqueSym σ')).of_update_le (valStepAdditive_countSym σ')
+        hlook hupd huniq (Nat.le_refl _)
+    · intro ℓ'
+      rw [atMostOneLoanMut_iff]
+      exact ((atMostOneLoanMut_iff).mp (hΩ.uniqueLoanMut ℓ')).of_update_le (valStepAdditive_countLoanMut ℓ')
+        hlook hupd huniq (Nat.le_refl _)
+    · intro ℓ'
+      rw [atMostOneBorrowMut_iff]
+      exact ((atMostOneBorrowMut_iff).mp (hΩ.uniqueBorrowMut ℓ')).of_update_le (valStepAdditive_countBorrowMut ℓ')
+        hlook hupd huniq (Nat.le_refl _)
+    · have hv_ns : v.noStackedLoanShr = Bool.true := hΩ.noStackedLoanShr.of_lookup hlook
+      have hv_out : v.outerLoanShr?.isNone = Bool.true :=
+        Val.outerLoanShr?_isNone_iff.mpr (fun ℓ₀ w hw => hnot ℓ₀ w hw)
+      exact hΩ.noStackedLoanShr.of_update hupd (by simp [Val.noStackedLoanShr, hv_out, hv_ns])
+        (Or.inr hnotStep)
+    · exact hΩ.envIsEnvVal.of_update hupd (fun hna => by
+        simpa [Val.isEnvVal] using hΩ.envIsEnvVal.of_lookup hlook hna)
+    · intro ℓ'; by_cases hEq : ℓ' = ℓ
+      · subst hEq; obtain ⟨hzl, hzb⟩ := isZeroOf_badShr_of_freshLoan hfresh v.ty
+        exact ⟨v.ty, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _))
+            (by simp [Val.badLoanShrTy, EqUpToRegions.refl]),
+          hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ' v.ty) hlook hupd huniq (Nat.le_refl _)⟩
+      · obtain ⟨τ_ref, hzl, hzb⟩ := hΩ.sharedLoansTyped ℓ'
+        exact ⟨τ_ref, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _))
+            (by simp [Val.badLoanShrTy, beq_false_of_ne hEq]),
+          hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ' τ_ref) hlook hupd huniq (Nat.le_refl _)⟩
 
 theorem EvalRval.preserves_partialWF {m : SymMode} {Ω Ω' : State} {rv : Rval} {v : Val}
     (hΩ : PartialStateWF Ω) (hrv : EvalRval m Ω rv v Ω') :
@@ -2015,7 +2070,7 @@ def funSpecPost {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGF
     {prog : Prog} (i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog) :
     PL.Iris.RtVal → IProp GF
   | .val vs_ret =>
-    let hasMut := i.fd.hasMutSignature
+    let hasMut := i.fd.hasNonStaticMutSignature
     iprop(∃ (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
         (backHVs : List (BackClosure Eff))
         (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)),

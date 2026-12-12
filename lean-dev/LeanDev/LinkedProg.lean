@@ -61,14 +61,13 @@ def ExternFun.WellFormed {Eff : LeanDev.ITree.Effect} (ef : ExternFun Eff) : Pro
   ef.plDecl.MatchesLLBCSig ef.sig ∧
   ef.sig.regions.Nodup
 
-/-- Decidable Stage 1a flatness & region well-formedness check for an external function signature:
-    empty `nestedInnerRegions`, all parameter/return regions declared in `sig.regions`, no
-    self-nested mutable borrows, and empty `outlives`. -/
+/-- Decidable Stage 1a flatness & region/`'static`-shape well-formedness check for an external
+    function signature: empty `nestedInnerRegions`, `regionsStaticWF`, no self-nested mutable
+    borrows, and empty `outlives`. -/
 def ExternFun.isFlatWF {Eff : LeanDev.ITree.Effect} (ef : ExternFun Eff) : Bool :=
   let fd_s := ef.sig.toSymbolicStub
   fd_s.nestedInnerRegions.isEmpty &&
-  fd_s.params.all (fun p => p.2.allRegions.all (fun ρ => fd_s.regions.contains ρ)) &&
-  fd_s.retTy.allRegions.all (fun ρ => fd_s.regions.contains ρ) &&
+  fd_s.regionsStaticWF &&
   !LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy &&
   fd_s.outlives.isEmpty
 
@@ -818,8 +817,7 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       exact (hext_wf ef hef_mem).2
   have hflat_prog : ∀ fn fd_s, lp.toSymbolicProg.findFun? fn = some fd_s →
       fd_s.nestedInnerRegions = [] ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      fd_s.regionsStaticWF = Bool.true ∧
       LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
       fd_s.outlives = [] := by
     intro fn fd_s hf
@@ -828,23 +826,17 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
     | some fd_sym =>
       rw [hsafe, Option.some_or] at hf; cases hf
       obtain ⟨fd, hmem, _, rfl⟩ := findFun?_safe_of_find?_symbolic hsafe
-      obtain ⟨f_sem, _, _, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, hflat⟩ :=
+      obtain ⟨f_sem, _, _, _, _, _, _, _, _, hinit, _, _, hwf, _, _, hflat⟩ :=
         hbc fd hmem
-      exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false,
+      exact ⟨hflat, hwf, hinit.hasSelfNestedMut_false,
         LLBCSharp.IrisWP.InitSym.outlives_eq_nil hinit⟩
     | none =>
       rw [hsafe, Option.none_or] at hf
       obtain ⟨ef, hef_mem, _, rfl⟩ := find_externFun_stub hf
       have hflat_ef := List.all_eq_true.mp hext_flat ef hef_mem
       dsimp only [ExternFun.isFlatWF] at hflat_ef
-      simp only [Bool.and_eq_true] at hflat_ef
-      rcases hflat_ef with ⟨⟨⟨⟨hni_empty, hp_all⟩, hr_all⟩, hself⟩, hout_empty⟩
-      refine ⟨List.isEmpty_iff.mp hni_empty, ?_, ?_, ?_, List.isEmpty_iff.mp hout_empty⟩
-      · intro p hp_mem ρ hρ_mem
-        exact List.contains_iff_mem.mp (List.all_eq_true.mp (List.all_eq_true.mp hp_all p hp_mem) ρ hρ_mem)
-      · intro ρ hρ_mem
-        exact List.contains_iff_mem.mp (List.all_eq_true.mp hr_all ρ hρ_mem)
-      · simpa using hself
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at hflat_ef
+      exact ⟨hflat_ef.1.1.1, hflat_ef.1.1.2, hflat_ef.1.2, hflat_ef.2⟩
   iintro #Hprog
   iloeb as IH
   iintro !> %γt %E %hsub
@@ -1073,11 +1065,11 @@ theorem linkedProg_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadId} {st
           ⌜w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
             LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
             backHVs.length =
-              (if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows
+              (if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasNonStaticMutBorrows
                then sig.regions.length else 0)⌝ ∗
           LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret ∗
           Ψ (hv_ret,
-            if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows
+            if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasNonStaticMutBorrows
             then backHVs else [])))) := by
   letI instLLBC : LLBC.Iris.LLBCGS hlc GF := lpGS lp
   let instM : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
@@ -1145,7 +1137,7 @@ theorem linkedProg_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadId} {st
   iapply (LLBC.Iris.lwp_mono (Φ := @LLBCSharp.IrisWP.funSpecPost hlc γt E GF instLLBC Eff instM lp.toSymbolicProg idx))
   · intro w; cases w with
     | val vs_ret =>
-      unfold LLBCSharp.IrisWP.funSpecPost LLBCSharp.FunDecl.hasMutSignature; dsimp only [idx]
+      unfold LLBCSharp.IrisWP.funSpecPost LLBCSharp.FunDecl.hasNonStaticMutSignature; dsimp only [idx]
       rw [hfd_params, hfd_regions, hfd_retTy, hfd_emitBack]
       simp only [List.any_nil, Bool.or_false]
       iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %_, ⟨%hlen_vs, %_, %_, %_, %htm, %hlen_b, %_⟩,
@@ -1249,10 +1241,10 @@ abbrev PLCallPostITreeSig {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
     w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
     LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
     backHVs.length =
-      (if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows
+      (if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasNonStaticMutBorrows
        then sig.regions.length else 0) ∧
     φ (hv_ret,
-      if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows
+      if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasNonStaticMutBorrows
       then backHVs else [])
 
 abbrev PLCallPostITreePlainSig (sig : LLBC.FunSig) (φ : LLBCSharp.DataVal → Prop) :
@@ -1511,19 +1503,22 @@ theorem pl_adequate_lit_of_linkedProg_wp_gen
 theorem wrapFnToSem_nil_unit_eq {Eff : LeanDev.ITree.Effect} {fd : LLBCSharp.FunDecl}
     {f_lean : LLBCSharp.FnLean Eff fd}
     {f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) Unit}
-    (hp : fd.params = []) (hmut : fd.hasMutSignature = Bool.false) (hrt : fd.retTy = .unit)
+    (hp : fd.params = []) (hmut : fd.hasNonStaticMutSignature = Bool.false) (hrt : fd.retTy = .unit)
     (hf : HEq f_lean f_main) :
     LLBCSharp.wrapFnToSem fd f_lean [] =
       LeanDev.ITree.ITree.bind (f_main ()) (fun () => .ret (.lit .unit, [])) := by
-  rcases fd with ⟨name, regions, params, retTy, emitBack, body⟩
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, emitBack,
+    remSlotTys, outlives, remEdgeSlotTys, pureShrOk⟩
   simp only at hp hrt
   subst hp hrt
-  simp only [LLBCSharp.FunDecl.hasMutSignature, List.any_nil, Bool.or_false,
-    LLBCSharp.Ty.hasMutBorrows] at hmut
+  simp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, List.any_nil, Bool.or_false,
+    LLBCSharp.Ty.hasNonStaticMutBorrows] at hmut
   subst hmut
   cases hf
-  unfold LLBCSharp.wrapFnToSem LLBCSharp.ofDataTuple
-  dsimp only
+  unfold LLBCSharp.wrapFnToSem LLBCSharp.ofDataTuple LLBCSharp.wrapReturnData
+  dsimp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, List.any_nil, Bool.or_false,
+    LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.false_and, Bool.false_eq_true, ↓reduceDIte,
+    LLBCSharp.toDataVal]
   congr 1
 
 /-- Direct Iris `.NotStuck` adequacy for a `()`-returning entry point (such as `main`) in a

@@ -127,7 +127,9 @@ def ValidTySubstNested2 (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVa
     (tp.noBorrows = true → τs.hasBorrows = false) ∧
     (∀ ρ ∈ τs.allRegions, ρ ∉ fnRegions) ∧
     (∀ tp' ∈ tps, tp'.id ≠ tp.id →
-      ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions)
+      ∀ ρ ∈ τs.allRegions, ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions) ∧
+    τs.containsRegion LLBCSharp.staticRegion = false ∧
+    (tp.isStatic = true → τs.nonStaticRegions = [])
 
 /-- Decidable checker for `ValidTySubstNested2`. -/
 def validTySubstNested2Bool (tps : List TyParamDecl) (fnRegions : List LLBC.RegionVar)
@@ -160,19 +162,21 @@ def validTySubstNested2Bool (tps : List TyParamDecl) (fnRegions : List LLBC.Regi
     (!tp.isSync || τ.isSync) &&
     (!tp.noBorrows || !τs.hasBorrows) &&
     τs.allRegions.all (fun ρ => !fnRegions.contains ρ) &&
-    tps.all fun tp' =>
+    (tps.all fun tp' =>
       (tp'.id == tp.id) ||
-      τs.allRegions.all (fun ρ => !(LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains ρ)
+      τs.allRegions.all (fun ρ => !(LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions.contains ρ)) &&
+    !τs.containsRegion LLBCSharp.staticRegion &&
+    (!tp.isStatic || τs.nonStaticRegions.isEmpty)
 
 theorem validTySubstNested2Bool_sound {tps : List TyParamDecl} {fnRegions : List LLBC.RegionVar}
     {θ : TySubst} (h : validTySubstNested2Bool tps fnRegions θ = true) :
     ValidTySubstNested2 tps fnRegions θ := by
   intro tp htp
   simp only [validTySubstNested2Bool, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
-    Bool.or_eq_true, beq_iff_eq] at h
+    Bool.or_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   have htp_ok := h tp htp
-  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨hshape, hcp⟩, hfr⟩, hse⟩, hsy⟩, hnb⟩, hfn⟩, hdisj⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rcases htp_ok with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hshape, hcp⟩, hfr⟩, hse⟩, hsy⟩, hnb⟩, hfn⟩, hdisj⟩, hnst⟩, hist⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hnst, ?_⟩
   · by_cases hhb : (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = false
     · simp only [eq_true hhb, ↓reduceIte, Bool.and_eq_true] at hshape
       exact .inl ⟨hhb, hshape.1.1, hshape.1.2, hshape.2⟩
@@ -208,6 +212,7 @@ theorem validTySubstNested2Bool_sound {tps : List TyParamDecl} {fnRegions : List
     · have hf := hd ρ hρ
       rw [List.contains_iff_mem.mpr hmem] at hf
       cases hf
+  · intro hst; simp [hst] at hist; exact hist
 
 /-- Well-formedness of `(gfd, θ)` for Stage 1b 2-tier nested `&mut` in `T` lowering. -/
 def FunDeclNested2SubstWF (gfd : GFunDecl) (θ : TySubst) : Prop :=
@@ -237,7 +242,14 @@ def FunDeclNested2SubstWF (gfd : GFunDecl) (θ : TySubst) : Prop :=
   (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTys = [] ∧
   (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
    fd.nestedInnerRegions ≠ [] ∧
-   LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = true)
+   LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = true) ∧
+  gfd.regions.contains LLBCSharp.staticRegion = false ∧
+  (gfd.tyParams.all fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true ∧
+  (implicitRegsGen gfd.tyParams).contains LLBCSharp.staticRegion = false ∧
+  (∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+  (∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+  gfd.retTy.staticShapeOkOf gfd.tyParams = true ∧
+  gfd.body.staticShapeOkOf gfd.tyParams = true
 
 /-- Decidable checker for `FunDeclNested2SubstWF`. -/
 def funDeclNested2SubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
@@ -268,19 +280,30 @@ def funDeclNested2SubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
   (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTys.isEmpty &&
   (let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
    !fd.nestedInnerRegions.isEmpty &&
-   LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy)
+   LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy) &&
+  !gfd.regions.contains LLBCSharp.staticRegion &&
+  gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) &&
+  !(implicitRegsGen gfd.tyParams).contains LLBCSharp.staticRegion &&
+  gfd.params.all (fun p => p.2.staticShapeOkOf gfd.tyParams) &&
+  gfd.locals.all (fun p => p.2.staticShapeOkOf gfd.tyParams) &&
+  gfd.retTy.staticShapeOkOf gfd.tyParams &&
+  gfd.body.staticShapeOkOf gfd.tyParams
 
 theorem funDeclNested2SubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
     (hb : funDeclNested2SubstWFBool gfd θ = true := by decide) :
     FunDeclNested2SubstWF gfd θ := by
+  have hb_tpOut : (gfd.tyParams.all fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true := by
+    simp only [funDeclNested2SubstWFBool, Bool.and_eq_true] at hb
+    exact hb.1.1.1.1.1.2
   simp only [funDeclNested2SubstWFBool, Bool.and_eq_true, decide_eq_true_eq,
     List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
     beq_iff_eq, bne_iff_ne] at hb
-  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hval, hnd⟩, h1⟩, h2⟩, h3⟩, h4⟩,
-    h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩, h17⟩, h18⟩, h19⟩, ⟨h20, h21⟩⟩
+  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hval, hnd⟩, h1⟩, h2⟩, h3⟩, h4⟩,
+    h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩, h17⟩, h18⟩, h19⟩,
+    ⟨h20, h21⟩⟩, h22⟩, _⟩, h24⟩, h25⟩, h26⟩, h27⟩, h28⟩
   refine ⟨validTySubstNested2Bool_sound hval, hnd, ?_, ?_, ?_, ?_,
     h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_, h16, ?_, h18, h19,
-    List.isEmpty_eq_false_iff.mp h20, h21⟩
+    ⟨List.isEmpty_eq_false_iff.mp h20, h21⟩, h22, hb_tpOut, h24, h25, h26, h27, h28⟩
   · intro tp htp hnb
     rcases h1 tp htp with hnb_t | his
     · cases hnb.symm.trans hnb_t
@@ -383,7 +406,65 @@ theorem ValidTySubstNested2.disjoint_params {tps : List TyParamDecl}
     (htp' : tp' ∈ tps) (hne : tp'.id ≠ tp.id)
     {ρ : LLBC.RegionVar} (hρ : ρ ∈ (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions) :
     ρ ∉ (LLBCSharp.toSymbolicTy (θ tp'.id)).allRegions :=
-  (hval tp htp).2.2.2.2.2.2.2 tp' htp' hne ρ hρ
+  (hval tp htp).2.2.2.2.2.2.2.1 tp' htp' hne ρ hρ
+
+theorem ValidTySubstNested2.not_containsStatic {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstNested2 tps fnRegs θ) {tp : TyParamDecl} (htp : tp ∈ tps) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false :=
+  (hval tp htp).2.2.2.2.2.2.2.2.1
+
+theorem ValidTySubstNested2.isStatic_nonStaticRegions_nil {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstNested2 tps fnRegs θ) {tp : TyParamDecl} (htp : tp ∈ tps)
+    (hst : tp.isStatic = true) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions = [] :=
+  (hval tp htp).2.2.2.2.2.2.2.2.2 hst
+
+theorem ValidTySubstNested2.nonStaticRegions_eq_allRegions {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstNested2 tps fnRegs θ) {tp : TyParamDecl} (htp : tp ∈ tps) :
+    (LLBCSharp.toSymbolicTy (θ tp.id)).nonStaticRegions =
+      (LLBCSharp.toSymbolicTy (θ tp.id)).allRegions :=
+  LLBCSharp.Ty.nonStaticRegions_eq_allRegions_of_false (hval.not_containsStatic htp)
+
+theorem substGTySym_staticShapeOk_nested2 {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstNested2 tps fnRegs θ)
+    {τ : GTy} (h : τ.staticShapeOkOf tps = true) :
+    (substGTySym θ τ).staticShapeOk = true :=
+  substGTySym_staticShapeOk_of_tp tps θ
+    (fun _ htp => LLBCSharp.Ty.staticShapeOk_of_containsStatic_false (hval.not_containsStatic htp))
+    (fun _ htp => hval.noRawPtrRegions htp)
+    (fun _ htp => hval.hasBorrows_false_of_noBorrows htp)
+    (fun _ htp _ => hval.not_containsStatic htp) h
+
+theorem FunDeclNested2SubstWF.regionsStaticWF {gfd : GFunDecl} {θ : TySubst}
+    (hwf : FunDeclNested2SubstWF gfd θ) :
+    (substGFunDecl θ gfd).toSymbolicFunDecl.regionsStaticWF = Bool.true := by
+  rcases hwf with ⟨hval, _, _, _, _, _, hparamTvars, hretTvars, hparamExp, hretExp,
+    _, _, _, _, _, _, _, houtlives, _, _, _, _,
+    hnoStaticReg, htpOutlStatic, _, hparamShape, hlocalShape, hretShape, hbodyShape⟩
+  exact SubstInitFinal.regionsStaticWF_substGFunDecl_of_tp gfd θ hnoStaticReg
+    (by simp [houtlives]) htpOutlStatic hparamTvars hretTvars hparamExp hretExp
+    hparamShape hlocalShape hretShape hbodyShape
+    (fun _ h => substGTySym_staticShapeOk_nested2 hval h)
+
+theorem FunDeclNested2SubstWF.noImpStatic {gfd : GFunDecl} {θ : TySubst}
+    (hwf : FunDeclNested2SubstWF gfd θ) :
+    gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true := by
+  rcases hwf with ⟨_, _, _, hnoBor_imp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, hnoImpRegs, _, _, _, _⟩
+  rw [List.all_eq_true]
+  intro tp htp
+  rw [bne_iff_ne]
+  intro heq
+  cases hnb : tp.noBorrows with
+  | true =>
+    rw [hnoBor_imp tp htp hnb] at heq; cases heq
+  | false =>
+    have hm : LLBCSharp.staticRegion ∈ implicitRegsGen gfd.tyParams :=
+      List.mem_filterMap.mpr ⟨tp, htp, by simp [hnb, heq]⟩
+    rw [List.contains_iff_mem.mpr hm] at hnoImpRegs; cases hnoImpRegs
 
 theorem ValidTySubstNested2.nested2_mem_eraseDups_iff {τ_in : LLBCSharp.Ty} {ρ_in r : LLBC.RegionVar}
     (hed : τ_in.allRegions.eraseDups = [ρ_in]) :
@@ -2554,11 +2635,21 @@ theorem evalRvalGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
 
 /-- Whether `ReorgGen` uses only `.refl` and `.trans` (straight-line functions needing no
     reorganization steps). -/
-def ReorgGen.isReflTrans : ∀ {tps : List TyParamDecl} {Ω₀ Ω₁ : GState},
-    ReorgGen tps Ω₀ Ω₁ → Bool
-  | _, _, _, .refl _ => true
-  | _, _, _, .trans h₀₁ h₁₂ => h₀₁.isReflTrans && h₁₂.isReflTrans
-  | _, _, _, _ => false
+def ReorgGen.isReflTrans {tps : List TyParamDecl} :
+    ∀ {Ω₀ Ω₁ : GState}, ReorgGen tps Ω₀ Ω₁ → Bool
+  | _, _, .refl _ => true
+  | _, _, .trans h₀₁ h₁₂ => h₀₁.isReflTrans && h₁₂.isReflTrans
+  | _, _, .endMutBorrow ..
+  | _, _, .endShrBorrow ..
+  | _, _, .endSharedLoan ..
+  | _, _, .activateReserved ..
+  | _, _, .endAbstraction ..
+  | _, _, .endAbstractionNested ..
+  | _, _, .splitPendingMutBorrow ..
+  | _, _, .dropStaticMut ..
+  | _, _, .dropStaticLoanMut ..
+  | _, _, .freezeStatic ..
+  | _, _, .clearStaticAbs .. => false
 
 /-- Lower a straight-line `ReorgGen` (`.refl`/`.trans`) into a concrete ITree continuation
     transformer (`id`). -/
@@ -2582,7 +2673,7 @@ theorem reorgGen_substNested2 {E : Effect.{0}} {R : Type}
     exact LLBCSharp.ReorgITreeM.seq
       (reorgGen_substNested2 outerLoanOf tps θ h₀₁ hrt.1 (lowerReorgGenContNested2 h₁₂ k))
       (reorgGen_substNested2 outerLoanOf tps θ h₁₂ hrt.2 k)
-  | _ => simp [ReorgGen.isReflTrans] at hrt
+  | _ => cases hrt
 
 theorem reorgGen_preserves_validAbsShapeNested2 {tps : List TyParamDecl} :
     ∀ {Ω₀ Ω₁ : GState} (h : ReorgGen tps Ω₀ Ω₁),
@@ -2594,6 +2685,6 @@ theorem reorgGen_preserves_validAbsShapeNested2 {tps : List TyParamDecl} :
     simp only [ReorgGen.isReflTrans, Bool.and_eq_true] at hrt
     exact reorgGen_preserves_validAbsShapeNested2 h₁₂ hrt.2
       (reorgGen_preserves_validAbsShapeNested2 h₀₁ hrt.1 hvs)
-  | _ => simp [ReorgGen.isReflTrans] at hrt
+  | _ => cases hrt
 
 end OperationalSimulation

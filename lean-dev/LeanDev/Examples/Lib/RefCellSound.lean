@@ -98,7 +98,7 @@ private theorem tyMatchesLLBC_of_hasBorrows_false_rc {σ : LLBCSharp.Ty}
   LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb h
 
 private theorem wrapReturnData_eq_of_noMut (fd : LLBCSharp.FunDecl)
-    (hnomut : fd.hasMutSignature = Bool.false)
+    (hnomut : fd.hasNonStaticMutSignature = Bool.false)
     {A : Type} (hret : A = LLBCSharp.EraseReturn SpecE fd) (x : A)
     {y : eraseTy fd.retTy}
     (hy : cast (by rw [LLBCSharp.EraseReturn, hnomut] at hret; exact hret) x = y) :
@@ -1354,13 +1354,14 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
       irevert Hw; dsimp only [funSpecPost]; iintro Hw
       iexfalso; iexact Hw
   | val vs_ret =>
-      have hmut_cb : cbDecl.hasMutSignature = Bool.false := by
-        have hτ_nb : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
-          hasMutBorrows_eq_false_of_hasBorrows_false hτ_borrows
-        unfold LLBCSharp.FunDecl.hasMutSignature
-        rw [hcb_emitBack, hcb_params, hcb_retTy]
-        simp [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub,
-          toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, hτ_nb, hnb_env, hnb_ret]
+      have hmut_cb : cbDecl.hasNonStaticMutSignature = Bool.false :=
+        hasNonStaticMutSignature_false_of_hasMutSignature_false (by
+          have hτ_nb : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
+            hasMutBorrows_eq_false_of_hasBorrows_false hτ_borrows
+          unfold LLBCSharp.FunDecl.hasMutSignature
+          rw [hcb_emitBack, hcb_params, hcb_retTy]
+          simp [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub,
+            toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, hτ_nb, hnb_env, hnb_ret])
       have hnoproj_cb : cbDecl.hasProjSig = Bool.false := by
         unfold LLBCSharp.FunDecl.hasProjSig
         rw [hcb_params, hcb_retTy]
@@ -2789,11 +2790,11 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
       irevert Hw; dsimp only [funSpecPost]; iintro Hw
       iexfalso; iexact Hw
   | val vs_ret =>
-    have hmut_cb : cbDecl.hasMutSignature = Bool.true := by
-      unfold LLBCSharp.FunDecl.hasMutSignature
+    have hmut_cb : cbDecl.hasNonStaticMutSignature = Bool.true := by
+      unfold LLBCSharp.FunDecl.hasNonStaticMutSignature
       rw [hcb_emitBack, hcb_params, hcb_retTy]
       simp [refcellMutCbSigOf, LLBC.FunSig.toSymbolicStub,
-        toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+        toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows]
     have hnoproj_cb : cbDecl.hasProjSig = Bool.false := by
       unfold LLBCSharp.FunDecl.hasProjSig
       rw [hcb_params, hcb_retTy]

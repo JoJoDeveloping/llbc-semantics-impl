@@ -648,8 +648,8 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
       (LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env))
     {cid : Nat} {bi_chan : PL.BlockId} {γ_chan γ_ch γ_res : GName}
     {Φ_child Ψ_res : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF}
-    (hm : Bool := (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows)
-    (hm_eq : hm = (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows := by rfl)
+    (hm : Bool := (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows)
+    (hm_eq : hm = (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows := by rfl)
     (Hpack_none : Φ_child none ⊢ Ψ_res none)
     (Hpack_some : ∀ r_hv retHVs,
       (if regions.isEmpty then iprop(True)
@@ -657,7 +657,8 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
          LLBCSharp.IrisWP.absMutBorrowOutputs γt_parent id
            (LLBCSharp.IrisWP.llbcLoansAt r_env (LLBCSharp.toSymbolicTy τ_Env) v_env) retHVs ∗
          LLBCSharp.IrisWP.rawShrTokBag γt_parent (LLBCSharp.IrisWP.shrTokAt r_env shrArgs)) -∗
-      Φ_child (some (r_hv, retHVs)) -∗ Ψ_res (some (r_hv, retHVs))) :
+      Φ_child (some (r_hv, retHVs)) -∗ Ψ_res (some (r_hv, retHVs)))
+    (hr_ns : ∀ r ∈ regions, r ≠ LLBCSharp.staticRegion := by decide) :
     letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
     letI : HasMagicSpecs GF SpecE := { mspecs := MSpecs γt_child }
     □ (∀ (γt' : LLBC.ThreadId) (E' : CoPset), ⌜↑LLBC.Iris.syncN ⊆ E'⌝ -∗
@@ -827,11 +828,13 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
     rcases hreg_cases with rfl | ⟨r_env, rfl⟩
     · have hcb_mut : ({ cb_sig.toSymbolicStub with
           locals := cb_locals, retVar := cb_retVar, body := cb_body } :
-          LLBCSharp.FunDecl).hasMutSignature = Bool.false := by
-        dsimp only [LLBCSharp.FunDecl.hasMutSignature, LLBC.FunSig.toSymbolicStub]
+          LLBCSharp.FunDecl).hasNonStaticMutSignature = Bool.false := by
+        dsimp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBC.FunSig.toSymbolicStub]
         rw [hsig_eq]
         dsimp only [List.map, List.any]
-        rw [hm_false_of_nil rfl, LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret_nb_sym]
+        rw [hasNonStaticMutBorrows_false_of_hasMutBorrows_false (hm_false_of_nil rfl),
+          hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+            (LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret_nb_sym)]
         decide
       have hcb_regs : ({ cb_sig.toSymbolicStub with
           locals := cb_locals, retVar := cb_retVar, body := cb_body } :
@@ -856,11 +859,13 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
         Hcinv0 Ho_chan Hcinv1 Ho_res Hpend Hsl_vs Hown_ret HΨ
     · have hcb_mut : ({ cb_sig.toSymbolicStub with
           locals := cb_locals, retVar := cb_retVar, body := cb_body } :
-          LLBCSharp.FunDecl).hasMutSignature = hm := by
-        dsimp only [LLBCSharp.FunDecl.hasMutSignature, LLBC.FunSig.toSymbolicStub]
+          LLBCSharp.FunDecl).hasNonStaticMutSignature = hm := by
+        dsimp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBC.FunSig.toSymbolicStub]
         rw [hsig_eq, hm_eq]
         dsimp only [List.map, List.any]
-        rw [LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret_nb_sym, Bool.or_false, Bool.or_false]
+        rw [hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+          (LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret_nb_sym),
+          Bool.or_false, Bool.or_false]
       have hcb_emit : ({ cb_sig.toSymbolicStub with
           locals := cb_locals, retVar := cb_retVar, body := cb_body } :
           LLBCSharp.FunDecl).emitBack = false := by
@@ -925,9 +930,10 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
         · have hsync_all := LLBCSharp.IrisWP.tyMatchesLLBC_shrLeaves_isSync henv_send_sym htm_env
           iapply (shrTokAt_send hsync_all hsm_env)
           iexact Hshr_c
-        have hmut_f : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false := hm_eq.symm
+        have hmut_f : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false := hm_eq.symm
         have hloans_nil : LLBCSharp.IrisWP.llbcLoansAt r_env (LLBCSharp.toSymbolicTy τ_Env) v_env = [] :=
-          llbcLoansAt_eq_nil_of_hasMutBorrows_false r_env hmut_f
+          LLBCSharp.IrisWP.llbcLoansAt_eq_nil_of_hasNonStaticMutBorrows_false
+            (hr_ns r_env List.mem_cons_self) v_env hmut_f
         imodintro
         ihave HΨ : Ψ_res (some (hv_ret, [])) $$ [Hshr_p HΦ_k]
         · iapply (Hpack_some hv_ret []) $$ [Hshr_p] [HΦ_k]
@@ -1923,8 +1929,8 @@ def scope2Sem (cb1Name cb2Name : LLBC.FunName) (hm1 hm2 : Bool) : LLBCSharp.FnSe
   { sig := scope2Sig r_env cb1Name cb2Name τ_Env1 τ_Env2 τ_R1 τ_R2 name
     plDecl := scope2PLDecl cb1Name cb2Name τ_Env1 τ_Env2 τ_R1 τ_R2 name
     fSem := scope2Sem cb1Name cb2Name
-      (LLBCSharp.toSymbolicTy τ_Env1).hasMutBorrows
-      (LLBCSharp.toSymbolicTy τ_Env2).hasMutBorrows }
+      (LLBCSharp.toSymbolicTy τ_Env1).hasNonStaticMutBorrows
+      (LLBCSharp.toSymbolicTy τ_Env2).hasNonStaticMutBorrows }
 
 theorem scope2Extern_wf (r_env : LLBC.RegionVar)
     (cb1Name cb2Name : LLBC.FunName) (τ_Env1 τ_Env2 τ_R1 τ_R2 : LLBC.Ty)
@@ -1974,7 +1980,8 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
       let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp;
       HasScopeMagicSpecs lp.fnEnv MSpecs)
     (henv1_noproj : (LLBCSharp.toSymbolicTy τ_Env1).hasProjTy = Bool.false := by decide)
-    (henv2_noproj : (LLBCSharp.toSymbolicTy τ_Env2).hasProjTy = Bool.false := by decide) :
+    (henv2_noproj : (LLBCSharp.toSymbolicTy τ_Env2).hasProjTy = Bool.false := by decide)
+    (hr_ns : r_env ≠ LLBCSharp.staticRegion := by decide) :
     ExternFnBodySound st (GF := GF) MSpecs lp
       (scope2Extern r_env cb1Name cb2Name τ_Env1 τ_Env2 τ_R1 τ_R2 name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
@@ -1983,16 +1990,18 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
   intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
   letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
   letI : HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
-  let hm1 := (LLBCSharp.toSymbolicTy τ_Env1).hasMutBorrows
-  let hm2 := (LLBCSharp.toSymbolicTy τ_Env2).hasMutBorrows
+  let hm1 := (LLBCSharp.toSymbolicTy τ_Env1).hasNonStaticMutBorrows
+  let hm2 := (LLBCSharp.toSymbolicTy τ_Env2).hasNonStaticMutBorrows
   have hret1_nb_sym : (LLBCSharp.toSymbolicTy τ_R1).hasBorrows = Bool.false :=
     (hasBorrows_toSymbolicTy τ_R1).trans hret1_nb
   have hret2_nb_sym : (LLBCSharp.toSymbolicTy τ_R2).hasBorrows = Bool.false :=
     (hasBorrows_toSymbolicTy τ_R2).trans hret2_nb
-  have hret1_mut_sym : (LLBCSharp.toSymbolicTy τ_R1).hasMutBorrows = Bool.false :=
-    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret1_nb_sym
-  have hret2_mut_sym : (LLBCSharp.toSymbolicTy τ_R2).hasMutBorrows = Bool.false :=
-    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret2_nb_sym
+  have hret1_mut_sym : (LLBCSharp.toSymbolicTy τ_R1).hasNonStaticMutBorrows = Bool.false :=
+    hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+      (LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret1_nb_sym)
+  have hret2_mut_sym : (LLBCSharp.toSymbolicTy τ_R2).hasNonStaticMutBorrows = Bool.false :=
+    hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+      (LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hret2_nb_sym)
   dsimp only [scope2Extern, scope2Sig, LLBC.FunSig.toSymbolicStub] at hl_llbc hl_hvs
   have hlen_llbc : i.arg_llbcs.length = 2 := by simpa using hl_llbc
   have hlen_hvs : i.arg_hvs.length = 2 := by simpa using hl_hvs
@@ -2375,8 +2384,8 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
               unfold LLBCSharp.IrisWP.funSpecPost
               rw [hi_fd, hscope_noproj]
               dsimp only [scope2Extern, scope2Sig, LLBC.FunSig.toSymbolicStub,
-                LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-                LLBCSharp.Ty.hasMutBorrows]
+                LLBCSharp.FunDecl.hasNonStaticMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
+                LLBCSharp.Ty.hasNonStaticMutBorrows]
               rw [hret1_mut_sym, hret2_mut_sym]
               simp only [Bool.or_false, Bool.false_or, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
               cases hmut_any : (hm1 || hm2) with
@@ -2403,9 +2412,9 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
                 iapply BI.BigSepL.bigSepL_singleton.mpr
                 have hmut_both : hm1 = Bool.false ∧ hm2 = Bool.false := Bool.or_eq_false_iff.mp hmut_any
                 have hloans1_nil : LLBCSharp.IrisWP.llbcLoansAt r_env (LLBCSharp.toSymbolicTy τ_Env1) v1 = [] :=
-                  llbcLoansAt_eq_nil_of_hasMutBorrows_false r_env hmut_both.1
+                  LLBCSharp.IrisWP.llbcLoansAt_eq_nil_of_hasNonStaticMutBorrows_false hr_ns v1 hmut_both.1
                 have hloans2_nil : LLBCSharp.IrisWP.llbcLoansAt r_env (LLBCSharp.toSymbolicTy τ_Env2) v2 = [] :=
-                  llbcLoansAt_eq_nil_of_hasMutBorrows_false r_env hmut_both.2
+                  LLBCSharp.IrisWP.llbcLoansAt_eq_nil_of_hasNonStaticMutBorrows_false hr_ns v2 hmut_both.2
                 simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
                 rw [show LLBCSharp.IrisWP.llbcLoansAt r_env
                       ((LLBCSharp.toSymbolicTy τ_R1).pair (LLBCSharp.toSymbolicTy τ_R2))
@@ -2590,6 +2599,7 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
               (cb_sem := cb2_sem) (τ_Env := τ_Env2) (τ_R := τ_R2) (regions := [r_env])
               hcb2_fd hcb2_sem hsig2_eq (Or.inr ⟨r_env, rfl⟩) hret2_nb henv2_send
               (fun h => by cases h) (henv_noproj := henv2_noproj) hll2 htm2 hsm2
+              (hr_ns := fun _ h => (List.mem_singleton.mp h) ▸ hr_ns)
               (cid := γ_ch2) (bi_chan := bi_chan2) (γ_chan := γ_chan2) (γ_ch := γ_ch2)
               (γ_res := γ_res2) (Φ_child := Φ2) (Ψ_res := Ψ2_res)
               (hm := hm2) (hm_eq := rfl)
@@ -2618,6 +2628,7 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
             (cb_sem := cb1_sem) (τ_Env := τ_Env1) (τ_R := τ_R1) (regions := [r_env])
             hcb1_fd hcb1_sem hsig1_eq (Or.inr ⟨r_env, rfl⟩) hret1_nb henv1_send
             (fun h => by cases h) (henv_noproj := henv1_noproj) hll1 htm1 hsm1
+            (hr_ns := fun _ h => (List.mem_singleton.mp h) ▸ hr_ns)
             (cid := γ_ch1) (bi_chan := bi_chan1) (γ_chan := γ_chan1) (γ_ch := γ_ch1)
             (γ_res := γ_res1) (Φ_child := Φ1) (Ψ_res := Ψ1_res)
             (hm := hm1) (hm_eq := rfl)

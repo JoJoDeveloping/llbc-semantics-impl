@@ -891,15 +891,13 @@ private theorem ownAbsEntryNested_extract_getBack_local {γt : LLBC.ThreadId} {M
         extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
         extraOuts extraIn extraShrOuts extraShrIn ∗ ⌜(ρ.getBack A.absId).isSome = Bool.true⌝ := by
+  refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hback, %hq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
-  isplitr []
-  · isplitl []; · iexact Hag
-    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-    isplitl []; · ipureintro; exact ⟨hback, hq, hdisj_tbl, hin_w⟩
-    iframe Hraw Hpsh Hpmut Hres Hinter
-  · ipureintro; simp [hback]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld, ⟨%hback, _⟩, _⟩
+    ipureintro; simp [hback]
+  · iintro ⟨_, %v_back, %hback, _⟩
+    ipureintro; simp [hback]
 
 private theorem extraOutsEval_perm_local (ctx : NestedResCtx GF) (prodId : AbsId)
     {xs ys : List (AbsId × (List DataVal → IProp GF))}
@@ -943,6 +941,15 @@ private theorem ownAbsEntryNested_perm_extra_local {γt : LLBC.ThreadId} {M : Co
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
         extraOuts₁ extraIn₁ extraShrOuts₁ extraShrIn₁ := by
   dsimp only [OwnAbsEntryNested]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨#Hag, %v_back, %hback, %hq, %hf, %hwf, %heo, %hei, %heso, %hesi⟩
+    isplitl []; · iexact Hag
+    iexists v_back
+    ipureintro
+    have hso : extraShrOuts₁ = [] := List.map_eq_nil_iff.mp ((heso ▸ hp_shr_out).nil_eq.symm)
+    have hsi : extraShrIn₁ = [] := List.map_eq_nil_iff.mp ((hesi ▸ hp_shr_in).nil_eq.symm)
+    exact ⟨hback, hq, hf, hwf, (heo ▸ hp_out).nil_eq.symm, (hei ▸ hp_in).nil_eq.symm, hso, hsi⟩
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hback, %hq, %hdisj_tbl, %hin⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
   isplitl []; · iexact Hag

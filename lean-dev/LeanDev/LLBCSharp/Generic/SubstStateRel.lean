@@ -2762,7 +2762,7 @@ private theorem toAbsGen_mutBorrow_projs_nil {tps : List TyParamDecl} :
   intro v As hno hta
   induction hta with
   | empty _ => intro A hA; cases hA
-  | plain _ _ _ => intro A hA; simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl⟩
+  | plain _ _ _ _ => intro A hA; simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl⟩
   | sumLeft _ ih => exact ih hno
   | sumRight _ ih => exact ih hno
   | pair _ _ _ ih₀ ih₁ =>
@@ -2771,9 +2771,9 @@ private theorem toAbsGen_mutBorrow_projs_nil {tps : List TyParamDecl} :
     rcases List.mem_append.mp hA with hm | hm
     · exact ih₀ hno.1 A hm
     · exact ih₁ hno.2 A hm
-  | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ _ =>
     intro A hA; simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl⟩
-  | sharedBorrow _ _ _ _ | mutBorrow _ _ _ _ _ _ _ | symB _ _ _ _ _ _ _ _ =>
+  | sharedBorrow _ _ _ _ _ | mutBorrow _ _ _ _ _ _ _ _ | symB _ _ _ _ _ _ _ _ _ _ =>
     simp [GVal.hasNoBorrowsOrBotGen] at hno
 
 theorem toAbsGen_erasedAbsEmptyVals {tps : List TyParamDecl} {θ : TySubst} :
@@ -2781,7 +2781,7 @@ theorem toAbsGen_erasedAbsEmptyVals {tps : List TyParamDecl} {θ : TySubst} :
       ∀ A ∈ As, A.isErased tps θ = true →
         A.vals = [] ∧ ∀ p ∈ A.projs, substGAbsProj? tps θ p = none
   | _, _, .empty _, A, hA, _ => by cases hA
-  | _, _, .plain _ _ _, A, hA, her => by
+  | _, _, .plain _ _ _ _, A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA; simp [GRegionAbs.isErased] at her
   | _, _, .sumLeft hi, A, hA, her => toAbsGen_erasedAbsEmptyVals hi A hA her
   | _, _, .sumRight hi, A, hA, her => toAbsGen_erasedAbsEmptyVals hi A hA her
@@ -2789,10 +2789,10 @@ theorem toAbsGen_erasedAbsEmptyVals {tps : List TyParamDecl} {θ : TySubst} :
     rcases List.mem_append.mp hA with hm | hm
     · exact toAbsGen_erasedAbsEmptyVals h₀ A hm her
     · exact toAbsGen_erasedAbsEmptyVals h₁ A hm her
-  | _, _, .sharedBorrow _ _ _ _, A, hA, her | _, _, .sharedLoan _ _ _ _, A, hA, her
-  | _, _, .mutLoan _ _ _ _, A, hA, her | _, _, .mutBorrow _ _ _ _ _ _ _, A, hA, her => by
+  | _, _, .sharedBorrow _ _ _ _ _, A, hA, her | _, _, .sharedLoan _ _ _ _ _, A, hA, her
+  | _, _, .mutLoan _ _ _ _ _, A, hA, her | _, _, .mutBorrow _ _ _ _ _ _ _ _, A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA; simp [GRegionAbs.isErased] at her
-  | _, _, .symB absId regions σ τ _ _ _ _, A, hA, her => by
+  | _, _, .symB absId regions σ τ _ _ _ _ _ _, A, hA, her => by
     simp only [List.mem_singleton] at hA; subst hA
     simp only [GRegionAbs.isErased, Bool.true_and, List.isEmpty_iff, List.flatMap_eq_nil_iff] at her
     refine ⟨rfl, ?_⟩
@@ -2856,7 +2856,7 @@ def synthToAbsGenITree {E : Effect} {R : Type}
     {v : GVal} → {As : List GRegionAbs} → ToAbsGen tps v As →
       ContITree E R → ContITree E R
   | _, _, .empty _, k => k
-  | _, _, .plain absId _ _, k =>
+  | _, _, .plain absId _ _ _, k =>
     fun ρ => k (ρ.setBack absId (fun _ => .ret []))
   | _, _, .sumLeft hinner, k =>
     synthToAbsGenITree expandRefMut loanOf tps θ keptIds
@@ -2873,16 +2873,16 @@ def synthToAbsGenITree {E : Effect} {R : Type}
     synthToAbsGenITree expandRefMut loanOf tps θ keptIds
       (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.panic))
       h₀ k_r
-  | _, _, .sharedBorrow absId _ _ _, k =>
+  | _, _, .sharedBorrow absId _ _ _ _, k =>
     fun ρ => k (ρ.setBack absId (fun _ => .ret []))
-  | _, _, .sharedLoan absId _ _ v, k =>
+  | _, _, .sharedLoan absId _ _ v _, k =>
     LLBCSharp.synthesizeToAbsSharedLoanITree m_u (substGValWith expandRefMut loanOf θ v) absId k
-  | _, _, .mutLoan absId _ _ _, k =>
+  | _, _, .mutLoan absId _ _ _ _, k =>
     fun ρ => k (ρ.setBack absId (fun _ => .ret []))
-  | _, _, .mutBorrow (v := v) (As := As) absId _ _ _ _ _ _, k =>
+  | _, _, .mutBorrow (v := v) (As := As) absId _ _ _ _ _ _ _, k =>
     LLBCSharp.synthesizeToAbsMutBorrowITree m_u (substGValWith expandRefMut loanOf θ v)
       (As.filterMap (substGRegionAbsWith? expandRefMut loanOf tps θ keptIds)) absId k
-  | _, _, .symB absId _ σ τ _ _ _ _, k =>
+  | _, _, .symB absId _ σ τ _ _ _ _ _ _, k =>
     let τ_c := substGTySym θ τ
     if !τ_c.hasBorrows then k
     else if expandRefMut && (match τ_c with | .refMut _ τ_in => !τ_in.hasBorrows | _ => false) then
@@ -3038,7 +3038,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
   induction h generalizing m_u k with
   | empty hplain =>
     exact .empty (substGValWith_hasNoLoansOrBorrows_of_hasNoLoansOrBorrows expandRefMut loanOf θ hplain)
-  | @plain absId regions v_p hplain =>
+  | @plain absId regions v_p hplain hnoStaticReg =>
     have hsub : substGRegionAbsWith? expandRefMut loanOf tps θ keptIds
         { absId := absId, regions := regions, vals := [v_p] } =
         some { absId := absId, regions := regions.flatMap (mapRegion tps θ),
@@ -3047,6 +3047,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
     simp only [List.filterMap_cons, hsub, List.filterMap_nil, synthToAbsGenITree]
     exact .plain absId (regions.flatMap (mapRegion tps θ))
       (substGValWith_isPlainVal_of_isPlain expandRefMut loanOf θ hplain)
+      (flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg)
   | sumLeft _ ih =>
     exact .sumLeft (ih _ hexp hdist k)
   | sumRight _ ih =>
@@ -3085,7 +3086,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
           exact hdisj A₀.absId (List.mem_map_of_mem hA₀) (hid₁ ▸ List.mem_map_of_mem hA₁)
     rw [List.filterMap_append]
     exact .pair (ih₀ _ hexp₀ hdist₀ _) (ih₁ _ hexp₁ hdist₁ k) hdisj_c
-  | sharedBorrow absId regions ℓ τ =>
+  | sharedBorrow absId regions ℓ τ hnoStaticReg =>
     have hsub : substGRegionAbsWith? expandRefMut loanOf tps θ keptIds
         { absId := absId, regions := regions, vals := [.borrowShr ℓ τ] } =
         some { absId := absId, regions := regions.flatMap (mapRegion tps θ),
@@ -3093,7 +3094,8 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
       unfold substGRegionAbsWith? GRegionAbs.isErased; simp [substGValWith]
     simp only [List.filterMap_cons, hsub, List.filterMap_nil, substGValWith, synthToAbsGenITree]
     exact .sharedBorrow absId (regions.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
-  | sharedLoan absId regions ℓ v_s =>
+      (flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg)
+  | sharedLoan absId regions ℓ v_s hnoStaticReg =>
     have hsub : substGRegionAbsWith? expandRefMut loanOf tps θ keptIds
         { absId := absId, regions := regions, vals := [.loanShr ℓ v_s] } =
         some { absId := absId, regions := regions.flatMap (mapRegion tps θ),
@@ -3102,7 +3104,8 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
     simp only [List.filterMap_cons, hsub, List.filterMap_nil, substGValWith, synthToAbsGenITree]
     exact .sharedLoan absId (regions.flatMap (mapRegion tps θ)) ℓ
       (substGValWith expandRefMut loanOf θ v_s)
-  | mutLoan absId regions ℓ τ =>
+      (flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg)
+  | mutLoan absId regions ℓ τ hnoStaticReg =>
     have hsub : substGRegionAbsWith? expandRefMut loanOf tps θ keptIds
         { absId := absId, regions := regions, vals := [.loanMut ℓ τ] } =
         some { absId := absId, regions := regions.flatMap (mapRegion tps θ),
@@ -3110,7 +3113,8 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
       unfold substGRegionAbsWith? GRegionAbs.isErased; simp [substGValWith]
     simp only [List.filterMap_cons, hsub, List.filterMap_nil, substGValWith, synthToAbsGenITree]
     exact .mutLoan absId (regions.flatMap (mapRegion tps θ)) ℓ (substGTySym θ τ)
-  | @mutBorrow ℓ v_in As_in absId regions τ hnoBor hinner hnotMem hsize hty =>
+      (flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg)
+  | @mutBorrow ℓ v_in As_in absId regions τ hnoBor hinner hnotMem hsize hty hnoStaticReg =>
     have hnil_projs := toAbsGen_mutBorrow_projs_nil hnoBor hinner
     have hexp_in : ∀ A ∈ As_in, ∀ σ τ r, GAbsProj.projBorrows σ τ [r] ∈ A.projs →
         ∀ r' ∈ τ.allExplicitRegions, r' ∈ fnRegs := by
@@ -3204,7 +3208,13 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
     exact .mutBorrow absId (regions.flatMap (mapRegion tps θ))
       (gVal_hasNoBorrowsOrBotGen_subst expandRefMut loanOf θ v_in hnoBor)
       hinner_c hnotMem_c hsz_in hty_in
-  | @symB absId regions σ τ hreg hflat hforget hregs =>
+      (flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg)
+  | @symB absId regions σ τ hreg hflat hforget hregs hnoStaticReg hnoStaticTy =>
+    have hnoStaticReg_c : (regions.flatMap (mapRegion tps θ)).contains LLBCSharp.staticRegion = false :=
+      flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg
+    have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
+      substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
+        (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
     let A : GRegionAbs :=
       { absId := absId, regions := regions, isImplicit := true,
         projs := regions.map (fun r => .projBorrows σ τ [r]) }
@@ -3249,6 +3259,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
         simp only [List.filterMap_cons, hsub, List.filterMap_nil, synthToAbsGenITree, hbor_true,
           Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte, substGValWith]
         exact .symB absId (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c
+          hnoStaticReg_c hnoStaticTy_c
       · cases hτc : substGTySym θ τ with
         | refMut ρ_c τ_in =>
           by_cases hbin : τ_in.hasBorrows = false
@@ -3284,7 +3295,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
             exact .mutBorrow absId [ρ_c] (v := .sym σ τ_in) (As := [])
               (by simp [LLBCSharp.Val.hasNoBorrowsOrBot])
               (.empty (by simp [LLBCSharp.Val.hasNoLoansOrBorrows]))
-              (by simp) rfl rfl
+              (by simp) rfl rfl (hregs_c ▸ hnoStaticReg_c)
           · have hbin_t : τ_in.hasBorrows = true := (Bool.not_eq_false _).mp hbin
             have hsub : substGRegionAbsWith? true loanOf tps θ keptIds A =
                 some { absId := absId, regions := regions.flatMap (mapRegion tps θ), vals := [],
@@ -3310,7 +3321,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
             simp only [substGValWith, hτc, hbin_t, Bool.not_true, Bool.and_false, ↓reduceIte]
             simpa [hτc] using
               LLBCSharp.ToAbsITree.symB absId (regions.flatMap (mapRegion tps θ)) σ
-                (substGTySym θ τ) hflat_c hforget_c
+                (substGTySym θ τ) hflat_c hforget_c hnoStaticReg_c hnoStaticTy_c
         | bool | int | unit | rawPtr _ | pair _ _ | sum _ _ | ref _ _ | unsafeCell _ | adt _ =>
           have hsub : substGRegionAbsWith? true loanOf tps θ keptIds A =
               some { absId := absId, regions := regions.flatMap (mapRegion tps θ), vals := [],
@@ -3337,7 +3348,7 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
           simp only [substGValWith, hτc, hbor', ↓reduceIte]
           simpa [hτc] using
             LLBCSharp.ToAbsITree.symB absId (regions.flatMap (mapRegion tps θ)) σ
-              (substGTySym θ τ) hflat_c hforget_c
+              (substGTySym θ τ) hflat_c hforget_c hnoStaticReg_c hnoStaticTy_c
 
 theorem stateRelGen_toSymbolic_substWith {E : Effect} {R : Type}
     (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
@@ -3668,11 +3679,14 @@ theorem stateRelGen_absClearValue_substWith {E : Effect} {R : Type}
 theorem stateRelGen_absTaintNoPureShr_substWith {E : Effect} {R : Type}
     (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
     (tps : List TyParamDecl) (θ : TySubst)
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false)
     {Ω_l : GState} {A : GRegionAbs}
     (hA : Ω_l.lookupAbs? A.absId = some A)
     (hfalse : A.noPureShr = false)
     (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = true)
-    (huniq : Ω_l.UniqueAbsAt A.absId) (k_r : ContITree E R) :
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hnotStatic : A.regions.contains LLBCSharp.staticRegion = false)
+    (k_r : ContITree E R) :
     LLBCSharp.StateRelITree
       (substGStateWith expandRefMut loanOf tps θ Ω_l)
       (substGStateWith expandRefMut loanOf tps θ (Ω_l.updateAbsNoPureShr A.absId true))
@@ -3693,6 +3707,15 @@ theorem stateRelGen_absTaintNoPureShr_substWith {E : Effect} {R : Type}
         unfold substGRegionAbsWith? at hsub
         simp only [hAer, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hsub
         subst hsub; exact hfalse
+      have hnotStatic_c : A_c.isStatic = false := by
+        unfold substGRegionAbsWith? at hsub
+        simp only [hAer, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hsub
+        subst hsub
+        dsimp only [LLBCSharp.RegionAbs.isStatic]
+        rw [beq_eq_false_iff_ne]
+        intro heq
+        have hfc := flatMap_mapRegion_containsStatic_false hnc hnotStatic
+        rw [heq] at hfc; cases hfc
       have hnoPureWaiter_c : ∀ C_c ∈ (substGStateWith expandRefMut loanOf tps θ Ω_l).abs,
           A_c.absId ∈ C_c.waitsOn → C_c.noPureShr = true := by
         intro C_c hC hwait
@@ -3708,7 +3731,7 @@ theorem stateRelGen_absTaintNoPureShr_substWith {E : Effect} {R : Type}
       have hfind_c' : (substGStateWith expandRefMut loanOf tps θ Ω_l).findAbs? A_c.absId = some A_c := by
         rw [hid]; exact hfind_c
       rw [substGStateWith_updateAbsNoPureShr expandRefMut loanOf tps θ hA huniq hAer, ← hid]
-      exact .absTaintNoPureShr hfind_c' hfalse_c (by rw [hid]; exact huniq_c) hnoPureWaiter_c
+      exact .absTaintNoPureShr hfind_c' hfalse_c (by rw [hid]; exact huniq_c) hnoPureWaiter_c hnotStatic_c
   · rw [substGStateWith_updateAbsNoPureShr_of_erased expandRefMut loanOf tps θ hA huniq hAer]
     exact LLBCSharp.StateRelITree.refl _ k_r
 
@@ -3718,15 +3741,15 @@ theorem toAbsGen_waits_edgeOut_nil {tps : List TyParamDecl} :
   intro v As hta
   induction hta with
   | empty _ => intro A hA; cases hA
-  | plain _ _ _ => intro A hA; simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl⟩
+  | plain _ _ _ _ => intro A hA; simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl⟩
   | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ =>
     intro A hA
     rcases List.mem_append.mp hA with h | h
     · exact ih₀ A h
     · exact ih₁ A h
-  | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _
-  | mutBorrow _ _ _ _ _ _ _ | symB _ _ _ _ _ _ _ _ =>
+  | sharedBorrow _ _ _ _ _ | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ _
+  | mutBorrow _ _ _ _ _ _ _ _ | symB _ _ _ _ _ _ _ _ _ _ =>
     intro A hA; simp only [List.mem_singleton] at hA; subst hA; exact ⟨rfl, rfl⟩
 
 theorem stateRelGen_toAbs_substWith {E : Effect} {R : Type}
@@ -3813,6 +3836,8 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
     (hregs : (∃ tp ∈ tps, ∃ r_tp, tp.noBorrows = false ∧ tp.implicitRegion = some r_tp ∧
         τ = .tvar tp.id ∧ regions = [r_tp]) ∨
       (τ.hasBorrowsOf [] = true ∧ regions = (τ.allRegionsGen tps).eraseDups))
+    (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false)
+    (hnoStaticTy : τ.mayContainStaticOf tps = false)
     (hnoWaiterChild : ∀ B ∈ Ω_l.abs, absId ∉ B.waitsOn ∧ absId ∉ B.edgeOutIds)
     (hdist : (substGTySym θ τ).hasBorrows = true →
       (substGTySym θ τ).distinctRegions = regions.flatMap (mapRegion tps θ))
@@ -3835,6 +3860,11 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
             projs := regions.map (fun r => .projBorrows σ τ [r]) }))
       k_r k_l := by
   intro Ω_c m_u k_l
+  have hnoStaticReg_c : (regions.flatMap (mapRegion tps θ)).contains LLBCSharp.staticRegion = false :=
+    flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg
+  have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
+    substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
+      (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
   let A : GRegionAbs :=
     { absId := absId, regions := regions, isImplicit := true,
       projs := regions.map (fun r => .projBorrows σ τ [r]) }
@@ -3912,7 +3942,8 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
         rw [← hsub_v]; rw [← he]; exact hlook_c
       have hres := LLBCSharp.StateRelITree.toAbs hlook_sb
         (LLBCSharp.ToAbsITree.symB (m_u := m_u) (k := k_r)
-          absId (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c)
+          absId (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c
+          hnoStaticReg_c hnoStaticTy_c)
         (by simp) (fun _ h => by simp only [List.mem_singleton] at h; subst h; exact hfresh_c)
         (fun _ h => by simp only [List.mem_singleton] at h; subst h; rfl)
       simpa [LLBCSharp.State.pushAbsList, LLBCSharp.State.pushAbs] using hres
@@ -3956,7 +3987,7 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
               absId [ρ_c] (v := .sym σ τ_in) (As := [])
               (by simp [LLBCSharp.Val.hasNoBorrowsOrBot])
               (.empty (by simp [LLBCSharp.Val.hasNoLoansOrBorrows]))
-              (by simp) rfl rfl)
+              (by simp) rfl rfl (hregs_c ▸ hnoStaticReg_c))
             (by simp) (fun _ h => by simp only [List.mem_singleton] at h; subst h; exact hfresh_c)
             (fun _ h => by
               simp only [List.mem_singleton] at h; subst h
@@ -3989,6 +4020,7 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
             simpa [substGValWith, he, hτc, hbin_t] using hlook_c
           have hto := LLBCSharp.ToAbsITree.symB (m_u := m_u) (k := k_r)
             absId (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c
+            hnoStaticReg_c hnoStaticTy_c
           rw [hτc] at hto
           have hres := LLBCSharp.StateRelITree.toAbs hlook_sb hto
             (by simp) (fun _ h => by simp only [List.mem_singleton] at h; subst h; exact hfresh_c)
@@ -4024,7 +4056,8 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
           rw [← hsub_v]; rw [← he]; exact hlook_c
         have hres := LLBCSharp.StateRelITree.toAbs hlook_sb
           (LLBCSharp.ToAbsITree.symB (m_u := m_u) (k := k_r)
-            absId (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c)
+            absId (regions.flatMap (mapRegion tps θ)) σ (substGTySym θ τ) hflat_c hforget_c
+            hnoStaticReg_c hnoStaticTy_c)
           (by simp) (fun _ h => by simp only [List.mem_singleton] at h; subst h; exact hfresh_c)
           (fun _ h => by simp only [List.mem_singleton] at h; subst h; rfl)
         simpa [LLBCSharp.State.pushAbsList, LLBCSharp.State.pushAbs] using hres
@@ -4821,17 +4854,12 @@ theorem substGStateWith_validSubstLoan (expandRefMut : Bool)
     refine Or.inr ⟨?_, fun h => absurd (hmut_iff.mp h) (by simp [hnlm]), ?_⟩
     · simp only [GState.containsLoanShr, Bool.or_eq_true, List.any_eq_true] at hshr
       rcases hshr with ⟨⟨id, v⟩, hmem, htp⟩ | ⟨A, hA, hAs⟩
-      · cases hv : v with
-        | loanShr ℓ' w =>
-          rw [hv] at htp; dsimp only at htp
-          have heq := beq_iff_eq.mp htp; subst heq
-          have hget : (substGStateWith expandRefMut loanOf tps θ Ω) id =
-              some (.loanShr ℓ (substGValWith expandRefMut loanOf θ w)) := by
-            rw [substGStateWith_lookupIdent?]
-            dsimp only [GState.lookupIdent?]
-            rw [gState_lookupIdent?_of_mem_env_nodup hnodup hmem, hv]; rfl
-          exact Or.inl ⟨id, _, hget, by simp [LLBCSharp.Val.containsLoanShr]⟩
-        | _ => rw [hv] at htp; cases htp
+      · have hget : (substGStateWith expandRefMut loanOf tps θ Ω) id =
+            some (substGValWith expandRefMut loanOf θ v) := by
+          rw [substGStateWith_lookupIdent?]
+          dsimp only [GState.lookupIdent?]
+          rw [gState_lookupIdent?_of_mem_env_nodup hnodup hmem]; rfl
+        exact Or.inl ⟨id, _, hget, (substGValWith_containsLoanShr_eq expandRefMut loanOf θ ℓ v).trans htp⟩
       · simp only [GRegionAbs.containsLoanShr, List.any_eq_true] at hAs
         obtain ⟨v, hv, htp⟩ := hAs
         have hner : A.isErased tps θ = false := by
@@ -4846,15 +4874,10 @@ theorem substGStateWith_validSubstLoan (expandRefMut : Bool)
           unfold substGRegionAbsWith? at hs
           simp only [hner, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hs
           subst hs
-          cases hv_eq : v with
-          | loanShr ℓ' w =>
-            rw [hv_eq] at htp; dsimp only at htp
-            have heq := beq_iff_eq.mp htp; subst heq
-            simp only [LLBCSharp.RegionAbs.containsLoanShr, List.any_eq_true]
-            exact ⟨.loanShr ℓ (substGValWith expandRefMut loanOf θ w),
-              List.mem_append.mpr (Or.inl (List.mem_map.mpr ⟨.loanShr ℓ w, hv_eq ▸ hv, rfl⟩)),
-              by simp [LLBCSharp.Val.containsLoanShr]⟩
-          | _ => rw [hv_eq] at htp; cases htp
+          simp only [LLBCSharp.RegionAbs.containsLoanShr, List.any_eq_true]
+          exact ⟨substGValWith expandRefMut loanOf θ v,
+            List.mem_append.mpr (Or.inl (List.mem_map.mpr ⟨v, hv, rfl⟩)),
+            (substGValWith_containsLoanShr_eq expandRefMut loanOf θ ℓ v).trans htp⟩
     · rintro (⟨id, vc, hget, hbm⟩ | ⟨Ac, hAc, hbm⟩)
       · rw [substGStateWith_lookupIdent?] at hget
         cases hl : Ω.lookupIdent? id with
@@ -4907,7 +4930,7 @@ theorem mergeAbsGen_invariants :
       (∀ e ∈ A.edgeOutIds, e ∈ A₀.edgeOutIds ∨ e ∈ A₁.edgeOutIds) := by
   intro A₀ A₁ A h
   induction h with
-  | union A₀ A₁ absId _ hsame =>
+  | union A₀ A₁ absId _ hsame _ =>
     refine ⟨hsame.1 ▸ rfl, hsame.1, ?_, ?_, ?_, ?_, ?_⟩
     · intro r; simp only [List.mem_eraseDups, List.mem_append]
     · intro v hv; exact List.mem_append.mp hv
@@ -5411,7 +5434,4 @@ theorem substGStateWith_mergeAbsWaits_erased_eq (expandRefMut : Bool)
           cases substGRegionAbsWith? expandRefMut loanOf tps θ keptIds_l B with
           | none => exact hih
           | some _ => exact congrArg (_ :: ·) hih
-
-
-
 

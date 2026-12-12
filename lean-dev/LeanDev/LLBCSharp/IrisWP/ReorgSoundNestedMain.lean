@@ -1287,17 +1287,23 @@ theorem OwnAbsEntryNested.releaseProj'_n {hlc : HasLC} {GF : BundledGFunctors}
       OwnAbsEntryNested γt M L S S_sym ρ' ctx q_req f_out { A with projs := pre ++ suf }
         extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
-  iintro Hrs Hrm ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hlook, %hq, %happ, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  have hvb : v_back = backAnc := by rw [hback_old] at hlook; cases hlook; rfl
-  subst v_back
-  isplitl []; · iexact Hag
-  iexists (wrapBackSlotNested (A.pendingProjLoansData ++ A.childOutSlotData ctx.edgeChildTys) link dv_child backAnc),
-    rawHeld, appliedTable, iprop(ResShr ∗ projShrHeld), iprop(ResMut ∗ projMutHeld), resHeld
-  isplitl []; · ipureintro; exact ⟨hback_new, hq, happ, hex⟩
-  iframe Hraw Hrs Hpsh Hrm Hpmh Hres
-  iapply (InterpAbsNested.releaseProj_n hprojs hgb hlink_before hlink_after hlink_ancSlot hlink_dty
-    huniqSlot hnd hres_shr hres_mut hnot_loan) $$ Hinterp
+  have hisStatic : ({ A with projs := pre ++ suf } : RegionAbs).isStatic = A.isStatic := rfl
+  rw [hisStatic]
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro Hrs Hrm ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hlook, %hq, %happ, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    have hvb : v_back = backAnc := by rw [hback_old] at hlook; cases hlook; rfl
+    subst v_back
+    isplitl []; · iexact Hag
+    iexists (wrapBackSlotNested (A.pendingProjLoansData ++ A.childOutSlotData ctx.edgeChildTys) link dv_child backAnc),
+      rawHeld, appliedTable, iprop(ResShr ∗ projShrHeld), iprop(ResMut ∗ projMutHeld), resHeld
+    isplitl []; · ipureintro; exact ⟨hback_new, hq, happ, hex⟩
+    iframe Hraw Hrs Hpsh Hrm Hpmh Hres
+    iapply (InterpAbsNested.releaseProj_n hprojs hgb hlink_before hlink_after hlink_ancSlot hlink_dty
+      huniqSlot hnd hres_shr hres_mut hnot_loan) $$ Hinterp
+  · iintro _ _ ⟨_, %_, _, _, _, %hwf, _⟩
+    have hp := ((RegionAbs.staticWFExt_iff A).mp hwf).1
+    rw [hprojs] at hp; simp at hp
 
 theorem InterpAbsNested.releaseProjEmpty_n {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -1526,13 +1532,19 @@ theorem OwnAbsEntryNested.releaseProjEmpty_n {hlc : HasLC} {GF : BundledGFunctor
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out { A with projs := pre ++ suf }
         extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
-  iintro Hrs ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    %hpure, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl []; · iexact Hag
-  iexists v_back, rawHeld, appliedTable, iprop(ResShr ∗ projShrHeld), projMutHeld, resHeld
-  isplitl []; · ipureintro; exact hpure
-  iframe Hraw Hrs Hpsh Hpmh Hres
-  iapply (InterpAbsNested.releaseProjEmpty_n hprojs hgb hres_shr) $$ Hinterp
+  have hisStatic : ({ A with projs := pre ++ suf } : RegionAbs).isStatic = A.isStatic := rfl
+  rw [hisStatic]
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro Hrs ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      %hpure, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl []; · iexact Hag
+    iexists v_back, rawHeld, appliedTable, iprop(ResShr ∗ projShrHeld), projMutHeld, resHeld
+    isplitl []; · ipureintro; exact hpure
+    iframe Hraw Hrs Hpsh Hpmh Hres
+    iapply (InterpAbsNested.releaseProjEmpty_n hprojs hgb hres_shr) $$ Hinterp
+  · iintro _ ⟨_, %_, _, _, _, %hwf, _⟩
+    have hp := ((RegionAbs.staticWFExt_iff A).mp hwf).1
+    rw [hprojs] at hp; simp at hp
 
 private theorem OwnStateNestedOpen.updateAbsProjs_setBack {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -1728,7 +1740,7 @@ private theorem OwnStateNestedOpen.updateAbsProjs {hlc : HasLC} {GF : BundledGFu
       iapply (OwnAbsEntryNested.congr_env (A := { A with projs := projs' }) (hback_eq A.absId)) $$ HA'
     · iapply (OwnStateNestedOpen.congr_env (ρ := ρ.setBack A.absId back) (ρ' := ρ)
         (fun _ _ => rfl) (fun _ _ _ _ => rfl)
-        (fun B _ => (hback_eq B.absId).symm)) $$ Hst'
+        (fun B _ => by split <;> simp [hback_eq B.absId])) $$ Hst'
 
 private theorem inSlotData_nodup_rename (A : RegionAbs) (σ_old σ_new : LLBCSharp.SymId)
     (hnd : A.inSlotData.Nodup)

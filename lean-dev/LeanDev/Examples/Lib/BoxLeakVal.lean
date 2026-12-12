@@ -1,4 +1,6 @@
 import LeanDev.LinkedProg
+import LeanDev.LinkedProgNested
+import LeanDev.LinkedProgNestedLift
 import LeanDev.UnsafeAutomationProj
 
 /-!
@@ -162,12 +164,18 @@ theorem boxLeakValExternOf_isFlatWF {Eff : LeanDev.ITree.Effect}
   have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
   have hsnm := hasSelfNestedMut_false_of_hasBorrows_false hnb_sym
   have hcol := collectNestedOuterRegions_eq_nil_of_hasBorrows_false 0 hnb_sym
+  have hcr_st : (LLBCSharp.toSymbolicTy τ).containsRegion LLBCSharp.staticRegion = Bool.false :=
+    LLBCSharp.Ty.containsRegion_false_of_hasBorrows_false LLBCSharp.staticRegion hnb_sym
+  have hsh_st : (LLBCSharp.toSymbolicTy τ).staticShapeOk = Bool.true :=
+    LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb_sym
   dsimp only [ExternFun.isFlatWF, boxLeakValExternOf, boxLeakValSigOf, LLBC.FunSig.toSymbolicStub]
-  simp [LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
+  simp [LLBCSharp.FunDecl.regionsStaticWF, LLBCSharp.Ty.staticShapeOk,
+    LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
     LLBCSharp.outerRegionsOfInner, LLBCSharp.hasSelfNestedMut,
     LLBCSharp.toSymbolicTy, LLBCSharp.Ty.collectNestedOuterRegions,
     LLBCSharp.Ty.hasSelfNestedMut, LLBCSharp.Ty.allRegions,
-    hnb, hsnm, har, hcol]
+    hnb_sym, hsnm, har, hcol, hcr_st, hsh_st]
 
 private theorem wp_box_leak_val_pl_body {hlc : HasLC} {st : _root_.Iris.Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [PL.Iris.PLGS hlc GF]
@@ -372,10 +380,10 @@ theorem boxLeakValExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stu
     · iapply (ownVal_borrowMut_intro γt ℓ_0 ⟨bi, 0⟩ v_x_llbc) $$ Haddr_0 Hcells
     have hi_fd_proj : i.fd.hasProjSig = Bool.false := by
       rw [hi_fd]; exact hproj_false
-    have hi_fd_mut : i.fd.hasMutSignature = Bool.true := by
+    have hi_fd_mut : i.fd.hasNonStaticMutSignature = Bool.true := by
       rw [hi_fd]
-      simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-        LLBCSharp.Ty.hasMutBorrows, LLBCSharp.toSymbolicTy]
+      simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasNonStaticMutSignature,
+        LLBCSharp.Ty.hasNonStaticMutBorrows, LLBCSharp.toSymbolicTy]
     unfold LLBCSharp.IrisWP.funSpecPost
     simp only [hi_fd_proj, hi_fd_mut, Bool.false_eq_true, ↓reduceIte]
     rw [hi_fd]
@@ -423,5 +431,279 @@ theorem boxLeakValExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stu
     iframe HΨ_p Hraw
     dsimp only [LLBCSharp.IrisWP.absMutBorrowOutputs]
     ipureintro; trivial
+
+/-! ## 3. True `'static` `Box::leak` (`boxLeakStatic*`) with `0` Backward Closures -/
+
+/-- Regionless `'static`-returning `Box::leak` signature:
+    `fn name(x : τ) -> &'static mut τ` (`regions := []`, `emitBack := false`). -/
+@[reducible] def boxLeakStaticSigOf (τ : LLBC.Ty) (name : String := "box_leak_val") : LLBC.FunSig :=
+  { name := name
+    regions := []
+    params := [("x", τ)]
+    retTy := .refMut LLBCSharp.staticRegion τ
+    emitBack := Bool.false }
+
+/-- `ITree` semantics of `boxLeakStaticSigOf`: returns `(hv_x, [])` with `0` backward closures. -/
+def boxLeakStaticSem {Eff : LeanDev.ITree.Effect} : LLBCSharp.FnSem Eff
+  | [hv_x] => ITree.ret (hv_x, [])
+  | _ => ITree.panic
+
+/-- Stage 1a `ExternFun Eff` packager for `boxLeakStaticSigOf`. -/
+@[reducible] def boxLeakStaticExternOf {Eff : LeanDev.ITree.Effect}
+    (τ : LLBC.Ty) (name : String := "box_leak_val") : ExternFun Eff :=
+  { sig := boxLeakStaticSigOf τ name
+    plDecl := boxLeakValPLDeclOf τ name
+    fSem := boxLeakStaticSem }
+
+theorem boxLeakStaticExternOf_wellFormed {Eff : LeanDev.ITree.Effect}
+    (τ : LLBC.Ty) (name : String := "box_leak_val") :
+    (boxLeakStaticExternOf (Eff := Eff) τ name).WellFormed :=
+  ⟨⟨rfl, rfl, rfl, by
+    dsimp only [boxLeakStaticExternOf, boxLeakValPLDeclOf, List.map, List.cons_append]
+    decide⟩,
+    List.nodup_nil⟩
+
+theorem boxLeakStaticExternOf_isFlatWF {Eff : LeanDev.ITree.Effect}
+    (τ : LLBC.Ty) (hnb : τ.hasBorrows = Bool.false) (name : String := "box_leak_val")
+    (hnoRaw : (LLBCSharp.toSymbolicTy τ).noRawPtrRegions = Bool.true := by decide) :
+    (boxLeakStaticExternOf (Eff := Eff) τ name).isFlatWF = Bool.true := by
+  have hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false :=
+    (hasBorrows_toSymbolicTy τ).trans hnb
+  have har := allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
+  have hsnm := hasSelfNestedMut_false_of_hasBorrows_false hnb_sym
+  have hcr_st : (LLBCSharp.toSymbolicTy τ).containsRegion LLBCSharp.staticRegion = Bool.false :=
+    LLBCSharp.Ty.containsRegion_false_of_hasBorrows_false LLBCSharp.staticRegion hnb_sym
+  have hsh_st : (LLBCSharp.toSymbolicTy τ).staticShapeOk = Bool.true :=
+    LLBCSharp.Ty.staticShapeOk_of_hasBorrows_false hnb_sym
+  dsimp only [ExternFun.isFlatWF, boxLeakStaticExternOf, boxLeakStaticSigOf, LLBC.FunSig.toSymbolicStub]
+  simp [LLBCSharp.FunDecl.regionsStaticWF, LLBCSharp.Ty.staticShapeOk,
+    LLBCSharp.Ty.nonStaticRegions, LLBCSharp.Stmt.staticShapeOk,
+    LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.hasSelfNestedMut,
+    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasSelfNestedMut, LLBCSharp.Ty.allRegions,
+    hnb_sym, hnoRaw, hsnm, har, hcr_st, hsh_st]
+
+theorem boxLeakStaticExternOf_funDeclNestedSigWF {Eff : LeanDev.ITree.Effect}
+    (τ : LLBC.Ty) (hnb : τ.hasBorrows = Bool.false) (name : String := "box_leak_val")
+    (hnoRaw : (LLBCSharp.toSymbolicTy τ).noRawPtrRegions = Bool.true := by decide) :
+    funDeclNestedSigWF (boxLeakStaticExternOf (Eff := Eff) τ name).toNested.toSymbolicStub = Bool.true :=
+  ExternFun.funDeclNestedSigWF_of_isFlatWF (boxLeakStaticExternOf_isFlatWF τ hnb name hnoRaw)
+
+theorem boxLeakStaticExternOf_toNested_wellFormed {Eff : LeanDev.ITree.Effect}
+    (τ : LLBC.Ty) (hnb : τ.hasBorrows = Bool.false) (name : String := "box_leak_val")
+    (hnoRaw : (LLBCSharp.toSymbolicTy τ).noRawPtrRegions = Bool.true := by decide) :
+    (boxLeakStaticExternOf (Eff := Eff) τ name).toNested.WellFormed :=
+  ExternFun.toNested_wellFormed (boxLeakStaticExternOf_wellFormed τ name)
+    (boxLeakStaticExternOf_isFlatWF τ hnb name hnoRaw)
+
+private theorem boxLeakStaticSig_hasNonStaticMutSignature_false (τ : LLBC.Ty)
+    (hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
+    (boxLeakStaticSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false := by
+  have hmut_sym : (LLBCSharp.toSymbolicTy τ).hasMutBorrows = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hnb_sym
+  have hns_sym : (LLBCSharp.toSymbolicTy τ).hasNonStaticMutBorrows = Bool.false :=
+    hasNonStaticMutBorrows_false_of_hasMutBorrows_false hmut_sym
+  dsimp only [boxLeakStaticSigOf, LLBC.FunSig.toSymbolicStub,
+    LLBCSharp.FunDecl.hasNonStaticMutSignature]
+  simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, hns_sym]
+
+private theorem boxLeakStatic_body_lwp {hlc : HasLC} {st : _root_.Iris.Stuckness}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} (MSpecs : LLBC.ThreadId → MagicSpecs GF Eff)
+    {prog : LLBCSharp.Prog} (τ : LLBC.Ty) (hnb : τ.hasBorrows = Bool.false)
+    {name : String} (γt : LLBC.ThreadId) (E : CoPset)
+    (i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog)
+    (hi_fd : i.fd = (boxLeakStaticSigOf τ name).toSymbolicStub)
+    (hl_llbc : i.arg_llbcs.length = 1)
+    (hl_hvs : i.arg_hvs.length = 1)
+    (htm : List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+      (boxLeakStaticSigOf τ name).toSymbolicStub.params (i.arg_llbcs.zip i.arg_hvs)) :
+    let _ : HasMagicSpecs GF Eff := { mspecs := MSpecs γt };
+    ⊢@{IProp GF}
+      ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
+        ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) -∗
+      wpWith (MSpecs γt) E i.Φ_panic (boxLeakStaticSem i.arg_hvs) i.Ψ_itree -∗
+      ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
+        ⌜paramBlocks.length = i.arg_pls.length ∧
+          localBlocks'.length = (boxLeakValPLDeclOf τ name).locals.length ∧
+          (∀ x, calleeEnv x =
+            PL.lookupVarBlock
+              ((boxLeakValPLDeclOf τ name).params.zip paramBlocks ++
+                ((boxLeakValPLDeclOf τ name).retVar, retBlock) ::
+                  ((boxLeakValPLDeclOf τ name).locals.map Prod.fst).zip localBlocks') x)⌝ -∗
+        (retBlock ↦sz (boxLeakValPLDeclOf τ name).retSz) -∗
+        (⟨retBlock, 0⟩ ↦slice (List.replicate (boxLeakValPLDeclOf τ name).retSz .bot)) -∗
+        PL.Iris.ownBlocks (paramBlocks.zip i.arg_pls ++
+          localBlocks'.zip ((boxLeakValPLDeclOf τ name).locals.map (fun p => List.replicate p.2 .bot))) -∗
+        LLBC.Iris.LWP γt
+          (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock (boxLeakValPLDeclOf τ name).retSz
+            (PL.Iris.toRuntimeStmt calleeEnv (boxLeakValPLDeclOf τ name).body))
+          st E (@funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt } prog i) := by
+  letI : HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
+  have hnb_sym : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false :=
+    (hasBorrows_toSymbolicTy τ).trans hnb
+  have hlen_pls : i.arg_pls.length = 1 := by
+    have h := i.hlen_pls
+    rw [hi_fd] at h
+    simpa [boxLeakStaticSigOf, LLBC.FunSig.toSymbolicStub] using h
+  obtain ⟨vs_x, hvs_in⟩ := list_exists_1_of_len_eq hlen_pls
+  obtain ⟨v_x_llbc, hv_in_llbc⟩ := list_exists_1_of_len_eq hl_llbc
+  obtain ⟨hv_x, hhvs_eq⟩ := list_exists_1_of_len_eq hl_hvs
+  rw [hv_in_llbc, hhvs_eq] at htm
+  simp only [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, List.map,
+    List.zip_cons_cons, List.zip_nil_left] at htm
+  cases htm with
+  | cons htm_x _ =>
+    have hplain_x : OwnPlainValTy (LLBCSharp.toSymbolicTy τ) v_x_llbc hv_x :=
+      LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb_sym htm_x
+    have href : (LLBCSharp.toSymbolicTy τ).hasRef = Bool.false :=
+      LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_sym
+    iintro Hargs Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
+      %hframe Hret_sz Hret_sl Hblocks
+    rcases hframe with ⟨hlen_pb, hlen_lb, henv⟩
+    rw [hvs_in] at hlen_pb
+    obtain ⟨b_x, rfl⟩ := list_exists_1_of_len_eq hlen_pb
+    obtain ⟨b_blk, rfl⟩ := list_exists_1_of_len_eq hlen_lb
+    have henv' : ∀ y, calleeEnv y = PL.lookupVarBlock
+        [("x", b_x), ("ret", retBlock), ("blk", b_blk)] y := by
+      intro y; simpa [boxLeakValPLDeclOf] using henv y
+    have hx_lu : calleeEnv "x" = some b_x := by
+      simpa [PL.Iris.lookupVarBlock] using henv' "x"
+    have hblk_lu : calleeEnv "blk" = some b_blk := by
+      simpa [PL.Iris.lookupVarBlock] using henv' "blk"
+    have hret_lu : calleeEnv "ret" = some retBlock := by
+      simpa [PL.Iris.lookupVarBlock] using henv' "ret"
+    irevert Hargs
+    rw [hvs_in, hv_in_llbc]
+    simp only [List.zip_cons_cons, List.zip_nil_left]
+    iintro Hargs
+    icases _root_.Iris.BI.BigSepL.bigSepL_cons.mp $$ Hargs with ⟨⟨_, Hown_x⟩, _⟩
+    iunfold LLBC.Iris.ownVal at Hown_x
+    icases Hown_x with ⟨Hc_x, Hno_x⟩
+    ihave %hlen_cx := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_x
+    ihave Hown_x : LLBC.Iris.ownVal γt v_x_llbc vs_x $$ [Hc_x Hno_x]
+    · iunfold LLBC.Iris.ownVal; iframe Hc_x Hno_x
+    have hsz_x : vs_x.length = τ.sizeof :=
+      hlen_cx.trans (hplain_x.sizeof_eq.trans (sizeof_toSymbolicTy τ))
+    have hpos_x : 0 < τ.sizeof := τ.sizeof_pos
+    have hne_x : vs_x ≠ [] := by intro h; rw [h, List.length_nil] at hsz_x; omega
+    irevert Hblocks
+    dsimp only [boxLeakValPLDeclOf]
+    simp only [List.cons_append, List.nil_append, List.map,
+      List.zip_cons_cons, List.zip_nil_left, List.replicate]
+    iintro Hblocks
+    irevert Hwp
+    rw [hhvs_eq]
+    dsimp only [boxLeakStaticSem]
+    rw [LeanDev.ITree.Iris.wpWith_ret]
+    iintro HΨ_fupd
+    iapply LLBC.Iris.lwp_of_wp
+    have hpl := wp_box_leak_val_pl_body (GF := GF) (st := st) (E := E)
+      (Φ := funSpecPost γt E i) (name := name) hsz_x hne_x hx_lu hblk_lu hret_lu
+    dsimp only [boxLeakValPLDeclOf] at hpl
+    iapply hpl $$ Hret_sz Hret_sl Hblocks
+    iintro !> %bi _Hbi_sz Hbi_sl
+    imod (LLBC.Iris.loanAddrTok_alloc ⟨bi, 0⟩) with ⟨%ℓ_0, #Haddr_0⟩
+    imodintro
+    ihave Hcells : LLBC.Iris.ownValCells γt ⟨bi, 0⟩ v_x_llbc $$ [Hbi_sl Hown_x]
+    · iapply (LLBC.Iris.ownValCells_iff_ownVal hplain_x.to_ownPlainVal.hasOuterLoan_false).mpr
+      iexists vs_x; iframe Hbi_sl Hown_x
+    ihave Hret_own : LLBC.Iris.ownVal γt (.borrowMut ℓ_0 v_x_llbc) [.ptr ⟨bi, 0⟩] $$ [Hcells]
+    · iapply (ownVal_borrowMut_intro γt ℓ_0 ⟨bi, 0⟩ v_x_llbc) $$ Haddr_0 Hcells
+    have hi_fd_mut : i.fd.hasNonStaticMutSignature = Bool.false := by
+      rw [hi_fd]; exact boxLeakStaticSig_hasNonStaticMutSignature_false τ hnb_sym name
+    unfold LLBCSharp.IrisWP.funSpecPost
+    simp only [hi_fd_mut, Bool.false_eq_true, ↓reduceIte]
+    rw [hi_fd]
+    dsimp only [boxLeakStaticSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
+    have htm_ret : TyMatchesLLBC (.refMut LLBCSharp.staticRegion (LLBCSharp.toSymbolicTy τ))
+        (.borrowMut ℓ_0 v_x_llbc) hv_x :=
+      .mut hnb_sym hplain_x
+    have hleaves_ret :
+        LLBCSharp.IrisWP.llbcShrLeaves (.refMut LLBCSharp.staticRegion (LLBCSharp.toSymbolicTy τ))
+          (.borrowMut ℓ_0 v_x_llbc) hv_x = [] := by
+      simp [LLBCSharp.IrisWP.llbcShrLeaves, href]
+    iexists (.borrowMut ℓ_0 v_x_llbc), hv_x, [], []
+    isplitl []
+    · ipureintro
+      refine ⟨rfl, ?_, rfl, ?_, htm_ret, rfl, hleaves_ret ▸ .nil⟩
+      · simp [LLBC.Val.isLLBC, hplain_x.to_ownPlainVal.isLLBC]
+      · simp [LLBC.Val.sizeof, LLBCSharp.Ty.sizeof]
+    isplitl [Hret_own]; · iexact Hret_own
+    isplitl []
+    · dsimp only [rawShrTokBag, List.map]; ipureintro; trivial
+    isplitl [HΨ_fupd]; · iexact HΨ_fupd
+    dsimp only [List.zip, List.zipWith, List.map]
+    iapply BI.BigSepL.bigSepL_nil.mpr
+    ipureintro; trivial
+
+/-- Stage 1a `ExternFnBodySound` proof for true `'static` `boxLeakStaticExternOf`. -/
+theorem boxLeakStaticExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stuckness}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} (MSpecs : LLBC.ThreadId → MagicSpecs GF Eff)
+    {lp : LinkedProg Eff} (τ : LLBC.Ty) (hnb : τ.hasBorrows = Bool.false)
+    {name : String} (hfind : lp.fnEnv name = some (boxLeakStaticExternOf τ name).fSem) :
+    let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
+    ExternFnBodySound st (GF := GF) MSpecs lp (boxLeakStaticExternOf τ name) := by
+  letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
+  refine externFnBodySound_of_fSem (ef := boxLeakStaticExternOf τ name) hfind ?_
+  intro _ γt E _hsub i _hi_fn hi_fd hl_llbc hl_hvs htm _hshr
+  iintro #_Hprog #_Hall Hargs _Htoks Hwp
+  iapply (boxLeakStatic_body_lwp MSpecs τ hnb γt E i hi_fd
+    (by simpa [boxLeakStaticSigOf] using hl_llbc)
+    (by simpa [boxLeakStaticSigOf] using hl_hvs) htm) $$ Hargs Hwp
+
+/-- Stage 1b/2b `ExternFnBodySoundNested` proof for true `'static` `(boxLeakStaticExternOf τ name).toNested`
+    requiring only `(hnoBor : τ.hasBorrows = Bool.false)` and `lp.fnEnv` lookup (`0` backward closures). -/
+theorem boxLeakStaticExternOf_externFnBodySoundNested {hlc : HasLC} {st : _root_.Iris.Stuckness}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} (MSpecs : LLBC.ThreadId → MagicSpecs GF Eff)
+    {lp : LinkedProgNested Eff} (τ : LLBC.Ty) (hnoBor : τ.hasBorrows = Bool.false)
+    {name : String} (hfind : lp.fnEnv name = some (boxLeakStaticExternOf τ name).fSem) :
+    let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
+    ExternFnBodySoundNested st (GF := GF) MSpecs lp (boxLeakStaticExternOf τ name).toNested := by
+  letI : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
+  intro _ γt E _hsub
+  letI : HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
+  intro i hi_fn hi_fd
+  have hstub_eq : (boxLeakStaticExternOf (Eff := Eff) τ name).toNested.toSymbolicStub =
+      (boxLeakStaticSigOf τ name).toSymbolicStub := rfl
+  rw [hstub_eq] at hi_fd
+  have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by rw [hi_fd]; rfl
+  let i₀ : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg :=
+    ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
+      i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩
+  iintro #_Hprog #_Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
+    %hframe Hret_sz Hret_sl Hblocks
+  unfold funSpecPreBodyNested
+  simp only [hflat_i, ↓reduceIte]
+  icases Hpre with ⟨%f_sem, %⟨hfn, hl_llbc, hl_hvs, _, htm, _⟩, Hargs, _Htoks, Hwp⟩
+  rw [hi_fn, show (boxLeakStaticExternOf (Eff := Eff) τ name).toNested.sig.name = name from rfl,
+    hfind] at hfn
+  cases hfn
+  rw [hi_fd] at hl_llbc hl_hvs htm
+  rw [funSpecPostNested_eq_funSpecPost γt E i hflat_i]
+  dsimp only [ExternFun.toNested_plDecl]
+  iapply (boxLeakStatic_body_lwp MSpecs τ hnoBor γt E i₀ hi_fd
+    (by simpa [boxLeakStaticSigOf, LLBC.FunSig.toSymbolicStub] using hl_llbc)
+    (by simpa [boxLeakStaticSigOf, LLBC.FunSig.toSymbolicStub] using hl_hvs) htm) $$
+    Hargs Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock %hframe Hret_sz Hret_sl Hblocks
+
+/-- Convenience variant of `boxLeakStaticExternOf_externFnBodySoundNested` deriving `lp.fnEnv`
+    lookup from `(lp.allSigs.map (·.name)).Nodup` and membership in `lp.externFuns`. -/
+theorem boxLeakStaticExternOf_externFnBodySoundNested_of_mem {hlc : HasLC} {st : _root_.Iris.Stuckness}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} (MSpecs : LLBC.ThreadId → MagicSpecs GF Eff)
+    {lp : LinkedProgNested Eff} (τ : LLBC.Ty) (hnoBor : τ.hasBorrows = Bool.false)
+    {name : String} (hnodup : (lp.allSigs.map (·.name)).Nodup)
+    (hmem : (boxLeakStaticExternOf (Eff := Eff) τ name).toNested ∈ lp.externFuns) :
+    let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
+    ExternFnBodySoundNested st (GF := GF) MSpecs lp (boxLeakStaticExternOf τ name).toNested := by
+  have hnd_all : (lp.safeFuns.map (fun s => s.decl.name) ++
+      lp.externFuns.map (fun e => e.sig.name)).Nodup := by
+    simpa [LinkedProgNested.allSigs, List.map_append, List.map_map, Function.comp_def] using hnodup
+  have hnd_ext : (lp.externFuns.map (fun e => e.sig.name)).Nodup :=
+    (List.nodup_append.mp hnd_all).2.1
+  exact boxLeakStaticExternOf_externFnBodySoundNested MSpecs τ hnoBor
+    (lp.fnEnv_extern hnd_ext hmem)
 
 end LeanDev.LLBC.BoxLeakValLib

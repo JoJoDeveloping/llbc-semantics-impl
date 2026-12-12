@@ -188,18 +188,20 @@ theorem NestedReorgBaseWF.preserves_endSharedLoan {Eff : LeanDev.ITree.Effect}
     (hupd : Ω.update h v = some Ω')
     (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
     (huniq : h.UniqueAbsIn Ω)
-    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false)
+    (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true) :
     NestedReorgBaseWF Ω' ρ := by
   let k : ContITree Eff Unit := fun _ => LeanDev.ITree.ITree.ret ()
   have hreorg : ReorgITreeM (E := Eff) .llbcSharp Ω Ω' k (applyReorgEndShrLoanITree Ω h k) :=
-    .endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr
+    .endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr hnotTopStatic
   obtain ⟨h1, h2, h3, h4, h5⟩ := hwf.to_step_loanShr (hreorg := hreorg)
-    (.endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr)
+    (.endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr hnotTopStatic)
   refine ⟨h1, h2, h3, h4, h5, fun σ τ hc => ?_,
     hwf.projWF.preserves_endSharedLoan hwf.wf.allUniqueAbs hlook hupd,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF,
     PendingProjWF.of_update_loanShr hwf.pendingProjWF hwf.wf.allUniqueAbs hlook hupd,
-    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_⟩
+    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · rcases stateContainsSymWithTy_of_update hwf.wf.allUniqueAbs hupd hc with h₀ | hv
     · exact hwf.symWT σ τ h₀
     · exact hwf.symWT σ τ (stateContainsSymWithTy_of_lookup hlook (by simpa [valContainsSymWithTy] using hv))
@@ -950,18 +952,24 @@ private theorem OwnAbsListNested.congr_shrCtx_vals {γt : LLBC.ThreadId} {M : Co
   refine BI.BigSepL.bigSepL_mono fun {k A} hget => ?_
   have hA := List.mem_of_getElem? hget
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hback, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
-  isplitl []
-  · iapply (TriplesAddrAgree.transfer fun ℓ_s p ℓ hT => by
+  have htr : TriplesAddrAgree (GF := GF) L S (NestedShrTriple A.vals) ⊢
+      TriplesAddrAgree L S' (NestedShrTriple A.vals) :=
+    TriplesAddrAgree.transfer fun ℓ_s p ℓ hT => by
       obtain ⟨z, hz, hzt⟩ := hT
       refine ⟨ℓ_s, ℓ, ⟨z, hz, hzt⟩, rfl, rfl, hS A hA ℓ_s ?_⟩
       simp only [RegionAbs.containsValsLoan, List.any_eq_true]
-      exact ⟨z, hz, Val.containsLoan_of_containsLoanShr (valShrTriples_containsLoanShr hzt).1⟩) $$ Hag
-  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []; · ipureintro; exact ⟨hback, hq, hdisj, hexIn⟩
-  iframe Hraw Hpsh Hpmut Hres
-  iapply (InterpAbsNested.congr_shrCtx_vals (hS A hA) hq); iexact Hinter
+      exact ⟨z, hz, Val.containsLoan_of_containsLoanShr (valShrTriples_containsLoanShr hzt).1⟩
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hback, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
+    isplitl []; · iapply htr $$ Hag
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []; · ipureintro; exact ⟨hback, hq, hdisj, hexIn⟩
+    iframe Hraw Hpsh Hpmut Hres
+    iapply (InterpAbsNested.congr_shrCtx_vals (hS A hA) hq); iexact Hinter
+  · iintro ⟨#Hag, %v_back, %hpure⟩
+    isplitl []; · iapply htr $$ Hag
+    iexists v_back; ipureintro; exact hpure
 
 private theorem bigSepL_OwnAbsEntryNested_frac_none {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -1211,11 +1219,12 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     (hwf : NestedReorgBaseWF Ω ρ) (hia : h.insideAbs = Bool.true)
     (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
     (hupd : Ω.update h v = some Ω') (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω)
-    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false)
+    (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true) :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       |={M}=> ⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext := by
   obtain ⟨hv_no, hno_shr', hfind', hc_ne, hc_br, hno_vals'⟩ := endShrLoan_pure_facts hwf hlook hnoBor hupd huniq
-  have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr
+  have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq hnoTopBsr hnotTopStatic
   obtain ⟨absId, idx, A, v_r, v_r', _, hfA, hidx, hlt, hvl, hvu, rfl⟩ := abs_lookup_update_of_insideAbs_true hia hlook hupd
   have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfA
   have hAid : A.absId = absId := beq_iff_eq.mp (List.find?_some (p := fun (B : RegionAbs) => B.absId == absId) hfA)
@@ -1294,7 +1303,9 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   ihave Htok_req := optShrTok_of_optQpLe γt L S ℓ hle_req $$ Htok
   ihave HA' := OwnAbsEntryNested.deposit_req_to_rawHeld (A := A) (A' := A') ℓ rfl hmut hbor hbshr
     (fun ℓ' hne hc => by rw [hlshr_eq ℓ' hne]; exact hc) rfl rfl
-    (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl hvu (ShrSkelLe.endLoanShr ℓ v))) $$ Htok_req HA
+    (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl hvu (ShrSkelLe.endLoanShr ℓ v)))
+    (hstaticWF := fun hs _ =>
+      hwf'.staticRegionsWF.staticWF_of_isStatic (List.mem_map.mpr ⟨A, hA, by simp [A']⟩) hs) $$ Htok_req HA
   have hreq_A' : fracsReq' A'.absId = fun ℓ' => if ℓ' == ℓ then none else fracsReq A.absId ℓ' := by simp [fracsReq', A']
   ihave HA'' : OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx (fracsReq' A'.absId) (fracsOut A'.absId) A'
       (edgesExtraOuts edges A'.absId) (edgesExtraIns edges A'.absId)
@@ -1388,6 +1399,7 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
       LLBC.Iris.LUpd γt M iprop(⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext) := by
   obtain ⟨hv_no, hno_shr', hfind', hc_ne, hc_br, hno_vals'⟩ := endShrLoan_pure_facts hwf hlook hnoBor hupd huniq
   have hwf' := hwf.preserves_endSharedLoan hlook hnoBor hupd hfresh huniq (fun h => by rw [hia] at h; cases h)
+    (fun hs => by rw [Hole.insideStaticAbs_of_insideAbs_false hia] at hs; cases hs)
   obtain ⟨id₀, v_r, v_r', _, hget, hvl, hvu, rfl⟩ := id_lookup_update_of_insideAbs_false hia hlook hupd
   have hvr_ls : v_r.containsLoanShr ℓ = Bool.true := val_containsLoanShr_of_lookup_sub hvl (by simp [Val.containsLoanShr])
   have hpos : 1 ≤ v_r.countLoanShr ℓ := countLoanShr_pos_of_contains hvr_ls
@@ -1593,13 +1605,16 @@ theorem reorg_endSharedLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hupd : Ω.update h v = some Ω')
     (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
     (huniq : h.UniqueAbsIn Ω)
-    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false)
+    (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true) :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       LLBC.Iris.LUpd γt M
         iprop(⌜NestedReorgBaseWF Ω' ρ⌝ ∗ OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ S_sym_ext) := by
   cases hia : h.insideAbs with
   | false => exact endSharedLoan_env_nested_sound hsub hwf hia hlook hnoBor hupd hfresh huniq
-  | true => exact (endSharedLoan_abs_nested_sound hwf hia hlook hnoBor hupd hfresh huniq hnoTopBsr).trans LLBC.Iris.fupd_LUpd
+  | true =>
+    exact (endSharedLoan_abs_nested_sound hwf hia hlook hnoBor hupd hfresh huniq hnoTopBsr hnotTopStatic).trans
+      LLBC.Iris.fupd_LUpd
 
 /-- WP-wrapped soundness of `applyReorgEndShrLoanITree` over `OwnStateNestedBaseFrameAt`. -/
 theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
@@ -1615,7 +1630,8 @@ theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hupd : Ω.update h v = some Ω')
     (hfresh : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
     (huniq : h.UniqueAbsIn Ω)
-    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
+    (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false)
+    (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndShrLoanITree Ω h k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
@@ -1623,7 +1639,7 @@ theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
         LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
   dsimp only [applyReorgEndShrLoanITree]
   iintro Hst Hwp
-  ihave Hres := reorg_endSharedLoan_nested_sound hsub hwf hlook hnoBor hupd hfresh huniq hnoTopBsr $$ Hst
+  ihave Hres := reorg_endSharedLoan_nested_sound hsub hwf hlook hnoBor hupd hfresh huniq hnoTopBsr hnotTopStatic $$ Hst
   imod Hres with ⟨%hwf', Hst'⟩
   iapply LLBC.Iris.LUpd_intro; iexists ρ; isplitl []; · ipureintro; exact hwf'
   · iframe Hst' Hwp

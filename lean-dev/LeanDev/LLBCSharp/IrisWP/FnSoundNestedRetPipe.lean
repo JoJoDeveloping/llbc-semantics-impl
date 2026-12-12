@@ -461,6 +461,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     {outerParents : List (RegionVar × Nat)}
     {pipeInTys : List DataTy}
     {remTysLen nPendIn nRem : Nat}
+    (hne_r : r ≠ staticRegion)
     (hlinks_eq : links_r = ls_mut ++ ls_sym)
     (hmut_l : ∀ l ∈ ls_mut, ∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false)
     (hsym_l : ∀ l ∈ ls_sym, ∃ σ τ, l = .symProj σ τ)
@@ -726,7 +727,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     rw [List.length_append, List.length_append, List.length_map,
       hpendOut_len, hborrowsMutData_len, hprojBor_len, hnRem,
       ← hmut_tys_len, ← hsym_tys_len, ← List.length_append, ← List.filterMap_append, ← hlinks_eq, hlinkTys]
-  dsimp only [OwnAbsEntryNested]
+  rw [ownAbsEntryNested_of_not_isStatic (isStatic_false_of_regions_singleton_ne rfl hne_r)]
   iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     %⟨hback, _, _, hex_in⟩, Hraw, Hpsh, Hpm, Hres, Hinterp⟩
   dsimp only [InterpAbsNested]

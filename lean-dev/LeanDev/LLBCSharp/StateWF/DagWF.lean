@@ -36,12 +36,14 @@ theorem InitSymDag.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
   have hspec := InitSymDag.abs_spec hinit
   have hnd_waits : ∀ A ∈ Ω₀.abs, A.waitsOn.Nodup := by
     cases hinit with
-    | mk _ _ hlenAbs hlenPipe hnodupAbs _ _ _ _ hA_in _ hnodupRegions _ =>
+    | mk _ _ hlenAbs hlenPipe hnodupAbs _ _ _ _ hA_in _ hnodupRegions _ _ _ _ =>
       intro A hA
       rw [FunDecl.initSymState_abs, hA_in] at hA
-      exact buildDagAbsList_waitsOn_nodup hlenAbs hlenPipe hnodupAbs hnodupRegions
-        (fd.nestedInnerRegionsDag_nodup hnodupRegions)
-        (fun ρ _ => outerRegionsOfInnerDag_nodup fd.params fd.retTy ρ) hA
+      rcases List.mem_append.mp hA with hfin | hstat
+      · exact buildDagAbsList_waitsOn_nodup hlenAbs hlenPipe hnodupAbs hnodupRegions
+          (fd.nestedInnerRegionsDag_nodup hnodupRegions)
+          (fun ρ _ => outerRegionsOfInnerDag_nodup fd.params fd.retTy ρ) hfin
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
   exact State.WaitsOnWF.of_abs_waitsOn_preserved
     (State.WaitsOnWF.of_dag_abs_props hspec.2.2.2.1 hspec.2.2.2.2.1 hnd_waits)
     (fun C hC => ⟨C, hC, rfl, rfl⟩) (fun C hC => ⟨C, hC, rfl⟩)
@@ -56,7 +58,8 @@ theorem InstSigDag.preserves_waitsOnWF {Ω : State} {regions : List RegionVar}
   have hspec := InstSigDag.abs_spec hinst
   cases hinst with
   | @mk A_in A_out _ _ P_in P_out absIds pipeIds _ _ _ hnodupReg hlen hlenPipe hnodupAbs
-      hfreshAbs _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr =>
+      hfreshAbs _ _ _ _ _ _ _ _ _ _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr
+      staticId _ hstaticFresh _ _ _ =>
     have hsub : ∀ ρ ∈ nestedInnerRegionsDagOf regions paramTys retTy, ρ ∈ regions :=
       fun _ h => (List.mem_filter.mp h).1
     have hnd_ni := nestedInnerRegionsDagOf_nodup hnodupReg paramTys retTy
@@ -64,19 +67,26 @@ theorem InstSigDag.preserves_waitsOnWF {Ω : State} {regions : List RegionVar}
         absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
         (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
         (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-        pipeChildTys outerEdgeTys outlEdgeTys noPureShr, A.waitsOn.Nodup :=
-      fun A hA => buildDagAbsList_waitsOn_nodup hlen hlenPipe hnodupAbs hnodupReg hnd_ni
-        (fun ρ _ => outerRegionsOfInnerDagTys_nodup paramTys retTy ρ) hA
+        pipeChildTys outerEdgeTys outlEdgeTys noPureShr ++
+        mkStaticOutAbs staticId (A_out staticRegion).1, A.waitsOn.Nodup := by
+      intro A hA
+      rcases List.mem_append.mp hA with hfin | hstat
+      · exact buildDagAbsList_waitsOn_nodup hlen hlenPipe hnodupAbs hnodupReg hnd_ni
+          (fun ρ _ => outerRegionsOfInnerDagTys_nodup paramTys retTy ρ) hfin
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
     have hwf_As : ({ env := ∅, abs := _ } : State).WaitsOnWF :=
       State.WaitsOnWF.of_dag_abs_props hspec.2.2.2.1 hspec.2.2.2.2.1 hnd_waits
     refine hwf.pushAbsList_fresh hwf_As (fun A hA => ?_)
-    have hmem := (buildDagAbsList_nodup_absId regions (nestedInnerRegionsDagOf regions paramTys retTy)
-      absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
-      (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
-      (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-      pipeChildTys outerEdgeTys outlEdgeTys noPureShr
-      hnodupReg hsub hnd_ni hlen hlenPipe hnodupAbs).2 A hA
-    exact hfreshAbs A.absId hmem
+    rcases List.mem_append.mp hA with hfin | hstat
+    · have hmem := (buildDagAbsList_nodup_absId regions (nestedInnerRegionsDagOf regions paramTys retTy)
+        absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
+        (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
+        (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+        pipeChildTys outerEdgeTys outlEdgeTys noPureShr
+        hnodupReg hsub hnd_ni hlen hlenPipe hnodupAbs).2 A hfin
+      exact hfreshAbs A.absId hmem
+    · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat
+      exact hstaticFresh
 
 theorem FinalSymDag.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω₁ : State}
@@ -88,12 +98,14 @@ theorem FinalSymDag.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
   have hspec := FinalSymDag.abs_spec hfin hlenAbs hndReg hwsDag
   have hnd_waits : ∀ A ∈ Ω₁.abs, A.waitsOn.Nodup := by
     cases hfin with
-    | mk _ _ hlenPipe hnodupAll _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig =>
+    | mk _ _ hlenPipe hnodupAll _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig _ _ _ =>
       intro A hA
       rw [FunDecl.finalSymState_abs, hA_sig] at hA
-      exact buildDagAbsList_waitsOn_nodup hlenAbs hlenPipe hnodupAll hndReg
-        (fd.nestedInnerRegionsDag_nodup hndReg)
-        (fun ρ _ => outerRegionsOfInnerDag_nodup fd.params fd.retTy ρ) hA
+      rcases List.mem_append.mp hA with hfin' | hstat
+      · exact buildDagAbsList_waitsOn_nodup hlenAbs hlenPipe hnodupAll hndReg
+          (fd.nestedInnerRegionsDag_nodup hndReg)
+          (fun ρ _ => outerRegionsOfInnerDag_nodup fd.params fd.retTy ρ) hfin'
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
   exact State.WaitsOnWF.of_abs_waitsOn_preserved
     (State.WaitsOnWF.of_dag_abs_props hspec.2.2.2.1 hspec.2.2.2.2.1 hnd_waits)
     (fun C hC => ⟨C, hC, rfl, rfl⟩) (fun C hC => ⟨C, hC, rfl⟩)
@@ -225,11 +237,13 @@ theorem ProjInputsDag.pendingProjLoans_witness {Ω : State} {ρ : RegionVar}
 theorem InitSymDag.pendingProjWF {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSymDag fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.PendingProjWF := by
   cases hinit with
-  | @mk pipeIds A_out_params P_ext P_out_params _ A_in _ _ hlenAbs hlenPipe _ hext hparams
-      _ _ hA_in _ hndReg _ =>
+  | @mk pipeIds A_out_params P_ext P_out_params _ A_in _ _ _ hlenAbs hlenPipe _ hext hparams
+      _ _ hA_in _ hndReg _ _ _ hparamShape =>
+    have hp_shape : ∀ p ∈ fd.params, p.2.staticShapeOk = Bool.true := fun p hp =>
+      List.all_eq_true.mp hparamShape p.2 (List.mem_map_of_mem hp)
     have hcol_outer : ∀ (p : Var × Ty) (_ : p ∈ fd.params) {ρ₀ ρ' : RegionVar},
         ρ' ∈ p.2.collectNestedOuterRegionsDag ρ₀ → ρ' ∈ fd.outerRegionsOfInnerDag ρ₀ := by
       intro p hp ρ₀ ρ' hmem
@@ -242,50 +256,60 @@ theorem InitSymDag.pendingProjWF {fd : FunDecl} {absIds : List AbsId}
           (A_ext ρ').1 ++ (A_out_params ρ').1 = M.vals := by
       intro ρ' hρ'
       rw [hA_in]
-      exact ⟨_, buildDagAbsList_mem_main hρ', rfl, rfl⟩
+      exact ⟨_, List.mem_append_left _ (buildDagAbsList_mem_main hρ'), rfl, rfl⟩
     have hloan_aux : ∀ A ∈ A_in, ∀ ℓ τ R,
         AbsProj.pendingProjLoans ℓ τ R ∈ A.projs →
         (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true) ∧
         (∃ B ∈ A_in, Val.borrowMut ℓ (.ignored τ) ∈ B.vals ∧ B.absId ∈ A.waitsOn) := by
       intro A hA ℓ τ R hp
       rw [hA_in] at hA
-      rcases buildDagAbsList_mem_cases hA with ⟨ρ, _, _, rfl⟩ | ⟨ρ, _, rfl⟩
-      · rcases List.mem_append.mp hp with hp_ext | hp_out
-        · obtain ⟨hb, hs, p, hp_mem, ρ', hρ', hcol, hm⟩ := hext.pendingProjLoans_witness hp_ext
-          have hρ'_reg := hparams_regs p hp_mem ρ' hρ'
-          obtain ⟨B, hB, hBid, hBvals⟩ := hmain_mem ρ' hρ'_reg
-          obtain ⟨id_m, _, heq_m⟩ := lookupDagAbsId?_mem hlenAbs hndReg hρ'_reg
-          refine ⟨⟨hb, hs⟩, B, hB, hBvals ▸ List.mem_append_left _ hm, ?_⟩
-          dsimp only; rw [List.mem_filterMap]
-          exact ⟨ρ', List.mem_filter.mpr ⟨hcol_outer p hp_mem hcol, List.contains_iff_mem.mpr hρ'_reg⟩,
-            by rw [hBid, heq_m]; rfl⟩
-        · have := hparams.pendingProjBorrows_only ρ _ hp_out
-          simp [AbsProj.isPendingProjBorrows] at this
-      · rcases List.mem_append.mp hp with hp_ext | hp_out
-        · have := hext.main_no_pending ρ _ hp_ext
-          simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
-        · have := hparams.main_no_pending ρ _ hp_out
-          simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
+      rcases List.mem_append.mp hA with hA | hstat
+      · rcases buildDagAbsList_mem_cases hA with ⟨ρ, _, _, rfl⟩ | ⟨ρ, _, rfl⟩
+        · rcases List.mem_append.mp hp with hp_ext | hp_out
+          · obtain ⟨hb, hs, p, hp_mem, ρ', hρ', hcol, hm⟩ := hext.pendingProjLoans_witness hp_ext
+            have hne_st : ρ' ≠ staticRegion := fun he =>
+              Ty.staticRegion_not_mem_collectNestedOuterRegionsDag ρ (hp_shape p hp_mem) (he ▸ hcol)
+            have hρ'_reg := hparams_regs p hp_mem ρ' ((Ty.mem_nonStaticRegions_iff ρ' p.2).mpr ⟨hρ', hne_st⟩)
+            obtain ⟨B, hB, hBid, hBvals⟩ := hmain_mem ρ' hρ'_reg
+            obtain ⟨id_m, _, heq_m⟩ := lookupDagAbsId?_mem hlenAbs hndReg hρ'_reg
+            refine ⟨⟨hb, hs⟩, B, hB, hBvals ▸ List.mem_append_left _ hm, ?_⟩
+            dsimp only; rw [List.mem_filterMap]
+            exact ⟨ρ', List.mem_filter.mpr ⟨hcol_outer p hp_mem hcol, List.contains_iff_mem.mpr hρ'_reg⟩,
+              by rw [hBid, heq_m]; rfl⟩
+          · have := hparams.pendingProjBorrows_only ρ _ hp_out
+            simp [AbsProj.isPendingProjBorrows] at this
+        · rcases List.mem_append.mp hp with hp_ext | hp_out
+          · have := hext.main_no_pending ρ _ hp_ext
+            simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
+          · have := hparams.main_no_pending ρ _ hp_out
+            simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at this
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
     have hbor_aux : ∀ A ∈ A_in, ∀ ℓ τ R,
         AbsProj.pendingProjBorrows ℓ τ R ∈ A.projs →
         (τ.hasBorrows = Bool.true ∧ τ.nestedMutShapeOk = Bool.true) ∧
         ∃ B ∈ A_in, B.containsLoanMut ℓ = Bool.true := by
       intro A hA ℓ τ R hp
       rw [hA_in] at hA
-      rcases buildDagAbsList_mem_cases hA with ⟨ρ, _, _, rfl⟩ | ⟨ρ, _, rfl⟩
-      · rcases List.mem_append.mp hp with hp_ext | hp_out
-        · have := hext.pendingProjLoans_only ρ _ hp_ext
-          simp [AbsProj.isPendingProjLoans] at this
-        · obtain ⟨hb, hs, p, hp_mem, ρ', hρ', hm⟩ := hparams.pendingProjBorrows_witness hp_out
-          have hρ'_reg := hparams_regs p hp_mem ρ' hρ'
-          obtain ⟨B, hB, _, hBvals⟩ := hmain_mem ρ' hρ'_reg
-          exact ⟨⟨hb, hs⟩, B, hB, List.any_eq_true.mpr
-            ⟨.loanMut ℓ τ, hBvals ▸ List.mem_append_right _ hm, by simp [Val.containsLoanMut]⟩⟩
-      · rcases List.mem_append.mp hp with hp_ext | hp_out
-        · have := hext.main_no_pending ρ _ hp_ext
-          simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
-        · have := hparams.main_no_pending ρ _ hp_out
-          simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
+      rcases List.mem_append.mp hA with hA | hstat
+      · rcases buildDagAbsList_mem_cases hA with ⟨ρ, _, _, rfl⟩ | ⟨ρ, _, rfl⟩
+        · rcases List.mem_append.mp hp with hp_ext | hp_out
+          · have := hext.pendingProjLoans_only ρ _ hp_ext
+            simp [AbsProj.isPendingProjLoans] at this
+          · obtain ⟨hb, hs, p, hp_mem, ρ', hρ', hm⟩ := hparams.pendingProjBorrows_witness hp_out
+            have hne_st : ρ' ≠ staticRegion := fun he => by
+              subst he
+              have hst_val := (hparams.staticRegion_spec hparamShape).2.2 _ hm
+              simp [Val.isStaticAbsVal, hb] at hst_val
+            have hρ'_reg := hparams_regs p hp_mem ρ' ((Ty.mem_nonStaticRegions_iff ρ' p.2).mpr ⟨hρ', hne_st⟩)
+            obtain ⟨B, hB, _, hBvals⟩ := hmain_mem ρ' hρ'_reg
+            exact ⟨⟨hb, hs⟩, B, hB, List.any_eq_true.mpr
+              ⟨.loanMut ℓ τ, hBvals ▸ List.mem_append_right _ hm, by simp [Val.containsLoanMut]⟩⟩
+        · rcases List.mem_append.mp hp with hp_ext | hp_out
+          · have := hext.main_no_pending ρ _ hp_ext
+            simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
+          · have := hparams.main_no_pending ρ _ hp_out
+            simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at this
+      · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
     exact {
       loan_ty := fun A hA ℓ τ R hp => by
         rw [FunDecl.initSymState_abs] at hA; exact (hloan_aux A hA ℓ τ R hp).1
@@ -307,8 +331,8 @@ theorem InstSigDag.preserves_pendingProjWF {Ω : State} {regions : List RegionVa
     {As : List RegionAbs} {v_out : Val}
     (hinst : InstSigDag Ω regions paramTys argVals retTy outlives As v_out)
     (hwf : Ω.PendingProjWF)
-    (hparams_regs : ∀ τ ∈ paramTys, ∀ ρ ∈ τ.allRegions, ρ ∈ regions)
-    (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions) :
+    (hparams_regs : ∀ τ ∈ paramTys, ∀ ρ ∈ τ.nonStaticRegions, ρ ∈ regions)
+    (hret_regs : ∀ ρ ∈ retTy.nonStaticRegions, ρ ∈ regions) :
     (Ω.pushAbsList As).PendingProjWF := by
   have hkeep_lm : ∀ {ℓ}, Ω.containsLoanMut ℓ → (Ω.pushAbsList As).containsLoanMut ℓ := by
     rintro ℓ (⟨id, z, hid, hz⟩ | ⟨B, hB, hz⟩)
@@ -316,7 +340,8 @@ theorem InstSigDag.preserves_pendingProjWF {Ω : State} {regions : List RegionVa
     · exact .inr ⟨B, List.mem_append_left _ hB, hz⟩
   cases hinst with
   | @mk A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _
-      hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr =>
+      hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr
+      _ _ _ _ hparamShape hretShape =>
     let As' := buildDagAbsList regions (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
       (outerRegionsOfInnerDagTys paramTys retTy) outlives
       (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
@@ -345,7 +370,10 @@ theorem InstSigDag.preserves_pendingProjWF {Ω : State} {regions : List RegionVa
         · intro hp
           rcases List.mem_append.mp hp with hp_in | hp_out
           · obtain ⟨hb, hs, τ₀, hτ₀, ρ', hρ', hcol, hwit⟩ := (hin ρ hρ).pendingProjLoans_witness hp_in
-            have hρ'_reg := hparams_regs τ₀ hτ₀ ρ' hρ'
+            have hne_st : ρ' ≠ staticRegion := fun he =>
+              Ty.staticRegion_not_mem_collectNestedOuterRegionsDag ρ
+                (List.all_eq_true.mp hparamShape τ₀ hτ₀) (he ▸ hcol)
+            have hρ'_reg := hparams_regs τ₀ hτ₀ ρ' ((Ty.mem_nonStaticRegions_iff ρ' τ₀).mpr ⟨hρ', hne_st⟩)
             obtain ⟨B, hB, hBid, hBvals⟩ := hmain_mem ρ' hρ'_reg
             obtain ⟨id_m, _, heq_m⟩ := lookupDagAbsId?_mem hlen hndReg hρ'_reg
             refine ⟨⟨hb, hs⟩, B, hB,
@@ -360,7 +388,11 @@ theorem InstSigDag.preserves_pendingProjWF {Ω : State} {regions : List RegionVa
           · have := (hin ρ hρ).pipe_pendingProjLoans_only _ hp_in
             simp [AbsProj.isPendingProjLoans] at this
           · obtain ⟨hb, hs, ρ', hρ', hm⟩ := hout.pendingProjBorrows_witness hp_out
-            have hρ'_reg := hret_regs ρ' hρ'
+            have hne_st : ρ' ≠ staticRegion := fun he => by
+              subst he
+              have hst_val := (hout.staticRegion_spec hretShape).2.2 _ hm
+              simp [Val.isStaticAbsVal, hb] at hst_val
+            have hρ'_reg := hret_regs ρ' ((Ty.mem_nonStaticRegions_iff ρ' retTy).mpr ⟨hρ', hne_st⟩)
             obtain ⟨B, hB, _, hBvals⟩ := hmain_mem ρ' hρ'_reg
             exact ⟨⟨hb, hs⟩, B, hB, List.any_eq_true.mpr
               ⟨.loanMut ℓ τ, hBvals ▸ List.mem_append_right _ hm, by simp [Val.containsLoanMut]⟩⟩
@@ -381,22 +413,30 @@ theorem InstSigDag.preserves_pendingProjWF {Ω : State} {regions : List RegionVa
       loan_ty := fun A hA ℓ τ R hp => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · exact hwf.loan_ty A hΩ ℓ τ R hp
-        · exact (hAs_spec A hAs ℓ τ R).1 hp |>.1
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · exact (hAs_spec A hfin ℓ τ R).1 hp |>.1
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
       loan_borrow := fun A hA ℓ τ R hp => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · obtain ⟨B, hB, hv, hw⟩ := hwf.loan_borrow A hΩ ℓ τ R hp
           exact ⟨B, List.mem_append_left _ hB, hv, hw⟩
-        · obtain ⟨B, hB, hv, hw⟩ := (hAs_spec A hAs ℓ τ R).1 hp |>.2
-          exact ⟨B, List.mem_append_right _ hB, hv, hw⟩
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · obtain ⟨B, hB, hv, hw⟩ := (hAs_spec A hfin ℓ τ R).1 hp |>.2
+            exact ⟨B, List.mem_append_right _ (List.mem_append_left _ hB), hv, hw⟩
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
       borrow_ty := fun A hA ℓ τ R hp => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · exact hwf.borrow_ty A hΩ ℓ τ R hp
-        · exact (hAs_spec A hAs ℓ τ R).2 hp |>.1
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · exact (hAs_spec A hfin ℓ τ R).2 hp |>.1
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
       borrow_loan := fun A hA ℓ τ R hp => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · exact hkeep_lm (hwf.borrow_loan A hΩ ℓ τ R hp)
-        · obtain ⟨B, hB, hc⟩ := (hAs_spec A hAs ℓ τ R).2 hp |>.2
-          exact .inr ⟨B, List.mem_append_right _ hB, hc⟩
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · obtain ⟨B, hB, hc⟩ := (hAs_spec A hfin ℓ τ R).2 hp |>.2
+            exact .inr ⟨B, List.mem_append_right _ (List.mem_append_left _ hB), hc⟩
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
     }
 
 /-! ## 4. `State.PendingProjSlotWF` for `InitSymDag` & `InstSigDag` -/
@@ -770,29 +810,41 @@ theorem InitSymDag.pendingProjSlotWF {fd : FunDecl} {absIds : List AbsId}
     (hinit : InitSymDag fd absIds A_ext paramVals Ω₀) :
     Ω₀.PendingProjSlotWF := by
   cases hinit with
-  | @mk pipeIds A_out_params P_ext P_out_params _ A_in _ _ _ _ _ hext hparams
-      _ _ hA_in _ hndReg _ =>
+  | @mk pipeIds A_out_params P_ext P_out_params _ A_in staticId _ _ _ _ _ hext hparams
+      _ _ hA_in _ hndReg _ _ _ _ =>
     have hprops := buildDagAbsList_pendingProjSlot_props fd.regions fd.nestedInnerRegionsDag
       absIds pipeIds fd.outerRegionsOfInnerDag fd.outlives (fun _ => []) P_ext P_out_params
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
+      (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
       (fun ρ _ p hp => by
         rcases List.mem_append.mp hp with h₁ | h₂
         · exact hext.main_no_pending ρ p h₁
         · exact hparams.main_no_pending ρ p h₂)
       (fun ρ _ => hext.pipe_slot_spec ρ)
       (fun ρ _ => hparams.pipe_slot_spec ρ)
-    rw [← hA_in] at hprops
     exact {
       inSlotNodup := fun A hA => by
-        rw [FunDecl.initSymState_abs] at hA; exact hprops.1 A hA
+        rw [FunDecl.initSymState_abs, hA_in] at hA
+        rcases List.mem_append.mp hA with hfin | hstat
+        · exact hprops.1 A hfin
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
       outSlotNodup := fun A hA => by
-        rw [FunDecl.initSymState_abs] at hA; exact hprops.2.1 A hA
+        rw [FunDecl.initSymState_abs, hA_in] at hA
+        rcases List.mem_append.mp hA with hfin | hstat
+        · exact hprops.2.1 A hfin
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
       pendRegionsNodup := fun ℓ => by
-        rw [FunDecl.initSymState_abs]
+        rw [FunDecl.initSymState_abs, hA_in, List.flatMap_append]
+        have hst_nil : ((mkStaticOutAbs staticId (A_out_params staticRegion).1).flatMap fun A =>
+            (A.projs.filter fun p => p.isPendingProjLoans && p.containsLoan ℓ).flatMap AbsProj.regions) = [] := by
+          rw [List.flatMap_eq_nil_iff]; intro A hA; obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hA; rfl
+        rw [hst_nil, List.append_nil]
         exact (hprops.2.2.1 ℓ).nodup hndReg
       loanNoRefInRef := fun A hA ℓ τ R hp => by
-        rw [FunDecl.initSymState_abs] at hA; exact hprops.2.2.2.2 A hA ℓ τ R hp
+        rw [FunDecl.initSymState_abs, hA_in] at hA
+        rcases List.mem_append.mp hA with hfin | hstat
+        · exact hprops.2.2.2.2 A hfin ℓ τ R hp
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
     }
 
 theorem InstSigDag.preserves_pendingProjSlotWF {Ω : State} {regions : List RegionVar}
@@ -808,7 +860,7 @@ theorem InstSigDag.preserves_pendingProjSlotWF {Ω : State} {regions : List Regi
     (Ω.pushAbsList As).PendingProjSlotWF := by
   cases hinst with
   | @mk A_in A_out _ _ P_in P_out absIds pipeIds _ _ _ hndReg _ _ _ _ _ hin _ hout
-      _ _ _ _ _ _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr =>
+      _ _ _ _ _ _ pipeChildTys outerEdgeTys outlEdgeTys noPureShr staticId _ _ _ _ _ =>
     have hprops := buildDagAbsList_pendingProjSlot_props regions
       (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
       (outerRegionsOfInnerDagTys paramTys retTy) outlives
@@ -823,17 +875,24 @@ theorem InstSigDag.preserves_pendingProjSlotWF {Ω : State} {regions : List Regi
         let h := (hin ρ hρ).pipe_slot_spec harg_uniqBor hparams_noRef
         ⟨fun p hp => let ⟨ℓ, τ_in, heq, hnr, _⟩ := h.1 p hp; ⟨ℓ, τ_in, heq, hnr⟩, h.2⟩)
       (fun ρ _ => hout.pipe_slot_spec ρ)
+    have hst_nil : ∀ ℓ, ((mkStaticOutAbs staticId (A_out staticRegion).1).flatMap fun A =>
+        (A.projs.filter fun p => p.isPendingProjLoans && p.containsLoan ℓ).flatMap AbsProj.regions) = [] := by
+      intro ℓ; rw [List.flatMap_eq_nil_iff]; intro A hA; obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hA; rfl
     exact {
       inSlotNodup := fun A hA => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · exact hwf.inSlotNodup A hΩ
-        · exact hprops.1 A hAs
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · exact hprops.1 A hfin
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
       outSlotNodup := fun A hA => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · exact hwf.outSlotNodup A hΩ
-        · exact hprops.2.1 A hAs
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · exact hprops.2.1 A hfin
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; simp
       pendRegionsNodup := fun ℓ => by
-        simp only [State.pushAbsList, List.flatMap_append]
+        simp only [State.pushAbsList, List.flatMap_append, hst_nil ℓ, List.append_nil]
         by_cases harg : ∃ v ∈ argVals, v.containsBorrowMut ℓ = Bool.true
         · have hnoΩ : (Ω.abs.flatMap fun A =>
               (A.projs.filter fun p => p.isPendingProjLoans && p.containsLoan ℓ).flatMap AbsProj.regions) = [] := by
@@ -863,7 +922,9 @@ theorem InstSigDag.preserves_pendingProjSlotWF {Ω : State} {regions : List Regi
       loanNoRefInRef := fun A hA ℓ τ R hp => by
         rcases List.mem_append.mp hA with hΩ | hAs
         · exact hwf.loanNoRefInRef A hΩ ℓ τ R hp
-        · exact hprops.2.2.2.2 A hAs ℓ τ R hp
+        · rcases List.mem_append.mp hAs with hfin | hstat
+          · exact hprops.2.2.2.2 A hfin ℓ τ R hp
+          · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat; cases hp
     }
 
 /-! ## 5. `State.PendingProjWF` Across `ReorgITreeM` DAG Rules -/

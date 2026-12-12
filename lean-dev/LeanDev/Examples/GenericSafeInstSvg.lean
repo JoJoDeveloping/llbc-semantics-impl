@@ -50,7 +50,7 @@ private theorem swapViaGuards_flatSubstWF (τ : LLBC.Ty)
     swapViaGuardsGenDecl_explicitRegsIn_params, swapViaGuardsGenDecl_explicitRegsIn_ret,
     swapViaGuards_noMutAroundBorrows_params _, swapViaGuards_noMutAroundBorrows_ret _,
     swapViaGuardsGenDecl_adtTyArgsNoBorrows_params, swapViaGuardsGenDecl_adtTyArgsNoBorrows_ret,
-    rfl, ?_⟩
+    rfl, ?_, by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp hnb'; simp only [swapViaGuardsGenDecl, List.mem_singleton] at htp; subst htp; cases hnb'
   · intro tp htp _; simp only [swapViaGuardsGenDecl, List.mem_singleton] at htp; subst htp; rfl
   · intro tp htp r_tp hr; simp only [swapViaGuardsGenDecl, List.mem_singleton] at htp; subst htp; cases hr
@@ -86,13 +86,17 @@ private def reorgNoSplitNoShr {tps : List TyParamDecl} :
     ∀ {Ω₀ Ω₁ : GState}, ReorgGen tps Ω₀ Ω₁ → Bool
   | _, _, .refl _ => true
   | _, _, .trans h₀₁ h₁₂ => reorgNoSplitNoShr h₀₁ && reorgNoSplitNoShr h₁₂
-  | _, _, .endMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ => true
-  | _, _, .endShrBorrow _ _ _ _ _ _ => true
-  | _, _, .endSharedLoan _ _ _ _ _ _ => true
-  | _, _, .activateReserved _ _ _ _ _ _ _ _ _ _ _ _ _ => true
-  | _, _, .endAbstraction _ _ _ _ _ hrel _ _ => releaseNoShr hrel
-  | _, _, .endAbstractionNested _ _ _ _ hrel _ _ _ => releaseNoShr hrel
-  | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => false
+  | _, _, .endMutBorrow .. => true
+  | _, _, .endShrBorrow .. => true
+  | _, _, .endSharedLoan .. => true
+  | _, _, .activateReserved .. => true
+  | _, _, .dropStaticMut .. => true
+  | _, _, .dropStaticLoanMut .. => true
+  | _, _, .freezeStatic .. => true
+  | _, _, .clearStaticAbs .. => true
+  | _, _, .endAbstraction _ _ _ _ _ hrel .. => releaseNoShr hrel
+  | _, _, .endAbstractionNested _ _ _ _ hrel .. => releaseNoShr hrel
+  | _, _, .splitPendingMutBorrow .. => false
 
 private theorem reorgGen_valid_of_noSplitNoShr {tps : List TyParamDecl} (θ : TySubst) :
     ∀ {Ω₀ Ω₁ : GState} (h : ReorgGen tps Ω₀ Ω₁),
@@ -104,19 +108,20 @@ private theorem reorgGen_valid_of_noSplitNoShr {tps : List TyParamDecl} (θ : Ty
   | trans h₀₁ h₁₂ ih₀₁ ih₁₂ =>
     simp only [reorgNoSplitNoShr, Bool.and_eq_true] at hn
     exact ⟨⟨(ih₀₁ hn.1).1, (ih₁₂ hn.2).1⟩, ⟨(ih₀₁ hn.1).2, (ih₁₂ hn.2).2⟩⟩
-  | endMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ => exact ⟨trivial, trivial⟩
-  | endShrBorrow _ _ _ _ _ _ => exact ⟨trivial, trivial⟩
-  | endSharedLoan _ _ _ _ _ _ => exact ⟨trivial, trivial⟩
-  | activateReserved _ _ _ _ _ _ _ _ _ _ _ _ _ => exact ⟨trivial, trivial⟩
-  | endAbstraction _ _ _ _ _ hrel _ _ =>
+  | endMutBorrow | endShrBorrow | endSharedLoan | activateReserved
+  | dropStaticMut | dropStaticLoanMut | freezeStatic | clearStaticAbs =>
+    exact ⟨trivial, trivial⟩
+  | endAbstraction _ _ _ _ _ hrel =>
+    dsimp only [reorgNoSplitNoShr] at hn
     refine ⟨trivial, fun _ => ?_⟩
     dsimp only
     rw [lowerReleaseValsAux_shrPairs_nil θ hrel hn _]; rfl
-  | endAbstractionNested _ _ _ _ hrel _ _ _ =>
+  | endAbstractionNested _ _ _ _ hrel =>
+    dsimp only [reorgNoSplitNoShr] at hn
     refine ⟨trivial, fun _ => ?_⟩
     dsimp only
     rw [lowerReleaseValsAux_shrPairs_nil θ hrel hn _]; rfl
-  | splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => cases hn
+  | splitPendingMutBorrow => cases hn
 
 private theorem svg_reorgAB_ok (τ : LLBC.Ty) :
     svg_reorgAB.noSplitPending ∧ svg_reorgAB.shrReleasesOk swapViaGuardsGenDecl.tyParams (fun _ => τ) :=
@@ -173,7 +178,11 @@ private theorem stateRelGen_validForConcrete_of_simple {tps : List TyParamDecl}
   | _, _, .reborrowMutBorrow .., hs
   | _, _, .mergeAbs .., hs
   | _, _, .mergeAbsWaits .., hs
-  | _, _, .mergeParentChildWaits .., hs => by cases hs
+  | _, _, .mergeParentChildWaits .., hs
+  | _, _, .dropStaticMut .., hs
+  | _, _, .dropStaticLoanMut .., hs
+  | _, _, .dropStaticShr .., hs
+  | _, _, .introEmptyAbs .., hs => by cases hs
 
 private theorem explicitRegScoped_svg (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) (r : LLBC.RegionVar) :
     SubstInstSig.ExplicitRegScoped swapViaGuardsGenDecl.tyParams (fun _ => τ) r := by
@@ -1288,6 +1297,15 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
   simp only [List.attach_cons, List.attach_nil, List.map_cons, List.map_nil]
   rw [pickFinal_some hopt]
 
+private theorem hasNonStaticMutSignature_false_of_hasMutSignature_false {fd : LLBCSharp.FunDecl}
+    (h : fd.hasMutSignature = false) : fd.hasNonStaticMutSignature = false := by
+  simp only [LLBCSharp.FunDecl.hasMutSignature, Bool.or_eq_false_iff, List.any_eq_false] at h
+  simp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, Bool.or_eq_false_iff, List.any_eq_false]
+  refine ⟨⟨h.1.1, fun p hp hc =>
+    h.1.2 p hp (LLBCSharp.Ty.hasNonStaticMutBorrows_imp_hasMutBorrows hc)⟩, ?_⟩
+  exact Bool.eq_false_iff.mpr fun hc =>
+    Bool.false_ne_true (h.2.symm.trans (LLBCSharp.Ty.hasNonStaticMutBorrows_imp_hasMutBorrows hc))
+
 private theorem svg_finalContITree_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (absIds_c : List LLBCSharp.AbsId) :
     LLBCSharp.finalContITree (E := SpecE)
@@ -1296,11 +1314,17 @@ private theorem svg_finalContITree_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).ha
   funext ρ
   have hm_any : ∀ R, LLBC.Ty.hasMutBorrowsIn R τ = false :=
     fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
-  simp [LLBCSharp.finalContITree, substGFunDecl, swapViaGuardsGenDecl,
-    LLBCSharp.SafeFunDecl.toSymbolicFunDecl, toSymbolicFunDecl, toSymbolicVarTy,
-    LLBCSharp.FunDecl.hasMutSignature, substGTy, substGTyList, substGAdtSpec, gMutexSpec,
-    toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
-    LLBC.TyList.hasMutBorrowsIn, hm_any]
+  have hms : (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl.hasMutSignature = false := by
+    simp [substGFunDecl, swapViaGuardsGenDecl,
+      LLBCSharp.SafeFunDecl.toSymbolicFunDecl, toSymbolicFunDecl, toSymbolicVarTy,
+      LLBCSharp.FunDecl.hasMutSignature, substGTy, substGTyList, substGAdtSpec, gMutexSpec,
+      toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
+      LLBC.TyList.hasMutBorrowsIn, hm_any]
+  have hns := hasNonStaticMutSignature_false_of_hasMutSignature_false hms
+  have hret_u : ((substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl.retTy == .unit) = true := rfl
+  dsimp only [LLBCSharp.finalContITree]
+  rw [hret_u, hns]
+  simp only [Bool.false_eq_true, ↓reduceIte, ITree.bind_ret]
 
 private theorem svg_k_exit_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false) :
     synthExitContsFlat (E := SpecE) svgFinalHint (fun _ => τ)
@@ -1321,8 +1345,8 @@ private theorem svg_initSymWrap_eq (τ : LLBC.Ty)
     (dv1 dv2 : LLBC.DataVal) :
     LLBCSharp.initSymWrapITree
       (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl
-      (SubstInitFinal.flatAbsIds swapViaGuardsGenDecl (fun _ => τ)
-        swapViaGuardsGenDeriv.absIdsOf (SubstInitFinal.initMainImpIdsOf swapViaGuardsGenDeriv.hinitOf))
+      ((substGState swapViaGuardsGenDecl.tyParams (fun _ => τ) swapViaGuardsGenDeriv.Ω₀Of).abs.map
+        LLBCSharp.RegionAbs.absId)
       (swapViaGuardsGenDeriv.paramValsOf.map (substGVal (fun _ => τ)))
       (substGState swapViaGuardsGenDecl.tyParams (fun _ => τ) swapViaGuardsGenDeriv.Ω₀Of).abs
       k_body [dv1, dv2] =
@@ -1340,11 +1364,8 @@ private theorem svg_initSymWrap_eq (τ : LLBC.Ty)
   have hpv : swapViaGuardsGenDeriv.paramValsOf =
       [.borrowShr 2 (.adt (gMutexSpec (.tvar 0))),
        .borrowShr 3 (.adt (gMutexSpec (.tvar 0)))] := rfl
-  have habsIds : swapViaGuardsGenDeriv.absIdsOf = [0] := rfl
-  have hmainImp : SubstInitFinal.initMainImpIdsOf swapViaGuardsGenDeriv.hinitOf = [] := rfl
-  dsimp only [LLBCSharp.initSymWrapITree, SubstInitFinal.flatAbsIds,
-    substGState, substGStateWith]
-  rw [hmainImp, habsIds, hΩ₀_abs, hpv]
+  dsimp only [LLBCSharp.initSymWrapITree, substGState, substGStateWith]
+  rw [hΩ₀_abs, hpv]
   rfl
 
 private theorem giveBackDataTy?_mutexGuard_none (R : List LLBC.RegionVar) (τ : LLBC.Ty)
@@ -1398,10 +1419,11 @@ private theorem lowerReorgGenCont_endMutBorrow_inVar_symB {E : Effect} {R : Type
     (hnr : (GHole.inVar (.var x) .hole).insideAbs = true → τ_l.noRawPtrRegionsGen tps = true)
     (huniq : (GHole.inVar (.var x) .hole).UniqueAbsIn Ω)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p = .pendingProjBorrows ℓ p.ty p.regions))
+    {hnotStatic : (GHole.inVar (.var x) .hole).insideStaticAbs Ω = false}
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     lowerReorgGenCont tps θ
       (ReorgGen.endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hty
-        hplain_abs hnr huniq hnoPending) k ρ =
+        hplain_abs hnr huniq hnoPending hnotStatic) k ρ =
       ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
         (fun dv => k (ρ.setVar (.prog x) dv)) := by
   dsimp only [lowerReorgGenCont, LLBCSharp.applyReorgEndMutITree]
@@ -1427,6 +1449,7 @@ private theorem lowerReorgGenCont_endMutBorrow_inAbs_sym {E : Effect} {R : Type}
     (hnr : (GHole.inAbs aid idx .hole).insideAbs = true → τ_l.noRawPtrRegionsGen tps = true)
     (huniq : (GHole.inAbs aid idx .hole).UniqueAbsIn Ω)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p = .pendingProjBorrows ℓ p.ty p.regions))
+    {hnotStatic : (GHole.inAbs aid idx .hole).insideStaticAbs Ω = false}
     (huniq₁ : (GHole.inAbs aid idx .hole).UniqueAbsIn Ω₁)
     {Ac A'c : LLBCSharp.RegionAbs}
     (hAc : (substGState tps θ Ω).findAbs? aid = some Ac)
@@ -1438,7 +1461,7 @@ private theorem lowerReorgGenCont_endMutBorrow_inAbs_sym {E : Effect} {R : Type}
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     lowerReorgGenCont tps θ
       (ReorgGen.endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hty
-        hplain_abs hnr huniq hnoPending) k ρ =
+        hplain_abs hnr huniq hnoPending hnotStatic) k ρ =
       match ρ.getBack aid with
       | some backA =>
         ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
@@ -1555,6 +1578,7 @@ private theorem lowerReorgGenCont_endAbstraction_simple {E : Effect} {R : Type}
     (hnoEdgeOut : ∀ C ∈ Ω.abs, C.absId ≠ A.absId → A.absId ∉ C.edgeOutIds)
     (hrel : ReleaseAbsValsGen tps (Ω.removeAbs A.absId) A.vals Ω' rels)
     (hprojs : A.projs = []) (huniq : Ω.UniqueAbsAt A.absId)
+    {hnotStatic : A.regions.contains LLBCSharp.staticRegion = false}
     (hner : A.isErased tps θ = false)
     (hedge : A.edgeOutIds = [])
     {pairs : List (LLBCSharp.Unnamed × LLBCSharp.SymId × LLBCSharp.Ty)}
@@ -1564,7 +1588,7 @@ private theorem lowerReorgGenCont_endAbstraction_simple {E : Effect} {R : Type}
     (hmid_abs : Ω_mid_c.abs = ((substGState tps θ Ω).removeAbs A.absId).abs)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     lowerReorgGenCont tps θ
-      (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq) k ρ =
+      (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq hnotStatic) k ρ =
       let keepIds := (Ω.abs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId
       match substGRegionAbs? tps θ keepIds A with
       | none => k ρ
@@ -1615,6 +1639,7 @@ private theorem lowerReorgGenCont_endAbstractionNested_simple {E : Effect} {R : 
     (hfreshProjs : hrel.freshForProjsGen A.projs)
     (hrelProjs : ReleaseAbsProjsGen tps Ω_mid A.projs Ω_p)
     (huniq : Ω.UniqueAbsAt A.absId)
+    {hnotStatic : A.regions.contains LLBCSharp.staticRegion = false}
     (hner : A.isErased tps θ = false)
     {pairs : List (LLBCSharp.Unnamed × LLBCSharp.SymId × LLBCSharp.Ty)}
     {nestedPairs : List (LLBCSharp.Unnamed × LLBC.Loan × LLBCSharp.SymId × LLBCSharp.Ty)}
@@ -1624,7 +1649,7 @@ private theorem lowerReorgGenCont_endAbstractionNested_simple {E : Effect} {R : 
     (hprojs_eq : lowerReleaseProjsAux tps θ Ω_mid_c hrelProjs = ([], Ω_p_c))
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     lowerReorgGenCont tps θ
-      (ReorgGen.endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq)
+      (ReorgGen.endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq hnotStatic)
       k ρ =
       let keepIds := (Ω.abs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId
       match substGRegionAbs? tps θ keepIds A with
@@ -1730,6 +1755,7 @@ private theorem synthStateRelGenITree_mergeAbs_simple {E : Effect} {R : Type}
       (A₀.containsLoanMut ℓ = true ∨ A₁.containsLoanMut ℓ = true) → A.containsLoanMut ℓ = true)
     (hnoPending₀ : ∀ p ∈ A₀.projs, p.isPending = false) (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = false)
     (hchild₀ : A₀.edgeOutIds = []) (hchild₁ : A₁.edgeOutIds = [])
+    {hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true}
     (hner₀ : A₀.isErased tps θ = false) (hner₁ : A₁.isErased tps θ = false)
     (hner : A.isErased tps θ = false)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E)
@@ -1740,7 +1766,7 @@ private theorem synthStateRelGenITree_mergeAbs_simple {E : Effect} {R : Type}
     synthStateRelGenITree false (fun _ => 0) tps θ
       (StateRelGen.mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut
         hnoUncancMut hnoUncancProj hdisjProjBorrows huniqProjCancel hwaits₀ hwaits₁ hnoWaiter
-        hnoCancelBorrow hnoCancelLoan hnoPending₀ hnoPending₁ hchild₀ hchild₁) k ρ = res := by
+        hnoCancelBorrow hnoCancelLoan hnoPending₀ hnoPending₁ hchild₀ hchild₁ hnoImpStatic) k ρ = res := by
   dsimp only [synthStateRelGenITree]
   simp only [hner₀, hner₁, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   have hfind₀ : (substGStateWith false (fun _ => 0) tps θ Ω_l).findAbs? A₀.absId =
@@ -1818,7 +1844,7 @@ private theorem applyCallSymbolicITree_var1_noMut {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg : String) (τ_d τ_a : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = false) (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
+    (hmut : fd.hasNonStaticMutSignature = false) (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A : LLBCSharp.RegionAbs) (hb_mut : A.borrowMutDataTys = [])
     (v_out : LLBCSharp.Val) (hexp : v_out.expandShrLoans [A] = v_out)
     (τ_b : LLBCSharp.Ty) (u : LLBCSharp.Unnamed)
@@ -1844,13 +1870,14 @@ private theorem applyCallSymbolicITree_guardDerefMut {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg : String) (τ_d τ_a : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = true)
+    (hmut : fd.hasNonStaticMutSignature = true)
     (hni : fd.nestedInnerRegions = [0])
     (hregs : fd.regions = [1, 0])
     (hmain_out : fd.mainOutDataTysAt 0 = [])
     (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A_m1 A_p0 A_m0 : LLBCSharp.RegionAbs)
     (hm0_out : A_m0.allOutSlotData = [])
+    (hs0 : A_m1.isStatic = false) (hs1 : A_p0.isStatic = false) (hs2 : A_m0.isStatic = false)
     (v_out : LLBCSharp.Val) (hexp : v_out.expandShrLoans [A_m1, A_p0, A_m0] = v_out)
     (τ_b : LLBCSharp.Ty) (u : LLBCSharp.Unnamed)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
@@ -1868,7 +1895,8 @@ private theorem applyCallSymbolicITree_guardDerefMut {E : Effect} {R : Type}
   have hni1 : fd.nestedInnerRegions.contains 1 = false := by simp [hni]
   simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.Val.isBot, ↓reduceIte,
     LLBCSharp.EvalArgsListITree, LLBCSharp.translateOperandITree, LLBCSharp.translatePlaceITree,
-    hf, hmut, hexp, LLBCSharp.bindCallBacksFor, hni, List.isEmpty_cons, Bool.false_eq_true,
+    hf, hmut, hexp, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
+    hs0, hs1, hs2, List.filter, Bool.not_false, hni, List.isEmpty_cons, Bool.false_eq_true,
     hregs, LLBCSharp.translatePlaceUpdateITree, LLBCSharp.Place.rootVar]
   cases ρ.getVar (.prog arg) with
   | none => simp [ITree.bind_panic]
@@ -1882,10 +1910,11 @@ private theorem applyCallSymbolicITree_memSwap {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg1 arg2 : String) (τ_d τ_1 τ_2 : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = true)
+    (hmut : fd.hasNonStaticMutSignature = true)
     (hni : fd.nestedInnerRegions = [])
     (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A0 A1 : LLBCSharp.RegionAbs)
+    (hs0 : A0.isStatic = false) (hs1 : A1.isStatic = false)
     (v_out : LLBCSharp.Val) (hexp : v_out.expandShrLoans [A0, A1] = v_out)
     (τ_b : LLBCSharp.Ty) (u : LLBCSharp.Unnamed)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
@@ -1904,7 +1933,8 @@ private theorem applyCallSymbolicITree_memSwap {E : Effect} {R : Type}
                 | _ => ITree.panic) := by
   simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.Val.isBot, ↓reduceIte,
     LLBCSharp.EvalArgsListITree, LLBCSharp.translateOperandITree, LLBCSharp.translatePlaceITree,
-    hf, hmut, hexp, LLBCSharp.bindCallBacksFor, hni, List.isEmpty_nil, ↓reduceIte,
+    hf, hmut, hexp, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
+    hs0, hs1, List.filter, Bool.not_false, hni, List.isEmpty_nil, ↓reduceIte,
     LLBCSharp.translatePlaceUpdateITree, LLBCSharp.Place.rootVar]
   cases ρ.getVar (.prog arg1) with
   | none => simp [ITree.bind_panic]
@@ -1918,7 +1948,8 @@ private theorem applyCallSymbolicITree_memSwap {E : Effect} {R : Type}
       rcases backs with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, bs⟩⟩⟩ <;> simp [LLBCSharp.bindCallBacks]
 
 private theorem mutexLock_hasMutSig_false (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false) :
-    (mutexLockSigOf τ "mutex_lock").toSymbolicStub.hasMutSignature = false := by
+    (mutexLockSigOf τ "mutex_lock").toSymbolicStub.hasNonStaticMutSignature = false := by
+  apply hasNonStaticMutSignature_false_of_hasMutSignature_false
   have hm_any : ∀ R, LLBC.Ty.hasMutBorrowsIn R τ = false :=
     fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
   simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
@@ -1926,7 +1957,8 @@ private theorem mutexLock_hasMutSig_false (τ : LLBC.Ty) (hnb : (toSymbolicTy τ
     LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, mutexSpec, hm_any]
 
 private theorem guardDrop_hasMutSig_false (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false) :
-    (guardDropSigOf τ "guard_drop").toSymbolicStub.hasMutSignature = false := by
+    (guardDropSigOf τ "guard_drop").toSymbolicStub.hasNonStaticMutSignature = false := by
+  apply hasNonStaticMutSignature_false_of_hasMutSignature_false
   have hm_any : ∀ R, LLBC.Ty.hasMutBorrowsIn R τ = false :=
     fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
   simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
@@ -1957,7 +1989,7 @@ private theorem synthSymEvalStmtGenITree_callSymbolic {E : Effect} {R : Type}
     (houtlives : sig.outlives = []) (hnodupRegs : (sig.regions.map regMap).Nodup)
     (hregDisjImp : ∀ tp ∈ tps, tp.noBorrows = false → ∀ r ∈ tp.implicitRegion, r ∉ sig.regions.map regMap)
     (htyInst : ValidTyInstGen tps (sig.regions.map regMap) sig.tyParams tyInst regMap)
-    (hret_regs : ∀ ρ ∈ sig.retTy.allExplicitRegions, ρ ∈ sig.regions)
+    (hret_regs : ∀ ρ ∈ sig.retTy.allExplicitRegions, ρ = LLBCSharp.staticRegion ∨ ρ ∈ sig.regions)
     (hargs : EvalArgsGen tps Ω₀ args argVals Ω_n)
     (hinst : GInstSig tps sig tyInst regMap Ω_n argVals v_out newAbs Ω_abs)
     (hupd : UpdatePlaceGen Ω_abs dest v_out v_p Ω') (hfresh : Ω'.lookupIdent? (.unnamed u) = none)
@@ -2291,13 +2323,14 @@ private theorem lowerReorgGenCont_endAbstraction_simple_auto {E : Effect} {R : T
     (hnoEdgeOut : ∀ C ∈ Ω.abs, C.absId ≠ A.absId → A.absId ∉ C.edgeOutIds)
     (hrel : ReleaseAbsValsGen swapViaGuardsGenDecl.tyParams (Ω.removeAbs A.absId) A.vals Ω' rels)
     (hprojs : A.projs = []) (huniq : Ω.UniqueAbsAt A.absId)
+    {hnotStatic : A.regions.contains LLBCSharp.staticRegion = false}
     (hreg : A.regions ≠ []) (hedge : A.edgeOutIds = []) (hchk : gAbsSingleMutBorrowOnly A = true)
     (hsim : isSimpleReleaseVals hrel = true)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E)
     {aid : LLBCSharp.AbsId} (haid : A.absId = aid)
     {backA : LLBCSharp.BackClosure E} (hb : ρ.getBack aid = some backA) :
     lowerReorgGenCont swapViaGuardsGenDecl.tyParams θ
-      (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq) k ρ =
+      (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq hnotStatic) k ρ =
       ITree.bind (backA []) fun outVals =>
         k (LLBCSharp.bindEndAbsPairs (outVals.take 1) (releaseValsPairList θ hrel) 0 ρ) := by
   have hner := not_isErased_of_regions_ne_nil_svg θ A hreg
@@ -2424,6 +2457,7 @@ private theorem lowerReorgGenCont_endMutBorrow_inAbs_sym_auto {E : Effect} {R : 
       τ_l.noRawPtrRegionsGen swapViaGuardsGenDecl.tyParams = true)
     (huniq : (GHole.inAbs aid idx .hole).UniqueAbsIn Ω)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p = .pendingProjBorrows ℓ p.ty p.regions))
+    {hnotStatic : (GHole.inAbs aid idx .hole).insideStaticAbs Ω = false}
     (hall_nonempty : Ω.abs.all (fun B => !B.regions.isEmpty) = true)
     (htgt_state : gStateInAbsTarget Ω Ω' aid ℓ = true)
     (hidx_eq : idx = 1)
@@ -2431,7 +2465,7 @@ private theorem lowerReorgGenCont_endMutBorrow_inAbs_sym_auto {E : Effect} {R : 
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     lowerReorgGenCont swapViaGuardsGenDecl.tyParams θ
       (ReorgGen.endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hty
-        hplain_abs hnr huniq hnoPending) k ρ =
+        hplain_abs hnr huniq hnoPending hnotStatic) k ρ =
       match ρ.getBack aid with
       | some backA =>
         ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
@@ -4061,7 +4095,7 @@ private theorem synthStateRelGenITree_mergeAbs_step {E : Effect} {R : Type} (θ 
     {Ω : GState} {A₀ A₁ A : GRegionAbs}
     {hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncancMut hnoUncancProj
       hdisjProjBorrows huniqProjCancel hwaits₀ hwaits₁ hnoWaiter hnoCancelBorrow hnoCancelLoan
-      hnoPending₀ hnoPending₁ hchild₀ hchild₁}
+      hnoPending₀ hnoPending₁ hchild₀ hchild₁ hnoImpStatic}
     (id0 id1 id_out : LLBCSharp.AbsId)
     (hok : (decide (A₀.absId = id0) && decide (A₁.absId = id1) && decide (A.absId = id_out) &&
       !A₀.regions.isEmpty && !A₁.regions.isEmpty && !A.regions.isEmpty) = true)
@@ -4077,7 +4111,7 @@ private theorem synthStateRelGenITree_mergeAbs_step {E : Effect} {R : Type} (θ 
       (@StateRelGen.mergeAbs swapViaGuardsGenDecl.tyParams Ω A₀ A₁ A
         hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncancMut hnoUncancProj
         hdisjProjBorrows huniqProjCancel hwaits₀ hwaits₁ hnoWaiter hnoCancelBorrow hnoCancelLoan
-        hnoPending₀ hnoPending₁ hchild₀ hchild₁)
+        hnoPending₀ hnoPending₁ hchild₀ hchild₁ hnoImpStatic)
       k_r ρ = rhs := by
   simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hok
   rcases hok with ⟨⟨⟨⟨⟨hid0, hid1⟩, hid_out⟩, h0_e⟩, h1_e⟩, h_e⟩
@@ -4387,11 +4421,33 @@ private theorem svgSynthFnSem_tail_eq (τ : LLBC.Ty)
     · decide
   · simp only [hdfltG]; rfl
 
+private theorem substGAbsOf_isStatic_false (θ : TySubst) (keptIds : List LLBCSharp.AbsId)
+    (A : GRegionAbs) (hns : A.regions.contains LLBCSharp.staticRegion = false) :
+    (substGAbsOf θ keptIds A).isStatic = false := by
+  have hregs : (substGAbsOf θ keptIds A).regions = A.regions := by
+    dsimp only [substGAbsOf]
+    induction A.regions with
+    | nil => rfl
+    | cons r rs ih =>
+      rw [List.flatMap_cons, show mapRegion swapViaGuardsGenDecl.tyParams θ r = [r] from rfl,
+        List.singleton_append, ih]
+  dsimp only [LLBCSharp.RegionAbs.isStatic]
+  rw [hregs]
+  cases h : A.regions with
+  | nil => rfl
+  | cons r rs =>
+    rw [h] at hns
+    cases rs with
+    | cons _ _ => simp
+    | nil =>
+      simp only [List.contains_cons, List.contains_nil, Bool.or_false] at hns
+      simpa [BEq.comm] using hns
+
 private theorem svg_apply_lock_step {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg : String) (τ_d τ_a : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = false) (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
+    (hmut : fd.hasNonStaticMutSignature = false) (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A : LLBCSharp.RegionAbs) (aid : LLBCSharp.AbsId) (haid : A.absId = aid)
     (hb_mut : A.borrowMutDataTys = [])
     (σ : LLBCSharp.SymId) (τ_s : LLBCSharp.Ty)
@@ -4414,13 +4470,14 @@ private theorem svg_apply_deref_step {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg : String) (τ_d τ_a : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = true) (hni : fd.nestedInnerRegions = [0])
+    (hmut : fd.hasNonStaticMutSignature = true) (hni : fd.nestedInnerRegions = [0])
     (hregs : fd.regions = [1, 0]) (hmain_out : fd.mainOutDataTysAt 0 = [])
     (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A_m1 A_p0 A_m0 : LLBCSharp.RegionAbs)
     (aid0 aid1 aid2 : LLBCSharp.AbsId)
     (h0 : A_m1.absId = aid0) (h1 : A_p0.absId = aid1) (h2 : A_m0.absId = aid2)
     (hm0_out : A_m0.allOutSlotData = [])
+    (hs0 : A_m1.isStatic = false) (hs1 : A_p0.isStatic = false) (hs2 : A_m0.isStatic = false)
     (ℓ : LLBC.Loan) (σ : LLBCSharp.SymId) (τ_s : LLBCSharp.Ty)
     (τ_b : LLBCSharp.Ty) (u : LLBCSharp.Unnamed)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E)
@@ -4434,7 +4491,7 @@ private theorem svg_apply_deref_step {E : Effect} {R : Type}
         | _ => ITree.panic := by
   subst h0 h1 h2
   rw [applyCallSymbolicITree_guardDerefMut fnEnv Ω dest arg τ_d τ_a fnName fd hmut hni hregs
-    hmain_out f_sem hf A_m1 A_p0 A_m0 hm0_out _ (expandShrLoans_borrowMut_sym _ _ _ _) τ_b u k ρ]
+    hmain_out f_sem hf A_m1 A_p0 A_m0 hm0_out hs0 hs1 hs2 _ (expandShrLoans_borrowMut_sym _ _ _ _) τ_b u k ρ]
   rw [harg, ITree.bind_ret]
   congr 1
 
@@ -4443,12 +4500,15 @@ private theorem svg_apply_deref_combined {R : Type}
     (fnEnv : LLBCSharp.FnEnv SpecE) (Ω : LLBCSharp.State)
     (dest arg : String) (τ_d τ_a : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = true) (hni : fd.nestedInnerRegions = [0])
+    (hmut : fd.hasNonStaticMutSignature = true) (hni : fd.nestedInnerRegions = [0])
     (hregs : fd.regions = [1, 0]) (hmain_out : fd.mainOutDataTysAt 0 = [])
     (f_sem : LLBCSharp.FnSem SpecE) (hf : fnEnv fnName = some f_sem)
     (A_m1 A_p0 A_m0 : GRegionAbs) (aid0 aid1 aid2 : LLBCSharp.AbsId)
     (h0 : A_m1.absId = aid0) (h1 : A_p0.absId = aid1) (h2 : A_m0.absId = aid2)
     (hchk : (!A_m1.regions.isEmpty && !A_p0.regions.isEmpty && !A_m0.regions.isEmpty &&
+      !A_m1.regions.contains LLBCSharp.staticRegion &&
+      !A_p0.regions.contains LLBCSharp.staticRegion &&
+      !A_m0.regions.contains LLBCSharp.staticRegion &&
       A_m0.vals.isEmpty && A_m0.projs.all gProjIsGuardBorrow0) = true)
     (ℓ : LLBC.Loan) (σ : LLBCSharp.SymId) (τ_s τ_b : LLBCSharp.Ty) (u : LLBCSharp.Unnamed)
     (k : LLBCSharp.ContITree SpecE R) (ρ : LLBCSharp.SemEnv SpecE)
@@ -4466,6 +4526,9 @@ private theorem svg_apply_deref_combined {R : Type}
   have h_r0 : A_m1.regions ≠ [] := by intro h; simp [h] at hchk
   have h_r1 : A_p0.regions ≠ [] := by intro h; simp [h] at hchk
   have h_r2 : A_m0.regions ≠ [] := by intro h; simp [h] at hchk
+  have hns0 : A_m1.regions.contains LLBCSharp.staticRegion = false := hchk.1.1.1.1.2
+  have hns1 : A_p0.regions.contains LLBCSharp.staticRegion = false := hchk.1.1.1.2
+  have hns2 : A_m0.regions.contains LLBCSharp.staticRegion = false := hchk.1.1.2
   have hm0_v : A_m0.vals.isEmpty = true := hchk.1.2
   have hm0_p : A_m0.projs.all gProjIsGuardBorrow0 = true := hchk.2
   intro ks
@@ -4474,6 +4537,9 @@ private theorem svg_apply_deref_combined {R : Type}
     f_sem hf (substGAbsOf (fun _ => τ) ks A_m1) (substGAbsOf (fun _ => τ) ks A_p0)
     (substGAbsOf (fun _ => τ) ks A_m0) aid0 aid1 aid2 h0 h1 h2
     (allOutSlotData_substGAbsOf_guard_nil τ ht_hb ks A_m0 hm0_v hm0_p)
+    (substGAbsOf_isStatic_false (fun _ => τ) ks A_m1 hns0)
+    (substGAbsOf_isStatic_false (fun _ => τ) ks A_p0 hns1)
+    (substGAbsOf_isStatic_false (fun _ => τ) ks A_m0 hns2)
     ℓ σ τ_s τ_b u k ρ dv_arg harg
   dsimp only [ks] at hk
   rw [hk]
@@ -4485,7 +4551,7 @@ private theorem svg_apply_swap_step {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg1 arg2 : String) (τ_d τ_1 τ_2 : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = true) (hni : fd.nestedInnerRegions = [])
+    (hmut : fd.hasNonStaticMutSignature = true) (hni : fd.nestedInnerRegions = [])
     (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A0 A1 : LLBCSharp.RegionAbs) (aid0 aid1 : LLBCSharp.AbsId)
     (h0 : A0.absId = aid0) (h1 : A1.absId = aid1)
@@ -4493,7 +4559,8 @@ private theorem svg_apply_swap_step {E : Effect} {R : Type}
     (τ_b : LLBCSharp.Ty) (u : LLBCSharp.Unnamed)
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E)
     (dv1 dv2 : LLBC.DataVal)
-    (harg1 : ρ.getVar (.prog arg1) = some dv1) (harg2 : ρ.getVar (.prog arg2) = some dv2) :
+    (harg1 : ρ.getVar (.prog arg1) = some dv1) (harg2 : ρ.getVar (.prog arg2) = some dv2)
+    (hs0 : A0.isStatic = false := by rfl) (hs1 : A1.isStatic = false := by rfl) :
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName
       [.move (.var arg1 τ_1), .move (.var arg2 τ_2)]
       fd [A0, A1] (.sym σ τ_s) (.bot τ_b) u k ρ =
@@ -4503,7 +4570,7 @@ private theorem svg_apply_swap_step {E : Effect} {R : Type}
         | _ => ITree.panic := by
   subst h0 h1
   rw [applyCallSymbolicITree_memSwap fnEnv Ω dest arg1 arg2 τ_d τ_1 τ_2 fnName fd hmut hni
-    f_sem hf A0 A1 _ (expandShrLoans_sym _ _ _) τ_b u k ρ]
+    f_sem hf A0 A1 hs0 hs1 _ (expandShrLoans_sym _ _ _) τ_b u k ρ]
   rw [harg1, harg2, ITree.bind_ret, ITree.bind_ret]
   congr 1
 
@@ -4511,7 +4578,7 @@ private theorem svg_apply_drop_step {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
     (dest arg : String) (τ_d τ_a : LLBCSharp.Ty)
     (fnName : LLBCSharp.FunName) (fd : LLBCSharp.FunDecl)
-    (hmut : fd.hasMutSignature = false) (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
+    (hmut : fd.hasNonStaticMutSignature = false) (f_sem : LLBCSharp.FnSem E) (hf : fnEnv fnName = some f_sem)
     (A : LLBCSharp.RegionAbs) (aid : LLBCSharp.AbsId) (haid : A.absId = aid)
     (hb_mut : A.borrowMutDataTys = [])
     (σ : LLBCSharp.SymId) (τ_s : LLBCSharp.Ty)
@@ -4573,7 +4640,7 @@ private theorem svg_init_step1_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
   conv =>
     lhs
     unfold svgSynthFnSem synthGenFnSemFlat
-    rw [svg_initSymWrap_eq]
+    erw [svg_initSymWrap_eq]
     erw [svg_k_exit_eq τ hnb]
     erw [synthSymEvalStmtGenITree_postReorg_singleton svgReorgHint svgRelHint
       (svgBaseProg externs) (svgExtFnEnv externs) (fun _ => τ) _ _ _ svgReorgHint_post]

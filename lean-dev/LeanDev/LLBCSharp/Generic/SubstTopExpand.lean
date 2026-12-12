@@ -143,13 +143,17 @@ def ReorgGen.noAbsEndOrSplit {tps : List TyParamDecl} :
     ∀ {Ω Ω' : GState}, ReorgGen tps Ω Ω' → Prop
   | _, _, .refl _ => True
   | _, _, .trans h₀₁ h₁₂ => h₀₁.noAbsEndOrSplit ∧ h₁₂.noAbsEndOrSplit
-  | _, _, .endMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ => True
-  | _, _, .endShrBorrow _ _ _ _ _ _ => True
-  | _, _, .endSharedLoan _ _ _ _ _ _ => True
-  | _, _, .activateReserved _ _ _ _ _ _ _ _ _ _ _ _ _ => True
-  | _, _, .endAbstraction _ _ _ _ _ _ _ _ => False
-  | _, _, .endAbstractionNested _ _ _ _ _ _ _ _ => False
-  | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => False
+  | _, _, .endMutBorrow .. => True
+  | _, _, .endShrBorrow .. => True
+  | _, _, .endSharedLoan .. => True
+  | _, _, .activateReserved .. => True
+  | _, _, .endAbstraction .. => False
+  | _, _, .endAbstractionNested .. => False
+  | _, _, .splitPendingMutBorrow .. => False
+  | _, _, .dropStaticMut .. => False
+  | _, _, .dropStaticLoanMut .. => False
+  | _, _, .freezeStatic .. => False
+  | _, _, .clearStaticAbs .. => False
 
 /-- Lower a `ReorgGen` derivation (without `.endAbstraction*` / `.splitPendingMutBorrow`)
     into a concrete ITree continuation transformer for `expandRefMut = true`. -/
@@ -160,17 +164,20 @@ noncomputable def lowerReorgGenContExpand {E : Effect.{0}} {R : Type}
   | _, _, .refl _ => fun k => k
   | _, _, .trans h₀₁ h₁₂ => fun k =>
     lowerReorgGenContExpand loanOf tps θ h₀₁ (lowerReorgGenContExpand loanOf tps θ h₁₂ k)
-  | Ω, _, .endMutBorrow (h_loan := h_loan) (h_borrow := h_borrow)
-      _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | Ω, _, .endMutBorrow (h_loan := h_loan) (h_borrow := h_borrow) .. =>
     LLBCSharp.applyReorgEndMutITree (substGStateWith true loanOf tps θ Ω)
       (substGHole h_loan) (substGHole h_borrow)
-  | _, _, .endShrBorrow _ _ _ _ _ _ => fun k => k
-  | Ω, _, .endSharedLoan (h := h) _ _ _ _ _ _ =>
+  | _, _, .endShrBorrow .. => fun k => k
+  | Ω, _, .endSharedLoan (h := h) .. =>
     LLBCSharp.applyReorgEndShrLoanITree (substGStateWith true loanOf tps θ Ω) (substGHole h)
-  | _, _, .activateReserved _ _ _ _ _ _ _ _ _ _ _ _ _ => fun k => k
-  | _, _, .endAbstraction _ _ _ _ _ _ _ _ => fun k => k
-  | _, _, .endAbstractionNested _ _ _ _ _ _ _ _ => fun k => k
-  | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => fun k => k
+  | _, _, .activateReserved .. => fun k => k
+  | _, _, .endAbstraction .. => fun k => k
+  | _, _, .endAbstractionNested .. => fun k => k
+  | _, _, .splitPendingMutBorrow .. => fun k => k
+  | _, _, .dropStaticMut .. => fun k => k
+  | _, _, .dropStaticLoanMut .. => fun k => k
+  | _, _, .freezeStatic .. => fun k => k
+  | _, _, .clearStaticAbs .. => fun k => k
 
 /-- Computable ITree reorganization simulation for `ReorgGen` when `expandRefMut = true`. -/
 theorem reorgGen_subst_itree_expand {E : Effect} {R : Type}
@@ -191,7 +198,7 @@ theorem reorgGen_subst_itree_expand {E : Effect} {R : Type}
         (lowerReorgGenContExpand loanOf tps θ h₁₂ k))
       (reorgGen_subst_itree_expand loanOf hval h₁₂ her₁ hna.2 hvc.2 k)
   | Ω, _, .endMutBorrow (τ := τ) (v := v)
-      hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hty hplain hnr huniq hnoPend,
+      hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hty hplain hnr huniq hnoPend hnotStatic,
       her, _, hvc, _ => by
     have hclean_loan := lookupHole?_some_isRootedClean hloan
     have hclean_bor := lookupHole?_some_isRootedClean hbor
@@ -225,6 +232,8 @@ theorem reorgGen_subst_itree_expand {E : Effect} {R : Type}
       (fun hAbs => by
         rw [substGHole_insideAbs hclean_loan] at hAbs
         simp [substGTySym_hasBorrows_false_of_hasBorrowsOf_false hval (hplain hAbs).2])
+      (substGHole_insideStaticAbs_false true loanOf (fun _ htp => hval.not_containsStatic htp)
+        hclean_loan huniq hnotStatic)
   | Ω, _, .endShrBorrow hlook hv hnotInBor hnotInAbs hloan hupd, her, _, _, _ => by
     have hclean := lookupHole?_some_isRootedClean hlook
     have huniq := GHole.uniqueAbsIn_of_insideAbs_false Ω hnotInAbs
@@ -243,7 +252,7 @@ theorem reorgGen_subst_itree_expand {E : Effect} {R : Type}
         (by simpa [substGHole_insideBorrowedValue hclean] using hnotInBor)
         (by simpa [substGHole_insideAbs hclean] using hnotInAbs)
         hloan_c hupd_c
-  | Ω, _, .endSharedLoan hlook hnoBor hupd hfres_abs hnoTopBsr huniq, her, _, hvc, _ => by
+  | Ω, _, .endSharedLoan hlook hnoBor hupd hfres_abs hnoTopBsr huniq hnotTopStatic, her, _, hvc, _ => by
     have hclean := lookupHole?_some_isRootedClean hlook
     have hlook_c := substGStateWith_lookupHole? true loanOf tps θ her hlook
     dsimp only [substGValWith] at hlook_c
@@ -251,6 +260,10 @@ theorem reorgGen_subst_itree_expand {E : Effect} {R : Type}
       (substGStateWith_not_containsBorrowShrRes true loanOf tps θ hnoBor)
       (substGStateWith_updateHole? true loanOf tps θ her huniq hupd)
       ?_ (substGStateWith_uniqueAbsIn true loanOf tps θ hclean huniq) ?_
+      (fun hst => by
+        rw [substGHole_insideSharedValue hclean]
+        exact hnotTopStatic (substGHole_insideStaticAbs_imp_true true loanOf
+          (fun _ htp => hval.not_containsStatic htp) hclean huniq hst))
     · intro hAbs
       rw [substGHole_insideAbs hclean] at hAbs
       exact substGStateWith_freshLoan true loanOf tps θ (fun _ => hvc hAbs rfl) (hfres_abs hAbs)
@@ -285,9 +298,13 @@ theorem reorgGen_subst_itree_expand {E : Effect} {R : Type}
       (by rw [LLBCSharp.stateValTy_eq, LLBCSharp.eqUpToRegions_eraseRegions_left_iff]
           exact LLBCSharp.EqUpToRegions.trans (substGValWith_ty true loanOf θ v)
             (eqUpToRegions_substGTySym_of_eqUpToRegions hty θ))
-  | _, _, .endAbstraction _ _ _ _ _ _ _ _, _, hna, _, _ => False.elim hna
-  | _, _, .endAbstractionNested _ _ _ _ _ _ _ _, _, hna, _, _ => False.elim hna
-  | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _, _, hna, _, _ => False.elim hna
+  | _, _, .endAbstraction .., _, hna, _, _ => False.elim hna
+  | _, _, .endAbstractionNested .., _, hna, _, _ => False.elim hna
+  | _, _, .splitPendingMutBorrow .., _, hna, _, _ => False.elim hna
+  | _, _, .dropStaticMut .., _, hna, _, _ => False.elim hna
+  | _, _, .dropStaticLoanMut .., _, hna, _, _ => False.elim hna
+  | _, _, .freezeStatic .., _, hna, _, _ => False.elim hna
+  | _, _, .clearStaticAbs .., _, hna, _, _ => False.elim hna
 
 theorem evalOpGen_envTypesPreservedStrong_expand
     (loanOf : LLBCSharp.SymId → LLBC.Loan) (tps : List TyParamDecl) (θ : TySubst) :
@@ -503,6 +520,10 @@ def StateRelGen.noMerge {tps : List TyParamDecl} :
   | _, _, .absPermProjs .. => True
   | _, _, .absClearValue .. => True
   | _, _, .absTaintNoPureShr .. => True
+  | _, _, .dropStaticMut .. => True
+  | _, _, .dropStaticLoanMut .. => True
+  | _, _, .dropStaticShr .. => True
+  | _, _, .introEmptyAbs .. => True
 
 /-- Lower a merge-free `StateRelGen` derivation under `expandRefMut = true`. -/
 theorem stateRelGen_substWith_noMerge {E : Effect} {R : Type}
@@ -540,13 +561,14 @@ theorem stateRelGen_substWith_noMerge {E : Effect} {R : Type}
       (fun hta hexp hdist =>
         toAbsGen_substWith true loanOf hval himp himp_fn himp_uniq keptIds hta hexp hdist)
       hvalid.2.1 hvalid.2.2.1 hvalid.2.2.2 k_r
-  | _, _, .toAbsSymB hlook hfresh hreg hflat hforget hregs, _, _, hvalid, k_r =>
+  | _, _, .toAbsSymB hlook hfresh hreg hflat hforget hregs hnoStaticReg hnoStaticTy, _, _, hvalid, k_r =>
     stateRelGen_toAbsSymB_substWith true loanOf tps fnRegs θ hval himp_uniq
-      hlook hfresh hreg hflat hforget hregs hvalid.1 hvalid.2 k_r
+      hlook hfresh hreg hflat hforget hregs hnoStaticReg hnoStaticTy hvalid.1 hvalid.2 k_r
   | _, _, .substSymBAt h σ_new σ_old τ hlook hna hfresh hunique hprojsTy hnr, her, _, hvalid, k_r => by
     dsimp only [StateRelGen.validForConcrete] at hvalid
-    exact stateRelGen_substSymBAt_substWith true loanOf hval himp_uniq σ_new σ_old
-      her hlook hna hfresh hunique hprojsTy hnr hvalid k_r
+    refine stateRelGen_substSymBAt_substWith true loanOf hval himp_uniq σ_new σ_old
+      her hlook hna hfresh hunique hprojsTy hnr ?_ k_r
+    cases h <;> exact hvalid
   | _, _, .substLoan ℓ_new ℓ_old hfresh _, _, _, hvalid, k_r =>
     stateRelGen_substLoan_substWith true loanOf tps θ ℓ_new ℓ_old
       hfresh hvalid.1 hvalid.2.1 hvalid.2.2 k_r
@@ -562,8 +584,21 @@ theorem stateRelGen_substWith_noMerge {E : Effect} {R : Type}
     stateRelGen_absPermProjs_substTrue loanOf tps θ hA hperm huniq hvalid k_r
   | _, _, .absClearValue hA hclear hvals huniq, her, _, _, k_r =>
     stateRelGen_absClearValue_substWith true loanOf tps θ her hA hclear hvals huniq k_r
-  | _, _, .absTaintNoPureShr hA hfalse hnoPureWaiter huniq, _, _, _, k_r =>
-    stateRelGen_absTaintNoPureShr_substWith true loanOf tps θ hA hfalse hnoPureWaiter huniq k_r
+  | _, _, .absTaintNoPureShr hA hfalse hnoPureWaiter huniq hnotStatic, _, _, _, k_r =>
+    stateRelGen_absTaintNoPureShr_substWith true loanOf tps θ
+      (fun _ htp => hval.not_containsStatic htp) hA hfalse hnoPureWaiter huniq hnotStatic k_r
+  | _, _, .dropStaticMut hlook hnotInBor hnotInAbs hplain hA hnotImp hregs hnoImpStatic hloan hnoBor hnr hupd,
+      her, _, _, k_r =>
+    stateRelGen_dropStaticMut_substWith true loanOf hval her hlook hnotInBor hnotInAbs
+      hplain hA hnotImp hregs hnoImpStatic hloan hnoBor hnr hupd k_r
+  | _, _, .dropStaticLoanMut hA hnotImp hregs hprojs hnoImpStatic hvals hnoBor hfreshLoan huniq, _, _, hvalid, k_r =>
+    stateRelGen_dropStaticLoanMut_substWith true loanOf tps θ hA hnotImp hregs hprojs
+      hnoImpStatic hvals hnoBor hfreshLoan huniq hvalid k_r
+  | _, _, .dropStaticShr hlook hnotInBor hnotInAbs hA hnotImp hregs hnoImpStatic hloan hupd, her, _, _, k_r =>
+    stateRelGen_dropStaticShr_substWith true loanOf tps θ her hlook hnotInBor hnotInAbs
+      hA hnotImp hregs hnoImpStatic hloan hupd k_r
+  | _, _, .introEmptyAbs hfresh hnoDangling hstaticReg, _, _, _, k_r =>
+    stateRelGen_introEmptyAbs_substWith true loanOf hval hfresh hnoDangling hstaticReg k_r
 
 /-! ### Single-Step Statement Lowering (`expandRefMut = true`) -/
 
@@ -1261,7 +1296,13 @@ def FunDeclFlatSubstWFExpand (gfd : GFunDecl) (θ : TySubst) : Prop :=
   adtTyArgsNoBorrows gfd.tyParams gfd.retTy = true ∧
   gfd.outlives = [] ∧
   (∀ tp ∈ gfd.tyParams, tp.noBorrows = false →
-    (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true → tp.outlivesRegions = [])
+    (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true → tp.outlivesRegions = []) ∧
+  gfd.regions.contains LLBCSharp.staticRegion = false ∧
+  gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true ∧
+  (∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+  (∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+  gfd.retTy.staticShapeOkOf gfd.tyParams = true ∧
+  gfd.body.staticShapeOkOf gfd.tyParams = true
 
 /-- Exit-branch concrete validity conditions for flat `GenDeriv` lowering under `expandRefMut = true`. -/
 def GenDerivFlatExitValidExpand {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
@@ -1313,12 +1354,11 @@ noncomputable def synthGenFnSemFlatExpand {E : Effect} {gprog : GProg} {gexterns
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of) :
     LLBCSharp.FnSem E :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
-  let absIds_c :=
-    SubstInitFinal.flatAbsIds gfd θ d.absIdsOf (SubstInitFinal.initMainImpIdsOf d.hinitOf)
+  let Ω₀_c := substGStateWith true loanOf gfd.tyParams θ d.Ω₀Of
   let K_exit := synthExitContsFlatExpand loanOf finalHint θ d.hinitOf d.hexitOf
   let e_body := synthSymEvalStmtGenITreeExpand loanOf reorgHint relHint prog fnEnv θ d.hevalOf K_exit
-  LLBCSharp.initSymWrapITree fd absIds_c (d.paramValsOf.map (substGValWith true loanOf θ))
-    (substGStateWith true loanOf gfd.tyParams θ d.Ω₀Of).abs e_body
+  LLBCSharp.initSymWrapITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
+    (d.paramValsOf.map (substGValWith true loanOf θ)) Ω₀_c.abs e_body
 
 theorem borrowChecksSem_of_genDeriv_flat_expand_with {E : Effect}
     {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
@@ -1331,12 +1371,16 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_with {E : Effect}
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hfresh₀ : ∀ σ, d.Ω₀Of.FreshLoan (loanOf σ))
     (hvalid : symEvalStmtGen_validExpand loanOf reorgHint relHint gfd.regions θ d.hevalOf)
-    (hexit_v : GenDerivFlatExitValidExpand loanOf finalHint θ d.hinitOf d.hexitOf) :
+    (hexit_v : GenDerivFlatExitValidExpand loanOf finalHint θ d.hinitOf d.hexitOf)
+    (hfreshExtStatic : ∀ σ ℓ,
+      ((d.A_extOf LLBCSharp.staticRegion).1.any (GVal.containsLoan ℓ)) = true → loanOf σ ≠ ℓ := by
+      intro _ _ hc; (conv at hc => lhs; whnf); first | cases hc | omega) :
     LLBCSharp.BorrowChecksSem prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
       (synthGenFnSemFlatExpand loanOf reorgHint relHint prog fnEnv θ d finalHint) := by
   obtain ⟨hval, hnd_id, himp, himp_none, himp_fn, himp_uniq, hflatTvar,
     hparamTvars, hretTvars, hparamExp, hretExp, hparamNoMut, hretNoMut,
-    hparamAdt, hretAdt, hout, htpOut⟩ := hwf
+    hparamAdt, hretAdt, hout, htpOut, hnoStaticReg, htpOutlStatic,
+    hparamShape, hlocalShape, hretShape, hbodyShape⟩ := hwf
   have himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true := by
     intro tp htp hnb
     obtain ⟨r_tp, hr⟩ := himp tp htp hnb
@@ -1344,10 +1388,11 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_with {E : Effect}
   rcases d with ⟨hinit, heval, hexit⟩
   dsimp only [GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf, GenDeriv.M_extOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf, GenDeriv.hinitOf,
-    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hfresh₀ hvalid hexit_v ⊢
+    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hfresh₀ hvalid hexit_v hfreshExtStatic ⊢
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   have hinit_extract := hinit
-  rcases hinit_extract with ⟨hlenAbs, _, _, _, _, hnodupRegs, hext, _, _, _, _, _⟩
+  cases hinit_extract with
+  | @mk _ _ _ _ _ _ _ hlenAbs _ _ _ _ hnodupRegs hext _ _ _ _ _ _ _ _ _ _ =>
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := SubstInitFinal.flatAbsIds gfd θ absIds (SubstInitFinal.initMainImpIdsOf hinit)
   let A_ext_c := lowerFlatAbsMap true loanOf gfd.tyParams θ A_ext M_ext
@@ -1363,21 +1408,20 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_with {E : Effect}
     initSymGen_subst_flat true loanOf gfd θ hinit
       hval hnd_id himp_none himp_complete hflatTvar hparamTvars hretTvars hparamExp hretExp
       hparamNoMut hretNoMut hparamAdt hout htpOut (fun _ => hinj) (fun _ => hfresh₀)
+      (fun _ => hfreshExtStatic)
   have her₀ := initSymGen_erasedAbsEmptyVals (θ := θ) hinit
   have heval_c : LLBCSharp.SymEvalStmtITree prog fnEnv Ω₀_c fd.body S_c K_c e_body :=
     symEvalStmtGen_substExpand loanOf reorgHint relHint prog fnEnv θ hval himp himp_fn himp_uniq
       heval K_c hlenK her₀ hvalid
-  have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
-    SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ
-      (fun p hp ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp (hparamExp p hp)) ρ hρ) hparamTvars
-  have hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions :=
-    SubstInitFinal.mem_allRegions_retTy_substGFunDecl gfd θ
-      (fun ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp hretExp) ρ hρ) hretTvars
+  have hstaticWF : fd.regionsStaticWF = true :=
+    SubstInitFinal.regionsStaticWF_substGFunDecl gfd θ hval hnoStaticReg (by simp [hout])
+      htpOutlStatic hparamTvars hretTvars hparamExp hretExp
+      hparamShape hlocalShape hretShape hbodyShape
   have hni : fd.nestedInnerRegions = [] :=
     (SubstInitFinal.nestedInnerRegions_substGFunDecl_eq_nil gfd θ hval
       hparamTvars hretTvars hparamNoMut hretNoMut).1
   refine ⟨absIds_c, A_ext_c, paramVals_c, Ω₀_c, S_c, K_c, e_body,
-    hinit_c, heval_c, hlen_c, hparam_regs, hret_regs, ?_, ?_, hni⟩
+    hinit_c, heval_c, hlen_c, hstaticWF, ?_, ?_, hni⟩
   · intro _; rfl
   · intro i hi
     have hi_S : i < S.length := by simpa [S_c] using hi
@@ -1441,11 +1485,14 @@ theorem borrowChecksSafeNested_of_genDeriv_flat_expand_with {E : Effect}
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hfresh₀ : ∀ σ, d.Ω₀Of.FreshLoan (loanOf σ))
     (hvalid : symEvalStmtGen_validExpand loanOf reorgHint relHint gfd.regions θ d.hevalOf)
-    (hexit_v : GenDerivFlatExitValidExpand loanOf finalHint θ d.hinitOf d.hexitOf) :
+    (hexit_v : GenDerivFlatExitValidExpand loanOf finalHint θ d.hinitOf d.hexitOf)
+    (hfreshExtStatic : ∀ σ ℓ,
+      ((d.A_extOf LLBCSharp.staticRegion).1.any (GVal.containsLoan ℓ)) = true → loanOf σ ≠ ℓ := by
+      intro _ _ hc; (conv at hc => lhs; whnf); first | cases hc | omega) :
     BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
       (synthGenFnSemFlatExpand loanOf reorgHint relHint prog fnEnv θ d finalHint) :=
   borrowChecksSafeNested_of_flat_compiled
     (borrowChecksSem_of_genDeriv_flat_expand_with loanOf reorgHint relHint prog fnEnv θ
-      hinj hwf d finalHint hfresh₀ hvalid hexit_v)
+      hinj hwf d finalHint hfresh₀ hvalid hexit_v hfreshExtStatic)
 
 end LeanDev.LLBCSharp.Generic

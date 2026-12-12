@@ -152,16 +152,8 @@ private theorem ownAbsEntryNested_extract_qreq_dom_ret {hlc : HasLC} {GF : Bundl
         extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A
         extraOuts extraIn extraShrOuts extraShrIn ∗
-      ⌜∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true⌝ := by
-  dsimp only [OwnAbsEntryNested]
-  iintro ⟨Hta, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    %⟨hgb, hdom, hno, hex⟩, Hraw, Hps, Hpm, Hres, Hinter⟩
-  isplitl [Hta Hraw Hps Hpm Hres Hinter]
-  · iframe Hta
-    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-    isplitl []; · ipureintro; exact ⟨hgb, hdom, hno, hex⟩
-    iframe Hraw Hps Hpm Hres Hinter
-  · ipureintro; exact hdom
+      ⌜∀ ℓ, (q_req ℓ).isSome = Bool.true → A.containsLoanShr ℓ = Bool.true⌝ :=
+  ownAbsEntryNested_extract_qreq_dom_static
 
 private theorem remLinksRes_append_ret {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan) (S_sym : SymCtx) (r : RegionVar) :
@@ -469,27 +461,31 @@ private theorem rawShrTokBag_to_shrTokBag_ret {hlc : HasLC} {GF : BundledGFuncto
 private theorem shrTokBag_to_rawShrTokBag_ret {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} :
     ∀ {es : List InitShrLeaf},
+      (∀ e ∈ es, e.ρ ≠ staticRegion) →
       (∀ e ∈ es, L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv)) →
       (es.map InitShrLeaf.ℓ_ext).Nodup →
       shrTokBag (GF := GF) γt L S (shrExtFullFold es) (es.map InitShrLeaf.ℓ_ext) ⊢
         rawShrTokBag γt (es.map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl))
-  | [], _, _ => .rfl
-  | e :: es, hLS, hnd => by
+  | [], _, _, _ => .rfl
+  | e :: es, hns, hLS, hnd => by
     obtain ⟨hne, hnd_tl⟩ := List.nodup_cons.mp hnd
+    have hns_e : e.ρ ≠ staticRegion := hns e (.head _)
     obtain ⟨hLe, hSe⟩ := hLS e (.head _)
     dsimp only [List.map, rawShrTokBag, rawShrTok, shrTokBag]
     iintro ⟨Hhd, Htl⟩
     have hnone_tl : shrExtFullFold es e.ℓ_ext = none := by
-      clear hnd_tl hLS hnd
+      clear hnd_tl hLS hnd hns
       induction es with
       | nil => rfl
       | cons x xs ih =>
         have hmem : x.ℓ_ext ≠ e.ℓ_ext := fun heq => hne (by simp [heq])
         have hne' : e.ℓ_ext ∉ xs.map InitShrLeaf.ℓ_ext := fun hm => hne (by simp [hm])
-        simp [shrExtFullFold, FracMap.add_apply, FracMap.single, beq_false_of_ne hmem.symm, optQpAdd,
-          ih hne']
+        dsimp only [shrExtFullFold]
+        split
+        · exact ih hne'
+        · simp [FracMap.add_apply, FracMap.single, beq_false_of_ne hmem.symm, optQpAdd, ih hne']
     have hhd : shrExtFullFold (e :: es) e.ℓ_ext = some e.q.toShrFrac := by
-      change FracMap.add (FracMap.single e.ℓ_ext e.q.toShrFrac) (shrExtFullFold es) e.ℓ_ext = some e.q.toShrFrac
+      rw [shrExtFullFold_cons_of_ne_static hns_e]
       simp [FracMap.add_apply, FracMap.single, hnone_tl, optQpAdd]
     irevert Hhd; rw [hhd]; dsimp only [optShrTok]; iintro Hhd
     icases Hhd with ⟨%a_pl, %u_s, %hv_s, %hS_eq, Htok, Haddr⟩
@@ -500,12 +496,13 @@ private theorem shrTokBag_to_rawShrTokBag_ret {hlc : HasLC} {GF : BundledGFuncto
       apply shrTokBag_congr_ns
       intro ℓ hmem
       have hne_e : ℓ ≠ e.ℓ_ext := fun heq => hne (heq ▸ hmem)
-      change FracMap.add (FracMap.single e.ℓ_ext e.q.toShrFrac) (shrExtFullFold es) ℓ = shrExtFullFold es ℓ
+      rw [shrExtFullFold_cons_of_ne_static hns_e]
       simp [FracMap.add_apply, FracMap.single, beq_false_of_ne hne_e, optQpAdd]
     irevert Htl; rw [hcongr]; iintro Htl
     isplitl [Htok Haddr]
     · rw [← hLe]; iexists a_pl; iframe Htok Haddr
-    · iapply (shrTokBag_to_rawShrTokBag_ret (fun x hx => hLS x (.tail _ hx)) hnd_tl)
+    · iapply (shrTokBag_to_rawShrTokBag_ret (fun x hx => hns x (.tail _ hx))
+        (fun x hx => hLS x (.tail _ hx)) hnd_tl)
       iexact Htl
 
 private def mergeNodupLs_ret (xs ys : List Loan) : List Loan :=
@@ -552,10 +549,11 @@ private theorem shr_pool_in_split_ret {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx}
     {shrs_ret : List RetShrLeaf} {paramShrs_flat : List InitShrLeaf}
     {f_pool_r q_req : FracMap} {r : RegionVar}
+    (hne_r : r ≠ staticRegion)
     (hLS_ret : ∀ e ∈ shrs_ret, e.ℓ_pl = L e.ℓ_ret ∧ S e.ℓ_ret = some (e.u_pl, e.hv))
     (hnd_ret : (shrs_ret.map RetShrLeaf.ℓ_ret).Nodup)
     (hnd_ext : (paramShrs_flat.map InitShrLeaf.ℓ_ext).Nodup)
-    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_r.ℓ_ret ≠ e_i.ℓ_ext)
+    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext)
     (hreq_le : ∀ ℓ, optQpLe (q_req ℓ)
       ((f_pool_r.add (retShrFold (shrs_ret.filter (·.ρ == r)))) ℓ)) :
     let shrs_ret_r := shrs_ret.filter (·.ρ == r)
@@ -565,7 +563,7 @@ private theorem shr_pool_in_split_ret {hlc : HasLC} {GF : BundledGFunctors}
       shrTokBag γt L S q_req ls_all ∗
         shrTokBag γt L S ((f_pool_r.add (retShrFold shrs_ret_r)).sub q_req) ls_all := by
   intro shrs_ret_r ls_all
-  have hnd_all : ls_all.Nodup := regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r
+  have hnd_all : ls_all.Nodup := regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r hne_r
   have hnd_ret_r : (shrs_ret_r.map RetShrLeaf.ℓ_ret).Nodup :=
     List.Nodup.sublist (List.Sublist.map _ (List.filter_sublist)) hnd_ret
   iintro ⟨Hpool, Hraw⟩
@@ -597,10 +595,11 @@ private theorem shr_pool_out_collect_ret {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx}
     {shrs_ret : List RetShrLeaf} {paramShrs_flat : List InitShrLeaf}
     {f_pool_r q_req f_out : FracMap} {r : RegionVar} {ls_out : List Loan}
-    (hLS_ext : ∀ e ∈ paramShrs_flat, L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
+    (hne_r : r ≠ staticRegion)
+    (hLS_ext : ∀ e ∈ paramShrs_flat, e.ρ ≠ staticRegion → L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
     (hnd_ret : (shrs_ret.map RetShrLeaf.ℓ_ret).Nodup)
     (hnd_ext : (paramShrs_flat.map InitShrLeaf.ℓ_ext).Nodup)
-    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_r.ℓ_ret ≠ e_i.ℓ_ext)
+    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext)
     (hls_out : ls_out.Nodup)
     (hcov_out : ∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)
     (hreq_disj_ext : ∀ e ∈ paramShrs_flat, e.ρ = r → q_req e.ℓ_ext = none)
@@ -613,7 +612,7 @@ private theorem shr_pool_out_collect_ret {hlc : HasLC} {GF : BundledGFunctors}
         shrTokBag γt L S f_out ls_out ⊢
       rawShrTokBag γt (paramShrs_r.map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) := by
   intro shrs_ret_r paramShrs_r ls_all
-  have hnd_all : ls_all.Nodup := regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r
+  have hnd_all : ls_all.Nodup := regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r hne_r
   have hnd_ext_r : (paramShrs_r.map InitShrLeaf.ℓ_ext).Nodup :=
     List.Nodup.sublist (List.Sublist.map _ (List.filter_sublist)) hnd_ext
   let ls_comb := mergeNodupLs_ret ls_all ls_out
@@ -652,7 +651,7 @@ private theorem shr_pool_out_collect_ret {hlc : HasLC} {GF : BundledGFunctors}
       have he_flat := (List.mem_filter.mp he_mem).1
       have he_rho : e.ρ = r := beq_iff_eq.mp (List.mem_filter.mp he_mem).2
       have hq_eq : shrExtFullFold paramShrs_r e.ℓ_ext = some e.q.toShrFrac :=
-        shrExtFullFold_apply_uniq_ns hnd_ext_r e he_mem
+        shrExtFullFold_apply_uniq_ns hnd_ext_r e he_mem (he_rho.symm ▸ hne_r)
       rw [h] at hq_eq
       have hmem_all : e.ℓ_ext ∈ ls_all :=
         List.mem_append_right _ hmem_m
@@ -663,7 +662,7 @@ private theorem shr_pool_out_collect_ret {hlc : HasLC} {GF : BundledGFunctors}
           exfalso
           have hm := retShrFold_mem_ns (by rw [hrt]; rfl)
           obtain ⟨er, her, heq⟩ := List.mem_map.mp hm
-          exact hdisj_ri er (List.mem_filter.mp her).1 e he_flat heq
+          exact hdisj_ri er (List.mem_filter.mp her).1 e he_flat (he_rho.symm ▸ hne_r) heq
       have hrem_eq : f_rem e.ℓ_ext = f_pool_r e.ℓ_ext := by
         dsimp only [f_rem, FracMap.sub]
         simp only [hmem_all, ↓reduceIte, hreq_disj_ext e he_flat he_rho, FracMap.add, hret_none]
@@ -682,7 +681,12 @@ private theorem shr_pool_out_collect_ret {hlc : HasLC} {GF : BundledGFunctors}
           | none => rfl
           | some q => exfalso; exact hnin (shrExtFullFold_mem_ns (by rw [h]; rfl)))).mpr
     iexact Hext_c
-  iapply (shrTokBag_to_rawShrTokBag_ret (fun e he => hLS_ext e (List.mem_filter.mp he).1) hnd_ext_r)
+  have hns_param_r : ∀ e ∈ paramShrs_r, e.ρ ≠ staticRegion := fun e he => by
+    obtain ⟨_, hr_e⟩ := List.mem_filter.mp he
+    have hr_eq : e.ρ = r := beq_iff_eq.mp hr_e
+    exact hr_eq ▸ hne_r
+  iapply (shrTokBag_to_rawShrTokBag_ret hns_param_r
+    (fun e he => hLS_ext e (List.mem_filter.mp he).1 (hns_param_r e he)) hnd_ext_r)
   iexact Hext
 
 /-! ## Section 3: Generalized Nested-Return `main_r` Theorem -/
@@ -707,6 +711,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
     {borrowsOut : List (LLBC.Loan × Ty)} {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {remTysLen : Nat}
+    (hne_r : r ≠ staticRegion)
     (hlinks_eq : links_r = ls_mut ++ ls_sym)
     (hmut_l : ∀ l ∈ ls_mut, ∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false)
     (hsym_l : ∀ l ∈ ls_sym, ∃ σ τ, l = .symProj σ τ)
@@ -736,7 +741,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     (hbor_mut : borrowsOut = (muts.filter (·.ρ == r)).map fun m => (m.ℓ_pl, m.τ))
     (hA_mut_ext : A_ext_vals.flatMap activeBorrowMutTys =
       (muts.filter (·.ρ == r)).map fun m => (m.ℓ_ext, m.τ))
-    (hL_mut : ∀ m ∈ muts, L m.ℓ_ext = m.ℓ_pl)
+    (hL_mut : ∀ m ∈ muts, m.ρ ≠ staticRegion → L m.ℓ_ext = m.ℓ_pl)
     (hmut_ext_noBor : ∀ m ∈ muts, m.τ.hasBorrows = Bool.false)
     (hprojs_ret_only : ∀ p ∈ A_out_ret_projs, ∃ σ τ, p = .projLoans σ τ [r])
     (hprojs_ext_only : ∀ p ∈ A_ext_projs, ∃ σ τ, p = .projBorrows σ τ [r])
@@ -762,9 +767,9 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
         some e.q.toShrFrac)
     (hLS_ret : ∀ e ∈ shrs_ret, e.ℓ_pl = L e.ℓ_ret ∧ S e.ℓ_ret = some (e.u_pl, e.hv))
     (hnd_ret : (shrs_ret.map RetShrLeaf.ℓ_ret).Nodup)
-    (hLS_ext : ∀ e ∈ paramShrs_flat, L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
+    (hLS_ext : ∀ e ∈ paramShrs_flat, e.ρ ≠ staticRegion → L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
     (hnd_ext : (paramShrs_flat.map InitShrLeaf.ℓ_ext).Nodup)
-    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_r.ℓ_ret ≠ e_i.ℓ_ext)
+    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext)
     (hret_proj_len : (A_out_ret_projs.filterMap AbsProj.projLoansSlotData?).length = projMutIn.length)
     (hext_proj_len : (A_ext_projs.filterMap AbsProj.projBorrowsSlotData?).length = projMutOut.length)
     (hdisj_A_shr : ∀ w ∈ A_out_ret_vals ++ A_ext_vals ++ links_r.flatMap InternalLink.mainVals,
@@ -983,8 +988,9 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
       dsimp only [RegionAbs.containsLoanShr, main_r] at hcon
       obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hcon
       rw [hdisj_A_shr w hw e he her] at hcw; cases hcw
-  dsimp only [OwnAbsEntryNested]
-  icases Hentry with ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+  irevert Hentry
+  rw [ownAbsEntryNested_of_not_isStatic (isStatic_false_of_regions_singleton_ne rfl hne_r)]
+  iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     %⟨hback, hdom_out, _hct_table, _⟩, Hraw, Hpsh, Hpm, Hres, Hinterp⟩
   dsimp only [InterpAbsNested]
   icases Hinterp with ⟨_, Hinterp⟩
@@ -1002,7 +1008,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     ihave ⟨Hreq, Hrem_shr_pool⟩ : shrTokBag γt L S q_req (regionPoolInLs shrs_ret paramShrs_flat r) ∗
         shrTokBag γt L S (((regionPoolInFrac shrs_ret paramShrs_flat fracsAbsReq f_pool r id_m).add
           (retShrFold (shrs_ret.filter (·.ρ == r)))).sub q_req) (regionPoolInLs shrs_ret paramShrs_flat r) $$ [Hpool Hraw_ret]
-    · iapply (shr_pool_in_split_ret hLS_ret hnd_ret hnd_ext hdisj_ri hreq_le)
+    · iapply (shr_pool_in_split_ret hne_r hLS_ret hnd_ret hnd_ext hdisj_ri hreq_le)
       isplitl [Hpool]
       · iexact Hpool
       · iexact Hraw_ret
@@ -1043,7 +1049,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     ihave Hex_shr_in : extraShrEval (edgesExtraShrIns edges id_m) $$ [Hextra_shr_pipe]
     · iapply hex_shr_pipe_to_main; iexact Hextra_shr_pipe
     imod Hshr_pure $$ %⟨hpure_m, hnp_f⟩ %(regionPoolInLs shrs_ret paramShrs_flat r)
-      %⟨regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r, fun ℓ hq => by
+      %⟨regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r hne_r, fun ℓ hq => by
         have hcon := hdom_req ℓ hq
         dsimp only [RegionAbs.containsLoanShr, main_r] at hcon
         obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hcon
@@ -1052,7 +1058,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
       ⟨%ls_out, %⟨hls_out, hcov_out⟩, Hshr_out, Hpso, _Hpend_out, _Hrem_shr_out, _Hextra_shr_out⟩
     · rw [hpshr_pend]; ipureintro; trivial
     · ihave Hraw_param : rawShrTokBag γt ((paramShrs_flat.filter (·.ρ == r)).map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) $$ [Hrem_shr_pool Hshr_out]
-      · iapply (shr_pool_out_collect_ret hLS_ext hnd_ret hnd_ext hdisj_ri hls_out hcov_out hreq_disj_ext hout_sum)
+      · iapply (shr_pool_out_collect_ret hne_r hLS_ext hnd_ret hnd_ext hdisj_ri hls_out hcov_out hreq_disj_ext hout_sum)
         isplitl [Hrem_shr_pool]
         · iexact Hrem_shr_pool
         · iexact Hshr_out
@@ -1226,7 +1232,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     ihave ⟨Hreq, Hrem_shr⟩ : shrTokBag γt L S q_req (regionPoolInLs shrs_ret paramShrs_flat r) ∗
         shrTokBag γt L S (((regionPoolInFrac shrs_ret paramShrs_flat fracsAbsReq f_pool r id_m).add
           (retShrFold (shrs_ret.filter (·.ρ == r)))).sub q_req) (regionPoolInLs shrs_ret paramShrs_flat r) $$ [Hpool Hraw_ret]
-    · iapply (shr_pool_in_split_ret hLS_ret hnd_ret hnd_ext hdisj_ri hreq_le)
+    · iapply (shr_pool_in_split_ret hne_r hLS_ret hnd_ret hnd_ext hdisj_ri hreq_le)
       isplitl [Hpool]
       · iexact Hpool
       · iexact Hraw_ret
@@ -1248,7 +1254,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
     let emp_nis : List (LLBC.Val × ShrList) := []
     imod Hfull $$ %mainIns' %emp_nis %Φ_panic %Ψ
       %(regionPoolInLs shrs_ret paramShrs_flat r)
-      %⟨(hlen_perm.trans hlen_in).trans hallIn_len.symm, regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r,
+      %⟨(hlen_perm.trans hlen_in).trans hallIn_len.symm, regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r hne_r,
         fun ℓ hq => by
           have hcon := hdom_req ℓ hq
           dsimp only [RegionAbs.containsLoanShr, main_r] at hcon
@@ -1275,7 +1281,10 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
         obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
         simp [isNestedMutSlot, hmut_ext_noBor m (List.mem_filter.mp hm).1]), hregionBorrowMut]
       iintro Hbm
-      iapply (absMutBorrowOutputs_map_eq_ret fun m hm => hL_mut m (List.mem_filter.mp hm).1)
+      iapply (absMutBorrowOutputs_map_eq_ret fun m hm => by
+        obtain ⟨hm_m, hm_r⟩ := List.mem_filter.mp hm
+        have hr_eq : m.ρ = r := beq_iff_eq.mp hm_r
+        exact hL_mut m hm_m (hr_eq ▸ hne_r))
       iexact Hbm
     ihave Hpout_c : concreteProjMut γt r projMutOut (mainOuts.drop borrowsOut.length) $$ [Hpout]
     · iapply hpmut_out
@@ -1291,7 +1300,7 @@ theorem main_entry_to_ConcreteAbsInterpMainNestedG_ret {hlc : HasLC} {GF : Bundl
         iintro Hpout
         iexact Hpout
     ihave Hraw_param : rawShrTokBag γt ((paramShrs_flat.filter (·.ρ == r)).map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) $$ [Hrem_shr Hshr_out]
-    · iapply (shr_pool_out_collect_ret hLS_ext hnd_ret hnd_ext hdisj_ri hls_out hcov_out hreq_disj_ext hout_sum)
+    · iapply (shr_pool_out_collect_ret hne_r hLS_ext hnd_ret hnd_ext hdisj_ri hls_out hcov_out hreq_disj_ext hout_sum)
       isplitl [Hrem_shr]
       · iexact Hrem_shr
       · iexact Hshr_out

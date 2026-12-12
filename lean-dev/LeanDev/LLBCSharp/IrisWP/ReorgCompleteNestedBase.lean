@@ -5,6 +5,7 @@ import LeanDev.LLBCSharp.IrisWP.ReorgSoundNestedActResLift
 import LeanDev.LLBCSharp.IrisWP.ReorgSoundNestedEndAbsLift
 import LeanDev.LLBCSharp.IrisWP.ReorgSoundNestedExpandLift
 import LeanDev.LLBCSharp.IrisWP.ReorgSoundNestedExpandRefLift
+import LeanDev.LLBCSharp.IrisWP.ReorgSoundStatic
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
 import LeanDev.LLBCSharp.IrisWP.StateRelCompleteNested
 
@@ -60,6 +61,7 @@ def EndAbsNestedSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
     ReleaseAbsProjsI Ω_mid A.projs Ω_p links →
     BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr →
     Ω.UniqueAbsAt A.absId →
+    A.isStatic = Bool.false →
     NestedReorgBaseWF Ω ρ → CtxWF ctx →
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
@@ -325,18 +327,18 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
         LeanDev.ITree.Iris.wpMWith E Φ_panic (k₁ ρ') Φ) := by
   induction hreorg generalizing ρ ctx with
   | endMutBorrow =>
-    rename_i hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending hnonNestedSlot
+    rename_i hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending hnonNestedSlot hnotStatic
     exact reorg_lift_LUpd_sameCtx hctx
       (reorg_endMutBorrow_nested_sound hwf hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂
-        hsize hplain_abs huniq hty hnoPending hnonNestedSlot hctx)
+        hsize hplain_abs huniq hty hnoPending hnonNestedSlot hnotStatic hctx)
   | endSharedReservedBorrow =>
     rename_i hlook hv hnotInBor hnotInAbs hloan hupd
     exact reorg_frame_LUpd_sameCtx hctx
       (reorg_endSharedReservedBorrow_nested_sound hwf hlook hv hnotInBor hnotInAbs hloan hupd)
   | endSharedLoan =>
-    rename_i hlook hnoBor hupd hfres_abs huniq hnoTopBsr
+    rename_i hlook hnoBor hupd hfres_abs huniq hnoTopBsr hnotTopStatic
     exact reorg_lift_LUpd_sameCtx hctx
-      (reorg_endSharedLoan_nested_wp_sound hsub hwf hlook hnoBor hupd hfres_abs huniq hnoTopBsr)
+      (reorg_endSharedLoan_nested_wp_sound hsub hwf hlook hnoBor hupd hfres_abs huniq hnoTopBsr hnotTopStatic)
   | activateReserved =>
     rename_i hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
     exact reorg_frame_LUpd_sameCtx hctx
@@ -366,13 +368,13 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
       (reorg_expandSymRef_nested_sound hwf hm hlook hflat hnoMut hfreshLoan hfreshSym₀ hupd huniq
         howner huniqOwner hhasOwn habsShr)
   | endAbstraction =>
-    rename_i hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq
+    rename_i hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq hnotStatic
     exact reorg_lift_LUpd_sameCtx hctx
       (reorg_endAbstraction_nested_base_sound hwf hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs
-        hshr huniq hctx)
+        hshr huniq hnotStatic hctx)
   | endAbstractionNested =>
-    rename_i hm hA hnoLoans hwaits hrel hrelProjs hshr huniq
-    exact hendAbsNested hsub hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hwf hctx
+    rename_i hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hnotStatic
+    exact hendAbsNested hsub hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hnotStatic hwf hctx
   | splitPendingMutBorrow =>
     rename_i hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
       hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe
@@ -385,6 +387,23 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
     exact hsplitMulti hsub htargets_ne htargets_nd htargets_disj hloan hloanAbs hbor hnotInBor hnotInAbs
       hborTy hvalid hupd₁ hupd₂ hpipes huniqLoan hsplitOK hnoOtherPend
       htargetNoOverlap hnoPendNestedBor hwf hctx
+  | dropStaticMut =>
+    rename_i hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd
+    exact reorg_frame_LUpd_sameCtx hctx
+      (reorg_dropStaticMut_nested_sound hwf hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd)
+  | dropStaticLoanMut =>
+    rename_i hA hstatic hvals hnoBor hfreshLoan huniq
+    exact reorg_frame_LUpd_sameCtx hctx
+      (reorg_dropStaticLoanMut_nested_sound hwf hA hstatic hvals hnoBor hfreshLoan huniq)
+  | freezeStatic =>
+    rename_i hlook hnotInBor hnotInAbs hplainTy hupd hnoBorMut hA hstatic hvals hnoBor hnr huniq hfreshLeak hnoBorRes
+    exact reorg_frame_LUpd_sameCtx hctx
+      (reorg_freezeStatic_nested_sound hwf hlook hnotInBor hnotInAbs hplainTy hupd hnoBorMut
+        hA hstatic hvals hnoBor hnr huniq hfreshLeak hnoBorRes)
+  | clearStaticAbs =>
+    rename_i hA hstatic hempty hwaits hnoWaiter huniq
+    exact reorg_frame_LUpd_sameCtx hctx
+      (reorg_clearStaticAbs_nested_sound hwf hA hstatic hempty hwaits hnoWaiter huniq)
   | seq _ _ ih₁ ih₂ =>
     iintro Hfr Hwp
     ihave Hstep₁ := ih₁ hwf hctx $$ Hfr Hwp

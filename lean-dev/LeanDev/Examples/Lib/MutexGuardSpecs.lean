@@ -1654,7 +1654,8 @@ def mutex3LockFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.fal
       (by
         have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
         simp [LLBCSharp.EraseReturn, mutexLockSigOf, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+          LLBCSharp.Ty.hasNonStaticMutBorrows,
           LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
           LLBC.ModelTy.LeanTy, mutexGuardSpec, mutexSpec, hm_any, LLBCSharp.eraseTy]))
       (mutex3LockCore τ mid)
@@ -1855,7 +1856,7 @@ theorem eraseReturnNested_guardDerefMut (τ : LLBC.Ty)
   have hne : (([1] : List LLBCSharp.RegionVar).eraseDups).eraseDups ≠ [] := by decide
   simp [LLBCSharp.EraseReturnNested, LLBCSharp.EraseBackTupleNested,
     LLBCSharp.EraseBackRegionNested, guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub,
-    toSymbolicTy, LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+    toSymbolicTy, LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
     LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
     LLBCSharp.Ty.collectNestedOuterRegions, LLBCSharp.Ty.containsRegion,
     LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.flatMut,
@@ -1898,11 +1899,13 @@ def guardDerefFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.fal
   fun mg =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
       (by
-        have hm_sym : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
-          LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hnb
+        have hm_sym : (toSymbolicTy τ).hasNonStaticMutBorrows = Bool.false :=
+          hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+            (LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hnb)
         have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
         simp [LLBCSharp.EraseReturn, guardDerefSigOf, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+          LLBCSharp.Ty.hasNonStaticMutBorrows,
           LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec,
           hm_sym, hm_any, LLBCSharp.eraseTy]))
       (guardDerefCore τ mg)
@@ -1924,7 +1927,8 @@ def guardDropFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.fals
       (by
         have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
         simp [LLBCSharp.EraseReturn, guardDropSigOf, LLBC.FunSig.toSymbolicStub,
-          LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+          LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+          LLBCSharp.Ty.hasNonStaticMutBorrows,
           LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any,
           LLBCSharp.eraseTy]))
       (guardDropCore τ mg)

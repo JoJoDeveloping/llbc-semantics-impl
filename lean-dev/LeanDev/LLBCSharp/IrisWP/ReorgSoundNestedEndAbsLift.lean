@@ -1080,17 +1080,23 @@ theorem OwnAbsEntryNested.releaseProj' {γt : LLBC.ThreadId} {M : CoPset}
       OwnAbsEntryNested γt M L S S_sym ρ' ctx q_req f_out { A with projs := pre ++ suf }
         extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
-  iintro Hrs Hrm ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hlook, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  have hvb : v_back = backAnc := by rw [hback_old] at hlook; cases hlook; rfl
-  subst v_back
-  isplitl []; · iexact Hag
-  iexists (wrapBackSlot link dv_child backAnc), rawHeld, appliedTable,
-    iprop(ResShr ∗ projShrHeld), iprop(ResMut ∗ projMutHeld), resHeld
-  isplitl []; · ipureintro; exact ⟨hback_new, hq, hdisj, hexIn⟩
-  iframe Hraw Hrs Hpsh Hrm Hpmh Hres
-  iapply (InterpAbsNested.releaseProj hprojs hgb hlink_before hlink_after hlink_ancSlot hlink_dty
-    huniqSlot hnd hloanChild hres_shr hres_mut) $$ Hinterp
+  have hisStatic : ({ A with projs := pre ++ suf } : RegionAbs).isStatic = A.isStatic := rfl
+  rw [hisStatic]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro Hrs Hrm ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hlook, %hq, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    have hvb : v_back = backAnc := by rw [hback_old] at hlook; cases hlook; rfl
+    subst v_back
+    isplitl []; · iexact Hag
+    iexists (wrapBackSlot link dv_child backAnc), rawHeld, appliedTable,
+      iprop(ResShr ∗ projShrHeld), iprop(ResMut ∗ projMutHeld), resHeld
+    isplitl []; · ipureintro; exact ⟨hback_new, hq, hdisj, hexIn⟩
+    iframe Hraw Hrs Hpsh Hrm Hpmh Hres
+    iapply (InterpAbsNested.releaseProj hprojs hgb hlink_before hlink_after hlink_ancSlot hlink_dty
+      huniqSlot hnd hloanChild hres_shr hres_mut) $$ Hinterp
+  · iintro _ _ ⟨_, %_, _, _, _, %hwf, _⟩
+    have hp := ((RegionAbs.staticWFExt_iff A).mp hwf).1
+    rw [hprojs] at hp; simp at hp
 
 theorem InterpAbsNested.releaseProjEmpty {γt : LLBC.ThreadId} {M : CoPset}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
@@ -1235,13 +1241,19 @@ theorem OwnAbsEntryNested.releaseProjEmpty {γt : LLBC.ThreadId} {M : CoPset}
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out { A with projs := pre ++ suf }
         extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
-  iintro Hrs ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    %hmeta, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl []; · iexact Hag
-  iexists v_back, rawHeld, appliedTable, iprop(ResShr ∗ projShrHeld), projMutHeld, resHeld
-  isplitl []; · ipureintro; exact hmeta
-  iframe Hraw Hrs Hpsh Hpmh Hres
-  iapply (InterpAbsNested.releaseProjEmpty hprojs hgb hres_shr) $$ Hinterp
+  have hisStatic : ({ A with projs := pre ++ suf } : RegionAbs).isStatic = A.isStatic := rfl
+  rw [hisStatic]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro Hrs ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      %hmeta, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl []; · iexact Hag
+    iexists v_back, rawHeld, appliedTable, iprop(ResShr ∗ projShrHeld), projMutHeld, resHeld
+    isplitl []; · ipureintro; exact hmeta
+    iframe Hraw Hrs Hpsh Hpmh Hres
+    iapply (InterpAbsNested.releaseProjEmpty hprojs hgb hres_shr) $$ Hinterp
+  · iintro _ ⟨_, %_, _, _, _, %hwf, _⟩
+    have hp := ((RegionAbs.staticWFExt_iff A).mp hwf).1
+    rw [hprojs] at hp; simp at hp
 
 end NestedAbsProjOps
 
@@ -2886,6 +2898,7 @@ theorem reorg_endAbstraction_nested_base_sound
     (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.isStatic = Bool.false)
     (hctx : UniversalNestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndAbsITree A links pairs k_shr ρ) Φ -∗
@@ -2948,7 +2961,7 @@ theorem reorg_endAbstraction_nested_base_sound
     · iframe Henv Habs Hpool Hsb
   icases OwnStateNested.extract_backs $$ Hst_w with ⟨%hbacks, Hst_w⟩
   icases (OwnStateNested.removeAbs_sym hmemA hwaits hnoWaiter) $$ Hst_w with ⟨HA, _Hsb_A, Hpool, Hclose_rem⟩
-  irevert HA; dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  irevert HA; dsimp only [OwnAbsEntryNested, InterpAbsNested]; rw [hnotStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
   iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hback_look, %hq_req_sub, _, _⟩, Hraw, Hpsh_held, Hpmut_held, Hres_held, %hf_out_sub, Hinter_both⟩
   icases BI.and_elim_r $$ Hinter_both with Hinter
@@ -3220,7 +3233,8 @@ theorem reorg_endAbstraction_nested_base_sound
     (bindEndAbsPairs_getBack' outVals pairs 0 ρ_mid B.absId).trans (hback_mid B.absId)
   ihave Hst_rem_out : OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsReq fracsOut
       f_pool' qTargets ls_pool' (fun _ => none) S_ext (Ω.removeAbs A.absId) ρ_out $$ [Hst_rem]
-  · iapply (OwnStateNested.congr_env hρ_out_sym hρ_out_id hρ_out_back) $$ Hst_rem
+  · iapply (OwnStateNested.congr_env hρ_out_sym hρ_out_id
+      (fun B hB => by split <;> simp [hρ_out_back B hB])) $$ Hst_rem
   have hmut_eq : absMutBorrowOutputsNested (GF := GF) γt L ctx (regionAbsBorrowMutTys A)
       (outVals.take A.numBorrowsMut) =
       absMutBorrowOutputs γt L (A.vals.flatMap activeBorrowMutTys)
@@ -3340,7 +3354,8 @@ theorem reorg_endAbstraction_nested_base_sound
       (hback_fin' B.absId).trans (hbacks_fin B.absId).symm
     ihave Hst_fin : OwnStateNested (GF := GF) γt M L S S_sym_mid uMap' bMap ctx fracsEnv' loanFracsEnv'
         fracsReq fracsOut f_pool_mid qTargets ls_pool_mid (fun _ => none) S_ext Ω' ρ_fin' $$ [Hst_out]
-    · iapply (OwnStateNested.congr_env hfin_sym hfin_id hfin_back) $$ Hst_out
+    · iapply (OwnStateNested.congr_env hfin_sym hfin_id
+        (fun B hB => by split <;> simp [hfin_back B hB])) $$ Hst_out
     have hL_ext' : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl →
         Ω'.containsLoan ℓ ∧ ¬ Ω'.containsLoanShr ℓ ∧ ¬ Ω'.containsLoanMut ℓ ∧ L ℓ = ℓ_pl := by
       intro ℓ ℓ_pl hLe
@@ -3396,7 +3411,7 @@ theorem reorg_endAbstraction_nested_base_sound
     obtain ⟨k_shr_u, hshr_u⟩ := BindShrReleasesITree.exists_unit' hshr
     have hwf' : NestedReorgBaseWF Ω' ρ_fin' :=
       NestedReorgBaseWF.preserves_endAbstraction hwf hm hA hnoLoans hwaits hnoWaiter
-        hrel hrelProjs hshr_u huniq hsym_pairs_fin fun σ' hnf => by
+        hrel hrelProjs hshr_u huniq hnotStatic hsym_pairs_fin fun σ' hnf => by
           dsimp only [SemEnv.getVar]
           rw [hsym_fin' σ', hvars₂]
           exact bindEndAbsPairs_lookup_ne' outVals pairs 0 ρ fun p hp =>

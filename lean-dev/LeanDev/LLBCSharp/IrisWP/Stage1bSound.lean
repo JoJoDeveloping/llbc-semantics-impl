@@ -152,86 +152,132 @@ private theorem eraseDups_eq_nil_iff {α : Type} [BEq α] [LawfulBEq α] (xs : L
     have hmem : x ∈ (x :: xs).eraseDups := List.mem_eraseDups.mpr List.mem_cons_self
     rw [h] at hmem; cases hmem
 
+private theorem hasNestedMut_eq_false_of_hasBorrows_false_local :
+    ∀ (τ : Ty), τ.hasBorrows = Bool.false → τ.hasNestedMut = Bool.false
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ => rfl
+  | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.hasNestedMut, hasNestedMut_eq_false_of_hasBorrows_false_local τ₀ h.1,
+      hasNestedMut_eq_false_of_hasBorrows_false_local τ₁ h.2]
+  | .unsafeCell τ₀, h => hasNestedMut_eq_false_of_hasBorrows_false_local τ₀ h
+  | .ref _ _, h | .refMut _ _, h => by simp [Ty.hasBorrows] at h
+
 theorem hasNestedMut_eq_false_of_flat_regions (regions : List RegionVar) :
     ∀ (τ : Ty),
-      (∀ ρ ∈ τ.allRegions, ρ ∈ regions) →
+      τ.staticShapeOk = Bool.true →
+      (∀ ρ ∈ τ.nonStaticRegions, ρ ∈ regions) →
       τ.hasSelfNestedMut = Bool.false →
       (∀ ρ ∈ regions, τ.collectNestedOuterRegions ρ = []) →
       τ.hasNestedMut = Bool.false
-  | .bool, _, _, _ | .int, _, _, _ | .unit, _, _, _ | .rawPtr _, _, _, _ | .adt _, _, _, _ => rfl
-  | .pair τ₀ τ₁, hregs, hself, hcol => by
+  | .bool, _, _, _, _ | .int, _, _, _, _ | .unit, _, _, _, _ | .rawPtr _, _, _, _, _ | .adt _, _, _, _, _ => rfl
+  | .pair τ₀ τ₁, hshape, hregs, hself, hcol => by
+    simp only [Ty.staticShapeOk, Bool.and_eq_true] at hshape
     simp only [Ty.hasSelfNestedMut, Bool.or_eq_false_iff] at hself
-    have hregs₀ : ∀ ρ ∈ τ₀.allRegions, ρ ∈ regions := fun ρ h => hregs ρ (List.mem_append_left _ h)
-    have hregs₁ : ∀ ρ ∈ τ₁.allRegions, ρ ∈ regions := fun ρ h => hregs ρ (List.mem_append_right _ h)
+    have hregs₀ : ∀ ρ ∈ τ₀.nonStaticRegions, ρ ∈ regions := fun ρ h =>
+      let ⟨ha, hne⟩ := (Ty.mem_nonStaticRegions_iff ρ τ₀).mp h
+      hregs ρ ((Ty.mem_nonStaticRegions_iff ρ (.pair τ₀ τ₁)).mpr ⟨List.mem_append_left _ ha, hne⟩)
+    have hregs₁ : ∀ ρ ∈ τ₁.nonStaticRegions, ρ ∈ regions := fun ρ h =>
+      let ⟨ha, hne⟩ := (Ty.mem_nonStaticRegions_iff ρ τ₁).mp h
+      hregs ρ ((Ty.mem_nonStaticRegions_iff ρ (.pair τ₀ τ₁)).mpr ⟨List.mem_append_right _ ha, hne⟩)
     have hcol' : ∀ ρ ∈ regions, τ₀.collectNestedOuterRegions ρ = [] ∧ τ₁.collectNestedOuterRegions ρ = [] := by
       intro ρ hρ
       have h1 := eraseDups_eq_nil_iff _ (hcol ρ hρ)
       exact List.append_eq_nil_iff.mp h1
     simp [Ty.hasNestedMut,
-      hasNestedMut_eq_false_of_flat_regions regions τ₀ hregs₀ hself.1 (fun ρ hρ => (hcol' ρ hρ).1),
-      hasNestedMut_eq_false_of_flat_regions regions τ₁ hregs₁ hself.2 (fun ρ hρ => (hcol' ρ hρ).2)]
-  | .sum τ₀ τ₁, hregs, hself, hcol => by
+      hasNestedMut_eq_false_of_flat_regions regions τ₀ hshape.1 hregs₀ hself.1 (fun ρ hρ => (hcol' ρ hρ).1),
+      hasNestedMut_eq_false_of_flat_regions regions τ₁ hshape.2 hregs₁ hself.2 (fun ρ hρ => (hcol' ρ hρ).2)]
+  | .sum τ₀ τ₁, hshape, hregs, hself, hcol => by
+    simp only [Ty.staticShapeOk, Bool.and_eq_true] at hshape
     simp only [Ty.hasSelfNestedMut, Bool.or_eq_false_iff] at hself
-    have hregs₀ : ∀ ρ ∈ τ₀.allRegions, ρ ∈ regions := fun ρ h => hregs ρ (List.mem_append_left _ h)
-    have hregs₁ : ∀ ρ ∈ τ₁.allRegions, ρ ∈ regions := fun ρ h => hregs ρ (List.mem_append_right _ h)
+    have hregs₀ : ∀ ρ ∈ τ₀.nonStaticRegions, ρ ∈ regions := fun ρ h =>
+      let ⟨ha, hne⟩ := (Ty.mem_nonStaticRegions_iff ρ τ₀).mp h
+      hregs ρ ((Ty.mem_nonStaticRegions_iff ρ (.sum τ₀ τ₁)).mpr ⟨List.mem_append_left _ ha, hne⟩)
+    have hregs₁ : ∀ ρ ∈ τ₁.nonStaticRegions, ρ ∈ regions := fun ρ h =>
+      let ⟨ha, hne⟩ := (Ty.mem_nonStaticRegions_iff ρ τ₁).mp h
+      hregs ρ ((Ty.mem_nonStaticRegions_iff ρ (.sum τ₀ τ₁)).mpr ⟨List.mem_append_right _ ha, hne⟩)
     have hcol' : ∀ ρ ∈ regions, τ₀.collectNestedOuterRegions ρ = [] ∧ τ₁.collectNestedOuterRegions ρ = [] := by
       intro ρ hρ
       have h1 := eraseDups_eq_nil_iff _ (hcol ρ hρ)
       exact List.append_eq_nil_iff.mp h1
     simp [Ty.hasNestedMut,
-      hasNestedMut_eq_false_of_flat_regions regions τ₀ hregs₀ hself.1 (fun ρ hρ => (hcol' ρ hρ).1),
-      hasNestedMut_eq_false_of_flat_regions regions τ₁ hregs₁ hself.2 (fun ρ hρ => (hcol' ρ hρ).2)]
-  | .ref _ τ, hregs, hself, hcol =>
-    hasNestedMut_eq_false_of_flat_regions regions τ
-      (fun ρ h => hregs ρ (List.mem_cons_of_mem _ h)) hself hcol
-  | .unsafeCell τ, hregs, hself, hcol =>
-    hasNestedMut_eq_false_of_flat_regions regions τ hregs hself hcol
-  | .refMut ρ' τ_in, hregs, hself, hcol => by
-    simp only [Ty.hasSelfNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hself
-    have hflat_sub : (τ_in.hasBorrows && τ_in.flatMut) = Bool.false := by
-      by_cases hb : τ_in.hasBorrows = Bool.true
-      · by_cases hf : τ_in.flatMut = Bool.true
-        · exfalso
-          obtain ⟨ρ, hρ_in⟩ := exists_containsRegion_of_hasBorrows τ_in hb
-          have hρ_reg : ρ ∈ regions := hregs ρ (List.mem_cons_of_mem _ (mem_allRegions_of_containsRegion τ_in hρ_in))
-          have hne : ρ' ≠ ρ := by
-            intro heq; subst heq
-            rcases hself.1 with hbf | hcf
-            · simp [hb] at hbf
-            · simp [hρ_in] at hcf
-          have hc := hcol ρ hρ_reg
-          dsimp only [Ty.collectNestedOuterRegions] at hc
-          have hcond : (ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ) = Bool.true := by
-            simp [hne, hb, hf, hρ_in]
-          rw [hcond] at hc
-          simp only [↓reduceIte] at hc
+      hasNestedMut_eq_false_of_flat_regions regions τ₀ hshape.1.2 hregs₀ hself.1 (fun ρ hρ => (hcol' ρ hρ).1),
+      hasNestedMut_eq_false_of_flat_regions regions τ₁ hshape.2 hregs₁ hself.2 (fun ρ hρ => (hcol' ρ hρ).2)]
+  | .ref ρ' τ, hshape, hregs, hself, hcol => by
+    dsimp only [Ty.staticShapeOk, Ty.hasNestedMut] at hshape ⊢
+    by_cases hst : (ρ' == staticRegion) = Bool.true
+    · simp only [hst, ↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at hshape
+      exact hasNestedMut_eq_false_of_hasBorrows_false_local τ hshape.1
+    · simp only [Bool.eq_false_iff.mpr hst, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hshape
+      exact hasNestedMut_eq_false_of_flat_regions regions τ hshape.2
+        (fun ρ h =>
+          let ⟨ha, hne⟩ := (Ty.mem_nonStaticRegions_iff ρ τ).mp h
+          hregs ρ ((Ty.mem_nonStaticRegions_iff ρ (.ref ρ' τ)).mpr ⟨List.mem_cons_of_mem _ ha, hne⟩))
+        hself hcol
+  | .unsafeCell τ, hshape, hregs, hself, hcol => by
+    simp only [Ty.staticShapeOk, Bool.and_eq_true] at hshape
+    exact hasNestedMut_eq_false_of_flat_regions regions τ hshape.2 hregs hself hcol
+  | .refMut ρ' τ_in, hshape, hregs, hself, hcol => by
+    dsimp only [Ty.staticShapeOk] at hshape
+    by_cases hst : (ρ' == staticRegion) = Bool.true
+    · simp only [hst, ↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at hshape
+      simp [Ty.hasNestedMut, hshape.1, hasNestedMut_eq_false_of_hasBorrows_false_local τ_in hshape.1]
+    · simp only [Bool.eq_false_iff.mpr hst, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true,
+        Bool.not_eq_true'] at hshape
+      simp only [Ty.hasSelfNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hself
+      have hflat_sub : (τ_in.hasBorrows && τ_in.flatMut) = Bool.false := by
+        by_cases hb : τ_in.hasBorrows = Bool.true
+        · by_cases hf : τ_in.flatMut = Bool.true
+          · exfalso
+            obtain ⟨ρ, hρ_in⟩ := exists_containsRegion_of_hasBorrows τ_in hb
+            have hρ_ne_st : ρ ≠ staticRegion := fun heq => by
+              rw [heq, hshape.1] at hρ_in; cases hρ_in
+            have hρ_reg : ρ ∈ regions := hregs ρ
+              ((Ty.mem_nonStaticRegions_iff ρ (.refMut ρ' τ_in)).mpr
+                ⟨List.mem_cons_of_mem _ (mem_allRegions_of_containsRegion τ_in hρ_in), hρ_ne_st⟩)
+            have hne : ρ' ≠ ρ := by
+              intro heq; subst heq
+              rcases hself.1 with hbf | hcf
+              · simp [hb] at hbf
+              · simp [hρ_in] at hcf
+            have hc := hcol ρ hρ_reg
+            dsimp only [Ty.collectNestedOuterRegions] at hc
+            have hcond : (ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ) = Bool.true := by
+              simp [hne, hb, hf, hρ_in]
+            rw [hcond] at hc
+            simp only [↓reduceIte] at hc
+            have hmem : ρ' ∈ (ρ' :: τ_in.collectNestedOuterRegions ρ).eraseDups :=
+              List.mem_eraseDups.mpr List.mem_cons_self
+            rw [hc] at hmem; cases hmem
+          · simp [Bool.eq_false_iff.mpr hf]
+        · simp [Bool.eq_false_iff.mpr hb]
+      have hcol_in : ∀ ρ ∈ regions, τ_in.collectNestedOuterRegions ρ = [] := by
+        intro ρ hρ
+        have hc := hcol ρ hρ
+        dsimp only [Ty.collectNestedOuterRegions] at hc
+        by_cases hcond : (ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ) = Bool.true
+        · rw [hcond] at hc; simp only [↓reduceIte] at hc
           have hmem : ρ' ∈ (ρ' :: τ_in.collectNestedOuterRegions ρ).eraseDups :=
             List.mem_eraseDups.mpr List.mem_cons_self
           rw [hc] at hmem; cases hmem
-        · simp [Bool.eq_false_iff.mpr hf]
-      · simp [Bool.eq_false_iff.mpr hb]
-    have hcol_in : ∀ ρ ∈ regions, τ_in.collectNestedOuterRegions ρ = [] := by
-      intro ρ hρ
-      have hc := hcol ρ hρ
-      dsimp only [Ty.collectNestedOuterRegions] at hc
-      by_cases hcond : (ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ) = Bool.true
-      · rw [hcond] at hc; simp only [↓reduceIte] at hc
-        have hmem : ρ' ∈ (ρ' :: τ_in.collectNestedOuterRegions ρ).eraseDups :=
-          List.mem_eraseDups.mpr List.mem_cons_self
-        rw [hc] at hmem; cases hmem
-      · rw [Bool.eq_false_iff.mpr hcond] at hc
-        simpa using hc
-    have hnest_in := hasNestedMut_eq_false_of_flat_regions regions τ_in
-      (fun ρ h => hregs ρ (List.mem_cons_of_mem _ h)) hself.2 hcol_in
-    simp [Ty.hasNestedMut, hflat_sub, hnest_in]
+        · rw [Bool.eq_false_iff.mpr hcond] at hc
+          simpa using hc
+      have hnest_in := hasNestedMut_eq_false_of_flat_regions regions τ_in hshape.2
+        (fun ρ h =>
+          let ⟨ha, hne⟩ := (Ty.mem_nonStaticRegions_iff ρ τ_in).mp h
+          hregs ρ ((Ty.mem_nonStaticRegions_iff ρ (.refMut ρ' τ_in)).mpr ⟨List.mem_cons_of_mem _ ha, hne⟩))
+        hself.2 hcol_in
+      simp [Ty.hasNestedMut, hflat_sub, hnest_in]
 
 theorem hasNestedMut_eq_false_of_nestedInnerRegions_nil
     {fd : FunDecl}
     (hnested : fd.nestedInnerRegions = [])
-    (hregs_p : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
-    (hregs_r : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hwf : fd.regionsStaticWF = Bool.true)
     (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false) :
     (∀ p ∈ fd.params, p.2.hasNestedMut = Bool.false) ∧ fd.retTy.hasNestedMut = Bool.false := by
+  have hregs_p := FunDecl.regionsStaticWF_params_nonStaticRegions hwf
+  have hregs_r := FunDecl.regionsStaticWF_ret_nonStaticRegions hwf
+  have hshape_p := FunDecl.regionsStaticWF_params_staticShapeOk hwf
+  have hshape_r := FunDecl.regionsStaticWF_ret_staticShapeOk hwf
   have houter_nil : ∀ ρ ∈ fd.regions, outerRegionsOfInner fd.params fd.retTy ρ = [] := by
     intro ρ hρ
     have hfilt : fd.regions.filter (fun r => isNestedInnerRegion fd.params fd.retTy r) = [] := hnested
@@ -253,14 +299,14 @@ theorem hasNestedMut_eq_false_of_nestedInnerRegions_nil
     rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at ho
     exact ⟨fun p hp => ho.1 p hp, ho.2⟩
   simp only [hasSelfNestedMut, Bool.or_eq_false_iff, List.any_eq_false] at hself
-  refine ⟨?_, hasNestedMut_eq_false_of_flat_regions fd.regions fd.retTy hregs_r hself.2
+  refine ⟨?_, hasNestedMut_eq_false_of_flat_regions fd.regions fd.retTy hshape_r hregs_r hself.2
     (fun ρ hρ => (hcol_split ρ hρ).2)⟩
   intro p hp
   have hself_p : p.2.hasSelfNestedMut = Bool.false := by
     cases h : p.2.hasSelfNestedMut with
     | false => rfl
     | true => exact absurd h (hself.1 p hp)
-  exact hasNestedMut_eq_false_of_flat_regions fd.regions p.2 (hregs_p p hp) hself_p
+  exact hasNestedMut_eq_false_of_flat_regions fd.regions p.2 (hshape_p p hp) (hregs_p p hp) hself_p
     (fun ρ hρ => (hcol_split ρ hρ).1 p hp)
 
 theorem wellShapedNested2Sig_of_nestedInnerRegions_nil (fd : FunDecl)
@@ -359,21 +405,19 @@ theorem nestedInnerRegionsDagOf_eq_nil_of_hasNestedMut_false
 
 theorem nestedInnerRegionsDag_eq_nil_of_nestedInnerRegions_nil {fd : FunDecl}
     (hnested : fd.nestedInnerRegions = [])
-    (hregs_p : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
-    (hregs_r : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hwf : fd.regionsStaticWF = Bool.true)
     (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false) :
     nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] := by
-  obtain ⟨hp, hr⟩ := hasNestedMut_eq_false_of_nestedInnerRegions_nil hnested hregs_p hregs_r hself
+  obtain ⟨hp, hr⟩ := hasNestedMut_eq_false_of_nestedInnerRegions_nil hnested hwf hself
   exact nestedInnerRegionsDagOf_eq_nil_of_hasNestedMut_false fd.regions fd.params fd.retTy hp hr
 
 theorem isStage1aFlatSig_of_nestedInnerRegions_nil {fd : FunDecl}
     (hnested : fd.nestedInnerRegions = [])
-    (hregs_p : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
-    (hregs_r : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hwf : fd.regionsStaticWF = Bool.true)
     (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false)
     (hout : fd.outlives = []) :
     fd.isStage1aFlatSig = Bool.true := by
-  have hdag := nestedInnerRegionsDag_eq_nil_of_nestedInnerRegions_nil hnested hregs_p hregs_r hself
+  have hdag := nestedInnerRegionsDag_eq_nil_of_nestedInnerRegions_nil hnested hwf hself
   simp [FunDecl.isStage1aFlatSig, hdag, hout]
 
 end FlatNoNestedMut
@@ -421,8 +465,8 @@ theorem stage1b_stmt_hooks {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBC
     (prog : Prog)
     (hprog_wf : ∀ (fn : FunName) (fd : FunDecl), prog.findFun? fn = some fd →
       fd.regions.Nodup ∧
-      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-      (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
+      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) ∧
+      (∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions) ∧
       (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] →
         (fd.params.map Prod.snd).all (fun τ => !τ.hasNestedMut) = Bool.true ∧
         fd.retTy.hasNestedMut = Bool.false) ∧
@@ -452,8 +496,8 @@ theorem stage1b_stmt_inv {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS
     (prog : Prog)
     (hprog_wf : ∀ (fn : FunName) (fd : FunDecl), prog.findFun? fn = some fd →
       fd.regions.Nodup ∧
-      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-      (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
+      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) ∧
+      (∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions) ∧
       (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] →
         (fd.params.map Prod.snd).all (fun τ => !τ.hasNestedMut) = Bool.true ∧
         fd.retTy.hasNestedMut = Bool.false) ∧
@@ -489,8 +533,7 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
     (hbc : BorrowChecksSem prog_sym fnEnv (toSymbolicFunDecl fd) f_sem)
     (hflat_prog : ∀ fn fd_s, prog_sym.findFun? fn = some fd_s →
       fd_s.nestedInnerRegions = [] ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      fd_s.regionsStaticWF = Bool.true ∧
       hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
       fd_s.outlives = []) :
     ⊢@{IProp GF}
@@ -520,8 +563,8 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
   letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := instBody
   have hprog_wf : ∀ (fn : FunName) (fd_s : FunDecl), prog_sym.findFun? fn = some fd_s →
       fd_s.regions.Nodup ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd_s.regions) ∧
+      (∀ ρ ∈ fd_s.retTy.nonStaticRegions, ρ ∈ fd_s.regions) ∧
       (nestedInnerRegionsOf fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy = [] →
         (fd_s.params.map Prod.snd).all (fun τ => !τ.hasNestedMut) = Bool.true ∧
         fd_s.retTy.hasNestedMut = Bool.false) ∧
@@ -530,11 +573,14 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
       (fd_s.nestedInnerRegionsDag ≠ [] →
         (fd_s.params.map Prod.snd).all Ty.noRefInRef = Bool.true) := by
     intro fn fd_s hf
-    obtain ⟨hnest, hrp, hrr, hself, _hout⟩ := hflat_prog fn fd_s hf
-    obtain ⟨hnn_p, hnn_r⟩ := hasNestedMut_eq_false_of_nestedInnerRegions_nil hnest hrp hrr hself
+    obtain ⟨hnest, hwf, hself, _hout⟩ := hflat_prog fn fd_s hf
+    obtain ⟨hnn_p, hnn_r⟩ := hasNestedMut_eq_false_of_nestedInnerRegions_nil hnest hwf hself
     have hdag_nil : fd_s.nestedInnerRegionsDag = [] :=
-      nestedInnerRegionsDag_eq_nil_of_nestedInnerRegions_nil hnest hrp hrr hself
-    refine ⟨hregions fn fd_s hf, hrp, hrr, fun _ => ⟨?_, hnn_r⟩,
+      nestedInnerRegionsDag_eq_nil_of_nestedInnerRegions_nil hnest hwf hself
+    refine ⟨hregions fn fd_s hf,
+      FunDecl.regionsStaticWF_params_nonStaticRegions hwf,
+      FunDecl.regionsStaticWF_ret_nonStaticRegions hwf,
+      fun _ => ⟨?_, hnn_r⟩,
       fun hne => absurd (by rw [nestedInnerRegionsOf_eq_self]; exact hnest) hne,
       fun hne => absurd hdag_nil hne⟩
     rw [List.all_eq_true]
@@ -559,16 +605,16 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
       Φ_panic := i.Φ_panic
       Ψ_itree := i.Ψ_itree }
   have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by
-    obtain ⟨hnest, hrp, hrr, hself, hout⟩ := hflat_prog i.fnName i.fd i.hfd
-    exact isStage1aFlatSig_of_nestedInnerRegions_nil hnest hrp hrr hself hout
+    obtain ⟨hnest, hwf, hself, hout⟩ := hflat_prog i.fnName i.fd i.hfd
+    exact isStage1aFlatSig_of_nestedInnerRegions_nil hnest hwf hself hout
   iintro #Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock Hlens Hret_sz Hret_sl Hblocks
   ihave #Hall_nest : □ ProgFnSpecsNested γt st E prog_sym fnEnv $$ []
   · iintro !>
     unfold ProgFnSpecsNested LLBC.Iris.LAllFnSpecs
     iintro %j Hpre_j
     have hflat_j : j.fd.isStage1aFlatSig = Bool.true := by
-      obtain ⟨hnest, hrp, hrr, hself, hout⟩ := hflat_prog j.fnName j.fd j.hfd
-      exact isStage1aFlatSig_of_nestedInnerRegions_nil hnest hrp hrr hself hout
+      obtain ⟨hnest, hwf, hself, hout⟩ := hflat_prog j.fnName j.fd j.hfd
+      exact isStage1aFlatSig_of_nestedInnerRegions_nil hnest hwf hself hout
     let j₀ : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog_sym :=
       ⟨j.fnName, j.fd, j.hfd, j.arg_pls, j.arg_llbcs, j.arg_hvs, j.shrArgs, j.hlen_pls, j.Φ_panic, j.Ψ_itree⟩
     have hpre_eq := funSpecPreNested_eq_funSpecPre γt E fnEnv j hflat_j
@@ -595,8 +641,8 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
     {prog : Prog}
     (hprog_wf : ∀ (fn : FunName) (fd_s : FunDecl), prog.findFun? fn = some fd_s →
       fd_s.regions.Nodup ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd_s.regions) ∧
+      (∀ ρ ∈ fd_s.retTy.nonStaticRegions, ρ ∈ fd_s.regions) ∧
       (nestedInnerRegionsOf fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy = [] →
         (fd_s.params.map Prod.snd).all (fun τ => !τ.hasNestedMut) = Bool.true ∧
         fd_s.retTy.hasNestedMut = Bool.false) ∧
@@ -643,8 +689,8 @@ theorem stage1b_fn_body_sound_sym_dag {hlc : HasLC} {γt : LLBC.ThreadId}
     {prog : Prog}
     (hprog_wf : ∀ (fn : FunName) (fd_s : FunDecl), prog.findFun? fn = some fd_s →
       fd_s.regions.Nodup ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd_s.regions) ∧
+      (∀ ρ ∈ fd_s.retTy.nonStaticRegions, ρ ∈ fd_s.regions) ∧
       (nestedInnerRegionsOf fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy = [] →
         (fd_s.params.map Prod.snd).all (fun τ => !τ.hasNestedMut) = Bool.true ∧
         fd_s.retTy.hasNestedMut = Bool.false) ∧

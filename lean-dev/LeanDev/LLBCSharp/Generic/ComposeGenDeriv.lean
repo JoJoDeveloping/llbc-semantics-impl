@@ -88,7 +88,7 @@ def applyIdTwice_init :
       (.symB 0 (.tvar 0)) applyIdTwice_A_out0 applyIdTwice_P_out0 applyIdTwice_M_out0 :=
     ProjOutputGen.symProjTvar (tp := { id := 0, implicitRegion := some 10 })
       (by decide) rfl rfl rfl
-  refine InitSymGen.mk (pipeIds := [0]) (mainImpIds := [1])
+  refine InitSymGen.mk (pipeIds := [0]) (mainImpIds := [1]) (staticId := 100)
     (A_out := applyIdTwice_A_out0) (P_out := applyIdTwice_P_out0) (M_out := applyIdTwice_M_out0)
     (A_in := applyIdTwice_abs_in)
     rfl rfl rfl (by decide) (by decide) (by decide) ?_ ?_ ?_ ?_ rfl rfl
@@ -138,7 +138,7 @@ theorem applyIdTwice_validTyInst_id :
   intro tp htp
   simp only [idGenSig, Decls.idGenDecl, List.mem_singleton] at htp
   subst htp
-  refine ⟨rfl, rfl, rfl, rfl, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, nofun, fun _ => rfl, nofun⟩
   · intro h; cases h
   · intro h; cases h
   · intro h; cases h
@@ -207,7 +207,8 @@ def applyIdTwice_step1 :
   have hinst : GInstSig applyIdTwiceGenDecl.tyParams idGenSig (fun _ => .tvar 0) id
       applyIdTwice_Ω₁_n [.symB 0 (.tvar 0)] (.symB 2 (.tvar 0))
       [applyIdTwice_call1_abs] applyIdTwice_Ω₁_abs := by
-    refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := [2])
+    refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := [2]) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       (A_in_vals := fun _ => []) (A_in_projs := A_in_projs₁) (P_in := fun _ => [])
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide))
@@ -284,7 +285,8 @@ def applyIdTwice_step2 :
   have hinst : GInstSig applyIdTwiceGenDecl.tyParams idGenSig (fun _ => .tvar 0) id
       applyIdTwice_Ω₂_n [.symB 2 (.tvar 0)] (.symB 3 (.tvar 0))
       [applyIdTwice_call2_abs] applyIdTwice_Ω₂_abs := by
-    refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := [3])
+    refine GInstSig.mk (absIds := []) (pipeIds := []) (mainImpIds := [3]) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       (A_in_vals := fun _ => []) (A_in_projs := A_in_projs₂) (P_in := fun _ => [])
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide))
@@ -439,7 +441,7 @@ def applyIdTwice_rel_final :
 def applyIdTwiceFinal :
     FinalSymGen applyIdTwiceGenDecl [] applyIdTwice_A_ext applyIdTwice_P_ext applyIdTwice_M_ext
       applyIdTwice_Ω₀ applyIdTwice_Ω_exit applyIdTwiceFinalState := by
-  refine FinalSymGen.mk (pipeIds := [0]) (mainImpIds := [1])
+  refine FinalSymGen.mk (pipeIds := [0]) (mainImpIds := [1]) (staticId := 100)
     (A_out := fun _ => ([], [])) (P_out := fun _ => []) (M_out := applyIdTwice_M_out_f)
     (impLinks := fun _ => []) (v_out := .symB 4 (.tvar 0)) (A_sig := applyIdTwice_A_sig)
     rfl rfl (by decide) ?_ ?_ ?_ ?_ ?_ rfl rfl applyIdTwice_rel_final

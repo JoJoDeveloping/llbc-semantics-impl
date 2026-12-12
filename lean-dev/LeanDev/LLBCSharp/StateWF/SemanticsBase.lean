@@ -45,16 +45,6 @@ theorem Val.countLoanMut_of_canEndMutBor {v : Val} (hv : v.canEndMutBor = Bool.t
     v.countLoanMut ℓ = 0 :=
   (Val.treeSum_loanMut_eq ℓ v).symm.trans (Val.treeSum_fLoanMut_of_canEndMutBor hv ℓ)
 
-theorem Val.canEndMutBor_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
-    v.canEndMutBor = Bool.true := by
-  induction v with
-  | lit _ | rawPtr _ _ _ | borrowShr _ | sym _ _ | symB _ _ => rfl
-  | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ | ignored _ => cases h
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih h
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.canTakeMutBor, Val.canEndMutBor, Bool.and_eq_true] at h ⊢
-    exact ⟨ih₀ h.1, ih₁ h.2⟩
-
 theorem Val.treeSum_fLoanShr_eq_zero_of_canTakeMutBor {v : Val}
     (h : v.canTakeMutBor = Bool.true) (ℓ : Loan) :
     v.treeSum (fLoanShr ℓ) = 0 :=

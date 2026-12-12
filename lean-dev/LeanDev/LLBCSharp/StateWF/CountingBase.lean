@@ -383,7 +383,7 @@ theorem ToAbs.treeSum_pos_imp {f : Val → Nat} {v : Val} {As : List RegionAbs}
     1 ≤ v.treeSum f := by
   induction hto generalizing A u with
   | empty _ => nomatch hA
-  | plain _ _ _ =>
+  | plain =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu; subst hu; exact hpos
   | sumLeft _ ih | sumRight _ ih =>
@@ -392,16 +392,16 @@ theorem ToAbs.treeSum_pos_imp {f : Val → Nat} {v : Val} {As : List RegionAbs}
     rcases List.mem_append.mp hA with hl | hr
     · have := ihl hl hu hpos; simp only [Val.treeSum]; omega
     · have := ihr hr hu hpos; simp only [Val.treeSum]; omega
-  | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | sharedBorrow | sharedLoan | mutLoan =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu; subst hu; exact hpos
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_cons, List.mem_flatMap] at hu
     rcases hu with rfl | ⟨A_in, hA_in, hu_in⟩
     · simp only [Val.treeSum, hign] at hpos ⊢; omega
     · have := ih hA_in hu_in hpos; simp only [Val.treeSum]; omega
-  | symB _ _ _ _ _ _ =>
+  | symB =>
     simp only [List.mem_singleton] at hA; subst hA
     nomatch hu
 

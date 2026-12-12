@@ -21,29 +21,34 @@ def shrOutFullFold : List InitShrLeaf → FracMap
 
 def shrExtFullFold : List InitShrLeaf → FracMap
   | [] => FracMap.empty
-  | e :: es => FracMap.add (FracMap.single e.ℓ_ext e.q.toShrFrac) (shrExtFullFold es)
+  | e :: es =>
+    if e.ρ == staticRegion then shrExtFullFold es
+    else FracMap.add (FracMap.single e.ℓ_ext e.q.toShrFrac) (shrExtFullFold es)
 
 def initLoanExt (muts : List InitMutLeaf) (shrs : List InitShrLeaf) (ℓ : Loan) : Option LLBC.Loan :=
-  match muts.find? (fun m => m.ℓ_ext == ℓ) with
+  match muts.find? (fun m => m.ρ != staticRegion && m.ℓ_ext == ℓ) with
   | some m => some m.ℓ_pl
-  | none => (shrs.find? (fun e => e.ℓ_ext == ℓ)).map InitShrLeaf.ℓ_pl
+  | none => (shrs.find? (fun e => e.ρ != staticRegion && e.ℓ_ext == ℓ)).map InitShrLeaf.ℓ_pl
 
 def initLoanMap (muts : List InitMutLeaf) (shrs : List InitShrLeaf) (ℓ : Loan) : LLBC.Loan :=
-  match initLoanExt muts shrs ℓ with
-  | some ℓ_pl => ℓ_pl
+  match muts.find? (fun m => m.ℓ_ext == ℓ) with
+  | some m => m.ℓ_pl
   | none =>
-    match muts.find? (fun m => m.ℓ_out == ℓ) with
-    | some m => m.ℓ_pl
+    match shrs.find? (fun e => e.ℓ_ext == ℓ) with
+    | some e => e.ℓ_pl
     | none =>
-      match shrs.find? (fun e => e.ℓ_out == ℓ) with
-      | some e => e.ℓ_pl
-      | none => 0
+      match muts.find? (fun m => m.ℓ_out == ℓ) with
+      | some m => m.ℓ_pl
+      | none =>
+        match shrs.find? (fun e => e.ℓ_out == ℓ) with
+        | some e => e.ℓ_pl
+        | none => 0
 
 def initShrExt (shrs : List InitShrLeaf) (ℓ : Loan) : Option (LLBC.Val × DataVal) :=
-  (shrs.find? (fun e => e.ℓ_ext == ℓ)).map fun e => (e.u_pl, e.hv)
+  (shrs.find? (fun e => e.ρ != staticRegion && e.ℓ_ext == ℓ)).map fun e => (e.u_pl, e.hv)
 
 def initShrCtx (shrs : List InitShrLeaf) (ℓ : Loan) : Option (LLBC.Val × DataVal) :=
-  match initShrExt shrs ℓ with
+  match (shrs.find? (fun e => e.ℓ_ext == ℓ)).map fun e => (e.u_pl, e.hv) with
   | some p => some p
   | none => (shrs.find? (fun e => e.ℓ_out == ℓ)).map fun e => (e.u_pl, e.hv)
 

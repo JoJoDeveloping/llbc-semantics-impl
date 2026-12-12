@@ -197,7 +197,7 @@ private theorem idWF_of_bool (θ : TySubst)
     (hnoMut : noMutAroundBorrowsEF idGenDecl.tyParams θ (.tvar 0) = true) :
     FunDeclFlatSubstWFExpandFanout idGenDecl θ := by
   refine ⟨validTySubstMultiBool_sound hval, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, rfl, ?_⟩
+    ?_, ?_, ?_, ?_, rfl, ?_, rfl, rfl, by decide, by decide, rfl, by decide⟩
   · intro tp htp _; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; rfl
   · intro tp htp hnb; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; simp only [idGenDecl, List.mem_singleton] at htp; subst htp; cases hr; decide
@@ -1072,14 +1072,21 @@ private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
-      (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
-      fd.isStage1bNested2Sig = false) :
+      (fd.hasNonStaticMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
+      fd.isStage1bNested2Sig = false)
+    (hstatic : gfd.regions.contains LLBCSharp.staticRegion = false ∧
+      gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true ∧
+      (∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+      (∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+      gfd.retTy.staticShapeOkOf gfd.tyParams = true ∧
+      gfd.body.staticShapeOkOf gfd.tyParams = true := by decide) :
     FunDeclDagSubstWFFanout gfd θ := by
   refine ⟨validTySubstMultiBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.2,
-    ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2⟩
+    ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2,
+    hstatic.1, hstatic.2.1, hstatic.2.2.1, hstatic.2.2.2.1, hstatic.2.2.2.2.1, hstatic.2.2.2.2.2⟩
   · intro tp htp _; rw [htps, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; rw [htps, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; rw [htps, List.mem_singleton] at htp; subst htp
@@ -1315,13 +1322,13 @@ private def synthesizeBlocksSemITree? {E : Effect}
     Option (FnSem E) :=
   match fd.initStateAuto? with
   | some (paramVals, Ω₀) =>
-    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+    if fd.regionsStaticWF then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
       if blocks.foldr LLBCSharp.Stmt.seq s_last == fd.body then
         match evalBlocksWithPolicyITree? policy fd.regions fuel prog fnEnv fd.retVar Ω₀ blocks s_last with
         | some (S, F) =>
           match finalContsITree? fd Ω₀ S with
-          | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
+          | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
           | none => none
         | none => none
       else none
@@ -1339,7 +1346,6 @@ private theorem borrowChecksSafeNested_of_synthBlocks {E : Effect}
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i hbody
   simp only [beq_iff_eq] at hbody
@@ -1356,13 +1362,13 @@ private theorem borrowChecksSafeNested_of_synthBlocks {E : Effect}
   have hflat : fd.nestedInnerRegions = [] := by
     simp only [LLBCSharp.FunDecl.initStateAuto?] at hinit
     split at hinit <;> try contradiction
-    rename_i hc; simp only [Bool.and_eq_true, List.isEmpty_iff] at hc; exact hc.1.1.1.1
+    rename_i hc; simp only [Bool.and_eq_true, List.isEmpty_iff] at hc; exact hc.1.1.1.1.1.1
   obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec hK hout
   refine borrowChecksSafeNested_of_flat_compiled
     ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
       initSym_of_initStateAuto? hinit,
       hbody ▸ symEvalStmtITree_of_evalBlocks heval hF,
-      hlen, hregs.1, hregs.2, fun _ => rfl, hbranches, hflat⟩
+      hlen, hregs, fun _ => rfl, hbranches, hflat⟩
 
 private def mainSwapSameMutPairB0 : LLBC.Stmt :=
   let pairTy : LLBC.Ty := .pair (.refMut 2 .int) (.refMut 2 .int)
@@ -1444,7 +1450,7 @@ def mainSwapSameMutPairProg : LLBCSharp.Prog :=
 local elab "cbv_norm_val " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
   let g ← Lean.Elab.Tactic.getMainGoal
   let tm ← Lean.Elab.Term.elabTerm stx none
-  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 1000000) do
+  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 300000) do
     match ← Lean.Meta.Tactic.Cbv.cbvEntry tm with
     | .step e' _ _ _ => g.assign e'
     | .rfl _ _ => g.assign tm
@@ -1630,10 +1636,8 @@ private theorem mainSwapSameMutPair_synthEq (f_sem_swap : FnSem EmptyE) :
   have hinit : (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.initStateAuto? =
       some ([], mainSwapΩ₀) := by rfl
   rw [hinit]
-  have hregs : (decide (∀ p ∈ (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.params,
-      ∀ ρ ∈ p.2.allRegions, ρ ∈ [0, 2]) &&
-      decide (∀ ρ ∈ (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.retTy.allRegions,
-      ρ ∈ [0, 2])) = true := by rfl
+  have hregs : (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.regionsStaticWF = true := rfl
+  have hallIds : mainSwapΩ₀.abs.map RegionAbs.absId = [0, 2] := rfl
   have hbody_eq : ([toSymbolicStmt mainSwapSameMutPairB0, toSymbolicStmt mainSwapSameMutPairB1a,
       toSymbolicStmt mainSwapSameMutPairB1b, toSymbolicStmt mainSwapSameMutPairB1c].foldr
       LLBCSharp.Stmt.seq (toSymbolicStmt mainSwapSameMutPairB2)) =
@@ -1652,7 +1656,7 @@ private theorem mainSwapSameMutPair_synthEq (f_sem_swap : FnSem EmptyE) :
   rw [hreg_eq, hret_eq, hregs, hbody]
   simp only [↓reduceIte, evalBlocksWithPolicyITree?, mainSwapB0_eq,
     mainSwapB1a_eq, mainSwapB1b_eq, mainSwapB1c_eq, mainSwapB2_eq, mainSwapK_eq]
-  rw [mainSwapK2_eq, Option.bind_some, mainSwapK1c_eq, Option.bind_some,
+  rw [hallIds, mainSwapK2_eq, Option.bind_some, mainSwapK1c_eq, Option.bind_some,
     mainSwapK1b_eq, Option.bind_some, mainSwapK1a_eq, Option.bind_some,
     mainSwapB0_wrap_eq, Option.map_some, mainSwapB0Body_eq]
   rfl

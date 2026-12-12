@@ -2129,7 +2129,13 @@ private theorem ownAbsEntryNested_splitProjLoans {hlc : HasLC} {GF : BundledGFun
   have htop_eq : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := fun _ => rfl
   have hclshr_eq : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ := fun _ => rfl
   have hnoPure_eq : A'.noPureShr = A.noPureShr := rfl
+  have hisStatic : A'.isStatic = A.isStatic := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [hisStatic]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨_, %v_back₀, _, _, _, %hwfA, _⟩
+    exfalso; rw [((RegionAbs.staticWF_iff A).mp hwfA).1] at hprojs; simp at hprojs
   iintro ⟨#HagA, %v_back₀, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hvb, %hq_req, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmh, Hres, %hf_out, Hboth⟩
   have hvb_eq : v_back₀ = v_back := Option.some.inj (hvb.symm.trans hvb_look)
@@ -2495,7 +2501,13 @@ private theorem ownAbsEntryNested_splitProjBorrows {hlc : HasLC} {GF : BundledGF
   have htop_eq : ∀ ℓ, A'.containsTopBorrowShrRes ℓ = A.containsTopBorrowShrRes ℓ := fun _ => rfl
   have hclshr_eq : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ := fun _ => rfl
   have hnoPure_eq : A'.noPureShr = A.noPureShr := rfl
+  have hisStatic : A'.isStatic = A.isStatic := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  rw [hisStatic]
+  cases hsA : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  rotate_left
+  · iintro ⟨_, %v_back₀, _, _, _, %hwfA, _⟩
+    exfalso; rw [((RegionAbs.staticWF_iff A).mp hwfA).1] at hprojs; simp at hprojs
   iintro ⟨#HagA, %v_back₀, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hvb, %hq_req, %hdisj, %hexIn⟩, Hraw, Hpsh, Hpmh, Hres, %hf_out, Hboth⟩
   have hvb_eq : v_back₀ = v_back := Option.some.inj (hvb.symm.trans hvb_look)
@@ -2893,8 +2905,12 @@ private theorem ownStateNestedBaseFrameAt_updateAbsProjs_sp {hlc : HasLC} {GF : 
         (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) ∗
       ⌜∃ v_back, ρ.getBack A.absId = some v_back⌝ := by
     refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
-    dsimp only [OwnAbsEntryNested]; iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨%hvb, _⟩, _⟩
-    ipureintro; exact ⟨vb, hvb⟩
+    dsimp only [OwnAbsEntryNested]
+    cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · iintro ⟨_, %vb, %rh, %atbl, %psh, %pmh, %resh, ⟨%hvb, _⟩, _⟩
+      ipureintro; exact ⟨vb, hvb⟩
+    · iintro ⟨_, %vb, %hvb, _⟩
+      ipureintro; exact ⟨vb, hvb⟩
   icases hvb_ex $$ HA with ⟨HA, %⟨v_back, hvb_look⟩⟩
   let ρ' := ρ.setBack A.absId (mkBack v_back)
   have hρ_sym : ∀ σ, ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ) := fun _ => rfl

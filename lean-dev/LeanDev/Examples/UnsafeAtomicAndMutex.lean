@@ -628,7 +628,7 @@ private theorem wp_with_lock_bump_step {hlc : HasLC} {GF : BundledGFunctors}
     $$ [Hlocked]
   · iintro %res ⟨%hres1, Hback⟩
     rw [ITree.bind_ret]
-    dsimp only [LLBCSharp.Ty.hasMutBorrows]
+    dsimp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows]
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [ITree.bind_assoc]
     iapply LeanDev.ITree.Iris.wpWith_bind

@@ -394,10 +394,9 @@ theorem wp_local_option_shr_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_ge
     ⊢@{IProp GF} wpPure ⊤ (local_option_shr_loop ()) (fun r => iprop(⌜r = 60⌝)) := by
   dsimp only [local_option_shr_loop, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTy,
     LLBCSharp.toSymbolicVarTy]
-  wp_bind
-  erw [ITree.loop_unfold]; wp_bind; simp only [↓reduceIte, Int.reduceAdd]; wp_pures; wp_step_later
-  erw [ITree.loop_unfold]; wp_bind; simp only [show ¬((1 : Int) = 0) from by decide, ↓reduceIte, Int.reduceAdd]; wp_pures; wp_step_later
-  erw [ITree.loop_unfold]; wp_bind
+  simp only [bind_assoc, bind_ret]; rw [wpPure_bind_eq]
+  erw [ITree.loop_unfold]; rw [wpPure_bind_eq]; simp only [↓reduceIte, Int.reduceAdd]; wp_pures; wp_step_later
+  erw [ITree.loop_unfold]
   simp only [LLBCSharp.collectHelperOutTable, LLBCSharp.RegionAbs.outSlotData,
     LLBCSharp.RegionAbs.borrowsMutData, LLBCSharp.RegionAbs.projBorrowsData, LLBCSharp.RegionAbs.inSlotData,
     LLBCSharp.Ty.distinctRegions, LLBCSharp.Ty.allRegions,
@@ -406,7 +405,10 @@ theorem wp_local_option_shr_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_ge
     LLBCSharp.RegionAbs.expandSymSumLeft, LLBCSharp.RegionAbs.expandSymSumRight,
     LLBCSharp.RegionAbs.expandSymRef,
     List.flatMap, List.map, List.filterMap, List.zip, List.take, List.drop,
-    List.set, List.findSome?, List.append, BEq.beq, decide_eq_true_eq, ↓reduceIte]
+    List.set, List.findSome?, List.append, BEq.beq, decide_eq_true_eq, ↓reduceIte, bind_ret]
+  try rw [wpPure_bind_eq]
+  simp only [show ¬((1 : Int) = 0) from by decide, ↓reduceIte, Int.reduceAdd]; wp_pures; wp_step_later
+  erw [ITree.loop_unfold]; simp only [bind_ret]; try rw [wpPure_bind_eq]
   wp_pures
 
 theorem wp_param_option_shr_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]

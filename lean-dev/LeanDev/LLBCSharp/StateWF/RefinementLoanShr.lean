@@ -305,6 +305,12 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
     · change listSumCnt Val.badLoanShrClean (As.flatMap RegionAbs.vals) = 0
       rw [listSumCnt_flatMap_vals]
       change Val.badLoanShrClean v₀ = 0 at hv; omega
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.2.2.2.2.2.1 hz
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.2.2.2.2.2.1 hz
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.2.2.2.2.2.1 hz
 
 private theorem list_count_le_one_of_nodup {α : Type} [BEq α] [LawfulBEq α]
     {xs : List α} (hn : xs.Nodup) (x : α) : xs.count x ≤ 1 := by
@@ -555,6 +561,12 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
       listSumCnt (Val.countLoanShr ℓ) (As.flatMap RegionAbs.vals) ≤ (Val.borrowMut _ v₀).countLoanShr ℓ
     simp only [Val.countLoanShr, Nat.zero_add, listSumCnt_flatMap_vals]
     exact toAbs_countLoanShr_le ℓ htoAbs
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.2.2.2.2.2.2 hu
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.2.2.2.2.2.2 hu
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.2.2.2.2.2.2 hu
 
 /-! ## `findSharedLoanVal?` Preservation Helpers Across `StateRel` -/
 
@@ -584,7 +596,7 @@ theorem toAbs_findSharedLoan_iff {v : Val} {As : List RegionAbs} (hto : ToAbs v 
         have hp₁ := Val.countLoanShr_pos_of_findSharedLoan? hf₁
         have hz₀ := Val.findSharedLoan?_eq_none_iff.mpr (show v₀.countLoanShr ℓ = 0 by omega)
         simp [hz₀, hf₁]
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     rw [Val.findSharedLoan?, ih (by simpa [Val.countLoanShr] using hle)]
     constructor
     · rintro ⟨B, hB, z, hz, hfz⟩

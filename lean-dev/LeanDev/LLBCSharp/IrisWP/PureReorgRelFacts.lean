@@ -323,7 +323,7 @@ private theorem ToAbs.any_imp {v : Val} {As : List RegionAbs} (h : ToAbs v As) (
     rcases List.mem_append.mp hA with hA | hA
     · exact hPairL _ _ (ih_l A hA hP)
     · exact hPairR _ _ (ih_r A hA hP)
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA hP; simp only [List.mem_singleton] at hA; subst hA
     obtain ⟨u, hu, hPu⟩ := List.any_eq_true.mp hP
     rcases List.mem_cons.mp hu with rfl | hu'
@@ -362,14 +362,14 @@ theorem ToAbs.containsProjsLoan_false {v : Val} {As : List RegionAbs} (h : ToAbs
     rcases List.mem_append.mp hA with hA | hA
     · exact ih_l A hA
     · exact ih_r A hA
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA; simp only [List.mem_singleton] at hA; subst hA
     simp only [RegionAbs.containsProjsLoan, List.any_eq_false, List.mem_flatMap]
     rintro p ⟨B, hB, hpB⟩ hpc
     have hfalse := ih B hB
     simp only [RegionAbs.containsProjsLoan, List.any_eq_false] at hfalse
     exact hfalse p hpB hpc
-  | symB _ _ σ τ _ _ =>
+  | symB =>
     intro A hA; simp only [List.mem_singleton] at hA; subst hA
     simp [RegionAbs.containsProjsLoan, AbsProj.containsLoan]
 
@@ -404,7 +404,7 @@ theorem ToAbs.containsSym_imp {v : Val} {As : List RegionAbs} (h : ToAbs v As) {
   | sharedBorrow | sharedLoan | mutLoan =>
     intro A hA hS; simp only [List.mem_singleton] at hA; subst hA
     simpa [RegionAbs.containsSym, RegionAbs.containsValsSym, RegionAbs.containsProjsSym] using hS
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA hS; simp only [List.mem_singleton] at hA; subst hA
     simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, RegionAbs.containsProjsSym,
       Bool.or_eq_true, List.any_cons, List.any_eq_true, List.mem_flatMap] at hS
@@ -420,7 +420,7 @@ theorem ToAbs.containsSym_imp {v : Val} {As : List RegionAbs} (h : ToAbs v As) {
         simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true,
           List.any_eq_true]
         exact Or.inr ⟨p, hpB, hpc⟩)
-  | symB _ _ σ' τ _ _ =>
+  | symB =>
     intro A hA hS; simp only [List.mem_singleton] at hA; subst hA
     simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, RegionAbs.containsProjsSym,
       List.any_nil, Bool.false_or, List.any_map, List.any_eq_true, Function.comp_def,

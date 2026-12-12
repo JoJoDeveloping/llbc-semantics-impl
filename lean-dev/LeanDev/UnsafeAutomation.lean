@@ -2412,13 +2412,30 @@ theorem wpWith_cast_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
       LeanDev.ITree.Iris.wpWith MSpecs E Φ_panic t (fun a => Φ (cast h a)) := by
   subst h; rfl
 
+theorem hasNonStaticMutBorrows_false_of_hasMutBorrows_false {τ : LLBCSharp.Ty}
+    (h : τ.hasMutBorrows = Bool.false) : τ.hasNonStaticMutBorrows = Bool.false := by
+  cases hns : τ.hasNonStaticMutBorrows with
+  | false => rfl
+  | true =>
+    rw [LLBCSharp.Ty.hasNonStaticMutBorrows_imp_hasMutBorrows hns] at h
+    cases h
+
+theorem hasNonStaticMutSignature_false_of_hasMutSignature_false {fd : LLBCSharp.FunDecl}
+    (h : fd.hasMutSignature = Bool.false) : fd.hasNonStaticMutSignature = Bool.false := by
+  obtain ⟨he, hp, hr⟩ := (LLBCSharp.FunDecl.hasMutSignature_eq_false_iff fd).mp h
+  rw [LLBCSharp.FunDecl.hasNonStaticMutSignature_eq_false_iff]
+  refine ⟨he, ?_, hasNonStaticMutBorrows_false_of_hasMutBorrows_false hr⟩
+  rw [List.any_eq_false] at hp ⊢
+  intro ⟨x, τ⟩ hmem
+  simp [hasNonStaticMutBorrows_false_of_hasMutBorrows_false (Bool.eq_false_iff.mpr (hp (x, τ) hmem))]
+
 theorem eraseReturn_noRegions {E : LeanDev.ITree.Effect} {fd : LLBCSharp.FunDecl}
     (h : fd.regions = []) :
     LLBCSharp.EraseReturn E fd = LLBCSharp.eraseTy fd.retTy := by
   simp [LLBCSharp.EraseReturn, h]
 
 theorem eraseReturn_oneRegion {E : LeanDev.ITree.Effect} {fd : LLBCSharp.FunDecl}
-    {ρ : LLBC.RegionVar} (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
+    {ρ : LLBC.RegionVar} (hm : fd.hasNonStaticMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List LLBCSharp.DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
     (hout : fd.backOutDataTysAt ρ = outTys) :
@@ -2449,7 +2466,19 @@ theorem wrapReturnData_eq_of_noRegions {E : LeanDev.ITree.Effect} (fd : LLBCShar
     (h : fd.regions = []) (x : LLBCSharp.eraseTy fd.retTy) :
     LLBCSharp.wrapReturnData (E := E) fd (cast (eraseReturn_noRegions (E := E) h).symm x) =
       (LLBCSharp.toDataVal fd.retTy x, []) := by
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
+  have hcond : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
+  unfold LLBCSharp.wrapReturnData
+  simp only [hcond, Bool.false_eq_true, ↓reduceDIte]
+  congr 1; congr 1
+  exact eq_of_heq ((cast_heq _ _).trans (cast_heq _ _))
+
+theorem wrapReturnData_eq_of_noNonStaticMut {E : LeanDev.ITree.Effect} (fd : LLBCSharp.FunDecl)
+    (h : fd.hasNonStaticMutSignature = Bool.false) (x : LLBCSharp.eraseTy fd.retTy) :
+    LLBCSharp.wrapReturnData (E := E) fd
+      (cast (show LLBCSharp.EraseReturn E fd = LLBCSharp.eraseTy fd.retTy from by
+        simp [LLBCSharp.EraseReturn, h]).symm x) =
+      (LLBCSharp.toDataVal fd.retTy x, []) := by
+  have hcond : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
   unfold LLBCSharp.wrapReturnData
   simp only [hcond, Bool.false_eq_true, ↓reduceDIte]
   congr 1; congr 1
@@ -2459,16 +2488,12 @@ theorem wrapReturnData_eq_of_noMut {E : LeanDev.ITree.Effect} (fd : LLBCSharp.Fu
     (h : fd.hasMutSignature = Bool.false) (x : LLBCSharp.eraseTy fd.retTy) :
     LLBCSharp.wrapReturnData (E := E) fd
       (cast (show LLBCSharp.EraseReturn E fd = LLBCSharp.eraseTy fd.retTy from by
-        simp [LLBCSharp.EraseReturn, h]).symm x) =
-      (LLBCSharp.toDataVal fd.retTy x, []) := by
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
-  unfold LLBCSharp.wrapReturnData
-  simp only [hcond, Bool.false_eq_true, ↓reduceDIte]
-  congr 1; congr 1
-  exact eq_of_heq ((cast_heq _ _).trans (cast_heq _ _))
+        simp [LLBCSharp.EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false h]).symm x) =
+      (LLBCSharp.toDataVal fd.retTy x, []) :=
+  wrapReturnData_eq_of_noNonStaticMut fd (hasNonStaticMutSignature_false_of_hasMutSignature_false h) x
 
 theorem wrapReturnData_mut_single_eq {E : LeanDev.ITree.Effect} (fd : LLBCSharp.FunDecl)
-    {ρ : LLBC.RegionVar} (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
+    {ρ : LLBC.RegionVar} (hm : fd.hasNonStaticMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List LLBCSharp.DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
     (hout : fd.backOutDataTysAt ρ = outTys)
@@ -2477,7 +2502,7 @@ theorem wrapReturnData_mut_single_eq {E : LeanDev.ITree.Effect} (fd : LLBCSharp.
       (cast (eraseReturn_oneRegion (E := E) hm hr hin hout).symm (x, b)) =
       (LLBCSharp.toDataVal fd.retTy x, [LLBCSharp.wrapBackClosure inTys outTys b]) := by
   subst hin; subst hout
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true := by simp [hm, hr]
+  have hcond : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true := by simp [hm, hr]
   unfold LLBCSharp.wrapReturnData
   simp only [hcond, ↓reduceDIte]
   have hpair :
@@ -4888,8 +4913,10 @@ theorem extern_post_plain {hlc : HasLC} {GF : BundledGFunctors}
           (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)) -∗
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) := by
   iintro Hown HΨ Habs
+  have hno_ns : i.fd.hasNonStaticMutSignature = Bool.false :=
+    hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut
   unfold LLBCSharp.IrisWP.funSpecPost
-  simp only [hno_mut, Bool.false_eq_true, ↓reduceIte]
+  simp only [hno_ns, Bool.false_eq_true, ↓reduceIte]
   iexists v_ret_llbc, hv_ret, [], []
   isplitl []
   · ipureintro
@@ -4900,7 +4927,7 @@ theorem extern_post_plain {hlc : HasLC} {GF : BundledGFunctors}
   ipureintro; trivial
 
 /-- Discharge `funSpecPost γt E i (.val vs_ret)` for single-region (`regions = [ρ]`,
-    `hasMutSignature = Bool.true`) mutable or pointer-converting functions (`shrRets = []`). -/
+    `hasNonStaticMutSignature = Bool.true`) mutable or pointer-converting functions (`shrRets = []`). -/
 theorem extern_post_mut_0 {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {E : CoPset} {prog : LLBCSharp.Prog}
@@ -4908,7 +4935,7 @@ theorem extern_post_mut_0 {hlc : HasLC} {GF : BundledGFunctors}
     {vs_ret : PL.PLVal} {ρ : LLBCSharp.RegionVar}
     (v_ret_llbc : LLBC.Val) (hv_ret : LLBCSharp.DataVal) (v_back : LLBCSharp.BackClosure Eff)
     (hregs : i.fd.regions = [ρ])
-    (hmut : i.fd.hasMutSignature = Bool.true)
+    (hmut : i.fd.hasNonStaticMutSignature = Bool.true)
     (hlen_vs : vs_ret.length = i.fd.retTy.sizeof)
     (his_llbc : v_ret_llbc.isLLBC = Bool.true)
     (hno_loan : v_ret_llbc.hasOuterLoan = Bool.false)
@@ -4945,7 +4972,7 @@ theorem extern_post_mut_0 {hlc : HasLC} {GF : BundledGFunctors}
     · istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Discharge `funSpecPost γt E i (.val vs_ret)` for single-region (`regions = [ρ]`,
-    `hasMutSignature = Bool.true`) functions returning a shared borrow `&'ρ T` (`shrRets = [(ρ, ℓ_ret, F_ret, u_shr)]`). -/
+    `hasNonStaticMutSignature = Bool.true`) functions returning a shared borrow `&'ρ T` (`shrRets = [(ρ, ℓ_ret, F_ret, u_shr)]`). -/
 theorem extern_post_shr_0 {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {E : CoPset} {prog : LLBCSharp.Prog}
@@ -4954,7 +4981,7 @@ theorem extern_post_shr_0 {hlc : HasLC} {GF : BundledGFunctors}
     (ℓ_ret : LLBC.Loan) (F_ret : LLBCSharp.IrisWP.PosFrac) (u_shr : LLBC.Val)
     (hv_ret : LLBCSharp.DataVal) (v_back : LLBCSharp.BackClosure Eff)
     (hregs : i.fd.regions = [ρ])
-    (hmut : i.fd.hasMutSignature = Bool.true)
+    (hmut : i.fd.hasNonStaticMutSignature = Bool.true)
     (hlen_vs : vs_ret.length = i.fd.retTy.sizeof)
     (htm : LLBCSharp.IrisWP.TyMatchesLLBC i.fd.retTy (.borrowShr ℓ_ret) hv_ret)
     (hshr_match : LLBCSharp.IrisWP.ShrTokMatch [(ρ, ℓ_ret, F_ret, u_shr)]
@@ -5046,9 +5073,10 @@ theorem extern_post_mut_0' {hlc : HasLC} {GF : BundledGFunctors}
     (htm : LLBCSharp.IrisWP.TyMatchesLLBC i.fd.retTy v_ret_llbc hv_ret)
     (hregs : i.fd.regions = [ρ] := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean])
-    (hmut : i.fd.hasMutSignature = Bool.true := by
+    (hmut : i.fd.hasNonStaticMutSignature = Bool.true := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows])
+        LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows];
+      try decide)
     (hlen_vs : vs_ret.length = i.fd.retTy.sizeof := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
         LLBCSharp.Ty.sizeof]; try omega)
@@ -5087,9 +5115,10 @@ theorem extern_post_shr_0' {hlc : HasLC} {GF : BundledGFunctors}
       (LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy (.borrowShr ℓ_ret) hv_ret))
     (hregs : i.fd.regions = [ρ] := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean])
-    (hmut : i.fd.hasMutSignature = Bool.true := by
+    (hmut : i.fd.hasNonStaticMutSignature = Bool.true := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows])
+        LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows];
+      try decide)
     (hlen_vs : vs_ret.length = i.fd.retTy.sizeof := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
         LLBCSharp.Ty.sizeof]; try omega)
@@ -5248,10 +5277,12 @@ private def autoDischargePurePostGoals (n : Nat) : TacticM Unit := do
         evalTactic (← `(tactic|
           try (simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
                  LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+                 LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
                  LLBCSharp.FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy,
                  LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false, LLBCSharp.Ty.hasBorrows,
                  LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof, LLBC.Val.sizeof, LLBCSharp.IrisWP.llbcShrLeaves];
                try rfl;
+               try decide;
                try omega;
                try prove_ty_matches)))
         let rem ← getGoals
@@ -5367,7 +5398,7 @@ macro_rules
   | `(tactic| extern_post) => `(tactic|
     (unfold LLBCSharp.IrisWP.funSpecPost;
      dsimp only [ExternFun.ofFnLean, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-       LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+       LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
        LLBCSharp.FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
        LLBCSharp.wrapReturnData, LLBCSharp.wrapBackTuple,
        List.isEmpty_cons, List.isEmpty_nil, List.map, List.length_singleton,
@@ -6139,8 +6170,8 @@ theorem wrapFnToSem_nil_int_eq {Eff : LeanDev.ITree.Effect} {fd : LLBC.FunDecl}
   cases hf
   unfold LLBCSharp.wrapFnToSem LLBCSharp.toSymbolicFunDecl LLBCSharp.ofDataTuple
     LLBCSharp.wrapReturnData
-  dsimp only [List.map, LLBCSharp.FunDecl.hasMutSignature, List.any_nil, Bool.or_false,
-    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_and, Bool.false_eq_true,
+  dsimp only [List.map, LLBCSharp.FunDecl.hasNonStaticMutSignature, List.any_nil, Bool.or_false,
+    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.false_and, Bool.false_eq_true,
     ↓reduceDIte, LLBCSharp.toDataVal]
   congr 1
 
@@ -6157,8 +6188,8 @@ theorem wrapFnToSem_nil_bool_eq {Eff : LeanDev.ITree.Effect} {fd : LLBC.FunDecl}
   cases hf
   unfold LLBCSharp.wrapFnToSem LLBCSharp.toSymbolicFunDecl LLBCSharp.ofDataTuple
     LLBCSharp.wrapReturnData
-  dsimp only [List.map, LLBCSharp.FunDecl.hasMutSignature, List.any_nil, Bool.or_false,
-    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_and, Bool.false_eq_true,
+  dsimp only [List.map, LLBCSharp.FunDecl.hasNonStaticMutSignature, List.any_nil, Bool.or_false,
+    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.false_and, Bool.false_eq_true,
     ↓reduceDIte, LLBCSharp.toDataVal]
   congr 1
 
@@ -6175,8 +6206,8 @@ theorem wrapFnToSem_llbc_nil_unit_eq {Eff : LeanDev.ITree.Effect} {fd : LLBC.Fun
   cases hf
   unfold LLBCSharp.wrapFnToSem LLBCSharp.toSymbolicFunDecl LLBCSharp.ofDataTuple
     LLBCSharp.wrapReturnData
-  dsimp only [List.map, LLBCSharp.FunDecl.hasMutSignature, List.any_nil, Bool.or_false,
-    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_and, Bool.false_eq_true,
+  dsimp only [List.map, LLBCSharp.FunDecl.hasNonStaticMutSignature, List.any_nil, Bool.or_false,
+    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.false_and, Bool.false_eq_true,
     ↓reduceDIte, LLBCSharp.toDataVal]
   congr 1
 

@@ -2684,6 +2684,20 @@ private theorem ownIntermPureEmptyNested_mint_abs
     have hne : ℓ' ≠ ℓ := fun he => by subst he; rw [hq_ℓ] at hq_some; cases hq_some
     exact ⟨hq_some, (hS_ne ℓ' hne).trans hSℓ⟩
 
+private theorem OwnAbsEntryNested.extract_static_req {γt : LLBC.ThreadId} {M : CoPset}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
+    {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
+    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
+    {extraShrOuts extraShrIn : List (AbsId × IProp GF)} :
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn ∗
+      ⌜A.isStatic = Bool.true → ∀ ℓ', q_req ℓ' = none⌝ := by
+  refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
+  dsimp only [OwnAbsEntryNested]
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro _; ipureintro; intro h; cases h
+  · iintro ⟨_, %_, _, %hq, _⟩; ipureintro; exact fun _ => hq
+
 theorem OwnIntermNested.mint_loanShr_abs
     {γt : LLBC.ThreadId} {E : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
@@ -2709,7 +2723,9 @@ theorem OwnIntermNested.mint_loanShr_abs
     (hfind_self : (Ω.updateAbsVals A.absId (A.vals.set idx z_r')).findSharedLoanVal? ℓ = some v)
     (hS_s : S ℓ_s = some (u_pl, hv_s)) (hmw : ValMatchesLLBCShr L S ρ.vars w_s u_pl hv_s S_sym)
     (hul_sub : u_pl.lookup (stripShrValHole vh_sub) = some u_sub)
-    (hhl_sub : dataValLookup? hv_s vh_sub = some hu_v) (hm_v : ValMatchesLLBCShr L S ρ.vars v u_sub hu_v S_sym) :
+    (hhl_sub : dataValLookup? hv_s vh_sub = some hu_v) (hm_v : ValMatchesLLBCShr L S ρ.vars v u_sub hu_v S_sym)
+    (hstaticWF' : A.isStatic = Bool.true →
+      ({ A with vals := A.vals.set idx z_r' } : RegionAbs).staticWF = Bool.true) :
     (L ℓ_s ↦addr a_r) -∗
     LLBC.Iris.HasShrHoleAddr (GF := GF) a_r u_pl (stripShrValHole vh_sub) a -∗
     OwnIntermNested γt E L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
@@ -2742,6 +2758,7 @@ theorem OwnIntermNested.mint_loanShr_abs
     · exact False.elim (hno_br_st (.inr ⟨B, hB, h⟩))) $$ Habs with ⟨Habs, %hfa_ℓ⟩
   icases (OwnAbsListNested.focus_abs hnd hmemA).mp $$ Habs with ⟨HA, Habs_rest⟩
   icases OwnAbsEntryNested.extract_dom $$ HA with ⟨HA, %hdom_A⟩
+  icases OwnAbsEntryNested.extract_static_req $$ HA with ⟨HA, %hstatic_req⟩
   have hqr_ℓ : fracsAbsReq A.absId ℓ = none := by
     cases h : fracsAbsReq A.absId ℓ with | none => rfl | some _ =>
       have := hdom_A.1 ℓ (by simp [h])
@@ -2882,7 +2899,13 @@ theorem OwnIntermNested.mint_loanShr_abs
   ihave HA' := (OwnAbsEntryNested.carve_subloan_from_pool (A := A) (A' := A') q_use_out q_use_new hne_ℓs hqr_ℓ hq_use_req rfl
     hmut_A hbor_A hbshr_A hlshr_other (fun _ => hlshr_new)
     (fun ℓ₀ hc => hL'_fresh ℓ₀ (.inr ⟨A, hmemA, hc⟩))
-    (fun ℓ₀ hc => hS'_fresh ℓ₀ (.inr ⟨A, hmemA, hc⟩))) $$ Hwand Hag_tr HA
+    (fun ℓ₀ hc => hS'_fresh ℓ₀ (.inr ⟨A, hmemA, hc⟩))
+    (hstatic := fun hs => ⟨hstaticWF' hs, by
+      have hat0 : ∀ vh : LLBC.ValHole, (0 : NFrac).atHole vh = 0 := fun vh => by
+        induction vh with
+        | here => rfl
+        | step _ δ ih => exact NFrac.ext (funext fun p => congrArg (fun x : NFrac => x.fn (δ :: p)) ih)
+      simp [q_use_new, q_use_out, hstatic_req hs ℓ_s, optQpSub, optFracAtHole, hat0, nfracToOpt_zero]⟩)) $$ Hwand Hag_tr HA
   let q_req_A' : FracMap := FracMap.add (fun ℓ' => if ℓ' == ℓ then q_use_new else none)
     (FracMap.sub (fracsAbsReq A.absId) (fun ℓ' => if ℓ' == ℓ_s then q_use_out else none))
   let fracsAbsReq' : AbsId → FracMap := fun aid => if aid == A.absId then q_req_A' else fracsAbsReq aid
@@ -3207,6 +3230,7 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
     (hloan : LLBCSharp.SharedLoanStepEnvI S₀ v v' ℓ) (hupd : S₀.Ω.update h v' = some Ω')
     (hall : S₀.Ω.AllUniqueAbs) (huniq : S₀.Ω.UniqueLoanShr)
     (hshr_bor : State.SharedLoansBorrowsHaveLoan S₀.Ω)
+    (hstatic : S₀.Ω.StaticRegionsWF)
     (henv : EnvMatchesBMap bMap env)
     (hq_env : ∀ id w ℓ', S₀.Ω id = some w → w.containsBorrowShrRes ℓ' = Bool.true →
       qTargets ℓ' = none ∨ S₀.Ω.containsLoanShr ℓ')
@@ -3317,6 +3341,13 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
         (by rintro ℓ₀ w₀ rfl; exact hnotloan ℓ₀ w₀ rfl) (hall.uniqueAbsIn h)
         (fun h' heq => LLBCSharp.ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook)
           (by rintro ℓ₀ w₀ rfl; exact hnotloan ℓ₀ w₀ rfl)) hvalid
+        (Or.inl (by
+          have : ∀ h₀ : LLBCSharp.Hole, h₀.root = .id (.var p.rootVar) → h₀.insideAbs = Bool.false := by
+            intro h₀ hr; induction h₀ with
+            | id _ => rfl
+            | abs _ _ => cases hr
+            | step _ _ ih => exact ih hr
+          exact this h hr_root))
       have huniq' : Ω'.UniqueLoanShr := hrel.preserves_uniqueLoanShr hall huniq
       have hfind_self : Ω'.findSharedLoanVal? ℓ = some v :=
         LLBCSharp.State.findSharedLoanVal?_of_lookup_loanShr (huniq' ℓ)
@@ -3433,6 +3464,8 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
           (by rintro ℓ₀ w₀ rfl; exact hnotloan ℓ₀ w₀ rfl) (hall.uniqueAbsIn h)
           (fun h' heq => LLBCSharp.ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook)
             (by rintro ℓ₀ w₀ rfl; exact hnotloan ℓ₀ w₀ rfl)) hvalid
+          (Or.inr (by rw [hh_eq, LLBCSharp.Hole.insideSharedValue_append]; simp [LLBCSharp.Hole.insideSharedValue, LLBCSharp.ValStep.isShared]))
+        have hstatic' : Ω'.StaticRegionsWF := hrel.preserves_staticRegionsWF hstatic
         have huniq' : Ω'.UniqueLoanShr := hrel.preserves_uniqueLoanShr hall huniq
         have hfind_self : Ω'.findSharedLoanVal? ℓ = some v :=
           LLBCSharp.State.findSharedLoanVal?_of_lookup_loanShr (huniq' ℓ)
@@ -3517,7 +3550,9 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
               have hhu_eq := valMatchesLLBCAt_data_unique_of_canTakeImmBor_nl (inShr₁ := Bool.true) hvalid hm_v_sub hm_v
               subst hhu_eq
               ihave Hmint := (OwnIntermNested.mint_loanShr_abs hall hA hidx hl_ln hl_w hlk_zr hvu_zr hfresh_Ω hvalid
-                huniq huniq' hq_v_shr hL_ext_dom hfind_self hS_s hmw hul_sub hhl_sub hm_v_sub) $$
+                huniq huniq' hq_v_shr hL_ext_dom hfind_self hS_s hmw hul_sub hhl_sub hm_v_sub
+                (fun hs => hstatic'.staticWF_of_isStatic
+                  (List.mem_map.mpr ⟨A, List.mem_of_find?_eq_some hA, by simp⟩) hs)) $$
                 Haddr_s Hsha Hst
               ihave Hmint_lup : LLBC.Iris.LUpd γt E _ $$ [Hmint]
               · iapply LLBC.Iris.fupd_LUpd $$ Hmint
@@ -3539,8 +3574,8 @@ theorem evalRval_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : Co
     {rv : LLBCSharp.Rval} {v : LLBCSharp.Val} {Φ : PL.Iris.RtVal → IProp GF}
     (heval : LLBCSharp.EvalRvalEnvI m S₀ rv v S₁)
     (hall : S₀.Ω.AllUniqueAbs) (huniq : S₀.Ω.UniqueLoanShr) (hclean : S₀.Ω.LoanShrClean)
-    (hshr_bor : State.SharedLoansBorrowsHaveLoan S₀.Ω) (hwf : S₀.SemWF)
-    (henv : EnvMatchesBMap bMap env)
+    (hshr_bor : State.SharedLoansBorrowsHaveLoan S₀.Ω) (hstatic : S₀.Ω.StaticRegionsWF)
+    (hwf : S₀.SemWF) (henv : EnvMatchesBMap bMap env)
     (hq_bor : ∀ ℓ q, qTargets ℓ = some q → S₀.Ω.containsBorrowShrRes ℓ)
     (hq_env : ∀ id w ℓ', S₀.Ω id = some w → w.containsBorrowShrRes ℓ' = Bool.true →
       qTargets ℓ' = none ∨ S₀.Ω.containsLoanShr ℓ')
@@ -3552,10 +3587,10 @@ theorem evalRval_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : Co
   cases heval with
   | sharedBorrow hres hlook hvalid hloan hupd _ =>
     exact evalRval_shrBorrow_nested_sound (isRes := Bool.false) hres hlook hvalid hloan hupd
-      hall huniq hshr_bor henv hq_env hL_ext_dom
+      hall huniq hshr_bor hstatic henv hq_env hL_ext_dom
   | reservedBorrow hres hlook hvalid hloan hupd =>
     exact evalRval_shrBorrow_nested_sound (isRes := Bool.true) hres hlook hvalid hloan hupd
-      hall huniq hshr_bor henv hq_env hL_ext_dom
+      hall huniq hshr_bor hstatic henv hq_env hL_ext_dom
   | op h =>
     exact evalRval_ops_nested_sound (.op h) (fun p => ⟨(fun h => by cases h), (fun h => by cases h)⟩)
       hall huniq hclean hshr_bor hwf henv hq_bor hL_ext_dom
@@ -5256,7 +5291,7 @@ theorem evalAssignNestedSoundProp_holds {CtxWF : NestedResCtx GF → Prop} :
     hrho henv hwf.wf.allUniqueAbs hu' (fun hL_ext_dom0 Φ' => by
       iintro Hint HΦ'
       iapply (evalRval_nested_sound hrv_env hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
-        hwf.sharedLoansBorrowsHaveLoan hrho henv hq_bor
+        hwf.sharedLoansBorrowsHaveLoan hwf.staticRegionsWF hrho henv hq_bor
         (fun id w ℓ' hid hc => Or.inr (hwf.envBorrowsHaveLoan id w ℓ' hid hc)) hL_ext_dom0) $$ Hint HΦ')) $$ Hown
   iintro %L' %S' %S_sym' %uMap' %fracsEnv' %loanFracsEnv' %fracsAbsReq' %fracsAbsOut' %f_pool' %ls_pool' %ρ_final
     ⟨%_, _, %heq_wp, %hS_sym_fin, %habs_projs_eq, %habs_nv_fin⟩ Hown'
@@ -5291,8 +5326,10 @@ theorem evalAssignNestedSoundProp_holds {CtxWF : NestedResCtx GF → Prop} :
     pendingProjWF_of_assign_nl hwf.wf.allUniqueAbs hwf.pendingProjWF hrv hres hlook hupd hfresh
   have hslot_fin : (Ω''.set (.unnamed u) v_p).PendingProjSlotWF :=
     (evalRval_preserves_pendingProjSlotWF hwf.pendingProjSlotWF hrv).of_update hupd |>.set (.unnamed u) v_p
+  have hstatic_fin : (Ω''.set (.unnamed u) v_p).StaticRegionsWF :=
+    ((hrv.preserves_staticRegionsWF hwf.staticRegionsWF).of_update_not_insideAbs hnotAbs hupd).set (.unnamed u) v_p
   icases (NestedReorgBaseWF.of_frame_and_abs hpwf_fin hu_fin hclean_fin (Or.inr henv_bor_fin) hshr_bor_fin
-    habs_sym hproj_fin hwaits_fin hpend_fin hslot_fin (habs_facts.2 hwf.absNoNestedRef)) $$ Hfr' with ⟨%hwf_fin, Hfr'⟩
+    habs_sym hproj_fin hwaits_fin hpend_fin hslot_fin (habs_facts.2 hwf.absNoNestedRef) hstatic_fin) $$ Hfr' with ⟨%hwf_fin, Hfr'⟩
   imodintro
   unfold BranchPostNested; iright; iexists 0, (by simp), (by simp), ρ_final, ctx
   simp only [List.getElem_cons_zero]

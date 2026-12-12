@@ -964,30 +964,32 @@ theorem refcellWithBorrowSig_noMut (τ τ_env τ_ret : LLBC.Ty) (rs_env : List L
     (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false) :
-    (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasMutSignature = Bool.false := by
-  have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
-    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
-      ((refCellSpec_hasBorrows_eq τ).trans hnb_τ)
-  dsimp only [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub,
-    LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
-    LLBCSharp.Ty.hasMutBorrows]
-  rw [hrc_mut, hnb_env, hnb_ret]
-  rfl
+    (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasNonStaticMutSignature = Bool.false :=
+  hasNonStaticMutSignature_false_of_hasMutSignature_false (by
+    have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
+      LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+        ((refCellSpec_hasBorrows_eq τ).trans hnb_τ)
+    dsimp only [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+      LLBCSharp.Ty.hasMutBorrows]
+    rw [hrc_mut, hnb_env, hnb_ret]
+    rfl)
 
 theorem refcellWithBorrowMutSig_noMut (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (name : String)
     (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false) :
-    (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasMutSignature = Bool.false := by
-  have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
-    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
-      ((refCellSpec_hasBorrows_eq τ).trans hnb_τ)
-  dsimp only [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
-    LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
-    LLBCSharp.Ty.hasMutBorrows]
-  rw [hrc_mut, hnb_env, hnb_ret]
-  rfl
+    (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasNonStaticMutSignature = Bool.false :=
+  hasNonStaticMutSignature_false_of_hasMutSignature_false (by
+    have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
+      LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+        ((refCellSpec_hasBorrows_eq τ).trans hnb_τ)
+    dsimp only [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+      LLBCSharp.Ty.hasMutBorrows]
+    rw [hrc_mut, hnb_env, hnb_ret]
+    rfl)
 
 def refcellWithBorrowCore (τ τ_env τ_ret : LLBC.Ty)
     (cbSem : LLBCSharp.FnSem SpecE) (rcid : Nat) (env : eraseTy (toSymbolicTy τ_env)) :

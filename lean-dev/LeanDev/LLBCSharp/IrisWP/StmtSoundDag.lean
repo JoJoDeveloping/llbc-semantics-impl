@@ -721,6 +721,31 @@ private theorem perm_pair_dag_extract {α : Type _} (e₀ e₁ p₀ p₁ s₀ s�
   refine (perm_assoc_comm_2_dag (e₀ ++ p₀) s₀ (e₁ ++ p₁) s₁).trans ?_
   exact List.Perm.append_right (s₀ ++ s₁) (perm_assoc_comm_2_dag e₀ p₀ e₁ p₁)
 
+private theorem containsLoanShr_of_insideStaticAbs_of_lookup_dag {Ω : LLBCSharp.State}
+    {ℓ : Loan} :
+    ∀ {h : Hole} {u : Val},
+      h.insideStaticAbs Ω = Bool.true →
+      Ω.lookup h = some u →
+      u.containsLoanShr ℓ = Bool.true →
+      ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr ℓ = Bool.true
+  | .id _, _, hin, _, _ => by simp [Hole.insideStaticAbs, Hole.absId?] at hin
+  | .abs absId idx, u, hin, hlook, hu => by
+    simp only [Hole.insideStaticAbs, Hole.absId?, Option.bind_some, LLBCSharp.State.lookup] at hin hlook
+    cases hfind : Ω.findAbs? absId with
+    | none => simp [hfind] at hin
+    | some A =>
+      simp only [hfind] at hin hlook
+      exact ⟨A, List.mem_of_find?_eq_some hfind, hin,
+        List.any_eq_true.mpr ⟨u, List.mem_of_getElem? hlook, hu⟩⟩
+  | .step h₀ δ, u, hin, hlook, hu => by
+    have hin₀ : h₀.insideStaticAbs Ω = Bool.true := hin
+    cases δ <;> simp only [LLBCSharp.State.lookup] at hlook <;>
+      split at hlook <;> try contradiction
+    all_goals
+      injection hlook with heq; subst heq
+      exact containsLoanShr_of_insideStaticAbs_of_lookup_dag hin₀ ‹_›
+        (by simp [Val.containsLoanShr, hu])
+
 private theorem wellTypedArgDag_canUnfoldShared_pool_extract {γt : LLBC.ThreadId}
     {Ω : LLBCSharp.State} {regions : List RegionVar}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ_s : DataEnv}
@@ -745,7 +770,10 @@ private theorem wellTypedArgDag_canUnfoldShared_pool_extract {γt : LLBC.ThreadI
             f_work = FracMap.add (shrFoldNested poolInShrs) f_work' ∧
             (∀ ℓ, (f_work' ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
             (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_work' ℓ)) ∧
-            (∀ x ∈ poolInShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
+            (∀ x ∈ poolInShrs,
+              (x.1 ∈ regions ∨
+                (x.1 = staticRegion ∧ ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr x.2.1 = Bool.true)) ∧
+              τ.containsRegion x.1 = Bool.true ∧
               Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
             (∀ r ℓ, valHasShrAtDag Ω r ℓ v τ = Bool.true ↔
               ∃ x ∈ poolInShrs, x.1 = r ∧ x.2.1 = ℓ)⌝ ∗
@@ -799,7 +827,7 @@ private theorem wellTypedArgDag_canUnfoldShared_pool_extract {γt : LLBC.ThreadI
     · isplitl [Hraw₀ Hraw₁]
       · rw [List.map_append]; iapply (rawShrTokBag_append_ns (GF := GF) (γt := γt) _ _).mpr; iframe Hraw₀ Hraw₁
       · iexact Hbag₂
-  | sumLeft _ _ | sumRight _ _ | «mut» _ _ _ _ _ | mutNested _ _ _ _ _ =>
+  | sumLeft _ _ | sumRight _ _ | «mut» _ _ _ _ _ | staticMut _ _ _ _ _ _ _ _ | mutNested _ _ _ _ _ =>
     intro _ hunf; simp [Ty.canUnfoldShared] at hunf
   | @sharedOpaque _ _ _ _ τ_in _ _ _ _ hbor _ _ _ _ _ hnoTopRef =>
     intro _ hunf
@@ -855,7 +883,63 @@ private theorem wellTypedArgDag_canUnfoldShared_pool_extract {γt : LLBC.ThreadI
         exact ⟨rfl, rfl, by simp [hnoBor, hpt], hpt.sizeof_eq,
           by simp [Ty.hasRef_eq_false_of_hasBorrows_false hnoBor]⟩
       · intro x hx; rw [List.mem_singleton] at hx; subst hx
-        exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS_s⟩
+        exact ⟨Or.inl hmem_reg, by simp [Ty.containsRegion], hcon, _, hS_s⟩
+      · dsimp only [valHasShrAtDag]
+        simp only [hnoBor, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false,
+          Bool.and_eq_true, beq_iff_eq, List.mem_singleton, exists_eq_left]
+        exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
+    · isplitl [Hshr Haddr]
+      · dsimp only [List.map, rawShrTokBag, rawShrTok]
+        isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+        · ipureintro; trivial
+      · iexact Hbag'
+  | @staticShared ℓ τ h_loan v_shr hnoBor hinStatic hloan hplain _ hty _ =>
+    intro _ _ f_work v_llbc hv hf_cov hf_pos hvm
+    rcases hvm with ⟨u_s, rfl, hS_s⟩
+    have hfind := State.findSharedLoanVal?_of_lookup_loanShr (huniq ℓ) hloan (hall.uniqueAbsIn h_loan)
+    obtain ⟨u_pl, hv_s, hS', hm'⟩ := hval ℓ v_shr hfind
+    rw [hS_s] at hS'; cases hS'
+    have hpt := valMatchesLLBCShr_shrPlainValTy_of_hasPlainTy_ns (Val.hasPlainTy_iff.mpr ⟨hplain, hty⟩) hm'
+    have hcon : Ω.containsLoanShr ℓ :=
+      (State.containsLoanShr_iff_anyValTree Ω ℓ).mpr
+        (State.AnyValTree.of_lookup hloan (by simp [Val.treeSum, fLoanShr]))
+    obtain ⟨A, hA, hstatic, hA_con⟩ :=
+      containsLoanShr_of_insideStaticAbs_of_lookup_dag (ℓ := ℓ) hinStatic hloan (by simp [Val.containsLoanShr])
+    iintro Hbag
+    icases (shrTokBag_split_half_pos γt L S (hf_pos ℓ hcon) hls_nd hf_cov) $$ Hbag with
+      ⟨%q, %hfq, Htok, Hbag'⟩
+    irevert Htok; dsimp only [optShrTok]; iintro ⟨%a_pl, %u', %hv', %hS', Hshr, Haddr⟩
+    rw [hS_s] at hS'; cases hS'
+    let f_work' : FracMap := fun ℓ' => if ℓ' == ℓ then some q.half.toShrFrac else f_work ℓ'
+    have hadd_eq : f_work = FracMap.add (shrFoldNested [(staticRegion, ℓ, q.half, u_s)]) f_work' := by
+      have hsf : shrFoldNested [(staticRegion, ℓ, q.half, u_s)] = FracMap.single ℓ q.half.toShrFrac := by
+        simp [shrFoldNested, FracMap.add_empty]
+      rw [hsf]; funext ℓ'; dsimp only [FracMap.add, FracMap.single, f_work']
+      by_cases he : ℓ' = ℓ
+      · subst he; simp only [beq_self_eq_true, ↓reduceIte, hfq, PosFrac.half_toShrFrac]
+        exact (optQpAdd_half_self (some q.toShrFrac)).symm
+      · have hne : (ℓ' == ℓ) = Bool.false := beq_false_of_ne he
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]; cases f_work ℓ' <;> rfl
+    have hcov' : ∀ ℓ', (f_work' ℓ').isSome = Bool.true → ℓ' ∈ ls_pool := fun ℓ' hs => by
+      dsimp only [f_work'] at hs
+      by_cases he : ℓ' = ℓ
+      · subst he; exact hf_cov ℓ' (by rw [hfq]; rfl)
+      · rw [beq_false_of_ne he] at hs; exact hf_cov ℓ' hs
+    have hpos' : ∀ ℓ', Ω.containsLoanShr ℓ' → optFracIsPos (f_work' ℓ') := fun ℓ' hc => by
+      dsimp only [f_work']
+      by_cases he : ℓ' = ℓ
+      · subst he; simp only [beq_self_eq_true, ↓reduceIte]; exact optFracIsPos_some_toShrFrac q.half
+      · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte]; exact hf_pos ℓ' hc
+    iexists [(staticRegion, ℓ, q.half, u_s)], [(staticRegion, L ℓ, q.half, u_s)], f_work'
+    isplitl []
+    · ipureintro
+      refine ⟨.shr hnoBor, ?_, by simp, hadd_eq, hcov', hpos', ?_, fun r ℓ' => ?_⟩
+      · rw [llbcShrLeavesDag_eq_llbcShrLeaves]; dsimp only [llbcShrLeaves]
+        rw [ShrTokMatch_cons_cons]
+        exact ⟨rfl, rfl, by simp [hnoBor, hpt], hpt.sizeof_eq,
+          by simp [Ty.hasRef_eq_false_of_hasBorrows_false hnoBor]⟩
+      · intro x hx; rw [List.mem_singleton] at hx; subst hx
+        exact ⟨Or.inr ⟨rfl, A, hA, hstatic, hA_con⟩, by simp [Ty.containsRegion], hcon, _, hS_s⟩
       · dsimp only [valHasShrAtDag]
         simp only [hnoBor, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false,
           Bool.and_eq_true, beq_iff_eq, List.mem_singleton, exists_eq_left]
@@ -938,7 +1022,7 @@ private theorem wellTypedArgDag_canUnfoldShared_pool_extract {γt : LLBC.ThreadI
         exact ⟨hsm_sub, ShrTokMatch.nil⟩
       · intro x hx
         rcases List.mem_cons.mp hx with rfl | hx_sub
-        · exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS_s⟩
+        · exact ⟨Or.inl hmem_reg, by simp [Ty.containsRegion], hcon, _, hS_s⟩
         · obtain ⟨h1, h2, h3⟩ := hin_sub x hx_sub
           exact ⟨h1, by simp [Ty.containsRegion, h2], h3⟩
       · dsimp only [valHasShrAtDag]
@@ -987,7 +1071,10 @@ private theorem ownValFrac_wellTypedArgDag_extract_aux {γt : LLBC.ThreadId} {Ω
             f_pool = FracMap.add (shrFoldNested poolInShrs) f_pool' ∧
             (∀ ℓ, (f_pool' ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
             (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool' ℓ)) ∧
-            (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
+            (∀ x ∈ envInShrs ++ poolInShrs,
+              (x.1 ∈ regions ∨
+                (x.1 = staticRegion ∧ ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr x.2.1 = Bool.true)) ∧
+              τ.containsRegion x.1 = Bool.true ∧
               Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
             (∀ x ∈ symShrs, x.1 ∈ regions) ∧
             (∀ r ℓ, valHasShrAtDag Ω r ℓ v τ = Bool.true ↔
@@ -1193,6 +1280,29 @@ private theorem ownValFrac_wellTypedArgDag_extract_aux {γt : LLBC.ThreadId} {Ω
           | sharedOpaque _ _ hbor _ _ | sharedNested hbor _ _ _ _ => simp [hbor] at hnoBor
         rw [hprojs]; exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
     · iframe Hraw Hpool'
+  | @staticShared ℓ τ h_loan v_shr hnoBor hinStatic hloan hplain hsz hty hnr =>
+    intro lvl _ _ _ f f_pool v_llbc hv hf_cov hf_pos
+    have hwt0 : WellTypedArg Ω regions (.borrowShr ℓ τ) (.ref staticRegion τ) :=
+      .staticShared hnoBor hinStatic hloan hplain hsz hty hnr
+    have hflat : (Ty.ref staticRegion τ).flatMut = Bool.true := by
+      dsimp [Ty.flatMut]; exact flatMut_of_hasBorrows_false_ns hnoBor
+    iintro H
+    icases (ownValFrac_wellTypedArg_extract_ns hval hall huniq hls_nd hwt0 hf_cov hf_pos) $$ H with
+      ⟨%envInShrs, %poolInShrs, %symShrs, %allShrs, %f_pool',
+        ⟨%hm, %hsm, %hp, %hf, %hfp, %hcov', %hpos', %hin, %hsym, %hsr, %_⟩, Hraw, Hpool'⟩
+    iexists envInShrs, poolInShrs, symShrs, allShrs, f_pool'
+    isplitl []
+    · ipureintro
+      refine ⟨hm.to_tyMatchesLLBCDag, ?_, hp, hf, hfp, hcov', hpos', hin, hsym, ?_, ?_⟩
+      · rwa [llbcShrLeavesDag_eq_llbcShrLeaves]
+      · intro r ℓ'; rw [valHasShrAtDag_eq_of_flatMut hflat]; exact hsr r ℓ'
+      · intro r dir nest projs pipe hpi
+        have hprojs : projs = [] := by
+          cases hpi with
+          | ignore _ | shared _ => rfl
+          | sharedOpaque _ _ hbor _ _ | sharedNested hbor _ _ _ _ => simp [hbor] at hnoBor
+        rw [hprojs]; exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
+    · iframe Hraw Hpool'
   | @sharedOpaque allowAny ℓ ρ_b τ_b τ_in τ_sv h_loan σ hmem hbor hflat hloan heq_b heq_sv hnoRawPtr hnoTopRef =>
     intro lvl _ _ _ f f_pool v_llbc hv hf_cov hf_pos
     have hwt0 : WellTypedArg Ω regions (.borrowShr ℓ τ_b) (.ref ρ_b τ_in) :=
@@ -1251,7 +1361,7 @@ private theorem ownValFrac_wellTypedArgDag_extract_aux {γt : LLBC.ThreadId} {Ω
         exact ⟨hsm_sub, ShrTokMatch.nil⟩
       · intro x hx
         rcases List.mem_cons.mp hx with rfl | hx_sub
-        · exact ⟨hmem_reg, by simp [Ty.containsRegion], hcon, _, hS⟩
+        · exact ⟨Or.inl hmem_reg, by simp [Ty.containsRegion], hcon, _, hS⟩
         · obtain ⟨h1', h2', h3'⟩ := hin_sub x hx_sub
           exact ⟨h1', by simp [Ty.containsRegion, h2'], h3'⟩
       · dsimp only [valHasShrAtDag]
@@ -1282,6 +1392,28 @@ private theorem ownValFrac_wellTypedArgDag_extract_aux {γt : LLBC.ThreadId} {Ω
     intro lvl _ _ _ f f_pool v_llbc hv hf_cov hf_pos
     have hwt0 : WellTypedArg Ω regions (.borrowMut ℓ v₀) (.refMut ρ' τ) :=
       .mut hmem hnoBor hplain hsz hty
+    iintro H
+    icases (ownValFrac_wellTypedArg_extract_ns hval hall huniq hls_nd hwt0 hf_cov hf_pos) $$ H with
+      ⟨%envInShrs, %poolInShrs, %symShrs, %allShrs, %f_pool',
+        ⟨%hm, %hsm, %hp, %hf, %hfp, %hcov', %hpos', %hin, %hsym, %hsr, %_⟩, Hraw, Hpool'⟩
+    iexists envInShrs, poolInShrs, symShrs, allShrs, f_pool'
+    isplitl []
+    · ipureintro
+      refine ⟨hm.to_tyMatchesLLBCDag, ?_, hp, hf, hfp, hcov', hpos', hin, hsym, ?_, ?_⟩
+      · rwa [llbcShrLeavesDag_eq_llbcShrLeaves]
+      · intro r ℓ'; simp only [valHasShrAtDag, hnoBor, Bool.false_and, Bool.and_false]
+        rw [← hsr r ℓ']; simp [valHasShrAt, hnoBor]
+      · intro r dir nest projs pipe hpi
+        have hprojs : projs = [] := by
+          cases hpi with
+          | ignore _ | «mut» _ => rfl
+          | mutNested hbor _ _ _ => simp [hbor] at hnoBor
+        rw [hprojs]; exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
+    · iframe Hraw Hpool'
+  | @staticMut ℓ v₀ τ A hnoBor hA hstatic hloan hplain hsz hty hnr =>
+    intro lvl _ _ _ f f_pool v_llbc hv hf_cov hf_pos
+    have hwt0 : WellTypedArg Ω regions (.borrowMut ℓ v₀) (.refMut staticRegion τ) :=
+      .staticMut hnoBor hA hstatic hloan hplain hsz hty hnr
     iintro H
     icases (ownValFrac_wellTypedArg_extract_ns hval hall huniq hls_nd hwt0 hf_cov hf_pos) $$ H with
       ⟨%envInShrs, %poolInShrs, %symShrs, %allShrs, %f_pool',
@@ -1469,7 +1601,10 @@ theorem ownValFrac_wellTypedArgDag_extract {γt : LLBC.ThreadId} {Ω : LLBCSharp
           f_pool = FracMap.add (shrFoldNested poolInShrs) f_pool' ∧
           (∀ ℓ, (f_pool' ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
           (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool' ℓ)) ∧
-          (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ τ.containsRegion x.1 = Bool.true ∧
+          (∀ x ∈ envInShrs ++ poolInShrs,
+            (x.1 ∈ regions ∨
+              (x.1 = staticRegion ∧ ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr x.2.1 = Bool.true)) ∧
+            τ.containsRegion x.1 = Bool.true ∧
             Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
           (∀ x ∈ symShrs, x.1 ∈ regions) ∧
           (∀ r ℓ, valHasShrAtDag Ω r ℓ v τ = Bool.true ↔
@@ -2613,9 +2748,9 @@ private theorem llbcDagParamMutSlots_split_of_wellTyped {Ω : State}
     rcases Bool.and_eq_false_iff.mp hord.2 with hsym0 | hconc1
     · rw [llbcDagParamMutSlotsSym_eq_nil_of_valHasSym_false _ _ l0 hsym0]; simp
     · rw [llbcDagParamMutSlotsConcrete_eq_nil_of_valHasConcrete_false _ _ l1 hconc1]; simp
-  | sumLeft _ _ | sumRight _ _ | shared _ _ _ _ _ _ | sharedOpaque _ _ _ _ _ _ _ _
-  | sharedNested _ _ _ _ _ _ => rfl
-  | «mut» _ hnb _ _ _ =>
+  | sumLeft _ _ | sumRight _ _ | shared _ _ _ _ _ _ | staticShared _ _ _ _ _ _ _
+  | sharedOpaque _ _ _ _ _ _ _ _ | sharedNested _ _ _ _ _ _ => rfl
+  | «mut» _ hnb _ _ _ | staticMut hnb _ _ _ _ _ _ _ =>
     obtain ⟨_, rfl, _⟩ := hfacts
     simp [llbcDagParamMutSlotsAt, llbcDagParamMutSlotsConcrete, llbcDagParamMutSlotsSym, hnb]
   | @mutNested _ ℓ v_in ρ' τ_in _ hbor hshape _ _ =>
@@ -3127,7 +3262,7 @@ private theorem projInputDag_mutProj_match {γt : LLBC.ThreadId} {Ω : State}
     have hwt_in : WellTypedArgDag Ω regions Bool.true v_in τ_in := by
       cases hwt with
       | symbolic hnb _ _ _ => simp [Ty.hasBorrows] at hnb
-      | «mut» _ hnb _ _ _ => rw [hbor] at hnb; cases hnb
+      | «mut» _ hnb _ _ _ | staticMut hnb _ _ _ _ _ _ _ => rw [hbor] at hnb; cases hnb
       | mutNested _ _ _ _ hw => exact hw
     have hdm : llbcMutProjSlotsAt r (.refMut ρ' τ_in) (.borrowMut (L ℓ) l_in) = [] := rfl
     rw [hdm, List.nil_append]
@@ -3559,7 +3694,10 @@ theorem callArgsDag_extract {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
             ProjInputsDag Ω r vs τs ps_dir ps_nest projs_in pipe_in →
             ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
               ∃ x ∈ envInShrs ++ poolInShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-          (∀ x ∈ envInShrs ++ poolInShrs, x.1 ∈ regions ∧ Ω.containsLoanShr x.2.1 ∧
+          (∀ x ∈ envInShrs ++ poolInShrs,
+            (x.1 ∈ regions ∨
+              (x.1 = staticRegion ∧ ∃ A ∈ Ω.abs, A.isStatic = Bool.true ∧ A.containsLoanShr x.2.1 = Bool.true)) ∧
+            Ω.containsLoanShr x.2.1 ∧
             ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
           (∀ x ∈ symShrs, x.1 ∈ regions)⌝ ∗
         ([∗list] p ∈ pls.zip (llbcs.zip us),

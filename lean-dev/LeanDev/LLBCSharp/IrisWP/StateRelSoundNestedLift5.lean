@@ -888,7 +888,7 @@ private theorem ToAbs.toabs_containsLoanShr_mem_lift {v : Val} {As : List Region
     have : ∀ v : Val, v.hasNoLoansOrBorrows = Bool.true → v.containsLoanShr ℓ = Bool.false := fun v hv => by
       induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.containsLoanShr]
     rw [this _ hp] at hc; cases hc
-  | plain _ _ hp => intro hc; rw [(toabs_plain_props_lift (ℓ := ℓ) hp).2] at hc; cases hc
+  | plain _ _ hp _ => intro hc; rw [(toabs_plain_props_lift (ℓ := ℓ) hp).2] at hc; cases hc
   | sharedBorrow | mutLoan => intro hc; simp [Val.containsLoanShr] at hc
   | sharedLoan =>
     intro hc; exact ⟨_, List.mem_singleton_self _, by simp [RegionAbs.containsLoanShr, hc]⟩
@@ -898,7 +898,7 @@ private theorem ToAbs.toabs_containsLoanShr_mem_lift {v : Val} {As : List Region
     rcases hc with hc | hc
     · obtain ⟨A, hA, hcA⟩ := ihl hc; exact ⟨A, List.mem_append_left _ hA, hcA⟩
     · obtain ⟨A, hA, hcA⟩ := ihr hc; exact ⟨A, List.mem_append_right _ hA, hcA⟩
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro hc
     obtain ⟨B, hB, hcB⟩ := ih (by simpa [Val.containsLoanShr] using hc)
     refine ⟨_, List.mem_singleton_self _, ?_⟩
@@ -940,7 +940,7 @@ private theorem toAbs_no_keyPres_lift {v : Val} {As : List RegionAbs} (h : ToAbs
         rcases List.mem_append.mp hA with h | h
         · exact Or.inl (ihl.2 A h w hw σ hs)
         · exact Or.inr (ihr.2 A h w hw σ hs))⟩
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     refine ⟨(fun A hA p hp => by
       rcases List.mem_singleton.mp hA with rfl
       rcases List.mem_flatMap.mp hp with ⟨B, hB, hpB⟩; exact ih.1 B hB p hpB),
@@ -962,20 +962,20 @@ private theorem ToAbs.toabs_exists_containsLoan_lift {v : Val} {As : List Region
     ∃ A ∈ As, A.containsLoan ℓ = Bool.true := by
   induction hto with
   | empty hp => rw [Val.containsLoan_false_of_hasNoLoansOrBorrows hp ℓ] at hcon; cases hcon
-  | plain _ _ hp => rw [Val.containsLoan_false_of_isPlainVal hp ℓ] at hcon; cases hcon
+  | plain _ _ hp _ => rw [Val.containsLoan_false_of_isPlainVal hp ℓ] at hcon; cases hcon
   | sumLeft _ ih | sumRight _ ih => exact ih hcon
   | pair _ _ _ ihl ihr =>
     simp only [Val.containsLoan, Bool.or_eq_true] at hcon
     rcases hcon with hl | hr
     · obtain ⟨A, hA, hc⟩ := ihl hl; exact ⟨A, List.mem_append_left _ hA, hc⟩
     · obtain ⟨A, hA, hc⟩ := ihr hr; exact ⟨A, List.mem_append_right _ hA, hc⟩
-  | sharedBorrow a r ℓ' τ' =>
+  | sharedBorrow a r ℓ' τ' _ =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, RegionAbs.containsValsLoan, hcon]⟩
-  | sharedLoan a r ℓ' w =>
+  | sharedLoan a r ℓ' w _ =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, RegionAbs.containsValsLoan, hcon]⟩
-  | mutLoan a r ℓ' τ' =>
+  | mutLoan a r ℓ' τ' _ =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, RegionAbs.containsValsLoan, hcon]⟩
-  | @mutBorrow ℓ' w As_in a r τ' _ hinner _ _ _ ih =>
+  | @mutBorrow ℓ' w As_in a r τ' _ hinner _ _ _ _ ih =>
     simp only [Val.containsLoan, Bool.or_eq_true] at hcon
     rcases hcon with hEq | hw
     · exact ⟨_, List.mem_singleton.mpr rfl, by
@@ -1040,7 +1040,7 @@ private theorem ToAbs.containsBorrowShrRes_iff_lift {v : Val} {As : List RegionA
   | empty hplain =>
     have hno := hasNoLoansOrBorrows_noBorShr_lift hplain ℓ
     rw [valContainsBorrowShrRes_eq] at hno; simp [hno]
-  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
     simp [RegionAbs.containsBorrowShrRes, Val.containsBorrowShrRes]
   | sumLeft _ ih | sumRight _ ih =>
     simpa [Val.containsBorrowShrRes] using ih
@@ -1053,7 +1053,7 @@ private theorem ToAbs.containsBorrowShrRes_iff_lift {v : Val} {As : List RegionA
     · rintro (⟨A, hl, hcon⟩ | ⟨A, hr, hcon⟩)
       · exact ⟨A, Or.inl hl, hcon⟩
       · exact ⟨A, Or.inr hr, hcon⟩
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     simp only [List.mem_singleton, exists_eq_left, RegionAbs.containsBorrowShrRes,
       List.any_cons, Val.containsBorrowShrRes, Bool.false_or, ← ih]
     simp only [List.any_eq_true, List.mem_flatMap]
@@ -1062,7 +1062,7 @@ private theorem ToAbs.containsBorrowShrRes_iff_lift {v : Val} {As : List RegionA
       exact ⟨B, hB, w, hw, hcon⟩
     · rintro ⟨B, hB, w, hw, hcon_w⟩
       exact ⟨w, ⟨B, hB, hw⟩, hcon_w⟩
-  | symB _ _ _ _ _ _ => simp [RegionAbs.containsBorrowShrRes, Val.containsBorrowShrRes]
+  | symB => simp [RegionAbs.containsBorrowShrRes, Val.containsBorrowShrRes]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem nodup_activeLoansMutData_of_env_lift {Ω : State} (hwf : PartialStateWF Ω)
@@ -1114,7 +1114,7 @@ private theorem toAbs_abs_valAllSymBs_nil_lift {v : Val} {As : List RegionAbs}
   intro A hA
   induction h generalizing A with
   | empty => cases hA
-  | plain _ _ hp =>
+  | plain _ _ hp _ =>
     rcases List.mem_singleton.mp hA with rfl
     simp [valAllSymBs_nil_of_isPlainVal_lift hp]
   | sharedBorrow => rcases List.mem_singleton.mp hA with rfl; rfl
@@ -1125,7 +1125,7 @@ private theorem toAbs_abs_valAllSymBs_nil_lift {v : Val} {As : List RegionAbs}
     rcases List.mem_append.mp hA with h | h
     · exact ihl hno.1 A h
     · exact ihr hno.2 A h
-  | @mutBorrow _ w As_m _ _ _ hnb hinner _ _ _ =>
+  | @mutBorrow _ w As_m _ _ _ hnb hinner _ _ _ _ =>
     rcases List.mem_singleton.mp hA with rfl
     simp only [List.flatMap_cons, valAllSymBs, List.nil_append, List.flatMap_eq_nil_iff]
     intro z hz
@@ -1150,7 +1150,7 @@ private theorem toAbs_proj_mem_lift {v : Val} {As : List RegionAbs} (h : ToAbs v
     rcases List.mem_append.mp hA with h | h
     · exact .inl (ihl A h p hp)
     · exact .inr (ihr A h p hp)
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA p hp; rcases List.mem_singleton.mp hA with rfl
     rcases List.mem_flatMap.mp hp with ⟨B, hB, hpB⟩
     simpa [valAllSymBs] using ih B hB p hpB
@@ -1172,7 +1172,7 @@ private theorem toAbs_proj_symBTy_lift {v : Val} {As : List RegionAbs} (h : ToAb
     rcases List.mem_append.mp hA with h | h
     · exact .inl (ihl A h p hp)
     · exact .inr (ihr A h p hp)
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA p hp; rcases List.mem_singleton.mp hA with rfl
     rcases List.mem_flatMap.mp hp with ⟨B, hB, hpB⟩
     exact ih B hB p hpB
@@ -1672,7 +1672,7 @@ private theorem toAbs_containsSym_imp_lift {v : Val} {As : List RegionAbs} (h : 
     rcases List.mem_append.mp hA with h | h
     · exact .inl (ihl A h w hw σ hs)
     · exact .inr (ihr A h w hw σ hs)
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA w hw σ hs
     rcases List.mem_singleton.mp hA with rfl
     simp only [List.mem_cons] at hw
@@ -2052,7 +2052,12 @@ theorem stateRel_toAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Type
     ihave Habs_new_n : OwnAbsListNested (GF := GF) γt M L S S_sym ρ' ctx fracsReq_As fracsOut_As As
         (fun _ => []) (fun _ => []) (fun _ => []) (fun _ => []) $$ [Habs_new]
     · iapply (OwnAbsListNested.of_ownAbsList hwaits_As hnop_As hnolm hnobm
-        (fun A hA => (hctx_As A hA).1))
+        (fun A hA => (hctx_As A hA).1)
+        (fun A hA => by
+          cases hs : A.isStatic
+          · rfl
+          · have hnc := htoAbs.toToAbs.not_contains_staticRegion A hA
+            rw [RegionAbs.contains_staticRegion_of_isStatic hs] at hnc; cases hnc))
       iexact Habs_new
     imodintro; isplitl [Hth]; · iexact Hth
     iexists ρ'; isplitl []; · ipureintro; exact hwf_res

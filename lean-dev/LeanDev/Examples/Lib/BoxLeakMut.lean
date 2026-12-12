@@ -441,7 +441,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   dsimp only
   have hflat : boxLeakMutSig.toSymbolicStub.isStage1aFlatSig = Bool.false := by decide
   have hnest2 : boxLeakMutSig.toSymbolicStub.isStage1bNested2Sig = Bool.true := by decide
-  have hhas_mut : boxLeakMutSig.toSymbolicStub.hasMutSignature = Bool.true := by decide
+  have hhas_mut : boxLeakMutSig.toSymbolicStub.hasNonStaticMutSignature = Bool.true := by decide
   rw [hflat, hnest2, hhas_mut]
   simp only [Bool.false_eq_true, ↓reduceIte]
   let b_b_main : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure x)

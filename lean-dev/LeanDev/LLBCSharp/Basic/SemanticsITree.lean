@@ -281,9 +281,9 @@ abbrev FnEnv (E : Effect) := FunName → Option (FnSem E)
     EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ) (fd.backOutDataTysAt ρ) ×
     EraseBackTuple E fd (ρ₁ :: ρs)
 
-/-- Native Lean return type of `fd` (pairing direct return with backward closures when `hasMutSignature`). -/
+/-- Native Lean return type of `fd` (pairing direct return with backward closures when `hasNonStaticMutSignature`). -/
 @[reducible] def EraseReturn (E : Effect) (fd : FunDecl) : Type :=
-  if fd.hasMutSignature && !fd.regions.isEmpty then
+  if fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
     eraseTy fd.retTy × EraseBackTuple E fd fd.regions
   else
     eraseTy fd.retTy
@@ -310,7 +310,7 @@ def wrapBackTuple {E : Effect} (fd : FunDecl) :
 
 /-- Encode a native `EraseReturn E fd` value as `FnRetData E`. -/
 def wrapReturnData {E : Effect} (fd : FunDecl) : EraseReturn E fd → FnRetData E :=
-  if h : fd.hasMutSignature && !fd.regions.isEmpty then
+  if h : fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
     fun res =>
       let res' : eraseTy fd.retTy × EraseBackTuple E fd fd.regions :=
         cast (by simp [EraseReturn, h]) res
@@ -382,7 +382,7 @@ def wrapReturnData {E : Effect} (fd : FunDecl) : EraseReturn E fd → FnRetData 
 
 /-- Stage 1b native Lean return type supporting nested `(pipe_ρ, main_ρ)` backward pairs. -/
 @[reducible] def EraseReturnNested (E : Effect) (fd : FunDecl) : Type :=
-  if fd.hasMutSignature && !fd.regions.isEmpty then
+  if fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
     eraseTy fd.retTy × EraseBackTupleNested E fd fd.regions
   else
     eraseTy fd.retTy
@@ -423,7 +423,7 @@ def wrapBackTupleNested {E : Effect} (fd : FunDecl) :
 
 /-- Encode a native `EraseReturnNested E fd` value as `FnRetData E`. -/
 def wrapReturnDataNested {E : Effect} (fd : FunDecl) : EraseReturnNested E fd → FnRetData E :=
-  if h : fd.hasMutSignature && !fd.regions.isEmpty then
+  if h : fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
     fun res =>
       let res' : eraseTy fd.retTy × EraseBackTupleNested E fd fd.regions :=
         cast (by simp [EraseReturnNested, h]) res
@@ -536,7 +536,7 @@ def wrapFnToSem {E : Effect} (fd : FunDecl) (f_lean : FnLean E fd) : FnSem E :=
 
 /-- Stage 2b native Lean return type supporting general DAG backward closures. -/
 @[reducible] def EraseReturnDag (E : Effect) (fd : FunDecl) : Type :=
-  if fd.hasMutSignature && !fd.regions.isEmpty then
+  if fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
     eraseTy fd.retTy × EraseBackTupleDag E fd fd.regions
   else
     eraseTy fd.retTy
@@ -577,7 +577,7 @@ def wrapBackTupleDag {E : Effect} (fd : FunDecl) :
 
 /-- Encode a native `EraseReturnDag E fd` value as `FnRetData E`. -/
 def wrapReturnDataDag {E : Effect} (fd : FunDecl) : EraseReturnDag E fd → FnRetData E :=
-  if h : fd.hasMutSignature && !fd.regions.isEmpty then
+  if h : fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
     fun res =>
       let res' : eraseTy fd.retTy × EraseBackTupleDag E fd fd.regions :=
         cast (by simp [EraseReturnDag, h]) res
@@ -2324,7 +2324,8 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hty : EqUpToRegions (stateValTy Ω v) τ := by first | exact .refl _ | decide | assumption)
       (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true) := by decide)
-      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
+      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide)
+      (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false := by decide) :
       ReorgCoreI m Ω Ω'
   | endSharedReservedBorrow {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
       (hlook : Ω.lookup h = some v)
@@ -2341,7 +2342,8 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ := by intro h; cases h)
       (huniq : h.UniqueAbsIn Ω := by first | trivial | decide)
       (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false := by
-        intro h; first | cases h | rfl | decide) :
+        intro h; first | cases h | rfl | decide)
+      (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true := by decide) :
       ReorgCoreI m Ω Ω'
   | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ τ_b : Ty} {v : Val}
@@ -2440,7 +2442,8 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn := by decide)
       (hrel : ReleaseAbsValsI (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs)
       (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links := by exact .nil _)
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hnotStatic : A.isStatic = Bool.false := by decide) :
       ReorgCoreI m Ω Ω'
   | endAbstractionNested {Ω Ω_mid Ω_p : State} {A : RegionAbs}
       {pairs : List (Unnamed × SymId × Ty)}
@@ -2454,7 +2457,8 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hrel : ReleaseAbsValsNestedI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid
         pairs nestedPairs shrPairs)
       (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links := by exact .nil _)
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hnotStatic : A.isStatic = Bool.false := by decide) :
       ReorgCoreI m Ω (Ω_p.removeWaitsOnAll A.absId)
   | splitPendingMutBorrow {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
       {pipeId : AbsId} {A_pipe : RegionAbs}
@@ -2520,6 +2524,51 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       (hnoPendNestedBor : ∀ ℓ_m ∈ nestedBorrowMutIds v_gb τ_in, ∀ B ∈ Ω₂.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
       ReorgCoreI m Ω (updateAbsListMulti Ω₂ targets v_gb τ_in)
+  | dropStaticMut {Ω Ω' : State} {h_bor : Hole} {ℓ : Loan} {v_plain : Val} {A : RegionAbs} {τ : Ty}
+      (hlook : Ω.lookup h_bor = some (.borrowMut ℓ v_plain))
+      (hnotInBor : h_bor.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_bor.insideAbs = Bool.false)
+      (hplain : v_plain.isPlainVal = Bool.true)
+      (hA : A ∈ Ω.abs)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hloan : .loanMut ℓ τ ∈ A.vals)
+      (hnoBor : τ.hasBorrows = Bool.false := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hupd : Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω') :
+      ReorgCoreI m Ω Ω'
+  | dropStaticLoanMut {Ω : State} {A : RegionAbs} {ℓ : Loan} {τ : Ty} {pre suf : List Val}
+      (hA : Ω.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hvals : A.vals = pre ++ [.loanMut ℓ τ] ++ suf)
+      (hnoBor : ¬ Ω.containsBorrowMut ℓ)
+      (hfreshLoan : (Ω.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      ReorgCoreI m Ω (Ω.updateAbsVals A.absId (pre ++ suf))
+  | freezeStatic {Ω Ω₁ : State} {h_bor : Hole} {ℓ_leak ℓ_s : Loan} {v_plain : Val}
+      {A : RegionAbs} {τ : Ty} {pre suf : List Val}
+      (hlook : Ω.lookup h_bor = some (.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)))
+      (hnotInBor : h_bor.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_bor.insideAbs = Bool.false)
+      (hplainTy : v_plain.hasPlainTy τ = Bool.true := by decide)
+      (hupd : Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω₁)
+      (hnoBorMut : ¬ Ω₁.containsBorrowMut ℓ_leak)
+      (hA : Ω₁.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hvals : A.vals = pre ++ [.loanMut ℓ_leak τ] ++ suf)
+      (hnoBor : τ.hasBorrows = Bool.false := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (huniq : Ω₁.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hfreshLeak : (Ω₁.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ_leak)
+      (hnoBorRes : ¬ Ω₁.containsBorrowRes ℓ_s) :
+      ReorgCoreI m Ω (Ω₁.updateAbsVals A.absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf))
+  | clearStaticAbs {Ω : State} {A : RegionAbs}
+      (hA : Ω.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hempty : A.vals = [] ∧ A.projs = [])
+      (hwaits : A.waitsOn = [] := by decide)
+      (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn := by decide)
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      ReorgCoreI m Ω (Ω.removeAbs A.absId)
   | seq {Ω₀ Ω₁ Ω₂ : State}
       (h₁ : ReorgCoreI m Ω₀ Ω₁) (h₂ : ReorgCoreI m Ω₁ Ω₂) :
       ReorgCoreI m Ω₀ Ω₂
@@ -2544,7 +2593,8 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       (hty : EqUpToRegions (stateValTy Ω v) τ := by first | exact .refl _ | decide | assumption)
       (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true) := by decide)
-      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide) :
+      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by decide)
+      (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false := by decide) :
       ReorgITreeM m Ω Ω' k (applyReorgEndMutITree Ω h_loan h_borrow k)
   | endSharedReservedBorrow {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
       {k : ContITree E R}
@@ -2559,7 +2609,8 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ := by intro h; cases h)
       (huniq : h.UniqueAbsIn Ω := by first | trivial | decide)
       (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false := by
-        intro h; first | cases h | rfl | decide) :
+        intro h; first | cases h | rfl | decide)
+      (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true := by decide) :
       ReorgITreeM m Ω Ω' k (applyReorgEndShrLoanITree Ω h k)
   | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ τ_b : Ty} {v : Val} {k : ContITree E R}
@@ -2657,7 +2708,8 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       (hrel : ReleaseAbsValsI (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs)
       (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links := by exact .nil _)
       (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hnotStatic : A.isStatic = Bool.false := by decide) :
       ReorgITreeM m Ω Ω' k (applyReorgEndAbsITree A links pairs k_shr)
   | endAbstractionNested {Ω Ω_mid Ω_p : State} {A : RegionAbs}
       {pairs : List (Unnamed × SymId × Ty)}
@@ -2672,7 +2724,8 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
         pairs nestedPairs shrPairs)
       (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links := by exact .nil _)
       (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hnotStatic : A.isStatic = Bool.false := by decide) :
       ReorgITreeM m Ω (Ω_p.removeWaitsOnAll A.absId) k
         (applyReorgEndAbsNestedITree A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr)
   | splitPendingMutBorrow {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
@@ -2741,6 +2794,53 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
         ¬ (p.isPendingProjLoans = Bool.true ∧ p.containsLoan ℓ_m = Bool.true)) :
       ReorgITreeM m Ω (updateAbsListMulti Ω₂ targets v_gb τ_in)
         k (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k)
+  | dropStaticMut {Ω Ω' : State} {h_bor : Hole} {ℓ : Loan} {v_plain : Val}
+      {A : RegionAbs} {τ : Ty} {k : ContITree E R}
+      (hlook : Ω.lookup h_bor = some (.borrowMut ℓ v_plain))
+      (hnotInBor : h_bor.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_bor.insideAbs = Bool.false)
+      (hplain : v_plain.isPlainVal = Bool.true)
+      (hA : A ∈ Ω.abs)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hloan : .loanMut ℓ τ ∈ A.vals)
+      (hnoBor : τ.hasBorrows = Bool.false := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hupd : Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω') :
+      ReorgITreeM m Ω Ω' k k
+  | dropStaticLoanMut {Ω : State} {A : RegionAbs} {ℓ : Loan} {τ : Ty}
+      {pre suf : List Val} {k : ContITree E R}
+      (hA : Ω.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hvals : A.vals = pre ++ [.loanMut ℓ τ] ++ suf)
+      (hnoBor : ¬ Ω.containsBorrowMut ℓ)
+      (hfreshLoan : (Ω.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      ReorgITreeM m Ω (Ω.updateAbsVals A.absId (pre ++ suf)) k k
+  | freezeStatic {Ω Ω₁ : State} {h_bor : Hole} {ℓ_leak ℓ_s : Loan} {v_plain : Val}
+      {A : RegionAbs} {τ : Ty} {pre suf : List Val} {k : ContITree E R}
+      (hlook : Ω.lookup h_bor = some (.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)))
+      (hnotInBor : h_bor.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_bor.insideAbs = Bool.false)
+      (hplainTy : v_plain.hasPlainTy τ = Bool.true := by decide)
+      (hupd : Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω₁)
+      (hnoBorMut : ¬ Ω₁.containsBorrowMut ℓ_leak)
+      (hA : Ω₁.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hvals : A.vals = pre ++ [.loanMut ℓ_leak τ] ++ suf)
+      (hnoBor : τ.hasBorrows = Bool.false := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (huniq : Ω₁.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hfreshLeak : (Ω₁.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ_leak)
+      (hnoBorRes : ¬ Ω₁.containsBorrowRes ℓ_s) :
+      ReorgITreeM m Ω (Ω₁.updateAbsVals A.absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf)) k k
+  | clearStaticAbs {Ω : State} {A : RegionAbs} {k : ContITree E R}
+      (hA : Ω.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hempty : A.vals = [] ∧ A.projs = [])
+      (hwaits : A.waitsOn = [] := by decide)
+      (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn := by decide)
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      ReorgITreeM m Ω (Ω.removeAbs A.absId) k k
   | seq {Ω₀ Ω₁ Ω₂ : State} {k k₁ k₂ : ContITree E R}
       (h₁ : ReorgITreeM m Ω₀ Ω₁ k₁ k₂) (h₂ : ReorgITreeM m Ω₁ Ω₂ k k₁) :
       ReorgITreeM m Ω₀ Ω₂ k k₂
@@ -2758,12 +2858,12 @@ abbrev ReorgITree {E : Effect} {R : Type} :
 theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : State}
     {k e : ContITree E R} (h : ReorgITreeM m Ω Ω' k e) : ReorgCoreI m Ω Ω' := by
   induction h with
-  | endMutBorrow hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot =>
-    exact .endMutBorrow hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot
+  | endMutBorrow hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot hnotStatic =>
+    exact .endMutBorrow hloan hbor hnb hna hv hupd₁ hupd₂ hsize hpa huniq hty hnoPending hnonNestedSlot hnotStatic
   | endSharedReservedBorrow hlook hv hnb hna hloan hupd =>
     exact .endSharedReservedBorrow hlook hv hnb hna hloan hupd
-  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr =>
-    exact .endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr
+  | endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr hnotTopStatic =>
+    exact .endSharedLoan hlook hnoBor hupd hfres huniq hnoTopBsr hnotTopStatic
   | activateReserved hloan hbor hlna hbna hv hns hc₁ hc₂ hnl hu₁ hu₂ hs ht =>
     exact .activateReserved hloan hbor hlna hbna hv hns hc₁ hc₂ hnl hu₁ hu₂ hs ht
   | expandPair hm hlook hf₀ hf₁ hne hupd huniq =>
@@ -2776,14 +2876,22 @@ theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : Stat
     exact .expandSymRefMutNested hm hlook hbor hshape hnoSelf hnoRefInRef hnoOwnerRef hfl hf₀ hupd huniq hown huo hprojs hmr hnoO hnoR hnotAbs
   | expandSymRef hm hlook hflat hnoMut hfl hf₀ hupd huniq hown huo hho habsShr =>
     exact .expandSymRef hm hlook hflat hnoMut hfl hf₀ hupd huniq hown huo hho habsShr
-  | endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP _ huniq =>
-    exact .endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP huniq
-  | endAbstractionNested hm hA hnl hwaits hrel hrelP _ huniq =>
-    exact .endAbstractionNested hm hA hnl hwaits hrel hrelP huniq
+  | endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP _ huniq hnotStatic =>
+    exact .endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP huniq hnotStatic
+  | endAbstractionNested hm hA hnl hwaits hrel hrelP _ huniq hnotStatic =>
+    exact .endAbstractionNested hm hA hnl hwaits hrel hrelP huniq hnotStatic
   | splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hwp =>
     exact .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hwp
   | splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hnoov hnpb =>
     exact .splitPendingMutBorrowMulti hne hnd hdisj hloan hla hbor hnb hna hbt hv hu₁ hu₂ hpipes hul hsok hnop hnoov hnpb
+  | dropStaticMut hlook hnb hna hplain hA hst hloan hnoBor hnr hupd =>
+    exact .dropStaticMut hlook hnb hna hplain hA hst hloan hnoBor hnr hupd
+  | dropStaticLoanMut hA hst hvals hnoBor hfl huniq =>
+    exact .dropStaticLoanMut hA hst hvals hnoBor hfl huniq
+  | freezeStatic hlook hnb hna hpt hupd hnbm hA hst hvals hnoBor hnr huniq hfl hnbr =>
+    exact .freezeStatic hlook hnb hna hpt hupd hnbm hA hst hvals hnoBor hnr huniq hfl hnbr
+  | clearStaticAbs hA hst hempty hwaits hnowaiter huniq =>
+    exact .clearStaticAbs hA hst hempty hwaits hnowaiter huniq
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none => exact .none
   | congr _ _ ih => exact ih
@@ -2898,10 +3006,12 @@ def SemEnv.restrictDataVars {E : Effect} (Ω : State) (ρ : SemEnv E) : DataEnv 
   (Ω.allSymsI.eraseDups.filterMap fun σ =>
     (ρ.getVar (.sym σ)).map (fun dv => (.sym σ, dv)))
 
-/-- Canonical live backward-closure bindings of `ρ` restricted to `Ω.abs`. -/
+/-- Canonical live backward-closure bindings of `ρ` restricted to `Ω.abs`
+    (normalizing `'static` abstraction closures to `fun _ => .ret []`). -/
 def SemEnv.restrictBacks {E : Effect} (Ω : State) (ρ : SemEnv E) : BackEnv E :=
   (Ω.abs.map RegionAbs.absId).eraseDups.filterMap fun absId =>
-    (ρ.getBack absId).map (fun b => (absId, b))
+    (ρ.getBack absId).map fun b =>
+      (absId, if (Ω.findAbs? absId).any RegionAbs.isStatic then (fun _ => .ret []) else b)
 
 /-- Canonicalize `ρ : SemEnv E` to the live variables, symbolic IDs, and abstractions of `Ω`. -/
 def SemEnv.restrictToState {E : Effect} (Ω : State) (ρ : SemEnv E) : SemEnv E :=
@@ -2991,10 +3101,11 @@ theorem SemEnv.getVar_restrictToState_sym {E : Effect} (Ω : State) (ρ : SemEnv
         rcases hfm with ⟨dv₀, hgv, hσ', rfl⟩
         cases hσ'; rw [hval] at hgv; exact (Option.some.inj hgv).symm
 
-@[simp]
-theorem SemEnv.getBack_restrictToState {E : Effect} (Ω : State) (ρ : SemEnv E)
+theorem SemEnv.getBack_restrictToState_eq {E : Effect} (Ω : State) (ρ : SemEnv E)
     {A : RegionAbs} (hA : A ∈ Ω.abs) :
-    (ρ.restrictToState Ω).getBack A.absId = ρ.getBack A.absId := by
+    (ρ.restrictToState Ω).getBack A.absId =
+      (ρ.getBack A.absId).map (fun b =>
+        if (Ω.findAbs? A.absId).any RegionAbs.isStatic then (fun _ => .ret []) else b) := by
   have hmem : A.absId ∈ (Ω.abs.map RegionAbs.absId).eraseDups := by
     rw [List.mem_eraseDups]
     exact List.mem_map_of_mem hA
@@ -3018,7 +3129,58 @@ theorem SemEnv.getBack_restrictToState {E : Effect} (Ω : State) (ρ : SemEnv E)
       rcases List.mem_filterMap.mp hm with ⟨a', _, hfm⟩
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hfm
       rcases hfm with ⟨_, hgb, ha', rfl⟩
-      rw [ha', hval] at hgb; exact (Option.some.inj hgb).symm
+      subst ha'
+      rw [hval] at hgb
+      cases hgb; rfl
+
+@[simp]
+theorem SemEnv.getBack_restrictToState_isSome {E : Effect} (Ω : State) (ρ : SemEnv E)
+    {A : RegionAbs} (hA : A ∈ Ω.abs) :
+    ((ρ.restrictToState Ω).getBack A.absId).isSome = (ρ.getBack A.absId).isSome := by
+  rw [SemEnv.getBack_restrictToState_eq Ω ρ hA]
+  cases ρ.getBack A.absId <;> rfl
+
+theorem SemEnv.getBack_restrictToState {E : Effect} (Ω : State) (ρ : SemEnv E)
+    {A : RegionAbs} (hA : A ∈ Ω.abs)
+    (hns : (Ω.findAbs? A.absId).any RegionAbs.isStatic = Bool.false := by decide) :
+    (ρ.restrictToState Ω).getBack A.absId = ρ.getBack A.absId := by
+  rw [SemEnv.getBack_restrictToState_eq Ω ρ hA, hns]
+  cases ρ.getBack A.absId <;> rfl
+
+theorem SemEnv.getBack_restrictToState_of_findAbs? {E : Effect} (Ω : State) (ρ : SemEnv E)
+    {A : RegionAbs} (hfind : Ω.findAbs? A.absId = some A)
+    (hns : A.isStatic = Bool.false := by decide) :
+    (ρ.restrictToState Ω).getBack A.absId = ρ.getBack A.absId := by
+  have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfind
+  refine SemEnv.getBack_restrictToState Ω ρ hA ?_
+  simp [hfind, hns]
+
+private theorem findAbs?_eq_some_of_mem_of_uniqueAbsAt {Ω : State} {A : RegionAbs}
+    (hA : A ∈ Ω.abs) (huniq : Ω.UniqueAbsAt A.absId) :
+    Ω.findAbs? A.absId = some A := by
+  dsimp only [State.findAbs?, State.UniqueAbsAt] at huniq ⊢
+  generalize Ω.abs = As at hA huniq ⊢
+  induction As with
+  | nil => cases hA
+  | cons B Bs ih =>
+    by_cases hB : B.absId == A.absId
+    · simp only [List.find?_cons, hB, List.countP_cons, ↓reduceIte] at huniq ⊢
+      rcases List.mem_cons.mp hA with rfl | hBs
+      · rfl
+      · have hpos : 0 < Bs.countP (fun C => C.absId == A.absId) :=
+          List.countP_pos_iff.mpr ⟨A, hBs, beq_self_eq_true _⟩
+        omega
+    · simp only [List.find?_cons, hB, List.countP_cons, Bool.false_eq_true, ↓reduceIte,
+        Nat.add_zero] at huniq ⊢
+      rcases List.mem_cons.mp hA with rfl | hBs
+      · exact absurd (beq_self_eq_true _) hB
+      · exact ih hBs huniq
+
+theorem SemEnv.getBack_restrictToState_of_unique {E : Effect} (Ω : State) (ρ : SemEnv E)
+    {A : RegionAbs} (hA : A ∈ Ω.abs) (huniq : Ω.UniqueAbsAt A.absId)
+    (hns : A.isStatic = Bool.false) :
+    (ρ.restrictToState Ω).getBack A.absId = ρ.getBack A.absId :=
+  SemEnv.getBack_restrictToState_of_findAbs? Ω ρ (findAbs?_eq_some_of_mem_of_uniqueAbsAt hA huniq) hns
 
 private theorem list_filterMap_congr {α β : Type _} {f g : α → Option β} (xs : List α)
     (h : ∀ x ∈ xs, f x = g x) : xs.filterMap f = xs.filterMap g := by
@@ -3031,7 +3193,9 @@ theorem SemEnv.restrictToState_eq_of_live_agree {E : Effect} (Ω : State) (ρ₁
     (hvars : ∀ id v, Ω id = some v → v.isBot = Bool.false →
       ρ₁.getVar (identKey id) = ρ₂.getVar (identKey id))
     (hsyms : ∀ σ, Ω.containsSym σ → ρ₁.getVar (.sym σ) = ρ₂.getVar (.sym σ))
-    (hbacks : ∀ A ∈ Ω.abs, ρ₁.getBack A.absId = ρ₂.getBack A.absId) :
+    (hbacks : ∀ A ∈ Ω.abs,
+      if A.isStatic then (ρ₁.getBack A.absId).isSome = (ρ₂.getBack A.absId).isSome
+      else ρ₁.getBack A.absId = ρ₂.getBack A.absId) :
     ρ₁.restrictToState Ω = ρ₂.restrictToState Ω := by
   dsimp only [SemEnv.restrictToState, SemEnv.restrictDataVars, SemEnv.restrictBacks]
   congr 1
@@ -3048,16 +3212,50 @@ theorem SemEnv.restrictToState_eq_of_live_agree {E : Effect} (Ω : State) (ρ₁
       simp [hsyms σ hsym]
   · refine list_filterMap_congr _ fun a hmem => ?_
     rw [List.mem_eraseDups, List.mem_map] at hmem
-    rcases hmem with ⟨A, hA, rfl⟩
-    simp [hbacks A hA]
+    rcases hmem with ⟨A₀, hA₀, rfl⟩
+    cases hfind : Ω.findAbs? A₀.absId with
+    | none =>
+      exfalso
+      exact List.find?_eq_none.mp hfind A₀ hA₀ (beq_self_eq_true _)
+    | some A =>
+      have hA_mem : A ∈ Ω.abs := List.mem_of_find?_eq_some hfind
+      have hA_id : A.absId = A₀.absId := by
+        dsimp only [State.findAbs?] at hfind
+        have hpred := List.find?_some hfind
+        exact eq_of_beq hpred
+      have hb := hbacks A hA_mem
+      rw [hA_id] at hb
+      cases hs : A.isStatic
+      · simp only [hs, Bool.false_eq_true, ↓reduceIte] at hb
+        simp [Option.any, hs, hb]
+      · simp only [hs, ↓reduceIte] at hb
+        cases h₁ : ρ₁.getBack A₀.absId <;> cases h₂ : ρ₂.getBack A₀.absId <;>
+          simp [h₁, h₂] at hb <;> simp [Option.any, hs]
 
 @[simp]
 theorem SemEnv.restrictToState_idem {E : Effect} (Ω : State) (ρ : SemEnv E) :
-    (ρ.restrictToState Ω).restrictToState Ω = ρ.restrictToState Ω :=
-  SemEnv.restrictToState_eq_of_live_agree Ω _ _
-    (fun _ _ hid hnb => SemEnv.getVar_restrictToState_ident Ω ρ hid hnb)
-    (fun _ hsym => SemEnv.getVar_restrictToState_sym Ω ρ hsym)
-    (fun _ hA => SemEnv.getBack_restrictToState Ω ρ hA)
+    (ρ.restrictToState Ω).restrictToState Ω = ρ.restrictToState Ω := by
+  change SemEnv.mk (SemEnv.restrictDataVars Ω (ρ.restrictToState Ω))
+           (SemEnv.restrictBacks Ω (ρ.restrictToState Ω)) =
+         SemEnv.mk (SemEnv.restrictDataVars Ω ρ) (SemEnv.restrictBacks Ω ρ)
+  dsimp only [SemEnv.restrictDataVars, SemEnv.restrictBacks]
+  congr 1
+  · congr 1
+    · refine list_filterMap_congr _ fun ⟨id, v⟩ hmem => ?_
+      have hid : Ω id = some v :=
+        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+      by_cases hnb : v.isBot = Bool.false
+      · simp [hnb, SemEnv.getVar_restrictToState_ident Ω ρ hid hnb]
+      · simp [hnb]
+    · refine list_filterMap_congr _ fun σ hmem => ?_
+      rw [List.mem_eraseDups] at hmem
+      have hsym : Ω.containsSym σ := State.containsSym_iff_mem_allSymsI.mpr hmem
+      simp [SemEnv.getVar_restrictToState_sym Ω ρ hsym]
+  · refine list_filterMap_congr _ fun a hmem => ?_
+    rw [List.mem_eraseDups, List.mem_map] at hmem
+    rcases hmem with ⟨A, hA, rfl⟩
+    rw [SemEnv.getBack_restrictToState_eq Ω ρ hA]
+    cases ρ.getBack A.absId <;> cases (Ω.findAbs? A.absId).any RegionAbs.isStatic <;> rfl
 
 /-- Construct the ITree loop continuation transformer: iterates `e_body` via `ITree.loop`,
     then dispatches exit `(j, ρ_exit)` to `K_exit[j]?`. -/
@@ -3159,12 +3357,32 @@ def bindCallBacksNestedAux {E : Effect} (fd : FunDecl) :
       | _, _ => none
   | _, _, _, _ => none
 
-/-- Bind returned `BackClosure E`s in `backs` onto `As`, using `bindCallBacksNestedAux` when
-    `fd.nestedInnerRegions` is non-empty and falling back to `bindCallBacks` otherwise. -/
+/-- Bind `fun _ => .ret []` onto every `'static` abstraction in `As`. -/
+def bindStaticCallBacks {E : Effect} : List RegionAbs → SemEnv E → SemEnv E
+  | [], ρ => ρ
+  | A :: As, ρ =>
+    if A.isStatic then
+      bindStaticCallBacks As (ρ.setBack A.absId (fun _ => .ret []))
+    else
+      bindStaticCallBacks As ρ
+
+theorem bindStaticCallBacks_of_all_not_isStatic {E : Effect} {As : List RegionAbs}
+    (h : ∀ A ∈ As, A.isStatic = Bool.false) (ρ : SemEnv E) :
+    bindStaticCallBacks As ρ = ρ := by
+  induction As generalizing ρ with
+  | nil => rfl
+  | cons A As ih =>
+    simp [bindStaticCallBacks, h A List.mem_cons_self,
+      ih (fun B hB => h B (List.mem_cons_of_mem A hB))]
+
+/-- Bind returned `BackClosure E`s in `backs` onto `(As.filter (!·.isStatic))` (1-to-1 with
+    `fd.regions`) and `fun _ => .ret []` onto any `A ∈ As` with `A.isStatic = true`. -/
 def bindCallBacksFor {E : Effect} (fd : FunDecl) (As : List RegionAbs)
     (backs : List (BackClosure E)) (ρ : SemEnv E) : Option (SemEnv E) :=
-  if fd.nestedInnerRegions.isEmpty then bindCallBacks As backs ρ
-  else bindCallBacksNestedAux fd fd.regions As backs ρ
+  let ρ_s := bindStaticCallBacks As ρ
+  let As_fin := As.filter (!·.isStatic)
+  if fd.nestedInnerRegions.isEmpty then bindCallBacks As_fin backs ρ_s
+  else bindCallBacksNestedAux fd fd.regions As_fin backs ρ_s
 
 /-- Continuation transformer for `SymEvalStmtITree.callSymbolic` (`dest := fnName(args)`),
     introducing exactly one `ITree.later (fnSem argVals)` tick. -/
@@ -3184,7 +3402,7 @@ def applyCallSymbolicITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State
                 ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
                   fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
               ρ_backs
-          if fd.hasMutSignature then
+          if fd.hasNonStaticMutSignature then
             match bindCallBacksFor fd As backs ρ with
             | some ρ_backs => runCont ρ_backs
             | none => ITree.panic
@@ -3219,6 +3437,12 @@ def bindCallBacksDagAux {E : Effect} (fd : FunDecl) :
       | _, _ => none
   | _, _, _, _ => none
 
+/-- Bind returned Stage 2b DAG `BackClosure E`s in `backs` onto `(As.filter (!·.isStatic))`
+    and `fun _ => .ret []` onto any `A ∈ As` with `A.isStatic = true`. -/
+def bindCallBacksDagFor {E : Effect} (fd : FunDecl) (As : List RegionAbs)
+    (backs : List (BackClosure E)) (ρ : SemEnv E) : Option (SemEnv E) :=
+  bindCallBacksDagAux fd fd.regions (As.filter (!·.isStatic)) backs (bindStaticCallBacks As ρ)
+
 /-- Continuation transformer for `SymEvalStmtITree.callSymbolicDag` (Stage 2b general DAG calls). -/
 def applyCallSymbolicDagITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
     (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
@@ -3236,8 +3460,8 @@ def applyCallSymbolicDagITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : St
                 ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
                   fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
               ρ_backs
-          if fd.hasMutSignature then
-            match bindCallBacksDagAux fd fd.regions As backs ρ with
+          if fd.hasNonStaticMutSignature then
+            match bindCallBacksDagFor fd As backs ρ with
             | some ρ_backs => runCont ρ_backs
             | none => ITree.panic
           else
@@ -3321,14 +3545,17 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
       (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
       (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
-      (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions := by decide)
+      (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions := by decide)
       (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
       (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty := by
         intro _; first | rfl | decide | assumption)
       (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
         intro _; first | exact .refl _ | decide | assumption)
-      (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
-      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee else (fd.hasMutSignature || !fd.isPureShrCallee)) := by decide)
+      (hchild_call : (As.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTys)
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr =
+        (if A.isStatic then Bool.false
+         else if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+         else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide)
       (houtlives : fd.outlives = [] := by decide) :
       SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
@@ -3341,15 +3568,16 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
       (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
       (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
-      (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions := by decide)
+      (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions := by decide)
       (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
       (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty := by
         intro _; first | rfl | decide | assumption)
       (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
         intro _; first | exact .refl _ | decide | assumption)
-      (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag)
-      (hedge_call : As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag)
-      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee) := by decide) :
+      (hchild_call : (As.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTysDag)
+      (hedge_call : (As.filter (!·.isStatic)).map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag)
+      (hnoPureShr_call : ∀ A ∈ As, A.noPureShr =
+        (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide) :
       SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
   | expandSymSum {Ω Ω_mid₀ Ω_mid₁ : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
@@ -3516,13 +3744,20 @@ end
 /-- Wrap a body continuation `k_body` with initial bindings induced by `InitSym`:
     1. Parameter variables `.prog x_i` from `argVals`.
     2. Symbolic variables `.sym σ` inside `(v_param.expandShrLoans As)` from `argVals`.
-    3. Identity backward closures for each `absId ∈ absIds`. -/
+    3. Backward closures for each `absId ∈ absIds` (`fun _ => .ret []` for `'static`
+       abstractions and `fun vals => .ret vals` otherwise). -/
 def initSymWrapITree {E : Effect} (fd : FunDecl) (absIds : List AbsId)
     (paramVals : List Val) (As : List RegionAbs)
     (k_body : ContITree E (FnRetData E)) : FnSem E :=
   fun argVals =>
     let k_withAbs : ContITree E (FnRetData E) := fun ρ =>
-      let ρ_abs := absIds.foldl (fun acc absId => acc.setBack absId (fun vals => .ret vals)) ρ
+      let ρ_abs := absIds.foldl (fun acc absId =>
+        let b : BackClosure E :=
+          if (As.find? (·.absId == absId)).any RegionAbs.isStatic then
+            fun _ => .ret []
+          else
+            fun vals => .ret vals
+        acc.setBack absId b) ρ
       k_body ρ_abs
     let k_syms : ContITree E (FnRetData E) :=
       (paramVals.zip argVals).foldr (fun (v_param, dv_param) acc =>
@@ -3584,7 +3819,7 @@ def finalContITree {E : Effect} (fd : FunDecl) (absIds : List AbsId) :
         | some dv => .ret dv
         | none => ITree.panic
     ITree.bind getRet fun dv_ret =>
-      if fd.hasMutSignature then
+      if fd.hasNonStaticMutSignature then
         match lookupBacksITree ρ absIds with
         | some backs => .ret (dv_ret, normalizeFinalBacks fd backs)
         | none => ITree.panic
@@ -3598,11 +3833,10 @@ def BorrowChecksSem {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
     InitSym fd absIds A_ext paramVals Ω₀ ∧
     SymEvalStmtITree prog fnEnv Ω₀ fd.body S K e_body ∧
     ∃ (_ : S.length = K.length),
-      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-      (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
+      fd.regionsStaticWF = Bool.true ∧
       (∀ args : EraseTuple (fd.params.map Prod.snd),
         fnSem (toDataTuple (fd.params.map Prod.snd) args) =
-          initSymWrapITree fd absIds paramVals Ω₀.abs e_body
+          initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
             (toDataTuple (fd.params.map Prod.snd) args)) ∧
       (∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -3791,7 +4025,7 @@ def finalContNestedITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (�
         | some dv => .ret dv
         | none => ITree.panic
     ITree.bind getRet fun dv_ret =>
-      if fd.hasMutSignature then
+      if fd.hasNonStaticMutSignature then
         match lookupBacksITree ρ allAbsIds with
         | some backs => .ret (dv_ret, normalizeFinalBacksNested fd (adaptFinalBacksNested fd Ω₁ allAbsIds backs))
         | none => ITree.panic
@@ -3805,8 +4039,7 @@ def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : Fun
     InitSym fd absIds A_ext paramVals Ω₀ ∧
     SymEvalStmtITree prog fnEnv Ω₀ fd.body S K e_body ∧
     ∃ (_ : S.length = K.length),
-      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-      (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
+      fd.regionsStaticWF = Bool.true ∧
       (∀ args : EraseTuple (fd.params.map Prod.snd),
         fnSem (toDataTuple (fd.params.map Prod.snd) args) =
           initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
@@ -3815,7 +4048,9 @@ def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : Fun
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
-          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))))
+          StateRelITree Ω' Ω₁
+            (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
+            (K[i]'(by omega))))
 
 /-- Stage 1b user-facing borrow-checking predicate against `FnLeanNested E fd`. -/
 def BorrowChecksITreeNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
@@ -4029,7 +4264,7 @@ def finalContDagITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (Ω�
         | some dv => .ret dv
         | none => ITree.panic
     ITree.bind getRet fun dv_ret =>
-      if fd.hasMutSignature then
+      if fd.hasNonStaticMutSignature then
         match lookupBacksITree ρ allAbsIds with
         | some backs => .ret (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs))
         | none => ITree.panic
@@ -4044,8 +4279,7 @@ def BorrowChecksSemDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDec
     InitSymDag fd absIds A_ext paramVals Ω₀ ∧
     SymEvalStmtITree prog fnEnv Ω₀ fd.body S K e_body ∧
     ∃ (_ : S.length = K.length),
-      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
-      (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
+      fd.regionsStaticWF = Bool.true ∧
       (∀ args : EraseTuple (fd.params.map Prod.snd),
         fnSem (toDataTuple (fd.params.map Prod.snd) args) =
           initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
@@ -4054,7 +4288,9 @@ def BorrowChecksSemDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDec
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSymDag fd absIds A_ext Ω₀ Ω' Ω₁ ∧
-          StateRelITree Ω' Ω₁ (finalContDagITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))))
+          StateRelITree Ω' Ω₁
+            (finalContDagITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
+            (K[i]'(by omega))))
 
 /-- Stage 2b user-facing borrow-checking predicate against `FnLeanDag E fd`. -/
 def BorrowChecksITreeDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)

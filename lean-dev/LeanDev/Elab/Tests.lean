@@ -417,4 +417,387 @@ def dropRefRegAdtFd : FunDecl where
 #print drop_ref_reg_adt
 #print axioms drop_ref_reg_adt_borrow_checks
 
+/-! ## 8. First-Class `'static` Lifetimes (`A_static`, `freezeStatic`, Join, & Zero-Back-Closure) -/
+
+def boxLeakStaticIntFd : FunDecl where
+  name := "box_leak_static_int"
+  regions := []
+  params := [("x", .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .refMut staticRegion .int
+  body := .panic
+
+def boxLeakStaticEnv : FnEnv EmptyE
+  | "box_leak_static_int" => some fun
+    | [dv] => .ret (dv, [])
+    | _ => ITree.panic
+  | _ => none
+
+def addTenFinFd : FunDecl where
+  name := "add_ten_fin"
+  regions := [0]
+  params := [("r", .refMut 0 .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .unit
+  body :=
+    .seq (.assign (.deref (.var "r" (.refMut 0 .int)))
+        (.binop .add (.copy (.deref (.var "r" (.refMut 0 .int)))) (.lit (.int 10))))
+      (.seq (.assign (.var "ret" .unit) (.op (.lit .unit))) .ret)
+
+def readStaticShrFd : FunDecl where
+  name := "read_static_shr"
+  regions := []
+  params := [("s", .ref staticRegion .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "ret" .int) (.op (.copy (.deref (.var "s" (.ref staticRegion .int))))))
+      .ret
+
+def bumpStaticMutFd : FunDecl where
+  name := "bump_static_mut"
+  regions := []
+  params := [("p", .refMut staticRegion .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .refMut staticRegion .int
+  body :=
+    .seq (.assign (.deref (.var "p" (.refMut staticRegion .int)))
+        (.binop .add (.copy (.deref (.var "p" (.refMut staticRegion .int)))) (.lit (.int 1))))
+      (.seq (.assign (.var "ret" (.refMut staticRegion .int))
+          (.op (.move (.var "p" (.refMut staticRegion .int)))))
+        .ret)
+
+def makeStaticShrFd : FunDecl where
+  name := "make_static_shr"
+  regions := []
+  params := [("x", .int)]
+  locals := [("p", .refMut staticRegion .int)]
+  retVar := "ret"
+  retTy := .ref staticRegion .int
+  body :=
+    .seq (.call (.var "p" (.refMut staticRegion .int)) "box_leak_static_int" [.copy (.var "x" .int)])
+      (.seq (.assign (.var "ret" (.ref staticRegion .int))
+          (.sharedBorrow (.deref (.var "p" (.refMut staticRegion .int)))))
+        .ret)
+
+def staticWorkflowFd : FunDecl where
+  name := "static_workflow"
+  regions := []
+  params := [("cond", .bool)]
+  locals := [
+    ("p", .refMut staticRegion .int),
+    ("r_tmp", .refMut 0 .int),
+    ("u_tmp", .unit),
+    ("q", .refMut staticRegion .int),
+    ("q2", .refMut staticRegion .int),
+    ("pf", .refMut staticRegion .int),
+    ("sf", .ref staticRegion .int),
+    ("vf", .int),
+    ("acc", .int)
+  ]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.call (.var "p" (.refMut staticRegion .int)) "box_leak_static_int" [.lit (.int 10)])
+    (.seq (.assign (.deref (.var "p" (.refMut staticRegion .int)))
+        (.binop .add (.copy (.deref (.var "p" (.refMut staticRegion .int)))) (.lit (.int 32))))
+    (.seq (.assign (.var "r_tmp" (.refMut 0 .int))
+        (.mutBorrow (.deref (.var "p" (.refMut staticRegion .int)))))
+    (.seq (.call (.var "u_tmp" .unit) "add_ten_fin" [.move (.var "r_tmp" (.refMut 0 .int))])
+    (.seq (.ite (.copy (.var "cond" .bool))
+        (.call (.var "q" (.refMut staticRegion .int)) "box_leak_static_int" [.lit (.int 1)])
+        (.call (.var "q" (.refMut staticRegion .int)) "box_leak_static_int" [.lit (.int 2)]))
+    (.seq (.call (.var "q2" (.refMut staticRegion .int)) "bump_static_mut"
+        [.move (.var "q" (.refMut staticRegion .int))])
+    (.seq (.call (.var "pf" (.refMut staticRegion .int)) "box_leak_static_int" [.lit (.int 5)])
+    (.seq (.assign (.var "sf" (.ref staticRegion .int))
+        (.sharedBorrow (.deref (.var "pf" (.refMut staticRegion .int)))))
+    (.seq (.call (.var "vf" .int) "read_static_shr" [.move (.var "sf" (.ref staticRegion .int))])
+    (.seq (.assign (.var "acc" .int)
+        (.binop .add (.copy (.deref (.var "p" (.refMut staticRegion .int))))
+          (.copy (.deref (.var "q2" (.refMut staticRegion .int))))))
+    (.seq (.assign (.var "ret" .int)
+        (.binop .add (.copy (.var "acc" .int)) (.copy (.var "vf" .int))))
+      .ret))))))))))
+
+def staticTestProg : Prog :=
+  [boxLeakStaticIntFd, addTenFinFd, readStaticShrFd, bumpStaticMutFd, makeStaticShrFd, staticWorkflowFd]
+
+#compile_llbc (fnEnv := boxLeakStaticEnv) staticTestProg addTenFinFd
+#compile_llbc (fnEnv := boxLeakStaticEnv) staticTestProg readStaticShrFd
+#compile_llbc (fnEnv := boxLeakStaticEnv) staticTestProg bumpStaticMutFd
+#compile_llbc (fnEnv := boxLeakStaticEnv) staticTestProg makeStaticShrFd
+
+def staticFullEnv : FnEnv EmptyE :=
+  buildFnEnv
+    [ ("add_ten_fin", wrapFnToSem addTenFinFd add_ten_fin),
+      ("read_static_shr", wrapFnToSem readStaticShrFd read_static_shr),
+      ("bump_static_mut", wrapFnToSem bumpStaticMutFd bump_static_mut),
+      ("make_static_shr", wrapFnToSem makeStaticShrFd make_static_shr) ]
+    boxLeakStaticEnv
+
+#compile_llbc (fnEnv := staticFullEnv) staticTestProg staticWorkflowFd
+
+-- Verify zero backward closures on `'static`-returning functions (`EraseReturn` is pure `Int`!):
+example : (bump_static_mut : Int → ITree (BaseE ⊕ₑ EmptyE) Int) = bump_static_mut := rfl
+example : (make_static_shr : Int → ITree (BaseE ⊕ₑ EmptyE) Int) = make_static_shr := rfl
+example : (static_workflow : Bool → ITree (BaseE ⊕ₑ EmptyE) Int) = static_workflow := rfl
+
+-- Negative borrow-checker tests: reject `'0 ↦ 'static` escalation and invalid `'static` shapes
+example :
+    let Ω_fin : State :=
+      { env := ∅
+        abs := [{ absId := 0, regions := [0], vals := [.loanMut 1 .int] }] }
+    wellTypedArg? Ω_fin [0] (.borrowMut 1 (.lit (.int 0))) (.refMut staticRegion .int) = Bool.false := by
+  decide
+
+example :
+    let Ω_fin : State :=
+      { env := ∅
+        abs := [{ absId := 0, regions := [0], vals := [.loanShr 1 (.lit (.int 0))] }] }
+    wellTypedArg? Ω_fin [0] (.borrowShr 1 .int) (.ref staticRegion .int) = Bool.false := by
+  decide
+
+example : (Ty.refMut 0 (.ref staticRegion .int)).staticShapeOk = Bool.false := by decide
+example : (Ty.ref staticRegion (.ref 0 .int)).staticShapeOk = Bool.false := by decide
+example : (Ty.sum (.refMut staticRegion .int) .unit).staticShapeOk = Bool.false := by decide
+
+-- Test `if/else` join of branch-local `&'static Int` shared borrows (both via `make_static_shr`
+-- and via branch-local `box_leak_static_int` + `&*p` frozen across `botVars` join!)
+def staticShrJoinFd : FunDecl where
+  name := "static_shr_join"
+  regions := []
+  params := [("c1", .bool), ("c2", .bool)]
+  locals := [
+    ("s1", .ref staticRegion .int),
+    ("p_l", .refMut staticRegion .int),
+    ("p_r", .refMut staticRegion .int),
+    ("s2", .ref staticRegion .int),
+    ("v1", .int),
+    ("v2", .int)
+  ]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.ite (.copy (.var "c1" .bool))
+        (.call (.var "s1" (.ref staticRegion .int)) "make_static_shr" [.lit (.int 10)])
+        (.call (.var "s1" (.ref staticRegion .int)) "make_static_shr" [.lit (.int 20)]))
+    (.seq (.ite (.copy (.var "c2" .bool))
+        (.seq (.call (.var "p_l" (.refMut staticRegion .int)) "box_leak_static_int" [.lit (.int 3)])
+          (.assign (.var "s2" (.ref staticRegion .int))
+            (.sharedBorrow (.deref (.var "p_l" (.refMut staticRegion .int))))))
+        (.seq (.call (.var "p_r" (.refMut staticRegion .int)) "box_leak_static_int" [.lit (.int 4)])
+          (.assign (.var "s2" (.ref staticRegion .int))
+            (.sharedBorrow (.deref (.var "p_r" (.refMut staticRegion .int)))))))
+    (.seq (.call (.var "v1" .int) "read_static_shr" [.move (.var "s1" (.ref staticRegion .int))])
+    (.seq (.call (.var "v2" .int) "read_static_shr" [.move (.var "s2" (.ref staticRegion .int))])
+    (.seq (.assign (.var "ret" .int)
+        (.binop .add (.copy (.var "v1" .int)) (.copy (.var "v2" .int))))
+      .ret))))
+
+def staticShrJoinProg : Prog := staticTestProg ++ [staticShrJoinFd]
+
+#compile_llbc (fnEnv := staticFullEnv) staticShrJoinProg staticShrJoinFd
+
+example : (static_shr_join : Bool × Bool → ITree (BaseE ⊕ₑ EmptyE) Int) = static_shr_join := rfl
+
+-- Test `#compile_llbc_prog` mixing a Stage-1b nested signature with a flat `'static` function
+-- (exercising `BorrowChecksSem.to_borrowChecksSemNested` when `Ω₀.abs` holds `A_static`):
+def nestedIdForProgFd : FunDecl where
+  name := "nested_id_for_prog"
+  regions := [0, 1]
+  params := [("pp", .refMut 0 (.refMut 1 .int))]
+  locals := []
+  retVar := "ret"
+  retTy := .refMut 0 (.refMut 1 .int)
+  body :=
+    .seq (.assign (.var "ret" (.refMut 0 (.refMut 1 .int)))
+        (.op (.move (.var "pp" (.refMut 0 (.refMut 1 .int))))))
+      .ret
+
+def mixedStaticNestedProg : LLBCSharp.Prog :=
+  [readStaticShrFd, bumpStaticMutFd, nestedIdForProgFd]
+
+namespace MixedStaticNestedProg
+#compile_llbc_prog mixedStaticNestedProg
+end MixedStaticNestedProg
+
+/-! ## 9. Fix #6 Structural Pair Freeze, Sub-Borrow `&((*q).0)`, & `'static` Loop Regression Tests -/
+
+def readFinIntFd : FunDecl where
+  name := "read_fin_int"
+  regions := [0]
+  params := [("r", .ref 0 .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "ret" .int) (.op (.copy (.deref (.var "r" (.ref 0 .int))))))
+      .ret
+
+def sumFinAndStaticFd : FunDecl where
+  name := "sum_fin_and_static"
+  regions := [0]
+  params := [("pr", .pair (.ref 0 .int) (.ref staticRegion .int))]
+  locals := [("a", .int), ("b", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "a" .int)
+        (.op (.copy (.deref (.proj (.var "pr" (.pair (.ref 0 .int) (.ref staticRegion .int))) .fst)))))
+    (.seq (.assign (.var "b" .int)
+        (.op (.copy (.deref (.proj (.var "pr" (.pair (.ref 0 .int) (.ref staticRegion .int))) .snd)))))
+    (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "a" .int)) (.move (.var "b" .int))))
+      .ret))
+
+def fix6SelectiveFreezeFd : FunDecl where
+  name := "fix6_selective_freeze"
+  regions := []
+  params := [
+    ("p1", .refMut staticRegion .int),
+    ("p2", .refMut staticRegion .int),
+    ("p3", .refMut staticRegion .int),
+    ("q", .ref staticRegion (.pair .int .int))
+  ]
+  locals := [
+    ("s1_fin", .ref 0 .int),
+    ("v1", .int),
+    ("s1_p", .ref 0 .int),
+    ("s2_p", .ref staticRegion .int),
+    ("v2", .int),
+    ("s3_a", .ref 0 .int),
+    ("s3_b", .ref staticRegion .int),
+    ("v3", .int),
+    ("sq0", .ref staticRegion .int),
+    ("vq0", .int),
+    ("vq1", .int),
+    ("acc", .int)
+  ]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    -- 1. Finite `&'0 Int` helper must NOT freeze `p1`, so `*p1 := *p1 + 5` succeeds afterwards:
+    .seq (.assign (.var "s1_fin" (.ref 0 .int))
+        (.sharedBorrow (.deref (.var "p1" (.refMut staticRegion .int)))))
+    (.seq (.call (.var "v1" .int) "read_fin_int" [.move (.var "s1_fin" (.ref 0 .int))])
+    (.seq (.assign (.deref (.var "p1" (.refMut staticRegion .int)))
+        (.binop .add (.copy (.deref (.var "p1" (.refMut staticRegion .int)))) (.lit (.int 5))))
+    -- 2. Structural pair `(&*p1, &*p2)` -> `(&'0 Int, &'static Int)` freezes ONLY `p2`, keeping `p1` mutable:
+    (.seq (.assign (.var "s1_p" (.ref 0 .int))
+        (.sharedBorrow (.deref (.var "p1" (.refMut staticRegion .int)))))
+    (.seq (.assign (.var "s2_p" (.ref staticRegion .int))
+        (.sharedBorrow (.deref (.var "p2" (.refMut staticRegion .int)))))
+    (.seq (.call (.var "v2" .int) "sum_fin_and_static"
+        [.pair (.move (.var "s1_p" (.ref 0 .int))) (.move (.var "s2_p" (.ref staticRegion .int)))])
+    (.seq (.assign (.deref (.var "p1" (.refMut staticRegion .int)))
+        (.binop .add (.copy (.deref (.var "p1" (.refMut staticRegion .int)))) (.move (.var "v2" .int))))
+    -- 3. Pair `(&*p3, &*p3)` where component 0 -> `&'0 Int` and component 1 -> `&'static Int`:
+    (.seq (.assign (.var "s3_a" (.ref 0 .int))
+        (.sharedBorrow (.deref (.var "p3" (.refMut staticRegion .int)))))
+    (.seq (.assign (.var "s3_b" (.ref staticRegion .int))
+        (.sharedBorrow (.deref (.var "p3" (.refMut staticRegion .int)))))
+    (.seq (.call (.var "v3" .int) "sum_fin_and_static"
+        [.pair (.move (.var "s3_a" (.ref 0 .int))) (.move (.var "s3_b" (.ref staticRegion .int)))])
+    -- 4. Sub-borrow `&((*q).fst)` at `&'static Int` (`WellTypedArg.staticShared` at inner sub-hole + inner sub-loan end):
+    (.seq (.assign (.var "sq0" (.ref staticRegion .int))
+        (.sharedBorrow (.proj (.deref (.var "q" (.ref staticRegion (.pair .int .int)))) .fst)))
+    (.seq (.call (.var "vq0" .int) "read_static_shr" [.move (.var "sq0" (.ref staticRegion .int))])
+    (.seq (.assign (.var "vq1" .int)
+        (.op (.copy (.proj (.deref (.var "q" (.ref staticRegion (.pair .int .int)))) .snd))))
+    (.seq (.assign (.var "acc" .int)
+        (.binop .add (.copy (.deref (.var "p1" (.refMut staticRegion .int)))) (.move (.var "v1" .int))))
+    (.seq (.assign (.var "acc" .int) (.binop .add (.move (.var "acc" .int)) (.move (.var "v3" .int))))
+    (.seq (.assign (.var "acc" .int) (.binop .add (.move (.var "acc" .int)) (.move (.var "vq0" .int))))
+    (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "acc" .int)) (.move (.var "vq1" .int))))
+      .ret))))))))))))))))
+
+def partialMoveStaticPairFd : FunDecl where
+  name := "partial_move_static_pair"
+  regions := []
+  params := [
+    ("cond", .bool),
+    ("pr", .pair (.refMut staticRegion .int) (.refMut staticRegion .int))
+  ]
+  locals := [("dropped_fst", .refMut staticRegion .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.ite (.copy (.var "cond" .bool))
+        (.assign (.var "dropped_fst" (.refMut staticRegion .int))
+          (.op (.move (.proj (.var "pr" (.pair (.refMut staticRegion .int) (.refMut staticRegion .int))) .fst))))
+        .skip)
+      (.seq (.assign (.var "ret" .int)
+          (.op (.copy (.deref (.proj (.var "pr" (.pair (.refMut staticRegion .int) (.refMut staticRegion .int))) .snd)))))
+        .ret)
+
+def fix6StaticPairProg : LLBCSharp.Prog :=
+  [readFinIntFd, readStaticShrFd, sumFinAndStaticFd, fix6SelectiveFreezeFd, partialMoveStaticPairFd]
+
+namespace Fix6StaticPairProg
+#compile_llbc_prog fix6StaticPairProg
+example :
+    (fix6_selective_freeze : Int × Int × Int × (Int × Int) → ITree (BaseE ⊕ₑ EmptyE) Int) =
+    fix6_selective_freeze := rfl
+example :
+    (partial_move_static_pair : Bool × (Int × Int) → ITree (BaseE ⊕ₑ EmptyE) Int) =
+    partial_move_static_pair := rfl
+end Fix6StaticPairProg
+
+-- Loops with live `'static` borrow in `A_static` (both pure `'static` loop and mixed `'0 + 'static` loop):
+def staticLoopAccumFd : FunDecl where
+  name := "static_loop_accum"
+  regions := []
+  params := [("p", .refMut staticRegion .int), ("n", .int)]
+  locals := [("c", .bool)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.loop
+      (.seq (.assign (.var "c" .bool) (.binop .le (.copy (.var "n" .int)) (.lit (.int 0))))
+        (.ite (.move (.var "c" .bool))
+          (.brk 0)
+          (.seq (.assign (.deref (.var "p" (.refMut staticRegion .int)))
+              (.binop .add (.copy (.deref (.var "p" (.refMut staticRegion .int)))) (.copy (.var "n" .int))))
+            (.seq (.assign (.var "n" .int) (.binop .sub (.move (.var "n" .int)) (.lit (.int 1))))
+              (.cont 0))))))
+      (.seq (.assign (.var "ret" .int) (.op (.copy (.deref (.var "p" (.refMut staticRegion .int))))))
+        .ret)
+
+def staticAndFinLoopFd : FunDecl where
+  name := "static_and_fin_loop"
+  regions := [0]
+  params := [("r_fin", .refMut 0 .int), ("p_st", .refMut staticRegion .int), ("n", .int)]
+  locals := [("c", .bool)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.loop
+      (.seq (.assign (.var "c" .bool) (.binop .le (.copy (.var "n" .int)) (.lit (.int 0))))
+        (.ite (.move (.var "c" .bool))
+          (.brk 0)
+          (.seq (.assign (.deref (.var "r_fin" (.refMut 0 .int)))
+              (.binop .add (.copy (.deref (.var "r_fin" (.refMut 0 .int)))) (.lit (.int 1))))
+            (.seq (.assign (.deref (.var "p_st" (.refMut staticRegion .int)))
+                (.binop .add (.copy (.deref (.var "p_st" (.refMut staticRegion .int)))) (.copy (.var "n" .int))))
+              (.seq (.assign (.var "n" .int) (.binop .sub (.move (.var "n" .int)) (.lit (.int 1))))
+                (.cont 0)))))))
+      (.seq (.assign (.var "ret" .int) (.op (.copy (.deref (.var "p_st" (.refMut staticRegion .int))))))
+        .ret)
+
+def staticLoopProg : LLBCSharp.Prog :=
+  [staticLoopAccumFd, staticAndFinLoopFd]
+
+namespace StaticLoopProg
+#compile_llbc_prog staticLoopProg
+example : (static_loop_accum : Int × Int → ITree (BaseE ⊕ₑ EmptyE) Int) = static_loop_accum := rfl
+example :
+    (static_and_fin_loop :
+      Int × Int × Int → ITree (BaseE ⊕ₑ EmptyE) (Int × (Unit → ITree (BaseE ⊕ₑ EmptyE) Int))) =
+    static_and_fin_loop := rfl
+end StaticLoopProg
+
 end LeanDev.Elab.Tests

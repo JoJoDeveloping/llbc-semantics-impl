@@ -534,6 +534,31 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) :
       (hnoRawPtr : τ.noRawPtrRegions = Bool.true := by decide) :
       WellTypedArg Ω regions (.symB σ τ_sv) τ
 
+  /-- `'static` shared borrow argument `borrow^s ℓ τ` for `&'static τ` (`!τ.hasBorrows`),
+      backed by `.loanShr ℓ v_shr` at some hole `h_loan` inside a `'static` abstraction of `Ω`. -/
+  | staticShared {ℓ : Loan} {τ : Ty} {h_loan : Hole} {v_shr : Val}
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hinStatic : h_loan.insideStaticAbs Ω = Bool.true)
+      (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_shr))
+      (hplain : v_shr.isPlainVal = Bool.true)
+      (hsize : v_shr.sizeof = τ.sizeof := by rfl)
+      (hty : v_shr.ty = τ := by first | rfl | assumption)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      WellTypedArg Ω regions (.borrowShr ℓ τ) (.ref staticRegion τ)
+
+  /-- `'static` mutable borrow argument `borrow^m ℓ v₀` for `&'static mut τ` (`!τ.hasBorrows`),
+      backed by `.loanMut ℓ τ ∈ A.vals` in some `A ∈ Ω.abs` with `A.isStatic = true`. -/
+  | staticMut {ℓ : Loan} {v₀ : Val} {τ : Ty} {A : RegionAbs}
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hA : A ∈ Ω.abs)
+      (hstatic : A.isStatic = Bool.true)
+      (hloan : .loanMut ℓ τ ∈ A.vals)
+      (hplain : v₀.isPlainVal = Bool.true)
+      (hsize : v₀.sizeof = τ.sizeof := by rfl)
+      (hty : v₀.ty = τ := by first | rfl | assumption)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      WellTypedArg Ω regions (.borrowMut ℓ v₀) (.refMut staticRegion τ)
+
 /-- Well-typedness of a call-site argument with Stage 1b nested `&^ρ' mut τ_in` support.
     When `allowAnySymHead = Bool.true` (inside a nested mutable borrow), arbitrary
     `flatMut` symbolic values `.symB σ τ_sv` are permitted. -/
@@ -1550,6 +1575,60 @@ theorem buildNestedAbsList_nil_nestedInner
       · rw [← hih]
         exact flatMap_congr_left (fun ρ hρ => by rw [hne_list ρ hρ])
 
+theorem not_isStatic_of_mem_buildNestedAbsList
+    {regions nestedInner : List RegionVar}
+    {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
+    (hnoStatic : regions.contains staticRegion = Bool.false)
+    {A : RegionAbs}
+    (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr) :
+    A.isStatic = Bool.false := by
+  simp only [buildNestedAbsList, List.mem_flatMap] at hA
+  obtain ⟨ρ, hρ, hmem⟩ := hA
+  have hne : ρ ≠ staticRegion := fun heq => by
+    subst heq
+    rw [List.contains_iff_mem.mpr hρ] at hnoStatic
+    cases hnoStatic
+  have hrf : ([ρ] == [staticRegion]) = Bool.false := by simp [hne]
+  split at hmem <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+  · rcases hmem with rfl | rfl <;> exact hrf
+  · subst hmem; exact hrf
+
+theorem filter_not_isStatic_buildNestedAbsList
+    (regions nestedInner : List RegionVar)
+    (absIds pipeIds : List AbsId)
+    (outerOf : RegionVar → List RegionVar)
+    (pipeVals : RegionVar → List Val) (pipeProjs : RegionVar → List AbsProj)
+    (mainVals : RegionVar → List Val) (mainProjs : RegionVar → List AbsProj)
+    (pipeChildTys : RegionVar → List DataTy)
+    (outerEdgeTys : RegionVar → RegionVar → List DataTy)
+    (noPureShr : Bool)
+    (hnoStatic : regions.contains staticRegion = Bool.false) :
+    (buildNestedAbsList regions nestedInner absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr).filter
+      (!·.isStatic) =
+    buildNestedAbsList regions nestedInner absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr := by
+  rw [List.filter_eq_self]
+  intro A hA
+  simp [not_isStatic_of_mem_buildNestedAbsList hnoStatic hA]
+
+/-- Computable check for whether abstraction ID `absId` occurs in `Ω.abs`. -/
+def State.hasAbsId (Ω : State) (absId : AbsId) : Bool :=
+  Ω.abs.any (fun A => A.absId == absId)
+
+theorem State.freshAbsId_of_hasAbsId_false {Ω : State} {absId : AbsId}
+    (h : Ω.hasAbsId absId = Bool.false := by decide) : Ω.FreshAbsId absId := by
+  simp only [State.hasAbsId, List.any_eq_false] at h
+  rintro ⟨A, hA, rfl⟩
+  exact h A hA (beq_self_eq_true A.absId)
+
 /-- Instantiate a function signature at a modular call site (`inst_sig(Ω, \vec{ρ}, \vec{v}, τ_ret)`, Figure 44). -/
 inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
     (argVals : List Val) (retTy : Ty) :
@@ -1573,14 +1652,23 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hopaqueRet : opaqueSharedRetOk argVals paramTys retTy = Bool.true := by decide)
       (hnested : nestedInnerRegionsOf regions paramTys retTy = [] := by decide)
       (hself : hasSelfNestedMutTys paramTys retTy = Bool.false := by decide)
-      (noPureShr : Bool := Bool.false) :
+      (noPureShr : Bool := Bool.false)
+      (staticId : AbsId :=
+        max (Ω.abs.foldl (fun m A => max m A.absId) 0) (absIds.foldl max 0) + 1)
+      (hstaticDisj : staticId ∉ absIds := by decide)
+      (hstaticFresh : Ω.FreshAbsId staticId := by
+        first | exact State.freshAbsId_of_hasAbsId_false (by decide) | decide | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hparamShape : paramTys.all Ty.staticShapeOk = Bool.true := by decide)
+      (hretShape : retTy.staticShapeOk = Bool.true := by decide) :
       InstSig Ω regions paramTys argVals retTy
         ((absIds.zip regions).map (fun (id, ρ) =>
           { absId := id
             regions := [ρ]
             vals := (A_in ρ).1 ++ (A_out ρ).1
             projs := (A_in ρ).2 ++ (A_out ρ).2
-            noPureShr := noPureShr }))
+            noPureShr := noPureShr }) ++
+         mkStaticOutAbs staticId (A_out staticRegion).1)
         v_out
   | mkNested {A_in A_out : RegionVar → List Val × List AbsProj}
       {A_in_dir A_in_nest : RegionVar → List Val}
@@ -1612,13 +1700,22 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hord : nestedArgMutOrderOk regions argVals paramTys = Bool.true := by decide)
       (pipeChildTys : RegionVar → List DataTy := fun _ => [])
       (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
-      (noPureShr : Bool := Bool.false) :
+      (noPureShr : Bool := Bool.false)
+      (staticId : AbsId :=
+        max (Ω.abs.foldl (fun m A => max m A.absId) 0) ((absIds ++ pipeIds).foldl max 0) + 1)
+      (hstaticDisj : staticId ∉ absIds ++ pipeIds := by decide)
+      (hstaticFresh : Ω.FreshAbsId staticId := by
+        first | exact State.freshAbsId_of_hasAbsId_false (by decide) | decide | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hparamShape : paramTys.all Ty.staticShapeOk = Bool.true := by decide)
+      (hretShape : retTy.staticShapeOk = Bool.true := by decide) :
       InstSig Ω regions paramTys argVals retTy
         (buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
           (outerRegionsOfInnerTys paramTys retTy)
           (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
           (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-          pipeChildTys outerEdgeTys noPureShr)
+          pipeChildTys outerEdgeTys noPureShr ++
+         mkStaticOutAbs staticId (A_out staticRegion).1)
         v_out
 
 /-- Stage 2b General DAG `InstSigDag`: standalone 1-constructor judgment supporting
@@ -1659,13 +1756,22 @@ inductive InstSigDag (Ω : State) (regions : List RegionVar) (paramTys : List Ty
       (pipeChildTys : RegionVar → List DataTy := fun _ => [])
       (outerEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
       (outlEdgeTys : RegionVar → RegionVar → List DataTy := fun _ _ => [])
-      (noPureShr : Bool := Bool.false) :
+      (noPureShr : Bool := Bool.false)
+      (staticId : AbsId :=
+        max (Ω.abs.foldl (fun m A => max m A.absId) 0) ((absIds ++ pipeIds).foldl max 0) + 1)
+      (hstaticDisj : staticId ∉ absIds ++ pipeIds := by decide)
+      (hstaticFresh : Ω.FreshAbsId staticId := by
+        first | exact State.freshAbsId_of_hasAbsId_false (by decide) | decide | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hparamShape : paramTys.all Ty.staticShapeOk = Bool.true := by decide)
+      (hretShape : retTy.staticShapeOk = Bool.true := by decide) :
       InstSigDag Ω regions paramTys argVals retTy outlives
         (buildDagAbsList regions (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
           (outerRegionsOfInnerDagTys paramTys retTy) outlives
           (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
           (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
-          pipeChildTys outerEdgeTys outlEdgeTys noPureShr)
+          pipeChildTys outerEdgeTys outlEdgeTys noPureShr ++
+         mkStaticOutAbs staticId (A_out staticRegion).1)
         v_out
 
 /-- Evaluate call argument operands left-to-right into values (`Ω₀ ⊢ \vec{op} ⇓ (\vec{v}, Ω_n)`). -/
@@ -1750,6 +1856,24 @@ theorem State.not_containsBorrowShrRes_of_hasBorrowShrRes_false {Ω : State} {�
     exact henv (id, v) hmem hbor
   · exact habs A hA hbor
 
+/-- Computable check for whether `borrow^r ℓ` (reserved borrow only) occurs anywhere in `Ω`. -/
+def State.hasBorrowRes (Ω : State) (ℓ : Loan) : Bool :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun p => p.2.containsBorrowRes ℓ) ||
+  Ω.abs.any (fun A => A.containsBorrowRes ℓ)
+
+theorem State.not_containsBorrowRes_of_hasBorrowRes_false {Ω : State} {ℓ : Loan}
+    (h : Ω.hasBorrowRes ℓ = Bool.false := by decide) : ¬ Ω.containsBorrowRes ℓ := by
+  simp only [State.hasBorrowRes, Bool.or_eq_false_iff, List.any_eq_false] at h
+  rcases h with ⟨henv, habs⟩
+  rintro (⟨id, v, hget, hbor⟩ | ⟨A, hA, hbor⟩)
+  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
+    exact henv (id, v) hmem hbor
+  · exact habs A hA hbor
+
+alias not_containsBorrowRes_of_hasBorrowRes_false :=
+  State.not_containsBorrowRes_of_hasBorrowRes_false
+
 /-- Computable check for whether `loan^s ℓ _` occurs anywhere in `Ω`. -/
 def State.hasLoanShr (Ω : State) (ℓ : Loan) : Bool :=
   (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun p => p.2.containsLoanShr ℓ) ||
@@ -1814,16 +1938,6 @@ theorem State.validSubstLoan_of_validSubstLoanBool {Ω : State} {ℓ : Loan}
   exact Or.inr ⟨State.containsLoanShr_of_hasLoanShr_true h.1.1,
     State.not_containsLoanMut_of_hasLoanMut_false h.1.2,
     State.not_containsBorrowMut_of_hasBorrowMut_false h.2⟩
-
-/-- Computable check for whether abstraction ID `absId` occurs in `Ω.abs`. -/
-def State.hasAbsId (Ω : State) (absId : AbsId) : Bool :=
-  Ω.abs.any (fun A => A.absId == absId)
-
-theorem State.freshAbsId_of_hasAbsId_false {Ω : State} {absId : AbsId}
-    (h : Ω.hasAbsId absId = Bool.false := by decide) : Ω.FreshAbsId absId := by
-  simp only [State.hasAbsId, List.any_eq_false] at h
-  rintro ⟨A, hA, rfl⟩
-  exact h A hA (beq_self_eq_true A.absId)
 
 /-- Enumerate all sub-holes rooted at `base` within a value `v`. -/
 def Val.allSubHoles (base : Hole) : Val → List Hole
@@ -2132,7 +2246,7 @@ end InternalLink
 inductive InitSym (fd : FunDecl) :
     List AbsId → (RegionVar → List Val × List AbsProj) → List Val → State → Prop where
   | mk {absIds : List AbsId} {A_ext A_out_params : RegionVar → List Val × List AbsProj}
-      {paramVals : List Val} {A_in : List RegionAbs}
+      {paramVals : List Val} {A_in : List RegionAbs} {staticId : AbsId}
       (hlenAbs : absIds.length = fd.regions.length)
       (hnodupAbs : absIds.Nodup)
       (hext : InitExternList State.empty (fd.params.map Prod.snd) A_ext)
@@ -2147,17 +2261,21 @@ inductive InitSym (fd : FunDecl) :
           regions := [ρ]
           vals := (A_ext ρ).1 ++ (A_out_params ρ).1
           projs := (A_ext ρ).2 ++ (A_out_params ρ).2
-          noPureShr := !fd.isPureShrCallee }))
+          noPureShr := !fd.isPureShrCallee }) ++
+        mkStaticOutAbs staticId (A_out_params staticRegion).1)
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hnested : fd.nestedInnerRegions = [] := by decide)
       (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
-      (houtlives : fd.outlives = [] := by decide) :
+      (houtlives : fd.outlives = [] := by decide)
+      (hstaticDisj : staticId ∉ absIds := by decide)
+      (hnoStaticReg : fd.regions.contains staticRegion = Bool.false := by decide)
+      (hparamShape : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true := by decide) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
   | mkNested {absIds pipeIds : List AbsId}
       {A_ext A_out_params : RegionVar → List Val × List AbsProj}
       {P_ext P_out_params : RegionVar → List AbsProj}
-      {paramVals : List Val} {A_in : List RegionAbs}
+      {paramVals : List Val} {A_in : List RegionAbs} {staticId : AbsId}
       (hnested : fd.nestedInnerRegions ≠ [])
       (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
       (hlenAbs : absIds.length = fd.regions.length)
@@ -2175,11 +2293,15 @@ inductive InitSym (fd : FunDecl) :
         fd.outerRegionsOfInner
         (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
         (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-        (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
+        (fun _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+        mkStaticOutAbs staticId (A_out_params staticRegion).1)
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by decide)
-      (houtlives : fd.outlives = [] := by decide) :
+      (houtlives : fd.outlives = [] := by decide)
+      (hstaticDisj : staticId ∉ absIds ++ pipeIds := by decide)
+      (hnoStaticReg : fd.regions.contains staticRegion = Bool.false := by decide)
+      (hparamShape : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true := by decide) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
 
 /-- Stage 2b General DAG `Init` judgment (`buildDagAbsList`), kept separate from `InitSym`. -/
@@ -2188,7 +2310,7 @@ inductive InitSymDag (fd : FunDecl) (absIds : List AbsId)
   | mk {pipeIds : List AbsId}
       {A_out_params : RegionVar → List Val × List AbsProj}
       {P_ext P_out_params : RegionVar → List AbsProj}
-      {paramVals : List Val} {A_in : List RegionAbs}
+      {paramVals : List Val} {A_in : List RegionAbs} {staticId : AbsId}
       (hdag : ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []))
       (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
       (hlenAbs : absIds.length = fd.regions.length)
@@ -2206,16 +2328,21 @@ inductive InitSymDag (fd : FunDecl) (absIds : List AbsId)
         fd.outerRegionsOfInnerDag fd.outlives
         (fun _ => []) (fun ρ => P_ext ρ ++ P_out_params ρ)
         (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2)
-        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee))
+        (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+        mkStaticOutAbs staticId (A_out_params staticRegion).1)
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
-      (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true := by decide) :
+      (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true := by decide)
+      (hstaticDisj : staticId ∉ absIds ++ pipeIds := by decide)
+      (hnoStaticReg : fd.regions.contains staticRegion = Bool.false := by decide)
+      (hparamShape : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true := by decide) :
       InitSymDag fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
 
 /-- `Final` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680 + Stage 1b `(pipe_ρ, main_ρ, Rem_ρ)`). -/
 inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
     (A_ext : RegionVar → List Val × List AbsProj) (Ω₀ Ω' : State) : State → Prop where
-  | mk {v_out : Val} {A_out_ret : RegionVar → List Val × List AbsProj} {A_sig : List RegionAbs}
+  | mk {v_out : Val} {A_out_ret : RegionVar → List Val × List AbsProj}
+      {A_sig : List RegionAbs} {staticId : AbsId}
       (hret₀ : ProjOutput Ω₀ fd.retTy v_out A_out_ret)
       (hret' : ProjOutput Ω' fd.retTy v_out A_out_ret)
       (hA_sig : A_sig = (absIds.zip fd.regions).map (fun (id, ρ) =>
@@ -2223,9 +2350,13 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
           regions := [ρ]
           vals := (A_out_ret ρ).1 ++ (A_ext ρ).1
           projs := (A_out_ret ρ).2 ++ (A_ext ρ).2
-          noPureShr := !fd.isPureShrCallee }))
+          noPureShr := !fd.isPureShrCallee }) ++
+        mkStaticOutAbs staticId (A_out_ret staticRegion).1)
       (hnested : fd.nestedInnerRegions = [] := by decide)
-      (houtlives : fd.outlives = [] := by decide) :
+      (houtlives : fd.outlives = [] := by decide)
+      (hstaticDisj : staticId ∉ absIds := by decide)
+      (hnoStaticReg : fd.regions.contains staticRegion = Bool.false := by decide)
+      (hretShape : fd.retTy.staticShapeOk = Bool.true := by decide) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
   | mkNested {pipeIds : List AbsId}
       {A_ext_pipe : RegionVar → List AbsProj}
@@ -2233,7 +2364,7 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
       {A_out_ret_main : RegionVar → List Val × List AbsProj}
       {A_out_ret_pipe : RegionVar → List AbsProj}
       {links : RegionVar → List InternalLink}
-      {A_sig : List RegionAbs}
+      {A_sig : List RegionAbs} {staticId : AbsId}
       (hnested : fd.nestedInnerRegions ≠ [])
       (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
       (hlenPipe : pipeIds.length = fd.nestedInnerRegions.length)
@@ -2254,7 +2385,11 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
         (fun ρ => A_out_ret_pipe ρ ++ A_ext_pipe ρ ++ (links ρ).flatMap (InternalLink.pipeProjs ρ))
         (fun ρ => (A_out_ret_main ρ).1 ++ (A_ext ρ).1 ++ (links ρ).flatMap InternalLink.mainVals)
         (fun ρ => (A_out_ret_main ρ).2 ++ (A_ext ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
-        (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
+        (fun _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+        mkStaticOutAbs staticId (A_out_ret_main staticRegion).1)
+      (hstaticDisj : staticId ∉ absIds ++ pipeIds := by decide)
+      (hnoStaticReg : fd.regions.contains staticRegion = Bool.false := by decide)
+      (hretShape : fd.retTy.staticShapeOk = Bool.true := by decide) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
 /-- Stage 2b General DAG `Final` judgment (`buildDagAbsList`), kept separate from `FinalSym`. -/
@@ -2267,7 +2402,7 @@ inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
       {A_out_ret_pipe : RegionVar → List AbsProj}
       {pipeLinks : RegionVar → List InternalLink}
       {outlLinks : RegionVar × RegionVar → List InternalLink}
-      {A_sig : List RegionAbs}
+      {A_sig : List RegionAbs} {staticId : AbsId}
       (hdag : ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []))
       (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
       (hlenPipe : pipeIds.length = fd.nestedInnerRegionsDag.length)
@@ -2278,7 +2413,7 @@ inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
       (hret₀ : ProjOutputDag Ω₀ fd.retTy v_out A_out_ret_main A_out_ret_pipe)
       (hret' : ProjOutputDag Ω' fd.retTy v_out A_out_ret_main A_out_ret_pipe)
       (hlinksValid : ∀ ρ ∈ fd.nestedInnerRegionsDag, ∀ l ∈ pipeLinks ρ,
-        fd.hasMutSignature = Bool.true ∨ (l.dataTy ρ).isSome = Bool.true)
+        fd.hasNonStaticMutSignature = Bool.true ∨ (l.dataTy ρ).isSome = Bool.true)
       (hlinkTys : ∀ ρ ∈ fd.nestedInnerRegionsDag,
         (pipeLinks ρ).filterMap (InternalLink.dataTy ρ) = fd.remSlotTysFor ρ)
       (houter_links : ∀ ρ, ρ ∉ fd.nestedInnerRegionsDag → pipeLinks ρ = [])
@@ -2308,7 +2443,7 @@ inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
           fd.outerRegionsOfInnerDag fd.outlives
         InternalLink.mutBeforeSymProjDag
           ((outlChildren r_long).flatMap (fun rs => outlLinks (rs, r_long))) = Bool.true := by decide)
-      (hnoMutRemEmpty : fd.hasMutSignature = Bool.false →
+      (hnoMutRemEmpty : fd.hasNonStaticMutSignature = Bool.false →
         fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = [] := by decide)
       (hA_sig : A_sig =
         let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag
@@ -2327,7 +2462,11 @@ inductive FinalSymDag (fd : FunDecl) (absIds : List AbsId)
             (outlChildren ρ).flatMap (fun rs => (outlLinks (rs, ρ)).flatMap (InternalLink.mainProjs rs)) ++
             (fd.regions.filter (fun rl => (outlChildren rl).contains ρ)).flatMap
               (fun rl => (outlLinks (ρ, rl)).flatMap (InternalLink.pipeProjs ρ)))
-          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)) :
+          (fun _ => []) (fun _ _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+        mkStaticOutAbs staticId (A_out_ret_main staticRegion).1)
+      (hstaticDisj : staticId ∉ absIds ++ pipeIds := by decide)
+      (hnoStaticReg : fd.regions.contains staticRegion = Bool.false := by decide)
+      (hretShape : fd.retTy.staticShapeOk = Bool.true := by decide) :
       FinalSymDag fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
 /-! ## Stage 1b Compatibility & Disjointness Lemmas -/

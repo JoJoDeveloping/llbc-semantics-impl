@@ -2965,9 +2965,6 @@ theorem mutexBorrowNew_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       rw [show (mutexBorrowNewExternOf b name).toSymbolicStub =
           (mutexNewSigOf (.refMut b .int) name).toSymbolicStub from rfl, hflat_sig]
       simp only [↓reduceIte]
-      have hmut_sig : (mutexNewSigOf (.refMut b .int) name).toSymbolicStub.hasMutSignature = Bool.true := by
-        simp [mutexNewSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-          toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
       match v_ret_llbc, hsym_ret with
       | .adt s_llbc_ret _ ownAux_ret vs_ret', .adt heq_ret hmv_ret hlen_ret _ =>
         have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC
@@ -2986,16 +2983,16 @@ theorem mutexBorrowNew_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         isplitl []
         · ipureintro
           refine ⟨hlen_ret_ty, rfl, rfl, hsz_ret_ty, htm_ret, ?_, ?_⟩
-          · change 0 = if (mutexNewSigOf (.refMut b .int) name).toSymbolicStub.hasMutSignature then 0 else 0
-            rw [hmut_sig]; rfl
+          · change 0 = if (mutexNewSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature then 0 else 0
+            cases (mutexNewSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature <;> rfl
           · simp only [mutexNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
               LLBCSharp.IrisWP.llbcShrLeaves]
             exact .nil
         isplitl [Hown_ret]; · iexact Hown_ret
         isplitl []; · dsimp only [List.map, LLBCSharp.IrisWP.rawShrTokBag]; ipureintro; trivial
         isplitl [HΨ]
-        · simp only [hmut_sig, ↓reduceIte]
-          imodintro; iexact HΨ
+        · cases (mutexNewSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature <;>
+            (simp only [↓reduceIte, Bool.false_eq_true]; imodintro; iexact HΨ)
         · simp [mutexNewSigOf, LLBC.FunSig.toSymbolicStub]
           ipureintro; trivial
 
@@ -3006,7 +3003,8 @@ theorem mutexBorrowLock_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     {lp : LinkedProgNested SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hadt : HasMutexBorrowAdtEnv (hlc := hlc) (GF := GF) lp.adtEnv)
     (b : LLBC.RegionVar) (hb0 : b ≠ 0) {name : String}
-    (hfind_sem : lp.fnEnv name = some (mutexBorrowLockExternOf b name).fSem) :
+    (hfind_sem : lp.fnEnv name = some (mutexBorrowLockExternOf b name).fSem)
+    (hbs : b ≠ LLBCSharp.staticRegion := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
     HasMutexBorrowMagicSpecs MSpecs →
     ExternFnBodySoundNested st MSpecs lp (mutexBorrowLockExternOf b name) := by
@@ -3143,12 +3141,12 @@ theorem mutexBorrowLock_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         rw [show (mutexBorrowLockExternOf b name).toSymbolicStub =
             (mutexLockSigOf (.refMut b .int) name).toSymbolicStub from rfl, hflat_sig]
         simp only [↓reduceIte]
-        have hmut_sig : (mutexLockSigOf (.refMut b .int) name).toSymbolicStub.hasMutSignature = Bool.true := by
-          simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-            toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
+        have hmut_sig : (mutexLockSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
+          simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasNonStaticMutSignature,
+            toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
             LLBC.TyList.hasMutBorrowsIn, LLBC.Ty.hasMutBorrowsIn,
             LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, LLBC.Ty.allRegions,
-            mutexGuardSpec, mutexSpec]
+            mutexGuardSpec, mutexSpec, hbs]
         have hproj_sig : (mutexLockSigOf (.refMut b .int) name).toSymbolicStub.hasProjSig = Bool.true := by
           simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,
             LLBCSharp.Ty.hasProjTy, toSymbolicTy, mutexGuardSpec, mutexSpec, LLBC.AdtSpec.hasBorrows,
@@ -3180,7 +3178,7 @@ theorem mutexBorrowLock_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         isplitl []
         · ipureintro
           refine ⟨hlen_ret_ty, rfl, rfl, hsz_ret_ty, htm_ret, ?_, hshr_ret_match⟩
-          change 1 = if (mutexLockSigOf (.refMut b .int) name).toSymbolicStub.hasMutSignature then 1 else 0
+          change 1 = if (mutexLockSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature then 1 else 0
           rw [hmut_sig]; rfl
         isplitl [Hown_ret]; · iexact Hown_ret
         isplitl []; · dsimp only [List.map, LLBCSharp.IrisWP.rawShrTokBag]; ipureintro; trivial
@@ -3295,7 +3293,8 @@ theorem guardBorrowDrop_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     {lp : LinkedProgNested SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hadt : HasMutexBorrowAdtEnv (hlc := hlc) (GF := GF) lp.adtEnv)
     (b : LLBC.RegionVar) (hb0 : b ≠ 0) {name : String}
-    (hfind_sem : lp.fnEnv name = some (guardBorrowDropExternOf b name).fSem) :
+    (hfind_sem : lp.fnEnv name = some (guardBorrowDropExternOf b name).fSem)
+    (hbs : b ≠ LLBCSharp.staticRegion := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
     HasMutexBorrowMagicSpecs MSpecs →
     ExternFnBodySoundNested st MSpecs lp (guardBorrowDropExternOf b name) := by
@@ -3423,12 +3422,12 @@ theorem guardBorrowDrop_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       rw [show (guardBorrowDropExternOf b name).toSymbolicStub =
           (guardDropSigOf (.refMut b .int) name).toSymbolicStub from rfl, hflat_sig]
       simp only [↓reduceIte]
-      have hmut_sig : (guardDropSigOf (.refMut b .int) name).toSymbolicStub.hasMutSignature = Bool.true := by
-        simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-          toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
+      have hmut_sig : (guardDropSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
+        simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasNonStaticMutSignature,
+          toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
           LLBC.TyList.hasMutBorrowsIn, LLBC.Ty.hasMutBorrowsIn,
           LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, LLBC.Ty.allRegions,
-          mutexGuardSpec]
+          mutexGuardSpec, hbs]
       have hproj_sig : (guardDropSigOf (.refMut b .int) name).toSymbolicStub.hasProjSig = Bool.true := by
         simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,
           LLBCSharp.Ty.hasProjTy, toSymbolicTy, mutexGuardSpec, LLBC.AdtSpec.hasBorrows,
@@ -3448,7 +3447,7 @@ theorem guardBorrowDrop_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       isplitl []
       · ipureintro
         refine ⟨rfl, rfl, rfl, rfl, htm_ret, ?_, hshr_ret_match⟩
-        change 1 = if (guardDropSigOf (.refMut b .int) name).toSymbolicStub.hasMutSignature then 1 else 0
+        change 1 = if (guardDropSigOf (.refMut b .int) name).toSymbolicStub.hasNonStaticMutSignature then 1 else 0
         rw [hmut_sig]; rfl
       isplitl []
       · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr

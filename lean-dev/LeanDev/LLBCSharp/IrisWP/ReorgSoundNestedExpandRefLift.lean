@@ -1173,7 +1173,8 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
       (regionAbsBorrowMutTys { A with vals := vals' }) (regionAbsBorrowMutTys A))
     (hbshr : ∀ ℓ', ({ A with vals := vals' } : RegionAbs).containsTopBorrowShrRes ℓ' = A.containsTopBorrowShrRes ℓ')
     (hlshr : ∀ ℓ', ({ A with vals := vals' } : RegionAbs).containsLoanShr ℓ' = A.containsLoanShr ℓ')
-    (htrip : ∀ ℓ_s p ℓ', NestedShrTriple vals' ℓ_s p ℓ' → NestedShrTriple A.vals ℓ_s p ℓ') :
+    (htrip : ∀ ℓ_s p ℓ', NestedShrTriple vals' ℓ_s p ℓ' → NestedShrTriple A.vals ℓ_s p ℓ')
+    (hnotStatic : A.isStatic = Bool.false) :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn
         extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L' S' S_sym' ρ' ctx q_req f_out { A with vals := vals' } extraOuts extraIn
@@ -1230,6 +1231,8 @@ private theorem OwnAbsEntryNested.update_insideSharedValue_eq_refChange
         (OwnAbsEntryNested.congr_env (GF := GF) (A := A) hback))) $$ HA
   irevert HA₁
   dsimp only [OwnAbsEntryNested]
+  have hA'_notStatic : A'.isStatic = Bool.false := hnotStatic
+  rw [hnotStatic, hA'_notStatic]; simp only [Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
   isplitl []
@@ -3084,7 +3087,10 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
               (edgesExtraShrOuts edges A_h.absId) (edgesExtraShrIns edges A_h.absId) $$ [HA]
           · rw [show A_mid.absId = A_h.absId from rfl]
             iapply (OwnAbsEntryNested.update_insideSharedValue_eq_refChange hL_old_h hS_old_h
-              (fun _ _ _ => rfl) rfl hmut_A.2 hbor_A hbr_A hls_A htrip_A)
+              (fun _ _ _ => rfl) rfl hmut_A.2 hbor_A hbr_A hls_A htrip_A
+              (Bool.eq_false_iff.mpr fun hs => not_isStaticAbsVal_of_lookup_symB hvl
+                (((RegionAbs.staticWFExt_iff A_h).mp (hwf.staticRegionsWF.staticWF_of_isStatic hA_h hs)).2.2.2.2
+                  v_r (List.mem_of_getElem? hidx))))
             iexact HA
           have hf_id_A : (f_abs A_h).absId = A_mid.absId := by
             dsimp only [f_abs, A_mid, RegionAbs.expandSymRef]; simp only [hAid_h, beq_self_eq_true, ↓reduceIte]; split <;> rfl

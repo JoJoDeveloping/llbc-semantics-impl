@@ -1302,10 +1302,22 @@ private theorem initSymWrapITree_taintAbsIds_n2 {E : Effect} (ids : List LLBCSha
           LLBCSharp.bindValSymsValITree (x.1.expandShrLoans Ω₀.abs) x.2 acc) k := by
       intro l k; induction l <;> simp [val_expandShrLoans_map_taintAbsOf_n2]
     dsimp only [LLBCSharp.initSymWrapITree, taintAbsIds_true]
+    have hfind_st : ∀ (As : List LLBCSharp.RegionAbs) (aid : LLBCSharp.AbsId),
+        ((As.map (taintAbsOf ids true)).find? (fun x => x.absId == aid)).any LLBCSharp.RegionAbs.isStatic =
+          (As.find? (fun x => x.absId == aid)).any LLBCSharp.RegionAbs.isStatic := by
+      intro As aid
+      induction As with
+      | nil => rfl
+      | cons A As ih =>
+        simp only [List.map_cons, List.find?_cons, taintAbsOf_absId]
+        cases A.absId == aid
+        · exact ih
+        · simp [Option.any, taintAbsOf_isStatic]
     rw [List.map_map]
     have hids : ((fun x : LLBCSharp.RegionAbs => x.absId) ∘ taintAbsOf ids true) =
         LLBCSharp.RegionAbs.absId := funext fun A => taintAbsOf_absId ids true A
     rw [hids, hfold]
+    simp only [hfind_st]
 
 private theorem adaptFinalBacksNestedAux_taintAbsIds_n2 {E : Effect}
     (ids : List LLBCSharp.AbsId) (b : Bool) (fd : LLBCSharp.FunDecl) (Ω₁ : LLBCSharp.State)
@@ -1345,14 +1357,25 @@ private theorem adaptFinalBacksNestedAux_taintAbsIds_n2 {E : Effect}
             · simp only [hperm, ih]
             · simp only [ih]
 
+private theorem stateRelITree_cast_kr_n2 {E : Effect} {R : Type} {Ω₀ Ω₁ : LLBCSharp.State}
+    {kr kr' kl : LLBCSharp.ContITree E R} (heq : kr' = kr)
+    (h : LLBCSharp.StateRelITree Ω₀ Ω₁ kr kl) :
+    LLBCSharp.StateRelITree Ω₀ Ω₁ kr' kl :=
+  heq ▸ h
+
 private theorem finalContNestedITree_taintAbsIds_n2 {E : Effect}
     (ids : List LLBCSharp.AbsId) (b : Bool) (fd : LLBCSharp.FunDecl) (Ω₀ Ω₁ : LLBCSharp.State) :
-    LLBCSharp.finalContNestedITree (E := E) fd ((taintAbsIds ids b Ω₀).abs.map LLBCSharp.RegionAbs.absId)
+    LLBCSharp.finalContNestedITree (E := E) fd
+        (((taintAbsIds ids b Ω₀).abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
         (taintAbsIds ids b Ω₁) =
-      LLBCSharp.finalContNestedITree (E := E) fd (Ω₀.abs.map LLBCSharp.RegionAbs.absId) Ω₁ := by
-  have hids : (taintAbsIds ids b Ω₀).abs.map LLBCSharp.RegionAbs.absId =
-      Ω₀.abs.map LLBCSharp.RegionAbs.absId := by
-    cases b <;> simp [taintAbsIds_true, List.map_map, Function.comp_def, taintAbsOf_absId]
+      LLBCSharp.finalContNestedITree (E := E) fd
+        ((Ω₀.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId) Ω₁ := by
+  have hids : ((taintAbsIds ids b Ω₀).abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId =
+      (Ω₀.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId := by
+    cases b
+    · rfl
+    · simp [taintAbsIds_true, List.filter_map, List.map_map, Function.comp_def,
+        taintAbsOf_isStatic, taintAbsOf_absId]
   rw [hids]
   funext ρ
   simp only [LLBCSharp.finalContNestedITree, LLBCSharp.adaptFinalBacksNested,
@@ -1400,7 +1423,7 @@ noncomputable def synthExitContsNested2 {E : Effect} {gfd : GFunDecl}
     List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let Ω₀_c := substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀
-  let allAbsIds_c := Ω₀_c.abs.map LLBCSharp.RegionAbs.absId
+  let allAbsIds_c := (Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId
   S.attach.map fun ⟨p, hp⟩ =>
     match h : p.1 with
     | .ret =>
@@ -1461,17 +1484,14 @@ private theorem finalSymGen_substNested2_of_noOuterLoan
       (taintAbsIds (List.map LLBCSharp.RegionAbs.absId
         (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
         (substGStateNested2 outerLoanOf gfd.tyParams θ Ω'))
-      (taintAbsIds (List.map LLBCSharp.RegionAbs.absId
-        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
-        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₁)) := by
-  cases hfin with
-  | mk hlenPipe hlenImp hnodupAll hpipe₀ hret₀ hret' hlinksOrder houter_links hA_sig hΩ₁ hrel =>
-    have hres := finalSymGen_substNested2 outerLoanOf hinj hinit
-      (.mk hlenPipe hlenImp hnodupAll hpipe₀ hret₀ hret' hlinksOrder houter_links hA_sig hΩ₁ hrel)
-      hwf hmimp_eq hdisj₀ hdisj' (fun σ ℓ h => hnr σ ℓ h)
-    have hfin_s := hres.2
-    rw [← hres.1, hΩ₁_eq, hΩ'_eq, ← hΩ₀_eq] at hfin_s
-    exact hfin_s
+    (taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+      (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+      (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₁)) := by
+  have hres := finalSymGen_substNested2 outerLoanOf hinj hinit hfin hwf hmimp_eq hdisj₀ hdisj'
+    (by cases hfin; exact fun σ ℓ h => hnr σ ℓ h)
+  have hfin_s := hres.2
+  rw [← hres.1, hΩ₁_eq, hΩ'_eq, ← hΩ₀_eq] at hfin_s
+  exact hfin_s
 
 /-- Top-level Stage 1b `BorrowChecksSemNested` theorem for 2-tier nested `&mut` inside `T`. -/
 theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
@@ -1485,17 +1505,23 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hdisj₀ : ExplicitLoansDisjoint outerLoanOf d.Ω₀Of)
     (hvalid : d.hevalOf.validNested2 outerLoanOf reorgHint relHint θ)
-    (hexit_v : GenDerivNested2ExitValid outerLoanOf finalHint θ d.hinitOf d.hexitOf) :
+    (hexit_v : GenDerivNested2ExitValid outerLoanOf finalHint θ d.hinitOf d.hexitOf)
+    (hfreshExtStatic : ∀ σ ℓ, ((d.A_extOf LLBCSharp.staticRegion).1.any (GVal.containsLoan ℓ)) = true →
+      outerLoanOf σ ≠ ℓ := by
+      intro _ _ hc
+      dsimp only [GenDeriv.A_extOf] at hc
+      (conv at hc => lhs; whnf)
+      cases hc) :
     LLBCSharp.BorrowChecksSemNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
       (synthGenFnSemNested2 outerLoanOf reorgHint relHint prog fnEnv θ d finalHint) := by
   have hwf_copy := hwf
-  obtain ⟨hval, _, _, _, _, _, hparamTvars, hretTvars, hparamExp, hretExp,
+  obtain ⟨hval, _, _, _, _, _, _, _, _, _,
     _, _, _, _, _, _, _, _, _, hout_imp, _⟩ := hwf_copy
   rcases d with ⟨hinit, heval, hexit⟩
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   dsimp only [GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf, GenDeriv.M_extOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf, GenDeriv.hinitOf,
-    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hdisj₀ hvalid hexit_v ⊢
+    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hdisj₀ hvalid hexit_v hfreshExtStatic ⊢
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := nested2AbsIds gfd θ absIds (initMainImpIds hinit)
   let A_ext_c := lowerNested2MainMap outerLoanOf gfd.tyParams θ A_ext M_ext
@@ -1512,23 +1538,17 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
   have hΩ₀_eq : Ω₀_t = taintAllNoPureShr true Ω₀_c :=
     taintAbsIds_eq_taintAllNoPureShr_of_subset (ids := ids) (b := true) (Ω := Ω₀_c)
       (fun A hA => List.mem_map_of_mem hA)
-  have hinit_raw := initSymGen_substNested2 outerLoanOf hinj hinit hwf hdisj₀
+  have hinit_raw := initSymGen_substNested2 outerLoanOf hinj hinit hwf hdisj₀ hfreshExtStatic
   have hinit_c : LLBCSharp.InitSym fd absIds_c A_ext_c paramVals_c Ω₀_t := hΩ₀_eq ▸ hinit_raw
   have hvs₀ := initSymGen_validAbsShapeNested2 hinit hwf
   have hnodup₀ := initSymGen_implicitProjSymsNodup hinit hout_imp
   have heval_c : LLBCSharp.SymEvalStmtITree prog fnEnv Ω₀_t fd.body S_t K_c e_body :=
     symEvalStmtGen_substNested2 outerLoanOf hinj reorgHint relHint prog fnEnv θ hval ids
       heval K_c hlenK hvalid hvs₀ hdisj₀ hnodup₀
-  have hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions :=
-    SubstInitFinal.mem_allRegions_params_substGFunDecl gfd θ
-      (fun p hp ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp (hparamExp p hp)) ρ hρ) hparamTvars
-  have hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions :=
-    SubstInitFinal.mem_allRegions_retTy_substGFunDecl gfd θ
-      (fun ρ hρ => (SubstInitFinal.explicitRegsIn_iff.mp hretExp) ρ hρ) hretTvars
   have hinv_S := symEvalStmtGen_preserves_invariants_n2 outerLoanOf reorgHint relHint θ
     heval hvalid hvs₀ hdisj₀ hnodup₀
   refine ⟨absIds_c, A_ext_c, paramVals_c, Ω₀_t, S_t, K_c, e_body,
-    hinit_c, heval_c, hlen_c, hparam_regs, hret_regs, ?_, ?_⟩
+    hinit_c, heval_c, hlen_c, hwf.regionsStaticWF, ?_, ?_⟩
   · intro args
     exact congrFun (initSymWrapITree_taintAbsIds_n2 ids true fd paramVals_c Ω₀_c e_body).symm
       (LLBCSharp.toDataTuple (fd.params.map Prod.snd) args)
@@ -1546,7 +1566,7 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
             | .ret =>
               let w := pickFinalRet finalHint hexit hp h
               synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalSymRelOf w.2)
-                (LLBCSharp.finalContNestedITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
+                (LLBCSharp.finalContNestedITree fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
                   (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))
             | _ => fun _ => ITree.panic)[i]'(by simp [hi_S]) := rfl
         rw [hk0, List.getElem_map, List.getElem_attach]
@@ -1578,18 +1598,12 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
         hdisj₀ hinv_exit.2.1 hv_ex.2.2 hΩ₀_eq hΩ'_eq hΩ₁_eq
       obtain ⟨hsr_raw, hsr_ok⟩ := stateRelGen_substNested2_taintOk outerLoanOf hinj hval
         (finalSymRelOf w.2) hv_ex.2.1 hinv_exit.1 hinv_exit.2.1 hinv_exit.2.2.1
-        (LLBCSharp.finalContNestedITree (E := E) fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
+        (LLBCSharp.finalContNestedITree (E := E) fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
           (substGStateNested2 outerLoanOf gfd.tyParams θ w.1)) ids
-      have hsr_taint := taintAbsIds_stateRelITree ids true hsr_ok
-      replace hsr_taint := (congrArg (fun kr =>
-        LLBCSharp.StateRelITree
-          (taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2))
-          (taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ w.1)) kr
-          (synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalSymRelOf w.2)
-            (LLBCSharp.finalContNestedITree (E := E) fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
-              (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))))
+      have hsr_taint := stateRelITree_cast_kr_n2
         (finalContNestedITree_taintAbsIds_n2 (E := E) ids true fd Ω₀_c
-          (substGStateNested2 outerLoanOf gfd.tyParams θ w.1)).symm).mp hsr_taint
+          (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))
+        (taintAbsIds_stateRelITree ids true hsr_ok)
       refine ⟨taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2),
         taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ w.1), ?_, hfin_raw, ?_⟩
       · rw [hS_get, hret]
@@ -1598,7 +1612,7 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
             | .ret =>
               let w := pickFinalRet finalHint hexit hp h
               synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalSymRelOf w.2)
-                (LLBCSharp.finalContNestedITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
+                (LLBCSharp.finalContNestedITree fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
                   (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))
             | _ => fun _ => ITree.panic)[i]'(by simp [hi_S]) := rfl
         rw [hk0, List.getElem_map, List.getElem_attach]
@@ -1619,12 +1633,18 @@ theorem borrowChecksSafeNested_of_genDeriv_nested2_with {E : Effect}
     (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
     (hdisj₀ : ExplicitLoansDisjoint outerLoanOf d.Ω₀Of)
     (hvalid : d.hevalOf.validNested2 outerLoanOf reorgHint relHint θ)
-    (hexit_v : GenDerivNested2ExitValid outerLoanOf finalHint θ d.hinitOf d.hexitOf) :
+    (hexit_v : GenDerivNested2ExitValid outerLoanOf finalHint θ d.hinitOf d.hexitOf)
+    (hfreshExtStatic : ∀ σ ℓ, ((d.A_extOf LLBCSharp.staticRegion).1.any (GVal.containsLoan ℓ)) = true →
+      outerLoanOf σ ≠ ℓ := by
+      intro _ _ hc
+      dsimp only [GenDeriv.A_extOf] at hc
+      (conv at hc => lhs; whnf)
+      cases hc) :
     BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
       (synthGenFnSemNested2 outerLoanOf reorgHint relHint prog fnEnv θ d finalHint) :=
   borrowChecksSafeNested_of_nested_compiled
     (borrowChecksSemNested_of_genDeriv_nested2_with outerLoanOf reorgHint relHint prog fnEnv θ
-      hinj hwf d finalHint hdisj₀ hvalid hexit_v)
+      hinj hwf d finalHint hdisj₀ hvalid hexit_v hfreshExtStatic)
 
 end Nested2Top
 

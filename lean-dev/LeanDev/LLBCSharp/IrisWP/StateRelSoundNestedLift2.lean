@@ -2649,11 +2649,13 @@ theorem stateRel_absEndSharedLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
     (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
     (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l)
-    (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false) {S_sym_ext : SymCtx} :
+    (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false)
+    (hnotTopStatic : h.insideStaticAbs Ω_l = Bool.true → h.insideSharedValue = Bool.true)
+    {S_sym_ext : SymCtx} :
     OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext ⊢
       |={M}=> ⌜NestedReorgBaseWF Ω_r ρ⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω_r ρ S_sym_ext := by
-  have hwf' := hwf.preserves_absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr
+  have hwf' := hwf.preserves_absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotTopStatic
   obtain ⟨aid, idx, A, v_r, v_r', _, hfind, hidx, hlt, hvl, hvu, rfl⟩ :=
     abs_lookup_update_of_insideAbs_true hinAbs hlook hupd
   have haid : aid = A.absId := (beq_iff_eq.mp (List.find?_some (p := fun B : RegionAbs => B.absId == aid) hfind)).symm
@@ -2805,7 +2807,8 @@ theorem stateRel_absEndSharedLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset
     simpa [optQpAdd_none_right] using h1
   ihave Htok_req := optShrTok_of_optQpLe γt L S ℓ hle_req $$ Htok
   ihave HA' := OwnAbsEntryNested.deposit_req_to_rawHeld (A := A) (A' := A') ℓ rfl hmutA hborA hbrTopA
-    hlsA rfl rfl (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl hvu (ShrSkelLe.endLoanShr ℓ v))) $$ Htok_req HA
+    hlsA rfl rfl (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl hvu (ShrSkelLe.endLoanShr ℓ v)))
+    rfl rfl (fun hs _ => hwf'.staticRegionsWF.staticWF_of_isStatic hmemA' hs) $$ Htok_req HA
   let fracsReq' : AbsId → FracMap := fun aid' =>
     if aid' == A.absId then (fun ℓ' => if ℓ' == ℓ then none else fracsReq aid' ℓ') else fracsReq aid'
   have hreq_A' : fracsReq' A.absId = fun ℓ' => if ℓ' == ℓ then none else fracsReq A.absId ℓ' := by
@@ -3194,7 +3197,8 @@ theorem stateRel_absEndSharedLoanDrop_nested_sound {γt : LLBC.ThreadId} {M : Co
     simpa [optQpAdd_none_right] using h1
   ihave Htok_req := optShrTok_of_optQpLe γt L S ℓ hle_req $$ Htok
   ihave HA' := OwnAbsEntryNested.deposit_req_to_rawHeld (A := A) (A' := A') ℓ rfl hmutA hborA hbrTopA
-    hlsA rfl rfl (fun _ _ _ ⟨z, hz, hT⟩ => ⟨z, hsub z hz, hT⟩) $$ Htok_req HA
+    hlsA rfl rfl (fun _ _ _ ⟨z, hz, hT⟩ => ⟨z, hsub z hz, hT⟩)
+    rfl rfl (fun hs _ => hwf'.staticRegionsWF.staticWF_of_isStatic hmemA' hs) $$ Htok_req HA
   let fracsReq' : AbsId → FracMap := fun aid' =>
     if aid' == A.absId then (fun ℓ' => if ℓ' == ℓ then none else fracsReq aid' ℓ') else fracsReq aid'
   have hreq_A' : fracsReq' A.absId = fun ℓ' => if ℓ' == ℓ then none else fracsReq A.absId ℓ' := by
@@ -3495,7 +3499,9 @@ private theorem stateRel_updateAbsVals_agree_nested_lift {γt : LLBC.ThreadId} {
   icases (OwnAbsListNested.focus_abs hnd hmemA).mp $$ Habs with ⟨HA, Hrest⟩
   icases OwnAbsEntryNested.extract_dom $$ HA with ⟨HA, ⟨%hq_dom, _⟩⟩
   ihave HA' := OwnAbsEntryNested.congr_abs (A := A) (A' := A')
-    rfl hmut hbor hbshrTop (fun ℓ hs => by rw [hlshr ℓ]; exact hq_dom ℓ hs) rfl rfl htrip $$ HA
+    rfl hmut hbor hbshrTop (fun ℓ hs => by rw [hlshr ℓ]; exact hq_dom ℓ hs) rfl rfl htrip
+    rfl rfl (fun hs _ => hwf'.staticRegionsWF.staticWF_of_isStatic
+      (List.mem_map.mpr ⟨A, hmemA, by simp [A']⟩) hs) $$ HA
   ihave Habs' := (OwnAbsListNested.updateAbsVals (vals' := vals') hnd hmemA).mpr $$ [HA' Hrest]
   · iframe HA' Hrest
   have hExt' : ExtSymCtxPin S_sym_ext S_sym Ω_r := fun σ sr hs => by
@@ -3612,7 +3618,7 @@ theorem stateRel_toSymbolic_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R :
     iapply (OwnStateNested.congr_env
       (fun σ' hnf => hρ_old σ' (fun he => hnf (he ▸ hfresh)))
       (fun id' _ _ _ => by simp [ρ', SemEnv.getVar, SemEnv.setVar, DataEnv.lookup?_set])
-      (fun _ _ => rfl))
+      (fun _ _ => by split <;> rfl))
     unfold OwnStateNested
     iexists edges
     isplitl []; · ipureintro; exact ⟨hp, hedges⟩

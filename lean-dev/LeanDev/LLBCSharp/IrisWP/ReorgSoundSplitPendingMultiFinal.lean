@@ -303,14 +303,19 @@ private theorem ownAbsEntryNested_getBack_some' {γt : LLBC.ThreadId} {M : CoPse
       ⌜(ρ.getBack A.absId).isSome = Bool.true⌝ ∗
         OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hv_back, %hq_req, %happlied_no, %hexIn_mem⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl []
-  · ipureintro; simp [hv_back]
-  · isplitl []; · iexact Hag
-    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-    isplitl []; · ipureintro; exact ⟨hv_back, hq_req, happlied_no, hexIn_mem⟩
-    iframe Hraw Hpsh Hpmh Hres Hinterp
+  cases A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hv_back, %hq_req, %happlied_no, %hexIn_mem⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl []
+    · ipureintro; simp [hv_back]
+    · isplitl []; · iexact Hag
+      iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+      isplitl []; · ipureintro; exact ⟨hv_back, hq_req, happlied_no, hexIn_mem⟩
+      iframe Hraw Hpsh Hpmh Hres Hinterp
+  · iintro ⟨#Hag, %v_back, %hv_back, %hrest⟩
+    isplitl []
+    · ipureintro; simp [hv_back]
+    · iframe Hag; iexists v_back; ipureintro; exact ⟨hv_back, hrest⟩
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem val_containsLoanShr_update_self_eq'' {u u₀ w u' : Val} {vh : ValHole}

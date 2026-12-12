@@ -576,29 +576,34 @@ theorem initSymGen_implicitProjSymsNodup {gfd : GFunDecl} {absIds : List LLBCSha
     (hout_imp : ∀ p ∈ gfd.implicitRegions, gfd.outerRegionsOfImplicit p.2 = []) :
     ImplicitProjSymsNodup Ω₀ := by
   cases hinit with
-  | @mk pipeIds mainImpIds A_out P_out M_out A_in _ _ _ _ _ _ hext hparams _ _ hA_in hΩ =>
+  | @mk pipeIds mainImpIds A_out P_out M_out A_in staticId _ _ _ _ _ _ hext hparams _ _ hA_in hΩ _ _ _ _ _ =>
     intro A hA himp
     have hΩ_abs : Ω₀.abs = A_in := by
       rw [hΩ]; simp [GState.pushAbsList, GState.setIdent]
     rw [hΩ_abs, hA_in] at hA
-    dsimp only [buildGenAbsList] at hA
-    rcases List.mem_append.mp hA with h_exp | h_imp
-    · rw [List.mem_map] at h_exp; obtain ⟨_, _, rfl⟩ := h_exp; cases himp
-    · rw [List.mem_flatMap] at h_imp; obtain ⟨r_tp, hr_tp, hmem⟩ := h_imp
-      rw [List.mem_map] at hr_tp; obtain ⟨q, hq, rfl⟩ := hr_tp
-      have hempty : (List.filterMap (fun ρ => Option.map Prod.fst
-          (List.find? (fun p => p.2 == ρ) (absIds.zip gfd.regions)))
-          (gfd.outerRegionsOfImplicit q.2)).isEmpty = true := by
-        simp [hout_imp q hq]
-      rw [hempty] at hmem
-      simp only [↓reduceIte, List.mem_singleton] at hmem
-      subst hmem; dsimp only
-      rcases initExternGenList_projSyms_nodup hext q.2 with ⟨hnd_b, hl_b, _⟩
-      rcases projOutputGenList_projSyms_nodup hparams q.2 with ⟨hb_l, hnd_l, _⟩
-      simp only [List.flatMap_nil, List.append_nil]
-      rw [filterMap_projBorrowsSym_append, hb_l, List.append_nil]
-      rw [filterMap_projLoansSym_append, hl_b, List.nil_append]
-      exact ⟨hnd_b, hnd_l⟩
+    rcases List.mem_append.mp hA with hA | hst
+    · dsimp only [buildGenAbsList] at hA
+      rcases List.mem_append.mp hA with h_exp | h_imp
+      · rw [List.mem_map] at h_exp; obtain ⟨_, _, rfl⟩ := h_exp; cases himp
+      · rw [List.mem_flatMap] at h_imp; obtain ⟨r_tp, hr_tp, hmem⟩ := h_imp
+        rw [List.mem_map] at hr_tp; obtain ⟨q, hq, rfl⟩ := hr_tp
+        have hempty : (List.filterMap (fun ρ => Option.map Prod.fst
+            (List.find? (fun p => p.2 == ρ) (absIds.zip gfd.regions)))
+            (gfd.outerRegionsOfImplicit q.2)).isEmpty = true := by
+          simp [hout_imp q hq]
+        rw [hempty] at hmem
+        simp only [↓reduceIte, List.mem_singleton] at hmem
+        subst hmem; dsimp only
+        rcases initExternGenList_projSyms_nodup hext q.2 with ⟨hnd_b, hl_b, _⟩
+        rcases projOutputGenList_projSyms_nodup hparams q.2 with ⟨hb_l, hnd_l, _⟩
+        simp only [List.flatMap_nil, List.append_nil]
+        rw [filterMap_projBorrowsSym_append, hb_l, List.append_nil]
+        rw [filterMap_projLoansSym_append, hl_b, List.nil_append]
+        exact ⟨hnd_b, hnd_l⟩
+    · dsimp only [mkStaticOutGAbs] at hst
+      split at hst
+      · cases hst
+      · rw [List.mem_singleton] at hst; subst hst; cases himp
 
 theorem implicitProjSymsNodup_setIdent {Ω : GState} (h : ImplicitProjSymsNodup Ω)
     (id : LLBCSharp.Ident) (v : GVal) : ImplicitProjSymsNodup (Ω.setIdent id v) := h

@@ -684,7 +684,7 @@ theorem good_wrap_static_accepted :
   simp only [List.mem_cons, List.not_mem_nil, or_false] at htp
   subst htp
   refine ⟨rfl, rfl, rfl, rfl, by decide, nofun, nofun, fun _ => rfl, nofun,
-    fun _ => rfl, fun _ => rfl, ?_, ?_⟩
+    fun _ => rfl, fun _ => rfl, ?_, ?_, rfl, nofun, fun _ => rfl, nofun⟩
   · intro ρ hρ
     cases hρ
   · intro tp' htp' hne

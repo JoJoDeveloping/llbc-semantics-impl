@@ -226,7 +226,7 @@ private theorem boolArg_flat_lwp
     (hfd_sym : (pureSafeLp (ofDeclProg prog) fnEnv).toSymbolicProg.findFun? fd.name =
       some (LLBCSharp.SafeFunDecl.ofDecl fd).toSymbolicFunDecl)
     (hflat : (LLBCSharp.toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true)
-    (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasMutSignature = Bool.false)
+    (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasNonStaticMutSignature = Bool.false)
     (hparams : fd.params = [("c", .bool)]) (hret : fd.retTy = .int)
     {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
     (hsem_eq : f_sem [.lit (.bool c)] =
@@ -271,9 +271,9 @@ private theorem boolArg_flat_lwp
   have hflat_sym : idx.fd.isStage1aFlatSig = Bool.true := by
     simpa [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
       LLBCSharp.FunDecl.isStage1aFlatSig, LLBCSharp.FunDecl.nestedInnerRegionsDag] using hflat
-  have hnoMut_sym : idx.fd.hasMutSignature = Bool.false := by
+  have hnoMut_sym : idx.fd.hasNonStaticMutSignature = Bool.false := by
     simpa [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
-      LLBCSharp.FunDecl.hasMutSignature] using hnoMut
+      LLBCSharp.FunDecl.hasNonStaticMutSignature] using hnoMut
   iintro #Hall
   ihave Hpre : @funSpecPreNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤
       lp.toSymbolicProg lp.fnEnv idx $$ []
@@ -342,7 +342,7 @@ theorem pl_adequate_int_boolArg_of_llbc_flat_itree_wp
     (hsig : ∀ d ∈ prog.map fun decl => LLBCSharp.SafeFunDecl.ofDecl decl,
       funDeclNestedSigWF d.toSymbolicFunDecl = Bool.true := by decide)
     (hflat : (LLBCSharp.toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true := by decide)
-    (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasMutSignature = Bool.false := by decide)
+    (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasNonStaticMutSignature = Bool.false := by decide)
     (hparams : fd.params = [("c", .bool)] := by rfl) (hret : fd.retTy = .int := by rfl)
     (hsym_sprog : LLBCSharp.SafeProg.toSymbolicProg (prog.map LLBCSharp.SafeFunDecl.ofDecl) =
       LLBCSharp.toSymbolicProg prog := by rfl) :

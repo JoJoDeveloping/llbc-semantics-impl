@@ -2780,7 +2780,7 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
   imodintro
   unfold funSpecPostNested
   have hflat : vecMutRefNewStub.isStage1aFlatSig = Bool.true := by decide
-  have hhas_mut : vecMutRefNewStub.hasMutSignature = Bool.true := rfl
+  have hhas_mut : vecMutRefNewStub.hasNonStaticMutSignature = Bool.true := by decide
   have hhas_proj : vecMutRefNewStub.hasProjSig = Bool.true := rfl
   dsimp only; rw [hflat, hhas_mut, hhas_proj]
   simp only [↓reduceIte]
@@ -2901,7 +2901,7 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
   imodintro
   unfold funSpecPostNested
   have hflat : vecMutRefFreeStub.isStage1aFlatSig = Bool.true := by decide
-  have hhas_mut : vecMutRefFreeStub.hasMutSignature = Bool.true := rfl
+  have hhas_mut : vecMutRefFreeStub.hasNonStaticMutSignature = Bool.true := by decide
   have hhas_proj : vecMutRefFreeStub.hasProjSig = Bool.true := rfl
   dsimp only; rw [hflat, hhas_mut, hhas_proj]
   simp only [↓reduceIte]
@@ -3417,7 +3417,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         unfold funSpecPostNested
         have hflat : vecMutRefGetMutStub.isStage1aFlatSig = Bool.false := by decide
         have hnest2 : vecMutRefGetMutStub.isStage1bNested2Sig = Bool.true := by decide
-        have hhas_mut : vecMutRefGetMutStub.hasMutSignature = Bool.true := rfl
+        have hhas_mut : vecMutRefGetMutStub.hasNonStaticMutSignature = Bool.true := by decide
         dsimp only; rw [hflat, hnest2, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
         let v_ret_llbc : LLBC.Val := .borrowMut ℓ_ret (.lit (.int x_cur))
         let hv_ret : DataVal := .lit (.int x_cur)
@@ -3689,7 +3689,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
   unfold funSpecPostNested
   have hflat : vecMutRefPushStub.isStage1aFlatSig = Bool.false := by decide
   have hnest2 : vecMutRefPushStub.isStage1bNested2Sig = Bool.true := by decide
-  have hhas_mut : vecMutRefPushStub.hasMutSignature = Bool.true := rfl
+  have hhas_mut : vecMutRefPushStub.hasNonStaticMutSignature = Bool.true := by decide
   dsimp only; rw [hflat, hnest2, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
   iexists .lit .unit, .lit .unit, [b_1_main, vecMutRefPipe0Back, b_0_main], [],
     vecMutRefResBor γ_slots (xs.length + 1), vecMutRefResLoan, vecMutRefRemAbs γt γ_slots (xs.length + 1), vecMutRefOuterEdge,

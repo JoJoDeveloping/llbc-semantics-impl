@@ -30,6 +30,15 @@ open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 section Helpers
 
+private theorem hasNonStaticMutSig_false_of_hasMutSig_false {fd : LLBCSharp.FunDecl}
+    (h : fd.hasMutSignature = false) : fd.hasNonStaticMutSignature = false := by
+  simp only [LLBCSharp.FunDecl.hasMutSignature, Bool.or_eq_false_iff, List.any_eq_false] at h
+  simp only [LLBCSharp.FunDecl.hasNonStaticMutSignature, Bool.or_eq_false_iff, List.any_eq_false]
+  refine ⟨⟨h.1.1, fun p hp hc =>
+    h.1.2 p hp (LLBCSharp.Ty.hasNonStaticMutBorrows_imp_hasMutBorrows hc)⟩, ?_⟩
+  exact Bool.eq_false_iff.mpr fun hc =>
+    Bool.false_ne_true (h.2.symm.trans (LLBCSharp.Ty.hasNonStaticMutBorrows_imp_hasMutBorrows hc))
+
 private theorem wp_mutex3Lock_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
@@ -70,15 +79,16 @@ private theorem wp_mutex3Lock_fSem {hlc : HasLC} {GF : BundledGFunctors}
       simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
         LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
         LLBC.TyList.hasMutBorrowsIn, mutexSpec, mutexGuardSpec, hm_any]
+    have hns := hasNonStaticMutSig_false_of_hasMutSig_false hfalse
     have her : LLBCSharp.EraseReturn SpecE (mutexLockSigOf τ name).toSymbolicStub = (Nat × Nat) := by
-      simp [LLBCSharp.EraseReturn, mutexLockSigOf, LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
-        LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
-        LLBC.ModelTy.LeanTy, mutexGuardSpec, mutexSpec, hm_any, LLBCSharp.eraseTy]
+      dsimp only [LLBCSharp.EraseReturn]
+      rw [hns]
+      simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+        LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, mutexGuardSpec, LLBCSharp.eraseTy]
     rw [hgen _ _ her]
     congr 1; funext p
     dsimp only [wrapReturnData]
-    rw [dite_eq_right (by simp [hfalse])]
+    rw [dite_eq_right (by simp [hns])]
     have hval : ∀ (A : Type) (h1 : A = eraseTy (mutexLockSigOf τ name).toSymbolicStub.retTy)
         (h2 : (Nat × Nat) = A) (q : Nat × Nat),
         toDataVal (mutexLockSigOf τ name).toSymbolicStub.retTy (cast h1 (cast h2 q)) =
@@ -142,15 +152,15 @@ private theorem wp_guardDrop_fSem {hlc : HasLC} {GF : BundledGFunctors}
       simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
         LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
         LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any]
+    have hns := hasNonStaticMutSig_false_of_hasMutSig_false hfalse
     have her : LLBCSharp.EraseReturn SpecE (guardDropSigOf τ name).toSymbolicStub = Unit := by
-      simp [LLBCSharp.EraseReturn, guardDropSigOf, LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
-        LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any,
-        LLBCSharp.eraseTy]
+      dsimp only [LLBCSharp.EraseReturn]
+      rw [hns]
+      simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTy]
     rw [hgen _ _ her]
     congr 1; funext _
     dsimp only [wrapReturnData]
-    rw [dite_eq_right (by simp [hfalse])]
+    rw [dite_eq_right (by simp [hns])]
     rfl
   rw [hsem, wpWith_bind_eq]
   have h1 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)

@@ -135,12 +135,13 @@ private theorem validTySubstMulti_choose_r2 (θ : TySubst)
     (h1 : (LLBCSharp.toSymbolicTy (θ 0)).noRefInRef = true)
     (h2 : (LLBCSharp.toSymbolicTy (θ 0)).flatMut = true)
     (h3 : (LLBCSharp.toSymbolicTy (θ 0)).isFlatSymForget = true)
-    (h4 : (LLBCSharp.toSymbolicTy (θ 0)).noRawPtrRegions = true) :
+    (h4 : (LLBCSharp.toSymbolicTy (θ 0)).noRawPtrRegions = true)
+    (h5 : (LLBCSharp.toSymbolicTy (θ 0)).containsRegion LLBCSharp.staticRegion = false := by decide) :
     ValidTySubstMulti Decls.chooseGenDecl.tyParams Decls.chooseGenDecl.regions θ := by
   intro tp htp
   simp only [Decls.chooseGenDecl, List.mem_singleton] at htp
   subst htp
-  refine ⟨h1, h2, h3, h4, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨h1, h2, h3, h4, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h5, fun h => by cases h⟩
   · intro h; cases h
   · intro h; cases h
   · intro h; cases h
@@ -165,7 +166,7 @@ private theorem choose_dagSubstWF_common (θ : TySubst)
     (hsig2 : let fd := (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true)
     (hsig3 : let fd := (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl
-      fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = [])
+      fd.hasNonStaticMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = [])
     (hsig4 : (substGFunDecl θ Decls.chooseGenDecl).toSymbolicFunDecl.isStage1bNested2Sig = false) :
     FunDeclDagSubstWFFanout Decls.chooseGenDecl θ := by
   refine ⟨hm, by decide, ?_, ?_, ?_, ?_, ?_,
@@ -173,7 +174,8 @@ private theorem choose_dagSubstWF_common (θ : TySubst)
     by simp [Decls.chooseGenDecl, SubstInitFinalDagFanout.explicitRegsIn], ?_,
     by decide, ?_,
     by simp [Decls.chooseGenDecl, SubstInitFinalDagFanout.adtTyArgsNoBorrows],
-    by decide, htvar, htvarRet, rfl, ?_, hsig1, hsig2, hsig3, hsig4⟩
+    by decide, htvar, htvarRet, rfl, ?_, hsig1, hsig2, hsig3, hsig4,
+    by decide, by decide, by decide, by decide, by decide, by decide⟩
   · intro tp htp _; simp only [Decls.chooseGenDecl, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; simp only [Decls.chooseGenDecl, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; simp only [Decls.chooseGenDecl, List.mem_singleton] at htp; subst htp;
@@ -668,7 +670,7 @@ private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
 local elab "cbv_norm_val " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
   let g ← Lean.Elab.Tactic.getMainGoal
   let tm ← Lean.Elab.Term.elabTerm stx none
-  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 1000000) do
+  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 250000) do
     match ← Lean.Meta.Tactic.Cbv.cbvEntry tm with
     | .step e' _ _ _ => g.assign e'
     | .rfl _ _ => g.assign tm
@@ -768,7 +770,7 @@ theorem mainChooseMixedSameReg_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
   have he_1 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainMixedB1_eq fnEnv) hk1) (by simpa using SymEvalContITree.consUnit he_2 (.nil _))
   have he_0 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainMixedB0_eq fnEnv) (mainMixedB0_app fnEnv _)) (by simpa using SymEvalContITree.consUnit he_1 (.nil _))
   exact borrowChecksSafeNested_of_flat_compiled ⟨_, _, [], mainMixedΩ₀, mainMixedBLastRes.1, mainMixedK, _,
-    initSym_of_initStateAuto? hinit, he_0, hlen, (fun _ h => by cases h), (fun _ h => by cases h), (fun _ => rfl), hbranches, rfl⟩
+    initSym_of_initStateAuto? hinit, he_0, hlen, (by decide), (fun _ => rfl), hbranches, rfl⟩
 
 private def mainShrB0 : LLBC.Stmt :=
   let (a, b, c, d) := (Var.of "a" .int, Var.of "b" .int, Var.of "c" .int, Var.of "d" .int)
@@ -840,7 +842,7 @@ theorem mainChooseSameShrPair_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
   have he_1 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainShrB1_eq fnEnv) hk1) (by simpa using SymEvalContITree.consUnit he_last (.nil _))
   have he_0 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainShrB0_eq fnEnv) (mainShrB0_app fnEnv _)) (by simpa using SymEvalContITree.consUnit he_1 (.nil _))
   exact borrowChecksSafeNested_of_flat_compiled ⟨_, _, [], mainShrΩ₀, mainShrBLastRes.1, mainShrK, _,
-    initSym_of_initStateAuto? hinit, he_0, hlen, (fun _ h => by cases h), (fun _ h => by cases h), (fun _ => rfl), hbranches, rfl⟩
+    initSym_of_initStateAuto? hinit, he_0, hlen, (by decide), (fun _ => rfl), hbranches, rfl⟩
 
 private theorem chooseSemDagFanout_indep (θ : TySubst)
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :

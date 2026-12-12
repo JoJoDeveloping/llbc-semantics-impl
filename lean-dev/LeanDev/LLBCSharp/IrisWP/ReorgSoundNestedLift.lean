@@ -1,4 +1,5 @@
 import LeanDev.LLBCSharp.IrisWP.OwnStateNested
+import LeanDev.LLBCSharp.IrisWP.StaticRegionsWFExt
 import LeanDev.LLBCSharp.IrisWP.OwnStateProj
 import LeanDev.LLBCSharp.IrisWP.PureReorgRelFacts
 import LeanDev.LLBCSharp.IrisWP.ITreeSemRules
@@ -138,18 +139,30 @@ theorem OwnAbsEntryNested.congr_abs {γt : LLBC.ThreadId} {M : CoPset}
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
     (htrip : ∀ ℓ_s p ℓ, NestedShrTriple A'.vals ℓ_s p ℓ → NestedShrTriple A.vals ℓ_s p ℓ := by
       intro _ _ _ h; exact h)
-    (hnoPure : A'.noPureShr = A.noPureShr := by rfl) :
+    (hnoPure : A'.noPureShr = A.noPureShr := by rfl)
+    (hregions : A'.regions = A.regions := by rfl)
+    (hstaticWF : A.isStatic = Bool.true → RegionAbs.staticWFExt A = Bool.true →
+      RegionAbs.staticWFExt A' = Bool.true := by
+      intro hs hwf; first | (have : A' = A := by rfl; rwa [this]) | exact Bool.noConfusion hs | assumption) :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A' extraOuts extraIn extraShrOuts extraShrIn := by
+  have hisStatic : A'.isStatic = A.isStatic := by simp [LLBCSharp.RegionAbs.isStatic, hregions]
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hlook, _, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinter⟩
-  isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag
-  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []
-  · ipureintro; rw [hid, hwaits]; exact ⟨hlook, hlshr, hdisj, hex⟩
-  iframe Hraw Hpsh Hpmh Hres
-  iapply (InterpAbsNested.congr_abs hid hmut hbor hbshr hprojs hwaits hnoPure) $$ Hinter
+  rw [hisStatic]
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hlook, _, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinter⟩
+    isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []
+    · ipureintro; rw [hid, hwaits]; exact ⟨hlook, hlshr, hdisj, hex⟩
+    iframe Hraw Hpsh Hpmh Hres
+    iapply (InterpAbsNested.congr_abs hid hmut hbor hbshr hprojs hwaits hnoPure) $$ Hinter
+  · iintro ⟨#Hag, %v_back, %hlook, %hq, %hf, %hwf, %heo, %hei, %heso, %hesi⟩
+    isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag
+    iexists v_back
+    ipureintro
+    exact ⟨hid ▸ hlook, hq, hf, hstaticWF hs hwf, heo, hei, heso, hesi⟩
 
 theorem OwnAbsEntryNested.extract_dom {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -162,9 +175,21 @@ theorem OwnAbsEntryNested.extract_dom {γt : LLBC.ThreadId} {M : CoPset}
        (∀ ℓ, (f_out ℓ).isSome = A.containsTopBorrowShrRes ℓ)⌝ := by
   refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
-  iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨_, %hq, _, _⟩, _, _, _, _, ⟨%hfout, _⟩⟩
-  ipureintro; exact ⟨hq, hfout⟩
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨_, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨_, %hq, _, _⟩, _, _, _, _, ⟨%hfout, _⟩⟩
+    ipureintro; exact ⟨hq, hfout⟩
+  · iintro ⟨_, %v_back, _, %hq, %hf, %hwf, _⟩
+    ipureintro
+    refine ⟨fun ℓ hsome => by simp [hq ℓ] at hsome, fun ℓ => ?_⟩
+    rw [hf ℓ]
+    have hv_ok := ((RegionAbs.staticWFExt_iff A).mp hwf).2.2.2.2
+    have hfalse : A.containsTopBorrowShrRes ℓ = Bool.false := by
+      simp only [LLBCSharp.RegionAbs.containsTopBorrowShrRes, List.any_eq_false]
+      intro v hv
+      have hst := hv_ok v hv
+      cases v <;> simp [LLBCSharp.Val.isStaticAbsVal] at hst <;> simp [LLBCSharp.Val.containsTopBorrowShrRes]
+    rw [hfalse]; rfl
 
 theorem OwnAbsListNested.congr_fracs {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -380,29 +405,35 @@ theorem OwnAbsEntryNested.move_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPset}
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
     (htrip : ∀ ℓ_s p ℓ, NestedShrTriple A'.vals ℓ_s p ℓ → NestedShrTriple A.vals ℓ_s p ℓ := by
       intro _ _ _ h; exact h)
-    (hnoPure : A'.noPureShr = A.noPureShr := by rfl) :
+    (hnoPure : A'.noPureShr = A.noPureShr := by rfl)
+    (hregions : A'.regions = A.regions := by rfl) :
     let q_req' : FracMap := fun ℓ' => if ℓ' == ℓ then none else q_req ℓ'
     optShrTok (GF := GF) γt L S ℓ (some q) -∗
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn -∗
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req' f_out A' extraOuts extraIn extraShrOuts extraShrIn := by
   intro q_req'
+  have hisStatic : A'.isStatic = A.isStatic := by simp [LLBCSharp.RegionAbs.isStatic, hregions]
   dsimp only [optShrTok, OwnAbsEntryNested]
-  iintro ⟨%a_pl, %u_pl, %hv_s, %hS, Hshr, #Haddr⟩
-    ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-      ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag
-  iexists v_back, ((L ℓ, q, u_pl) :: rawHeld), appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []
-  · ipureintro; refine ⟨by rw [hid]; exact hlook, fun ℓ' hs => ?_, by rw [hid, hwaits]; exact hdisj, by rw [hwaits]; exact hex⟩
-    by_cases hne : ℓ' = ℓ
-    · subst hne; simp [q_req'] at hs
-    · exact hlshr ℓ' hne (hq ℓ' (by simpa [q_req', hne] using hs))
-  isplitl [Hshr Haddr Hraw]
-  · dsimp only [rawShrTokBag, rawShrTok]
-    isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
-    · iexact Hraw
-  iframe Hpsh Hpmh Hres
-  iapply (InterpAbsNested.move_req_to_rawHeld (GF := GF) hS hqℓ hid hmut hbor hbshr hprojs hwaits hnoPure) $$ Hinterp
+  rw [hisStatic]
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨%a_pl, %u_pl, %hv_s, %hS, Hshr, #Haddr⟩
+      ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+        ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl []; · iapply (TriplesAddrAgree.mono htrip) $$ Hag
+    iexists v_back, ((L ℓ, q, u_pl) :: rawHeld), appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []
+    · ipureintro; refine ⟨by rw [hid]; exact hlook, fun ℓ' hs => ?_, by rw [hid, hwaits]; exact hdisj, by rw [hwaits]; exact hex⟩
+      by_cases hne : ℓ' = ℓ
+      · subst hne; simp [q_req'] at hs
+      · exact hlshr ℓ' hne (hq ℓ' (by simpa [q_req', hne] using hs))
+    isplitl [Hshr Haddr Hraw]
+    · dsimp only [rawShrTokBag, rawShrTok]
+      isplitl [Hshr Haddr]; · iexists a_pl; iframe Hshr Haddr
+      · iexact Hraw
+    iframe Hpsh Hpmh Hres
+    iapply (InterpAbsNested.move_req_to_rawHeld (GF := GF) hS hqℓ hid hmut hbor hbshr hprojs hwaits hnoPure) $$ Hinterp
+  · iintro _ ⟨_, %v_back, _, %hq, _⟩
+    exfalso; rw [hq ℓ] at hqℓ; cases hqℓ
 
 theorem OwnAbsEntryNested.deposit_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -419,7 +450,11 @@ theorem OwnAbsEntryNested.deposit_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPs
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
     (htrip : ∀ ℓ_s p ℓ, NestedShrTriple A'.vals ℓ_s p ℓ → NestedShrTriple A.vals ℓ_s p ℓ := by
       intro _ _ _ h; exact h)
-    (hnoPure : A'.noPureShr = A.noPureShr := by rfl) :
+    (hnoPure : A'.noPureShr = A.noPureShr := by rfl)
+    (hregions : A'.regions = A.regions := by rfl)
+    (hstaticWF : A.isStatic = Bool.true → RegionAbs.staticWFExt A = Bool.true →
+      RegionAbs.staticWFExt A' = Bool.true := by
+      intro hs hwf; first | (have : A' = A := by rfl; rwa [this]) | exact Bool.noConfusion hs | assumption) :
     let q_req' : FracMap := fun ℓ' => if ℓ' == ℓ then none else q_req ℓ'
     optShrTok (GF := GF) γt L S ℓ (q_req ℓ) -∗
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn -∗
@@ -427,7 +462,7 @@ theorem OwnAbsEntryNested.deposit_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPs
   intro q_req'
   cases hqℓ : q_req ℓ with
   | some q =>
-    exact OwnAbsEntryNested.move_req_to_rawHeld hqℓ hid hmut hbor hbshr hlshr hprojs hwaits htrip hnoPure
+    exact OwnAbsEntryNested.move_req_to_rawHeld hqℓ hid hmut hbor hbshr hlshr hprojs hwaits htrip hnoPure hregions
   | none =>
     have hfeq : q_req' = q_req := by
       funext ℓ'; by_cases h : ℓ' = ℓ <;> simp [q_req', hqℓ, h]
@@ -435,7 +470,8 @@ theorem OwnAbsEntryNested.deposit_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPs
     iintro _ HA
     icases OwnAbsEntryNested.extract_dom $$ HA with ⟨HA, ⟨%hq, _⟩⟩
     iapply (OwnAbsEntryNested.congr_abs hid hmut hbor hbshr (fun ℓ' hs =>
-      hlshr ℓ' (fun heq => by subst heq; simp [hqℓ] at hs) (hq ℓ' hs)) hprojs hwaits htrip hnoPure) $$ HA
+      hlshr ℓ' (fun heq => by subst heq; simp [hqℓ] at hs) (hq ℓ' hs)) hprojs hwaits htrip hnoPure
+      hregions hstaticWF) $$ HA
 
 theorem InterpAbsNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     {L L' : LLBCSharp.Loan → LLBC.Loan} {S S' : ShrCtx} {S_sym : SymCtx} {ctx : NestedResCtx GF}
@@ -538,7 +574,11 @@ theorem OwnAbsEntryNested.precompose_req_ag {γt : LLBC.ThreadId} {M : CoPset}
     (hL_bor : ∀ p ∈ regionAbsBorrowMutTys A, L' p.1 = L p.1 := by intros; rfl)
     (hL_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ := by intros; rfl)
     (hS_out : ∀ ℓ, A.containsTopBorrowShrRes ℓ = Bool.true → S' ℓ = S ℓ := by intros; rfl)
-    (hnoPure : A'.noPureShr = A.noPureShr := by rfl) :
+    (hnoPure : A'.noPureShr = A.noPureShr := by rfl)
+    (hregions : A'.regions = A.regions := by rfl)
+    (hstatic : A.isStatic = Bool.true →
+      RegionAbs.staticWFExt A' = Bool.true ∧ ((∀ ℓ, q_req ℓ = none) → ∀ ℓ, q_req' ℓ = none) := by
+      intro hs; exfalso; first | exact Bool.noConfusion hs | simp_all) :
     (∀ ls_in',
       ⌜ls_in'.Nodup ∧ ∀ ℓ, (q_req' ℓ).isSome = Bool.true → ℓ ∈ ls_in'⌝ -∗
       shrTokBag (GF := GF) γt L' S' q_req' ls_in' ={M}=∗
@@ -548,16 +588,25 @@ theorem OwnAbsEntryNested.precompose_req_ag {γt : LLBC.ThreadId} {M : CoPset}
     (TriplesAddrAgree L S (NestedShrTriple A.vals) -∗ TriplesAddrAgree L' S' (NestedShrTriple A'.vals)) -∗
     OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn -∗
     OwnAbsEntryNested γt M L' S' S_sym ρ ctx q_req' f_out A' extraOuts extraIn extraShrOuts extraShrIn := by
+  have hisStatic : A'.isStatic = A.isStatic := by simp [LLBCSharp.RegionAbs.isStatic, hregions]
   dsimp only [OwnAbsEntryNested]
-  iintro Hpre Hag_tr ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hlook, _, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl [Hag_tr]; · iapply Hag_tr $$ Hag
-  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []
-  · ipureintro; rw [hid, hwaits]; exact ⟨hlook, hlshr, hdisj, hex⟩
-  iframe Hraw Hpsh Hpmh Hres
-  iapply (InterpAbsNested.precompose_req hid hmut hbor hbshr hprojs hwaits hL_mut hL_bor hL_out hS_out hnoPure) $$
-    Hpre Hinterp
+  rw [hisStatic]
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro Hpre Hag_tr ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hlook, _, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl [Hag_tr]; · iapply Hag_tr $$ Hag
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []
+    · ipureintro; rw [hid, hwaits]; exact ⟨hlook, hlshr, hdisj, hex⟩
+    iframe Hraw Hpsh Hpmh Hres
+    iapply (InterpAbsNested.precompose_req hid hmut hbor hbshr hprojs hwaits hL_mut hL_bor hL_out hS_out hnoPure) $$
+      Hpre Hinterp
+  · iintro _Hpre Hag_tr ⟨#Hag, %v_back, %hlook, %hq, %hf, _hwf, %heo, %hei, %heso, %hesi⟩
+    obtain ⟨hwf', hq'⟩ := hstatic hs
+    isplitl [Hag_tr]; · iapply Hag_tr $$ Hag
+    iexists v_back
+    ipureintro
+    exact ⟨hid ▸ hlook, hq' hq, hf, hwf', heo, hei, heso, hesi⟩
 
 theorem OwnAbsEntryNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     {L L' : LLBCSharp.Loan → LLBC.Loan} {S S' : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -578,7 +627,11 @@ theorem OwnAbsEntryNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     (htrip : ∀ ℓ_s p ℓ, NestedShrTriple A'.vals ℓ_s p ℓ →
       ∃ ℓ_s₀ ℓ₀, NestedShrTriple A.vals ℓ_s₀ p ℓ₀ ∧ L' ℓ_s = L ℓ_s₀ ∧ L' ℓ = L ℓ₀ ∧ S' ℓ_s = S ℓ_s₀ := by
       intro ℓ_s p ℓ h; exact ⟨ℓ_s, ℓ, h, rfl, rfl, rfl⟩)
-    (hnoPure : A'.noPureShr = A.noPureShr := by rfl) :
+    (hnoPure : A'.noPureShr = A.noPureShr := by rfl)
+    (hregions : A'.regions = A.regions := by rfl)
+    (hstatic : A.isStatic = Bool.true →
+      RegionAbs.staticWFExt A' = Bool.true ∧ ((∀ ℓ, q_req ℓ = none) → ∀ ℓ, q_req' ℓ = none) := by
+      intro hs; exfalso; first | exact Bool.noConfusion hs | simp_all) :
     (∀ ls_in',
       ⌜ls_in'.Nodup ∧ ∀ ℓ, (q_req' ℓ).isSome = Bool.true → ℓ ∈ ls_in'⌝ -∗
       shrTokBag (GF := GF) γt L' S' q_req' ls_in' ={M}=∗
@@ -592,7 +645,7 @@ theorem OwnAbsEntryNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
       TriplesAddrAgree L' S' (NestedShrTriple A'.vals)) $$ []
   · iintro #Hag; iapply (TriplesAddrAgree.transfer htrip) $$ Hag
   iapply (OwnAbsEntryNested.precompose_req_ag hid hmut hbor hbshr hlshr hprojs hwaits
-    hL_mut hL_bor hL_out hS_out hnoPure) $$ Hpre Htr HA
+    hL_mut hL_bor hL_out hS_out hnoPure hregions hstatic) $$ Hpre Htr HA
 
 theorem OwnAbsEntryNested.carve_subloan_from_pool {γt : LLBC.ThreadId} {M : CoPset}
     {L L' : LLBCSharp.Loan → LLBC.Loan} {S S' : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -613,7 +666,10 @@ theorem OwnAbsEntryNested.carve_subloan_from_pool {γt : LLBC.ThreadId} {M : CoP
     (hS_old : ∀ ℓ, A.containsLoan ℓ = Bool.true → S' ℓ = S ℓ)
     (hprojs : A'.projs = A.projs := by rfl)
     (hwaits : A'.waitsOn = A.waitsOn := by rfl)
-    (hnoPure : A'.noPureShr = A.noPureShr := by rfl) :
+    (hnoPure : A'.noPureShr = A.noPureShr := by rfl)
+    (hregions : A'.regions = A.regions := by rfl)
+    (hstatic : A.isStatic = Bool.true → RegionAbs.staticWFExt A' = Bool.true ∧ q_use_new = none := by
+      intro hs; exfalso; first | exact Bool.noConfusion hs | simp_all) :
     let q_req' : FracMap := FracMap.add
       (fun ℓ => if ℓ == ℓ_new then q_use_new else none)
       (FracMap.sub q_req (fun ℓ => if ℓ == ℓ_out then q_use_out else none))
@@ -641,11 +697,22 @@ theorem OwnAbsEntryNested.carve_subloan_from_pool {γt : LLBC.ThreadId} {M : CoP
         | none => simp [hqℓ] at hs
         | some _ => rfl
       · rw [hq'_other ℓ h₁ h₂] at hs; exact hs
+  have hstatic_req : A.isStatic = Bool.true →
+      RegionAbs.staticWFExt A' = Bool.true ∧ ((∀ ℓ, q_req ℓ = none) → ∀ ℓ, q_req' ℓ = none) := by
+    intro hs
+    obtain ⟨hwf', hnew_none⟩ := hstatic hs
+    refine ⟨hwf', fun hq ℓ => ?_⟩
+    by_cases h₁ : ℓ = ℓ_new
+    · subst h₁; rw [hq'_new, hnew_none]
+    · by_cases h₂ : ℓ = ℓ_out
+      · subst h₂; rw [hq'_out, hq ℓ]; simp [optQpSub]
+      · rw [hq'_other ℓ h₁ h₂, hq ℓ]
   iapply (OwnAbsEntryNested.precompose_req_ag hid hmut hbor hbshr hlshr' hprojs hwaits
     (fun p hp => hL_old p.1 (mem_regionAbsLoanMutTys_containsLoan hp))
     (fun p hp => hL_old p.1 (mem_regionAbsBorrowMutTys_containsLoan hp))
     (fun ℓ hb => hL_old ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes hb))
-    (fun ℓ hb => hS_old ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes hb)) hnoPure) $$ [Hwand] Hag_tr HA
+    (fun ℓ hb => hS_old ℓ (regionAbs_containsLoan_of_containsTopBorrowShrRes hb))
+    hnoPure hregions hstatic_req) $$ [Hwand] Hag_tr HA
   iintro %ls_in' ⟨%hnodup_in', %hcov_in'⟩ Hbag'
   icases shrTokBag_extract_opt γt L' S' (f := q_req') ℓ_new hnodup_in' hcov_in' $$ Hbag' with
     ⟨Htok_new, Hbag_no_new⟩
@@ -826,14 +893,16 @@ theorem OwnAbsEntryNested.of_shareSymRel {γt : LLBC.ThreadId} {M : CoPset}
       OwnAbsEntryNested γt M L S S_sym' ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn := by
   obtain ⟨hsi, hso, hmi, hmo⟩ := absProj_shareSymRel_lemmas (γt := γt) hrel
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    %hpure, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl []; · iexact Hag
-  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []; · ipureintro; exact hpure
-  iframe Hraw Hpsh Hpmh Hres
-  iapply (InterpAbsNested.of_symRel_core (hsi A.projs).2 (hso A.projs).1
-    (fun hvs => (hmi A.projs hvs).2) (fun hvs => (hmo A.projs hvs).1)) $$ Hinterp
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      %hpure, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl []; · iexact Hag
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []; · ipureintro; exact hpure
+    iframe Hraw Hpsh Hpmh Hres
+    iapply (InterpAbsNested.of_symRel_core (hsi A.projs).2 (hso A.projs).1
+      (fun hvs => (hmi A.projs hvs).2) (fun hvs => (hmo A.projs hvs).1)) $$ Hinterp
+  · exact .rfl
 
 theorem OwnAbsListNested.of_shareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
@@ -859,17 +928,19 @@ theorem OwnAbsEntryNested.of_unshareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn ⊢
       OwnAbsEntryNested γt M L S S_sym' ρ ctx q_req f_out A extraOuts extraIn extraShrOuts extraShrIn := by
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    %hpure, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
-  isplitl []; · iexact Hag
-  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []; · ipureintro; exact hpure
-  iframe Hraw Hpsh Hpmh Hres
-  iapply (InterpAbsNested.of_symRel_core
-    (absProjShrInputs_of_unshareSymRel hrel A.projs).2
-    (absProjShrOutputs_of_unshareSymRel hrel A.projs).1
-    (fun hvs => (absProjMutInputs_of_unshareSymRel hrel A.projs hvs).2)
-    (fun hvs => (absProjMutOutputs_of_unshareSymRel hrel A.projs hvs).1)) $$ Hinterp
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      %hpure, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
+    isplitl []; · iexact Hag
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []; · ipureintro; exact hpure
+    iframe Hraw Hpsh Hpmh Hres
+    iapply (InterpAbsNested.of_symRel_core
+      (absProjShrInputs_of_unshareSymRel hrel A.projs).2
+      (absProjShrOutputs_of_unshareSymRel hrel A.projs).1
+      (fun hvs => (absProjMutInputs_of_unshareSymRel hrel A.projs hvs).2)
+      (fun hvs => (absProjMutOutputs_of_unshareSymRel hrel A.projs hvs).1)) $$ Hinterp
+  · exact .rfl
 
 theorem OwnAbsListNested.of_unshareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
@@ -910,6 +981,7 @@ structure NestedReorgBaseWF {Eff : LeanDev.ITree.Effect} (Ω : State) (ρ : SemE
   pendingProjWF : Ω.PendingProjWF
   pendingProjSlotWF : Ω.PendingProjSlotWF
   absNoNestedRef : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true
+  staticRegionsWF : Ω.StaticRegionsWF
 
 theorem absNoNestedRef_of_update {Ω Ω' : State} {h : Hole} {w : Val}
     (hall : Ω.AllUniqueAbs) (hupd : Ω.update h w = some Ω')
@@ -1158,7 +1230,8 @@ theorem NestedReorgBaseWF.preserves_expandPair {Eff : LeanDev.ITree.Effect} {m :
     hreorg.preserves_waitsOnWF hwf.waitsOnWF, ?_,
     hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF,
     absNoNestedRef_of_update hwf.wf.allUniqueAbs hupd hwf.absNoNestedRef
-      (fun _ => ⟨rfl, fun _ _ _ => rfl⟩)⟩
+      (fun _ => ⟨rfl, fun _ _ _ => rfl⟩),
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · rcases stateContainsSymWithTy_of_update hwf.wf.allUniqueAbs hupd hc with hold | hnew
     · have hcs : Ω.containsSym σ' := by
         rcases hold with ⟨id, u, hg, hu⟩ | ⟨A, hA, u, hu, hu'⟩
@@ -1200,22 +1273,24 @@ theorem NestedReorgBaseWF.preserves_endMutBorrow {Eff : LeanDev.ITree.Effect}
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
       ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
     (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false)
+    (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false)
     (hρ : ∀ σ, ρ'.getVar (.sym σ) = ρ.getVar (.sym σ)) :
     NestedReorgBaseWF Ω' ρ' := by
   let k : ContITree Eff Unit := fun _ => LeanDev.ITree.ITree.ret ()
   have hreorg : ReorgITreeM (E := Eff) .llbcSharp Ω Ω' k (applyReorgEndMutITree Ω h_loan h_borrow k) :=
     .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending
-      hnonNestedSlot
+      hnonNestedSlot hnotStatic
   obtain ⟨h1, h2, h3, h4, h5⟩ := hwf.to_step_loanShr (hreorg := hreorg)
     (.endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending
-      hnonNestedSlot)
+      hnonNestedSlot hnotStatic)
   have hall₁ : Ω₁.AllUniqueAbs := by
     unfold State.AllUniqueAbs; rw [State.abs_map_absId_update hupd₁]; exact hwf.wf.allUniqueAbs
   refine ⟨h1, h2, h3, h4, h5, StateSymWT.congr_env_nonSym (fun σ τ' hc => ?_) hρ,
     hwf.projWF.preserves_endMutBorrow hwf.wf.allUniqueAbs hloan hbor hnotInAbs hvalid hupd₁ hupd₂ hplain_abs,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF,
     ReorgITreeM.endMutBorrow_preserves_pendingProjWF hloan hbor hnotInAbs hvalid hupd₁ hupd₂ huniq hnoPending hwf.pendingProjWF,
-    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_⟩
+    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · rcases stateContainsSymWithTy_of_update hall₁ hupd₂ hc with hc₁ | hv'
     · rcases stateContainsSymWithTy_of_update hwf.wf.allUniqueAbs hupd₁ hc₁ with h₀ | hbot
       · exact hwf.symWT σ τ' h₀
@@ -1265,15 +1340,16 @@ theorem NestedReorgBaseWF.preserves_endAbstraction {Eff : LeanDev.ITree.Effect} 
     (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.isStatic = Bool.false)
     (hsym_pairs : ∀ p ∈ pairs, ∃ hv, ρ_out.getVar (.sym p.2.1) = some hv ∧
       DataValHasTy hv (eraseTyData p.2.2))
     (hsym_old : ∀ σ, ¬ (Ω.removeAbs A.absId).FreshSym σ →
       ρ_out.getVar (.sym σ) = ρ.getVar (.sym σ)) :
     NestedReorgBaseWF Ω' ρ_out := by
   have hreorg : ReorgITreeM (E := Eff) m Ω Ω' k (applyReorgEndAbsITree A links pairs k_shr) :=
-    .endAbstraction hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq
+    .endAbstraction hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq hnotStatic
   obtain ⟨h1, h2, h3, h4, h5⟩ := hwf.to_step_loanShr (hreorg := hreorg)
-    (.endAbstraction hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq)
+    (.endAbstraction hm hA hnoLoans hwaits hnoWaiter hrel hrelProjs hshr huniq hnotStatic)
   refine ⟨h1, h2, h3, h4, h5, fun σ' τ' hc => ?_,
     hwf.projWF.preserves_endAbstraction hwf.wf.allUniqueAbs hA hnoLoans hrel hrelProjs,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF,
@@ -1282,7 +1358,8 @@ theorem NestedReorgBaseWF.preserves_endAbstraction {Eff : LeanDev.ITree.Effect} 
     absNoNestedRef_of_releaseAbsProjsI
       (absNoNestedRef_of_releaseAbsValsI
         (fun B hB w hw => hwf.absNoNestedRef B (List.mem_filter.mp hB).1 w hw) hrel)
-      hrelProjs⟩
+      hrelProjs,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · have hc_mid : stateContainsSymWithTy Ω_mid σ' τ' := by
       rcases hc with ⟨id, w, hg, hw⟩ | ⟨B, hB, v, hv, hcv⟩
       · exact .inl ⟨id, w, (ReleaseAbsProjsI.env_eq hrelProjs id) ▸ hg, hw⟩
@@ -1403,7 +1480,8 @@ theorem NestedReorgBaseWF.preserves_expandSymPair {Eff : LeanDev.ITree.Effect} {
   refine ⟨h1, h2, h3, h4, h5, fun σ' τ' hc => ?_,
     hwf.projWF.preserves_expandSymPair hwf.wf.allUniqueAbs hwf.wf.uniqueSym hlook hfresh₀ hfresh₁ hne hupd huniq,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF, hpp',
-    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_⟩
+    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · have hc₁ : stateContainsSymWithTy Ω₁ σ' τ' := by
       rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', v, hv, hcv⟩
       · exact .inl ⟨id, v, hg, hv⟩
@@ -1512,7 +1590,8 @@ theorem NestedReorgBaseWF.preserves_expandSymRefMut {Eff : LeanDev.ITree.Effect}
     hwf.projWF.preserves_expandSymRefMut hwf.wf.allUniqueAbs hwf.wf.uniqueSym hlook hnoBor
       hfreshLoan hfresh₀ hupd huniq howner hprojs,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF, hpp',
-    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_⟩
+    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · have hc₁ : stateContainsSymWithTy Ω₁ σ' τ' := by
       rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', v, hv, hcv⟩
       · exact .inl ⟨id, v, hg, hv⟩
@@ -1633,7 +1712,8 @@ theorem NestedReorgBaseWF.preserves_expandSymRef {Eff : LeanDev.ITree.Effect} {m
     hwf.projWF.preserves_expandSymRef hwf.wf.allUniqueAbs hwf.wf.uniqueSym hlook hflat hnoMut
       hfreshLoan hfresh₀ hupd huniq howner,
     hreorg.preserves_waitsOnWF hwf.waitsOnWF, hpp',
-    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_⟩
+    hreorg.preserves_pendingProjSlotWF hwf.wf.uniqueLoanMut hwf.pendingProjSlotWF, ?_,
+    hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF⟩
   · have hc_cases : stateContainsSymWithTy Ω₁ σ' τ' ∨ (σ' = σ₀ ∧ τ' = τ₀) := by
       rcases hc with ⟨id, v, hg, hv⟩ | ⟨B', hB', v, hv, hcv⟩
       · exact .inl (.inl ⟨id, v, hg, hv⟩)
@@ -1702,13 +1782,19 @@ private theorem OwnAbsEntryNested.getBack_isSome {γt : LLBC.ThreadId} {M : CoPs
       ⌜(ρ.getBack A.absId).isSome = Bool.true⌝ ∗
       OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIns extraShrOuts extraShrIns := by
   dsimp only [OwnAbsEntryNested]
-  iintro ⟨Haddr, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-    ⟨%hback, %hq⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
-  isplitl []; · ipureintro; simp [hback]
-  iframe Haddr
-  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-  isplitl []; · ipureintro; exact ⟨hback, hq⟩
-  iframe Hraw Hpsh Hpmut Hres Hboth
+  cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · iintro ⟨Haddr, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+      ⟨%hback, %hq⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
+    isplitl []; · ipureintro; simp [hback]
+    iframe Haddr
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []; · ipureintro; exact ⟨hback, hq⟩
+    iframe Hraw Hpsh Hpmut Hres Hboth
+  · iintro ⟨Haddr, %v_back, %hback, %hrest⟩
+    isplitl []; · ipureintro; simp [hback]
+    iframe Haddr
+    iexists v_back
+    ipureintro; exact ⟨hback, hrest⟩
 
 private theorem OwnAbsListNested.getBack_isSome {γt : LLBC.ThreadId} {M : CoPset}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
@@ -1739,7 +1825,9 @@ theorem OwnStateNested.congr_env {γt : LLBC.ThreadId} {M : CoPset}
     (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ'.getVar (.sym σ) = ρ.getVar (.sym σ))
     (hid : ∀ id v, Ω id = some v → v.isBot = Bool.false →
       ρ'.getVar (identKey id) = ρ.getVar (identKey id))
-    (hback : ∀ A ∈ Ω.abs, ρ'.getBack A.absId = ρ.getBack A.absId) :
+    (hback : ∀ A ∈ Ω.abs,
+      if A.isStatic then (ρ'.getBack A.absId).isSome = (ρ.getBack A.absId).isSome
+      else ρ'.getBack A.absId = ρ.getBack A.absId) :
     OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
         fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
       OwnStateNested γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
@@ -1763,7 +1851,7 @@ theorem OwnStateNested.congr_env {γt : LLBC.ThreadId} {M : CoPset}
       OwnIdEntry.congr_env (fun hnb => by simpa [SemEnv.getVar] using hid id v hget hnb) fun σ hcs => by
         simpa [SemEnv.getVar] using (hsym σ (fun hf => hf (Or.inl ⟨id, v, hget, hcs⟩))).symm) $$ Henv
   isplitl [Habs]
-  · iapply (OwnAbsListNested.congr_env hback) $$ Habs
+  · iapply (OwnAbsListNested.congr_env_back hback) $$ Habs
   · iframe Hpool Hsb
 
 theorem OwnStateNested.extract_backs {γt : LLBC.ThreadId} {M : CoPset}
@@ -2817,7 +2905,9 @@ private theorem expandPair_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hρ_id : ∀ id v, Ω.get? id = some v → v.isBot = Bool.false →
       ρ'.getVar (identKey id) = ρ.getVar (identKey id) := fun id _ _ _ => by
     simp [ρ', SemEnv.getVar, SemEnv.setVar, DataEnv.lookup?_set, identKey_ne_sym]
-  have hρ_back : ∀ B ∈ Ω.abs, ρ'.getBack B.absId = ρ.getBack B.absId := fun _ _ => rfl
+  have hρ_back : ∀ B ∈ Ω.abs,
+      if B.isStatic then (ρ'.getBack B.absId).isSome = (ρ.getBack B.absId).isSome
+      else ρ'.getBack B.absId = ρ.getBack B.absId := fun _ _ => by split <;> rfl
   have hnot_fresh_σ : ¬ Ω.FreshSym σ := fun hfr => by
     refine hfr (Or.inr ⟨A, hA, ?_⟩)
     simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
@@ -2850,7 +2940,10 @@ private theorem expandPair_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   · iapply (OwnAbsEntryNested.congr_abs (A := A) (A' := A') rfl hA'_lm hA'_bm hA'_tbr
       (fun ℓ hq' => by rw [hA'_ls]; exact hq_req ℓ hq') rfl rfl
       (NestedShrTriple.set_of_le hidx (ShrSkelLe.of_update hvl hvu
-        (ShrSkelLe.of_noLoanShr (by simp [valHasNoLoanShr]))))) $$ HabsA
+        (ShrSkelLe.of_noLoanShr (by simp [valHasNoLoanShr]))))
+      (hstaticWF := fun hs _ =>
+        hwf'.staticRegionsWF.staticWF_of_isStatic
+          (List.mem_map.mpr ⟨A, hA, by simp [hAid, A']⟩) hs)) $$ HabsA
   dsimp only [OwnStateNestedBaseFrameAt]
   iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv,
     (fun a => if a == A.absId then fracsReq A.absId else fracsReq a),
@@ -2999,7 +3092,9 @@ private theorem expandPair_nonAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   have hρ_id : ∀ id' v', Ω.get? id' = some v' → v'.isBot = Bool.false →
       ρ'.getVar (identKey id') = ρ.getVar (identKey id') := fun id' _ _ _ => by
     simp [ρ', SemEnv.getVar, SemEnv.setVar, DataEnv.lookup?_set, identKey_ne_sym]
-  have hρ_back : ∀ B ∈ Ω.abs, ρ'.getBack B.absId = ρ.getBack B.absId := fun _ _ => rfl
+  have hρ_back : ∀ B ∈ Ω.abs,
+      if B.isStatic then (ρ'.getBack B.absId).isSome = (ρ.getBack B.absId).isSome
+      else ρ'.getBack B.absId = ρ.getBack B.absId := fun _ _ => by split <;> rfl
   have hρ₀ : ρ'.vars.lookup? (.sym σ₀) = some hv₀ := by simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, hne]
   have hρ₁ : ρ'.vars.lookup? (.sym σ₁) = some hv₁ := by simp [ρ', SemEnv.setVar, DataEnv.lookup?_set]
   have hρ'_σ : ρ'.vars.lookup? (.sym σ) = some (.pair hv₀ hv₁) := (hρ_old σ hnot_fresh_σ).trans hρ_σ

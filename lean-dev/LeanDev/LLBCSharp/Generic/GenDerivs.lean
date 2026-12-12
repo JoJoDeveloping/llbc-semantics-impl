@@ -1856,7 +1856,7 @@ private theorem svg_validTyInst_guard (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gMutexLockSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, nofun, fun _ => rfl, nofun⟩
   · simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy]
   · intro h; cases h
   · intro h; cases h
@@ -1873,7 +1873,7 @@ private theorem svg_validTyInst_memSwap (sigRegs : List LLBC.RegionVar)
   intro tp htp
   simp only [gMemSwapSig, List.mem_singleton] at htp
   subst htp
-  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, nofun, fun _ => rfl, nofun⟩
   · simp [svg_tps, swapViaGuardsGenDecl, GTy.allRegionsGen, mapRegionsGTy]
   · intro h; cases h
   · intro h; cases h
@@ -1915,7 +1915,8 @@ private def svg_step1 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternSi
     ProjOutputGen.symProjAdt (by decide) (by decide) rfl
   have hinst : GInstSig svg_tps gMutexLockSig (fun _ => .tvar 0) id svg_Ω₁_n
       [.borrowShr 2 svg_mInner] (.symB 2 svg_gTy) [svg_lock1_abs] svg_Ω₁_abs := by
-    refine GInstSig.mk (absIds := [1]) (pipeIds := []) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [1]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -1972,7 +1973,8 @@ private def svg_step2 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternSi
     ProjOutputGen.symProjAdt (by decide) (by decide) rfl
   have hinst : GInstSig svg_tps gMutexLockSig (fun _ => .tvar 0) id svg_Ω₂_n
       [.borrowShr 3 svg_mInner] (.symB 4 svg_gTy) [svg_lock2_abs] svg_Ω₂_abs := by
-    refine GInstSig.mk (absIds := [2]) (pipeIds := []) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [2]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -2070,7 +2072,8 @@ private def svg_step4 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternSi
   have hinst : GInstSig svg_tps gGuardDerefMutSig (fun _ => .tvar 0) id svg_Ω₄_n
       [.borrowMut 4 (.symB 2 svg_gTy)] (.borrowMut 5 (.sym 3 (.tvar 0)))
       [svg_deref1_main1, svg_deref1_pipe0, svg_deref1_main0] svg_Ω₄_abs := by
-    refine GInstSig.mk (absIds := [3, 5]) (pipeIds := [4]) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [3, 5]) (pipeIds := [4]) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -2172,7 +2175,8 @@ private def svg_step6 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternSi
   have hinst : GInstSig svg_tps gGuardDerefMutSig (fun _ => .tvar 0) id svg_Ω₆_n
       [.borrowMut 6 (.symB 4 svg_gTy)] (.borrowMut 7 (.sym 5 (.tvar 0)))
       [svg_deref2_main1, svg_deref2_pipe0, svg_deref2_main0] svg_Ω₆_abs := by
-    refine GInstSig.mk (absIds := [6, 8]) (pipeIds := [7]) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [6, 8]) (pipeIds := [7]) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -2257,7 +2261,8 @@ private def svg_step7 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternSi
   have hinst : GInstSig svg_tps gMemSwapSig (fun _ => .tvar 0) id svg_Ω₇_n2
       [.borrowMut 5 (.sym 3 (.tvar 0)), .borrowMut 7 (.sym 5 (.tvar 0))] (.sym 6 .unit)
       [svg_swap1_abs, svg_swap2_abs] svg_Ω₇_abs := by
-    refine GInstSig.mk (absIds := [9, 10]) (pipeIds := []) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [9, 10]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -2437,7 +2442,8 @@ private def svg_step9 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternSi
     ProjOutputGen.symbolic rfl rfl
   have hinst : GInstSig svg_tps gGuardDropSig (fun _ => .tvar 0) id svg_Ω₉_n
       [.symB 9 svg_gTy] (.sym 11 .unit) [svg_drop1_abs] svg_Ω₉_abs := by
-    refine GInstSig.mk (absIds := [11]) (pipeIds := []) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [11]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl
@@ -2486,7 +2492,8 @@ private def svg_step10 : SymEvalStmtGen svg_tps flagshipGProg gMutexGuardExternS
     ProjOutputGen.symbolic rfl rfl
   have hinst : GInstSig svg_tps gGuardDropSig (fun _ => .tvar 0) id svg_Ω₁₀_n
       [.symB 10 svg_gTy] (.sym 12 .unit) [svg_drop2_abs] svg_Ω₁₀_abs := by
-    refine GInstSig.mk (absIds := [12]) (pipeIds := []) (mainImpIds := [])
+    refine GInstSig.mk (absIds := [12]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       rfl rfl (by decide) rfl rfl rfl (by decide) ?_ hwt hin hout ?_ ?_
       (sizeEqBool_of_eqUpToRegions (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) rfl

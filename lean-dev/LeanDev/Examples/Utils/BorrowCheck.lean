@@ -26,6 +26,53 @@ def FunDecl.extAbs (fd : FunDecl) : RegionVar → List Val × List AbsProj :=
 def FunDecl.outParamAbs (fd : FunDecl) : RegionVar → List Val × List AbsProj :=
   projOutputListAbs fd.extSymCount fd.extLoanCount fd.paramTys
 
+private theorem le_foldl_max_init (init : Nat) (xs : List Nat) :
+    init ≤ xs.foldl max init := by
+  induction xs generalizing init with
+  | nil => exact Nat.le_refl _
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    exact Nat.le_trans (Nat.le_max_left init x) (ih (max init x))
+
+private theorem mem_le_foldl_max {xs : List Nat} {y : Nat} (hy : y ∈ xs) (init : Nat) :
+    y ≤ xs.foldl max init := by
+  induction xs generalizing init with
+  | nil => cases hy
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hy with rfl | htl
+    · exact Nat.le_trans (Nat.le_max_right init y) (le_foldl_max_init (max init y) xs)
+    · exact ih htl (max init x)
+
+theorem foldl_max_add_one_not_mem (xs : List AbsId) :
+    xs.foldl max 0 + 1 ∉ xs := by
+  intro hmem
+  have hle := mem_le_foldl_max hmem 0
+  omega
+
+/-- Pick `staticOutId ∉ usedIds` for `FinalSym*`, reusing any surviving `A_s.absId ∈ Ω'.abs`
+    with `A_s.isStatic && !usedIds.contains A_s.absId` and falling back to
+    `(usedIds.foldl max 0) + 1`. -/
+def pickStaticOutId (usedIds : List AbsId) (Ω' : State) : AbsId :=
+  match Ω'.abs.find? (fun A => A.isStatic && !usedIds.contains A.absId) with
+  | some A_s => A_s.absId
+  | none => (usedIds.foldl max 0) + 1
+
+theorem pickStaticOutId_not_mem (usedIds : List AbsId) (Ω' : State) :
+    pickStaticOutId usedIds Ω' ∉ usedIds := by
+  dsimp only [pickStaticOutId]
+  split
+  · rename_i A_s hfind
+    have hp := List.find?_some hfind
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+      decide_eq_false_iff_not] at hp
+    exact hp.2
+  · exact foldl_max_add_one_not_mem usedIds
+
+/-- Canonical `staticId` allocated for `InitSym.mk`. -/
+def FunDecl.staticInId (fd : FunDecl) : AbsId :=
+  (fd.regions.foldl max 0) + 1
+
 /-- Initial signature region abstractions `A_in` for `fd`. -/
 def FunDecl.initAbs (fd : FunDecl) : List RegionAbs :=
   (fd.regions.zip fd.regions).map (fun (id, ρ) =>
@@ -33,7 +80,8 @@ def FunDecl.initAbs (fd : FunDecl) : List RegionAbs :=
       regions := [ρ]
       vals := (fd.extAbs ρ).1 ++ (fd.outParamAbs ρ).1
       projs := (fd.extAbs ρ).2 ++ (fd.outParamAbs ρ).2
-      noPureShr := !fd.isPureShrCallee })
+      noPureShr := !fd.isPureShrCallee }) ++
+  mkStaticOutAbs fd.staticInId (fd.outParamAbs staticRegion).1
 
 /-- Construct the canonical initial symbolic parameter values and state `(paramVals, Ω₀)` for any `fd`. -/
 def FunDecl.initStateAuto? (fd : FunDecl) : Option (List Val × State) :=
@@ -41,6 +89,8 @@ def FunDecl.initStateAuto? (fd : FunDecl) : Option (List Val × State) :=
      !hasSelfNestedMut fd.params fd.retTy &&
      decide fd.regions.Nodup &&
      decide ((fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) &&
+     !fd.regions.contains staticRegion &&
+     fd.paramTys.all Ty.staticShapeOk &&
      (initExternListCheck State.empty 0 0 fd.paramTys && fd.outlives.isEmpty) then
     match projOutputListVal? State.empty fd.extSymCount fd.extLoanCount fd.paramTys with
     | some paramVals =>
@@ -55,7 +105,7 @@ theorem initSym_of_initStateAuto? {fd : FunDecl} {paramVals : List Val} {Ω₀ :
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨⟨hnested, hself⟩, hnodupReg⟩, hnodupVars⟩, hext_chk, houtlives⟩
+  rcases hcond with ⟨⟨⟨⟨⟨⟨hnested, hself⟩, hnodupReg⟩, hnodupVars⟩, hnoSt⟩, hpShape⟩, hext_chk, houtlives⟩
   split at h <;> try contradiction
   rename_i paramVals' hproj_val
   injection h with hEq
@@ -64,7 +114,7 @@ theorem initSym_of_initStateAuto? {fd : FunDecl} {paramVals : List Val} {Ω₀ :
   have hext_spec := initExternListCheck_spec hext_chk
   have hproj_spec := projOutputListVal?_spec hproj_val
   refine .mk rfl hnodupReg hext_spec.1 hproj_spec.1 ?_ ?_ rfl hnodupVars hnodupReg
-    hnested hself houtlives
+    hnested hself houtlives (foldl_max_add_one_not_mem fd.regions) hnoSt hpShape
   · intro ℓ hℓ_ext
     have hℓ_lt : (ℓ : Nat) < fd.extLoanCount := by
       have hb := (hext_spec.2.2 ℓ hℓ_ext).2
@@ -123,6 +173,10 @@ theorem FunDecl.pipeIds_length (fd : FunDecl) :
     fd.pipeIds.length = fd.nestedInnerRegions.length := by
   simp [FunDecl.pipeIds]
 
+/-- Canonical `staticId` allocated for Stage 1b `InitSym.mkNested`. -/
+def FunDecl.staticInIdNested (fd : FunDecl) : AbsId :=
+  ((fd.regions ++ fd.pipeIds).foldl max 0) + 1
+
 /-- Initial signature region abstractions `A_in` for Stage 1b nested signatures. -/
 def FunDecl.initAbsNested (fd : FunDecl) : List RegionAbs :=
   buildNestedAbsList fd.regions fd.nestedInnerRegions fd.regions fd.pipeIds
@@ -131,7 +185,8 @@ def FunDecl.initAbsNested (fd : FunDecl) : List RegionAbs :=
     (fun ρ => fd.extPipeNested ρ ++ fd.outParamPipeNested ρ)
     (fun ρ => (fd.extAbsNested ρ).1 ++ (fd.outParamAbsNested ρ).1)
     (fun ρ => (fd.extAbsNested ρ).2 ++ (fd.outParamAbsNested ρ).2)
-    (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
+    (fun _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+  mkStaticOutAbs fd.staticInIdNested (fd.outParamAbsNested staticRegion).1
 
 /-- Construct the canonical initial symbolic parameter values and state `(paramVals, Ω₀)`
     for a Stage 1b nested signature (`fd.nestedInnerRegions ≠ []`). -/
@@ -141,6 +196,8 @@ def FunDecl.initStateAutoNested? (fd : FunDecl) : Option (List Val × State) :=
      decide ((fd.regions ++ fd.pipeIds).Nodup) &&
      decide fd.regions.Nodup &&
      decide ((fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) &&
+     !fd.regions.contains staticRegion &&
+     fd.paramTys.all Ty.staticShapeOk &&
      initExternNestedListCheck State.empty 0 0 fd.paramTys &&
      wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy &&
      fd.outlives.isEmpty then
@@ -157,7 +214,7 @@ theorem initSym_of_initStateAutoNested? {fd : FunDecl} {paramVals : List Val} {�
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hnodupReg⟩, hnodupVars⟩, hext_chk⟩, hws2⟩, houtlives⟩
+  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hnodupReg⟩, hnodupVars⟩, hnoSt⟩, hpShape⟩, hext_chk⟩, hws2⟩, houtlives⟩
   split at h <;> try contradiction
   rename_i paramVals' hproj_val
   injection h with hEq
@@ -167,6 +224,7 @@ theorem initSym_of_initStateAutoNested? {fd : FunDecl} {paramVals : List Val} {�
   have hproj_spec := projOutputNestedListVal?_spec hproj_val
   refine .mkNested (fun hne => by simp [hne] at hnested) hself rfl fd.pipeIds_length
     hnodupAll hext_spec.1 hproj_spec.1 ?_ ?_ rfl hnodupVars hnodupReg hws2 houtlives
+    (foldl_max_add_one_not_mem (fd.regions ++ fd.pipeIds)) hnoSt hpShape
   · intro ℓ hℓ_ext
     have hℓ_lt : (ℓ : Nat) < fd.extLoanCount := by
       have hb := (hext_spec.2.2 ℓ hℓ_ext).2
@@ -232,6 +290,8 @@ def FunDecl.finalNestedStateAuto? (fd : FunDecl) (Ω₀ Ω' : State) : Option (V
   if !fd.nestedInnerRegions.isEmpty &&
      !hasSelfNestedMut fd.params fd.retTy &&
      decide ((fd.regions ++ fd.pipeIds).Nodup) &&
+     !fd.regions.contains staticRegion &&
+     fd.retTy.staticShapeOk &&
      (fd.pipeIds.zip fd.nestedInnerRegions).all (fun (pid, ρ) =>
        Ω₀.abs.any (fun A => A.absId == pid && A.regions == [ρ] &&
          A.projs.filter AbsProj.isPendingProjLoans == fd.extPipeNested ρ)) then
@@ -256,13 +316,15 @@ def FunDecl.finalNestedStateAuto? (fd : FunDecl) (Ω₀ Ω' : State) : Option (V
              InternalLink.mutBeforeSymProj (links ρ)) then
           let A_ret_main := projOutputNestedAbs σ₀ ℓ₀ fd.retTy
           let A_ret_pipe := projOutputNestedPipe ℓ₀ fd.retTy
+          let staticOutId := pickStaticOutId (fd.regions ++ fd.pipeIds) Ω'
           let A_sig := buildNestedAbsList fd.regions fd.nestedInnerRegions fd.regions fd.pipeIds
             fd.outerRegionsOfInner
             (fun ρ => (links ρ).flatMap InternalLink.pipeVals)
             (fun ρ => A_ret_pipe ρ ++ fd.extPipeNested ρ ++ (links ρ).flatMap (InternalLink.pipeProjs ρ))
             (fun ρ => (A_ret_main ρ).1 ++ (fd.extAbsNested ρ).1 ++ (links ρ).flatMap InternalLink.mainVals)
             (fun ρ => (A_ret_main ρ).2 ++ (fd.extAbsNested ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
-            (fun _ => []) (fun _ _ => []) (fd.hasMutSignature || !fd.isPureShrCallee)
+            (fun _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) ++
+            mkStaticOutAbs staticOutId (A_ret_main staticRegion).1
           some (v_out, fd.finalSymState v_out A_sig)
         else none
       else none
@@ -276,7 +338,7 @@ theorem finalSym_of_finalNestedStateAuto? {fd : FunDecl} {Ω₀ Ω' : State} {v_
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hpipe₀⟩
+  rcases hcond with ⟨⟨⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hnoSt⟩, hretShape⟩, hpipe₀⟩
   split at h <;> try contradiction
   rename_i v₀ v' hret₀ hret'
   split at h <;> try contradiction
@@ -288,6 +350,7 @@ theorem finalSym_of_finalNestedStateAuto? {fd : FunDecl} {Ω₀ Ω' : State} {v_
   injection h with hEq; injection hEq with hv hΩ₁; subst hv; subst hΩ₁
   refine .mkNested (fun hne => by simp [hne] at hnested) hself fd.pipeIds_length hnodupAll ?_
     (projOutputNestedVal?_spec hret₀).1 (projOutputNestedVal?_spec hret').1 ?_ ?_ ?_ ?_ rfl
+    (pickStaticOutId_not_mem (fd.regions ++ fd.pipeIds) Ω') hnoSt hretShape
   · intro p hp
     have hA := hpipe₀ p hp
     simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hA

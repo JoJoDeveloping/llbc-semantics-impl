@@ -485,7 +485,7 @@ def cellGetFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     FnLean SpecE (cellGetSigOf τ name).toSymbolicStub :=
   fun cid =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [EraseReturn, cellGetSig_noMut τ hnb name]
+        (by rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellGetSig_noMut τ hnb name)]
             simp [cellGetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]))
       (cellGetCore τ cid)
 
@@ -499,7 +499,7 @@ def cellSetFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     FnLean SpecE (cellSetSigOf τ name).toSymbolicStub :=
   fun args =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [EraseReturn, cellSetSig_noMut τ hnb name]
+        (by rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellSetSig_noMut τ hnb name)]
             simp [cellSetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]))
       (cellSetCore τ args.1 args.2)
 
@@ -515,7 +515,7 @@ def cellReplaceFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.fa
     FnLean SpecE (cellReplaceSigOf τ name).toSymbolicStub :=
   fun args =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [EraseReturn, cellReplaceSig_noMut τ hnb name]
+        (by rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellReplaceSig_noMut τ hnb name)]
             simp [cellReplaceSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]))
       (cellReplaceCore τ args.1 args.2)
 
@@ -1352,7 +1352,7 @@ theorem cellGet_externFnBodySound {hlc : HasLC} {st : Stuckness}
     erw [cast_eq]
     dsimp only [cellGetFnOf]
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (cellGetSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, cellGetSig_noMut τ hnb name]
+      rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellGetSig_noMut τ hnb name)]
       simp [cellGetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [cellGetCore, SpecE.call]
@@ -1555,7 +1555,7 @@ theorem cellSet_externFnBodySound {hlc : HasLC} {st : Stuckness}
     erw [cast_eq]
     dsimp only [cellSetFnOf]
     have hret_eq : Unit = EraseReturn (E := SpecE) (cellSetSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, cellSetSig_noMut τ hnb name]
+      rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellSetSig_noMut τ hnb name)]
       simp [cellSetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [cellSetCore, SpecE.call]
@@ -1745,7 +1745,7 @@ theorem cellReplace_externFnBodySound {hlc : HasLC} {st : Stuckness}
     erw [cast_eq]
     dsimp only [cellReplaceFnOf]
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (cellReplaceSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, cellReplaceSig_noMut τ hnb name]
+      rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellReplaceSig_noMut τ hnb name)]
       simp [cellReplaceSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [cellReplaceCore, SpecE.call]

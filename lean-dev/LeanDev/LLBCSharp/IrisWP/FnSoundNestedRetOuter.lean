@@ -128,6 +128,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
     {borrowsOut : List (LLBC.Loan × Ty)} {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {childTysLen : Nat} {childOf : List DataVal → List DataVal}
+    (hne_r : r ≠ staticRegion)
     (hchild_len : ∀ ins, ins.length = loansIn.length + projMutIn.length →
       (childOf ins).length = childTysLen)
     (houter_child_nil : ctx₁.childTys id_m = [])
@@ -152,7 +153,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     (hbor_mut : borrowsOut = (muts.filter (·.ρ == r)).map fun m => (m.ℓ_pl, m.τ))
     (hA_mut_ext : A_ext_vals.flatMap activeBorrowMutTys =
       (muts.filter (·.ρ == r)).map fun m => (m.ℓ_ext, m.τ))
-    (hL_mut : ∀ m ∈ muts, L m.ℓ_ext = m.ℓ_pl)
+    (hL_mut : ∀ m ∈ muts, m.ρ ≠ staticRegion → L m.ℓ_ext = m.ℓ_pl)
     (hprojs_ret_only : ∀ p ∈ A_out_ret_projs, ∃ σ τ, p = .projLoans σ τ [r])
     (hprojs_ext_only : ∀ p ∈ A_ext_projs, ∃ σ τ, p = .projBorrows σ τ [r])
     (hpmut_in : ∀ hvs : List DataVal, hvs.length = projMutIn.length →
@@ -177,9 +178,9 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
         some e.q.toShrFrac)
     (hLS_ret : ∀ e ∈ shrs_ret, e.ℓ_pl = L e.ℓ_ret ∧ S e.ℓ_ret = some (e.u_pl, e.hv))
     (hnd_ret : (shrs_ret.map RetShrLeaf.ℓ_ret).Nodup)
-    (hLS_ext : ∀ e ∈ paramShrs_flat, L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
+    (hLS_ext : ∀ e ∈ paramShrs_flat, e.ρ ≠ staticRegion → L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
     (hnd_ext : (paramShrs_flat.map InitShrLeaf.ℓ_ext).Nodup)
-    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_r.ℓ_ret ≠ e_i.ℓ_ext)
+    (hdisj_ri : ∀ e_r ∈ shrs_ret, ∀ e_i ∈ paramShrs_flat, e_i.ρ ≠ staticRegion → e_r.ℓ_ret ≠ e_i.ℓ_ext)
     (hret_proj_len : (A_out_ret_projs.filterMap AbsProj.projLoansSlotData?).length = projMutIn.length)
     (hext_proj_len : (A_ext_projs.filterMap AbsProj.projBorrowsSlotData?).length = projMutOut.length)
     (hdisj_A_shr : ∀ w ∈ A_out_ret_vals ++ A_ext_vals,
@@ -213,7 +214,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
     (outerChildEdgeShr := fun _ _ => iprop(absChildOutShrOutputs ctx₁ id_m (ctx₁.consumers id_m) ∗
       extraShrEval (edgesExtraShrOuts edges id_m)))
     (r := r) (id_m := id_m) (waitingInners := [r]) (outerEdgeOutTys := outerEdgeOutTys)
-    houter_child_nil hex_in_outer
+    hne_r houter_child_nil hex_in_outer
     (by
       iintro Hrem
       iapply BI.BigSepL.bigSepL_cons.mpr

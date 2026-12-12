@@ -122,14 +122,21 @@ private theorem dagSubstWF_fanout_single_tp0 {gfd : GFunDecl} {θ : TySubst}
     (hdag : let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
       ¬ (fd.nestedInnerRegionsDag = [] ∧ fd.outlives = []) ∧
       LLBCSharp.wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = true ∧
-      (fd.hasMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
-      fd.isStage1bNested2Sig = false) :
+      (fd.hasNonStaticMutSignature = false → fd.remSlotTys = [] ∧ fd.remEdgeSlotTys = []) ∧
+      fd.isStage1bNested2Sig = false)
+    (hstatic : gfd.regions.contains LLBCSharp.staticRegion = false ∧
+      gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true ∧
+      (∀ p ∈ gfd.params, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+      (∀ p ∈ gfd.locals, p.2.staticShapeOkOf gfd.tyParams = true) ∧
+      gfd.retTy.staticShapeOkOf gfd.tyParams = true ∧
+      gfd.body.staticShapeOkOf gfd.tyParams = true := by decide) :
     FunDeclDagSubstWFFanout gfd θ := by
   refine ⟨validTySubstMultiBool_sound hval, by simp [htps], ?_, ?_, ?_, ?_,
     h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.1,
     h1.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.2,
-    ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2⟩
+    ?_, hdag.1, hdag.2.1, hdag.2.2.1, hdag.2.2.2,
+    hstatic.1, hstatic.2.1, hstatic.2.2.1, hstatic.2.2.2.1, hstatic.2.2.2.2.1, hstatic.2.2.2.2.2⟩
   · intro tp htp _; rw [htps, List.mem_singleton] at htp; subst htp; exact ⟨10, rfl⟩
   · intro tp htp hnb; rw [htps, List.mem_singleton] at htp; subst htp; cases hnb
   · intro tp htp r_tp hr; rw [htps, List.mem_singleton] at htp; subst htp

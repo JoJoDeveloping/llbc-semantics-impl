@@ -1334,6 +1334,25 @@ inductive WellTypedArgDag (Ω : State) (regions : List RegionVar) :
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
       (hnoRawPtr : τ.noRawPtrRegions = Bool.true := by decide) :
       WellTypedArgDag Ω regions Bool.true (.symB σ τ_sv) τ
+  | staticShared {ℓ : Loan} {τ : Ty} {h_loan : Hole} {v_shr : Val}
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hinStatic : h_loan.insideStaticAbs Ω = Bool.true)
+      (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_shr))
+      (hplain : v_shr.isPlainVal = Bool.true)
+      (hsize : v_shr.sizeof = τ.sizeof := by rfl)
+      (hty : v_shr.ty = τ := by first | rfl | assumption)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      WellTypedArgDag Ω regions Bool.false (.borrowShr ℓ τ) (.ref staticRegion τ)
+  | staticMut {ℓ : Loan} {v₀ : Val} {τ : Ty} {A : RegionAbs}
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hA : A ∈ Ω.abs)
+      (hstatic : A.isStatic = Bool.true)
+      (hloan : .loanMut ℓ τ ∈ A.vals)
+      (hplain : v₀.isPlainVal = Bool.true)
+      (hsize : v₀.sizeof = τ.sizeof := by rfl)
+      (hty : v₀.ty = τ := by first | rfl | assumption)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      WellTypedArgDag Ω regions Bool.false (.borrowMut ℓ v₀) (.refMut staticRegion τ)
 
 /-- List-level `WellTypedArgDag` across `(argVals, paramTys)`. -/
 inductive WellTypedArgsDag (Ω : State) (regions : List RegionVar) :
@@ -1590,5 +1609,88 @@ inductive InitExternDagList (Ω : State) :
       InitExternDagList Ω (τ :: τs)
         (fun ρ => ((A_head ρ).1 ++ (A_tail ρ).1, (A_head ρ).2 ++ (A_tail ρ).2))
         (fun ρ => P_head ρ ++ P_tail ρ)
+
+/-! ## 5. Singleton `'static` Region Abstraction Helper (`mkStaticOutAbs`) -/
+
+/-- Construct the singleton `'static` region abstraction `[A_static]` when `vals` is non-empty,
+    or `[]` when `vals = []` (zero overhead for `'static`-free signatures). -/
+def mkStaticOutAbs (id : AbsId) (vals : List Val) : List RegionAbs :=
+  if vals.isEmpty then []
+  else [{ absId := id, regions := [staticRegion], vals := vals, projs := [] }]
+
+@[simp]
+theorem mkStaticOutAbs_nil (id : AbsId) : mkStaticOutAbs id [] = [] := rfl
+
+theorem mkStaticOutAbs_cons (id : AbsId) (v : Val) (vs : List Val) :
+    mkStaticOutAbs id (v :: vs) =
+      [{ absId := id, regions := [staticRegion], vals := v :: vs, projs := [] }] := rfl
+
+theorem mem_mkStaticOutAbs {id : AbsId} {vals : List Val} {A : RegionAbs}
+    (h : A ∈ mkStaticOutAbs id vals) :
+    vals ≠ [] ∧ A = { absId := id, regions := [staticRegion], vals := vals, projs := [] } := by
+  cases vals with
+  | nil => simp [mkStaticOutAbs] at h
+  | cons v vs =>
+    simp only [mkStaticOutAbs_cons, List.mem_singleton] at h
+    exact ⟨List.cons_ne_nil v vs, h⟩
+
+theorem isStatic_of_mem_mkStaticOutAbs {id : AbsId} {vals : List Val} {A : RegionAbs}
+    (h : A ∈ mkStaticOutAbs id vals) : A.isStatic = Bool.true := by
+  obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs h
+  simp [RegionAbs.isStatic]
+
+@[simp]
+theorem filter_not_isStatic_mkStaticOutAbs (id : AbsId) (vals : List Val) :
+    (mkStaticOutAbs id vals).filter (!·.isStatic) = [] := by
+  cases vals with
+  | nil => rfl
+  | cons v vs => simp [mkStaticOutAbs_cons, RegionAbs.isStatic]
+
+theorem not_isStatic_of_mem_buildDagAbsList
+    {regions nestedInner : List RegionVar}
+    {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {outlives : List (RegionVar × RegionVar)}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys outlivesEdgeTys : RegionVar → RegionVar → List DataTy}
+    {noPureShr : Bool}
+    (hnoStatic : regions.contains staticRegion = Bool.false)
+    {A : RegionAbs}
+    (hA : A ∈ buildDagAbsList regions nestedInner absIds pipeIds outerOf outlives
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr) :
+    A.isStatic = Bool.false := by
+  dsimp only [buildDagAbsList] at hA
+  obtain ⟨ρ, hρ, hmem⟩ := List.mem_flatMap.mp hA
+  have hne : ρ ≠ staticRegion := fun heq => by
+    subst heq
+    rw [List.contains_iff_mem.mpr hρ] at hnoStatic
+    cases hnoStatic
+  have hrf : ([ρ] == [staticRegion]) = Bool.false := by
+    simp [hne]
+  split at hmem <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+  · rcases hmem with rfl | rfl <;> exact hrf
+  · subst hmem; exact hrf
+
+theorem filter_not_isStatic_buildDagAbsList
+    (regions nestedInner : List RegionVar)
+    (absIds pipeIds : List AbsId)
+    (outerOf : RegionVar → List RegionVar)
+    (outlives : List (RegionVar × RegionVar))
+    (pipeVals : RegionVar → List Val) (pipeProjs : RegionVar → List AbsProj)
+    (mainVals : RegionVar → List Val) (mainProjs : RegionVar → List AbsProj)
+    (pipeChildTys : RegionVar → List DataTy)
+    (outerEdgeTys outlivesEdgeTys : RegionVar → RegionVar → List DataTy)
+    (noPureShr : Bool)
+    (hnoStatic : regions.contains staticRegion = Bool.false) :
+    (buildDagAbsList regions nestedInner absIds pipeIds outerOf outlives
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr).filter
+      (!·.isStatic) =
+    buildDagAbsList regions nestedInner absIds pipeIds outerOf outlives
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr := by
+  rw [List.filter_eq_self]
+  intro A hA
+  simp [not_isStatic_of_mem_buildDagAbsList hnoStatic hA]
 
 end LeanDev.LLBCSharp

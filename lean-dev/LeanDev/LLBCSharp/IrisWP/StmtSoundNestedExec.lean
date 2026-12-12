@@ -241,7 +241,7 @@ private theorem flatMap_length_strict_of_extra {α β : Type _} {f g : α → Li
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem outActiveParent_unique_dataTys (fd : FunDecl)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) :
+    (_hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions) :
     ∀ {r ρ_out : RegionVar},
       r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy →
       ρ_out ∈ outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy r →
@@ -260,11 +260,11 @@ theorem outActiveParent_unique_dataTys (fd : FunDecl)
   have hcover : ∀ ρ', (Ty.nestedMutInnerDataTysForOuter ρ' r fd.retTy).isEmpty = Bool.false →
       ρ' ∈ (outerOf r).filter (fun ρ' => fd.regions.contains ρ') := by
     intro ρ' hne'
-    refine List.mem_filter.mpr ⟨?_, ?_⟩
-    · dsimp only [outerOf, outerRegionsOfInnerTys, outerRegionsOfInner]
+    have hmem_o : ρ' ∈ outerOf r := by
+      dsimp only [outerOf, outerRegionsOfInnerTys, outerRegionsOfInner]
       rw [mem_eraseDups_iff]
       exact List.mem_append_right _ (collectNestedOuterRegions_mem_of_nestedMutInnerDataTysForOuter hne')
-    · exact decide_eq_true (hret_regs ρ' (nestedMutInnerDataTysForOuter_mem_allRegions hne'))
+    exact List.mem_filter.mpr ⟨hmem_o, (wellShapedNested2Sig_outer_closed hne_ni hws2 hr ρ' hmem_o).1⟩
   have hge_for_outer : ∀ ρ' ∈ (outerOf r).filter (fun ρ' => fd.regions.contains ρ'),
       (Ty.nestedMutInnerDataTysForOuter ρ' r fd.retTy).length ≤ (fd.outerChildDataTysAt ρ').length := by
     intro ρ' hρ'
@@ -703,9 +703,9 @@ private theorem flatMap_length_ge_two_of_mem_nodup {α β : Type _} {f : α → 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem activeMuts_unique_region_of_hws2 (fd : FunDecl)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions)
     {muts : List RetMutLeafN}
-    (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
+    (_hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
     (hmut_noself : ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion m.ρ = Bool.false)
     (hmut_gb : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
       ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion r = Bool.true →
@@ -732,7 +732,6 @@ private theorem activeMuts_unique_region_of_hws2 (fd : FunDecl)
     have hne_ni : nestedInner ≠ [] := fun h => by change r₁ ∈ nestedInner at hr₁; rw [h] at hr₁; cases hr₁
     have hnd_reg : fd.regions.Nodup := wellShapedNested2Sig_nodup hne_ni hws2
     have hnd_ni : nestedInner.Nodup := nestedInnerRegionsOf_nodup _ _ _ hnd_reg
-    have hm_reg : m.ρ ∈ fd.regions := hret_regs m.ρ (hmut_reg m hm)
     have hne1 : m.ρ ≠ r₁ := fun h => by subst h; rw [hmut_noself m hm hnm] at hcr₁; cases hcr₁
     have hne2 : m.ρ ≠ r₂ := fun h => by subst h; rw [hmut_noself m hm hnm] at hcr₂; cases hcr₂
     have hgb1 := hmut_gb r₁ hr₁ m hm hnm hcr₁
@@ -761,6 +760,8 @@ private theorem activeMuts_unique_region_of_hws2 (fd : FunDecl)
       | cons _ _ => rfl
     have ho1 : m.ρ ∈ outerOf r₁ := hmem_outer r₁ hpos1
     have ho2 : m.ρ ∈ outerOf r₂ := hmem_outer r₂ hpos2
+    have hm_reg : m.ρ ∈ fd.regions :=
+      List.contains_iff_mem.mp (wellShapedNested2Sig_outer_closed hne_ni hws2 hr₁ m.ρ ho1).1
     have huniq := outActiveParent_unique_dataTys fd hws2 hret_regs hr₁ ho1 hm_reg
     have hsum := @flatMap_length_ge_two_of_mem_nodup RegionVar DataTy
       (fun ρ_in => Ty.nestedMutInnerDataTysForOuter m.ρ ρ_in fd.retTy)
@@ -818,10 +819,10 @@ private theorem buildNestedAbsList_mem_classify
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem retTy_outerParent_props (fd : FunDecl)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions)
     (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
     {muts : List RetMutLeafN}
-    (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
+    (_hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
     (hmut_noself : ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion m.ρ = Bool.false)
     (hmut_gb : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
       ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion r = Bool.true →
@@ -851,7 +852,8 @@ private theorem retTy_outerParent_props (fd : FunDecl)
     intro m hm
     obtain ⟨hm_in, hcond⟩ := List.mem_filter.mp hm
     simp only [Bool.and_eq_true] at hcond
-    have hm_reg := hret_regs m.ρ (hmut_reg m hm_in)
+    have hne_ni : nestedInnerRegionsOf fd.regions paramTys fd.retTy ≠ [] :=
+      fun h => by rw [h] at hr; cases hr
     have hner : m.ρ ≠ r := fun h => by subst h; rw [hmut_noself m hm_in hcond.1] at hcond; cases hcond.2
     have hgb := hmut_gb r hr m hm_in hcond.1 hcond.2
     have hmem_out : m.ρ ∈ outerOf r := by
@@ -865,6 +867,8 @@ private theorem retTy_outerParent_props (fd : FunDecl)
       obtain ⟨xs₀, xs₁, hsp⟩ := List.mem_iff_append.mp hfil
       rw [hsp, List.filterMap_append, List.filterMap_cons, hgb]
       cases List.filterMap (fun m => giveBackDataTy? [r] m.τ) xs₀ <;> simp
+    have hm_reg : m.ρ ∈ fd.regions :=
+      List.contains_iff_mem.mp (wellShapedNested2Sig_outer_closed hne_ni hws2 hr m.ρ hmem_out).1
     exact ⟨hmem_out, hm_reg, hner, hgb⟩
   refine ⟨hmem_core, fun ρ_p ⟨m₀, hm₀, hρ₀⟩ => ?_⟩
   subst hρ₀
@@ -1089,7 +1093,7 @@ omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 private theorem childSlotPairs_nodup_fst
     {fd : FunDecl}
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions)
     {muts : List RetMutLeafN}
     (hmut_nd : (muts.map RetMutLeafN.ℓ_out).Nodup)
     (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
@@ -1288,7 +1292,7 @@ omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 private theorem pipe_childOutSlotData_eq
     (fd : FunDecl)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions)
     (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
     {muts : List RetMutLeafN}
     (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
@@ -1363,7 +1367,7 @@ omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 theorem pipe_lookupPendingLoanInVal_eq
     (fd : FunDecl)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions)
     (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
     {muts : List RetMutLeafN}
     (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
@@ -2010,7 +2014,7 @@ omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 theorem pipe_out_length_eq_outerChildSum
     (fd : FunDecl)
     (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions)
     (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
     {muts : List RetMutLeafN}
     (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
@@ -2534,7 +2538,9 @@ theorem flat_call_projG_to_ownAbsList
     (hnolm : ∀ A ∈ (absIds.zip regions).map fun p => { absMk p.2 with absId := p.1 },
       ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.false)
     (hnobm : ∀ A ∈ (absIds.zip regions).map fun p => { absMk p.2 with absId := p.1 },
-      ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.false) :
+      ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.false)
+    (hnotStatic : ∀ A ∈ (absIds.zip regions).map fun p => { absMk p.2 with absId := p.1 },
+      A.isStatic = Bool.false) :
     ([∗list] p ∈ regions.zip backHVs,
       ConcreteAbsInterpProjG (GF := GF) γt E p.1 (loansInFn p.1) (projMutInFn p.1) (projShrInFn p.1)
         (borrowsOutFn p.1) (projMutOutFn p.1) (projShrOutFn p.1)
@@ -2546,7 +2552,7 @@ theorem flat_call_projG_to_ownAbsList
     shrInFn shrOutFn absMk calleePureShr hpure absIds regions backHVs hlen_a hlen_b hq
   have hlift := OwnAbsListNested.of_ownAbsList (GF := GF) (γt := γt) (M := E)
     (L := L') (S := S') (S_sym := S_sym) (ρ := ρ_abs) (ctx := ctx')
-    (fracsReq := fracsReq') (fracsOut := fracsOut') hwaits hnop hnolm hnobm hcons
+    (fracsReq := fracsReq') (fracsOut := fracsOut') hwaits hnop hnolm hnobm hcons hnotStatic
   exact BI.entails_trans hown hlift
 
 end NestedAbsAssembly

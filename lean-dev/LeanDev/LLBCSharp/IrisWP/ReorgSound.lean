@@ -35,9 +35,10 @@ inductive ReorgITreeM.IsNonNested {E : LeanDev.ITree.Effect} {R : Type} :
       (hty : EqUpToRegions (stateValTy Ω v) τ)
       (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs,
         ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
-      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false) :
+      (hnonNestedSlot : h_loan.insideAbs = Bool.true → (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false)
+      (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false) :
       IsNonNested (.endMutBorrow (E := E) (R := R) (m := m) hloan hbor hnotInBor hnotInAbs hvalid
-        hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending hnonNestedSlot (k := k))
+        hupd₁ hupd₂ hsize hplain_abs huniq hty hnoPending hnonNestedSlot hnotStatic (k := k))
   | endSharedReservedBorrow {m : SymMode} {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
       {k : ContITree E R}
       (hlook : Ω.lookup h = some v)
@@ -50,8 +51,9 @@ inductive ReorgITreeM.IsNonNested {E : LeanDev.ITree.Effect} {R : Type} :
       (hupd : Ω.update h v = some Ω')
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ)
       (huniq : h.UniqueAbsIn Ω)
-      (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false) :
-      IsNonNested (.endSharedLoan (E := E) (R := R) (m := m) hlook hnoBor hupd hfres_abs huniq hnoTopBsr (k := k))
+      (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false)
+      (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true) :
+      IsNonNested (.endSharedLoan (E := E) (R := R) (m := m) hlook hnoBor hupd hfres_abs huniq hnoTopBsr hnotTopStatic (k := k))
   | activateReserved {m : SymMode} {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole}
       {ℓ : Loan} {τ τ_b : Ty} {v : Val} {k : ContITree E R}
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
@@ -124,9 +126,10 @@ inductive ReorgITreeM.IsNonNested {E : LeanDev.ITree.Effect} {R : Type} :
       (hrel : ReleaseAbsValsI (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs)
       (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links)
       (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
-      (huniq : Ω.UniqueAbsAt A.absId) :
+      (huniq : Ω.UniqueAbsAt A.absId)
+      (hnotStatic : A.isStatic = Bool.false) :
       IsNonNested (.endAbstraction (E := E) (R := R) (m := m) hm hA hnoLoans hwaits hnoWaiter
-        hrel hrelProjs hshr huniq)
+        hrel hrelProjs hshr huniq hnotStatic)
   | seq {m : SymMode} {Ω₀ Ω₁ Ω₂ : State} {k k₁ k₂ : ContITree E R}
       {h₁ : ReorgITreeM m Ω₀ Ω₁ k₁ k₂} {h₂ : ReorgITreeM m Ω₁ Ω₂ k k₁}
       (hn₁ : IsNonNested h₁) (hn₂ : IsNonNested h₂) :

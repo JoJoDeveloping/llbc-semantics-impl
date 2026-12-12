@@ -179,7 +179,7 @@ private theorem dedupRegionsAux_append_nested2 {tps : List TyParamDecl}
 theorem instRegions_eq_nested2 {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstNested2 tps fnRegs θ) (hnd : (tps.map TyParamDecl.id).Nodup) :
     instRegions tps fnRegs θ = fnRegs ++ tps.flatMap (tpNested2Regions θ) := by
-  dsimp only [instRegions]
+  rw [instRegions_eq_of_not_containsStatic fnRegs θ (fun _ htp => hval.not_containsStatic htp)]
   congr 1
   exact dedupRegionsAux_append_nested2 hval tps fnRegs (fun _ h => h)
     (fun tp htp r hr => ValidTySubstNested2.disjoint_fnRegions hval htp hr)
@@ -828,13 +828,13 @@ theorem fd_nestedInnerRegions_eq_nested2 {gfd : GFunDecl} {θ : TySubst}
 theorem fd_nestedInnerRegions_ne_substGFunDecl {gfd : GFunDecl} {θ : TySubst}
     (hwf : FunDeclNested2SubstWF gfd θ) :
     (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegions ≠ [] :=
-  hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1
 
 theorem fd_wellShapedNested2_substGFunDecl {gfd : GFunDecl} {θ : TySubst}
     (hwf : FunDeclNested2SubstWF gfd θ) :
     let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
     LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = true :=
-  hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  hwf.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.2
 
 private theorem collectNestedOuterRegions_eq_nil_of_hasMutBorrows_false
     {τ : LLBCSharp.Ty} (h : τ.hasMutBorrows = false) (r : LLBC.RegionVar) :
@@ -846,6 +846,82 @@ private theorem collectNestedOuterRegions_eq_nil_of_hasMutBorrows_false
     simp [LLBCSharp.Ty.collectNestedOuterRegions, iha h.1, ihb h.2]
   | ref _ a iha | unsafeCell a iha => exact iha h
   | refMut _ _ => simp [LLBCSharp.Ty.hasMutBorrows] at h
+
+private theorem collectNestedOuterRegions_eq_nil_of_hasBorrows_false_n2
+    {τ : LLBCSharp.Ty} (h : τ.hasBorrows = false) (r : LLBC.RegionVar) :
+    τ.collectNestedOuterRegions r = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair a b iha ihb | sum a b iha ihb =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBCSharp.Ty.collectNestedOuterRegions, iha h.1, ihb h.2]
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at h
+  | unsafeCell a iha => exact iha h
+
+private theorem collectNestedOuterRegions_eq_nil_of_hasNonStaticMut_false
+    {τ : LLBCSharp.Ty} (hns : τ.hasNonStaticMutBorrows = false) (hsh : τ.staticShapeOk = true)
+    (r : LLBC.RegionVar) :
+    τ.collectNestedOuterRegions r = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair a b iha ihb =>
+    simp only [LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.or_eq_false_iff] at hns
+    simp only [LLBCSharp.Ty.staticShapeOk, Bool.and_eq_true] at hsh
+    simp [LLBCSharp.Ty.collectNestedOuterRegions, iha hns.1 hsh.1, ihb hns.2 hsh.2]
+  | sum a b iha ihb =>
+    simp only [LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.or_eq_false_iff] at hns
+    simp only [LLBCSharp.Ty.staticShapeOk, Bool.and_eq_true] at hsh
+    simp [LLBCSharp.Ty.collectNestedOuterRegions, iha hns.1 hsh.1.2, ihb hns.2 hsh.2]
+  | unsafeCell a iha =>
+    simp only [LLBCSharp.Ty.staticShapeOk, Bool.and_eq_true] at hsh
+    exact iha hns hsh.2
+  | ref ρ a iha =>
+    dsimp only [LLBCSharp.Ty.staticShapeOk] at hsh
+    split at hsh
+    · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsh
+      exact collectNestedOuterRegions_eq_nil_of_hasBorrows_false_n2 hsh.1 r
+    · simp only [Bool.and_eq_true] at hsh
+      exact iha hns hsh.2
+  | refMut ρ a _ =>
+    simp only [LLBCSharp.Ty.hasNonStaticMutBorrows, Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hns
+    rcases hns with ⟨rfl, _⟩
+    simp only [LLBCSharp.Ty.staticShapeOk, beq_self_eq_true, ↓reduceIte, Bool.and_eq_true,
+      Bool.not_eq_true'] at hsh
+    have hnil := collectNestedOuterRegions_eq_nil_of_hasBorrows_false_n2 hsh.1 r
+    simp [LLBCSharp.Ty.collectNestedOuterRegions, hsh.1, hnil]
+
+theorem fd_hasNonStaticMutSignature_true_of_nestedInner_ne {fd : LLBCSharp.FunDecl}
+    (hne : fd.nestedInnerRegions ≠ []) (hwf : fd.regionsStaticWF = true) :
+    fd.hasNonStaticMutSignature = true := by
+  by_cases hm : fd.hasNonStaticMutSignature = true
+  · exact hm
+  · exfalso
+    have hmf : fd.hasNonStaticMutSignature = false := Bool.eq_false_iff.mpr hm
+    rw [LLBCSharp.FunDecl.hasNonStaticMutSignature_eq_false_iff] at hmf
+    have hni_nil : fd.nestedInnerRegions = [] := by
+      rw [LLBCSharp.FunDecl.nestedInnerRegions, List.filter_eq_nil_iff]
+      intro r _ hnot
+      simp only [LLBCSharp.isNestedInnerRegion] at hnot
+      have hf : LLBCSharp.outerRegionsOfInner fd.params fd.retTy r = [] := by
+        dsimp only [LLBCSharp.outerRegionsOfInner]
+        rw [SubstInitFinal.eraseDups_eq_nil_iff, List.append_eq_nil_iff]
+        constructor
+        · rw [List.flatMap_eq_nil_iff]
+          intro ⟨x, τ⟩ hx
+          have hno : τ.hasNonStaticMutBorrows = false := by
+            by_cases hc : τ.hasNonStaticMutBorrows = true
+            · have hbm : (fd.params.any (fun (_, τ) => τ.hasNonStaticMutBorrows)) = true :=
+                List.any_eq_true.mpr ⟨(x, τ), hx, hc⟩
+              rw [hbm] at hmf
+              cases hmf.2.1
+            · exact Bool.eq_false_iff.mpr hc
+          exact collectNestedOuterRegions_eq_nil_of_hasNonStaticMut_false hno
+            (fd.regionsStaticWF_params_staticShapeOk hwf (x, τ) hx) r
+        · exact collectNestedOuterRegions_eq_nil_of_hasNonStaticMut_false hmf.2.2
+            (fd.regionsStaticWF_ret_staticShapeOk hwf) r
+      rw [hf] at hnot
+      cases hnot
+    exact hne hni_nil
 
 theorem fd_hasMutSignature_true_of_nestedInner_ne {fd : LLBCSharp.FunDecl}
     (hne : fd.nestedInnerRegions ≠ []) :
@@ -1260,6 +1336,69 @@ theorem nested2_find?_none_of_mem_fnRegs {tps : List TyParamDecl}
       exact ValidTySubstNested2.disjoint_fnRegions hval htp hm hr
     | _ => simp [hτs] at hsat
 
+theorem nested2_find?_none_of_static {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstNested2 tps fnRegs θ) :
+    tps.find? (fun tp => match LLBCSharp.toSymbolicTy (θ tp.id) with
+        | .refMut ρ_o τ_i => τ_i.hasBorrows &&
+            ((LLBCSharp.staticRegion == ρ_o) || (τ_i.allRegions.eraseDups == [LLBCSharp.staticRegion]))
+        | _ => false) = none ∧
+    tps.find? (fun tp => match LLBCSharp.toSymbolicTy (θ tp.id) with
+        | .refMut _ τ_i => τ_i.hasBorrows && (τ_i.allRegions.eraseDups == [LLBCSharp.staticRegion])
+        | _ => false) = none := by
+  constructor
+  · rw [List.find?_eq_none]; intro tp htp hsat
+    cases hτs : LLBCSharp.toSymbolicTy (θ tp.id) with
+    | refMut ρ_o τ_i =>
+      rw [hτs] at hsat
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hsat
+      have hns := hval.not_containsStatic htp
+      rw [hτs] at hns
+      simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hns
+      rcases hsat.2 with heq | hri
+      · exact hns.1 heq
+      · have hcr : τ_i.containsRegion LLBCSharp.staticRegion = true :=
+          (ValidTySubstNested2.nested2_containsRegion_iff hri (r := LLBCSharp.staticRegion)).mpr rfl
+        rw [hns.2] at hcr; cases hcr
+    | _ => simp [hτs] at hsat
+  · rw [List.find?_eq_none]; intro tp htp hsat
+    cases hτs : LLBCSharp.toSymbolicTy (θ tp.id) with
+    | refMut ρ_o τ_i =>
+      rw [hτs] at hsat
+      simp only [Bool.and_eq_true, beq_iff_eq] at hsat
+      have hns := hval.not_containsStatic htp
+      rw [hτs] at hns
+      simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at hns
+      have hcr : τ_i.containsRegion LLBCSharp.staticRegion = true :=
+        (ValidTySubstNested2.nested2_containsRegion_iff hsat.2 (r := LLBCSharp.staticRegion)).mpr rfl
+      rw [hns.2] at hcr; cases hcr
+    | _ => simp [hτs] at hsat
+
+theorem nested2_find?_none_of_static_or_fnRegs {tps : List TyParamDecl}
+    {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstNested2 tps fnRegs θ) {r : LLBC.RegionVar}
+    (hr : (r == LLBCSharp.staticRegion || fnRegs.contains r) = true) :
+    tps.find? (fun tp => match LLBCSharp.toSymbolicTy (θ tp.id) with
+        | .refMut ρ_o τ_i => τ_i.hasBorrows && ((r == ρ_o) || (τ_i.allRegions.eraseDups == [r]))
+        | _ => false) = none ∧
+    tps.find? (fun tp => match LLBCSharp.toSymbolicTy (θ tp.id) with
+        | .refMut _ τ_i => τ_i.hasBorrows && (τ_i.allRegions.eraseDups == [r])
+        | _ => false) = none := by
+  simp only [Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hr
+  rcases hr with rfl | hmem
+  · exact nested2_find?_none_of_static hval
+  · exact nested2_find?_none_of_mem_fnRegs hval hmem
+
+theorem lowerNested2MainMap_staticRegion (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
+    {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstNested2 tps fnRegs θ)
+    (A : LLBC.RegionVar → List GVal × List GAbsProj)
+    (M : LLBC.RegionVar → List GAbsProj) :
+    (lowerNested2MainMap outerLoanOf tps θ A M LLBCSharp.staticRegion).1 =
+      (A LLBCSharp.staticRegion).1.map (substGValNested2 outerLoanOf θ) := by
+  dsimp only [lowerNested2MainMap]
+  rw [(nested2_find?_none_of_static hval).1]
+
 private theorem absMap_containsLoan_lowerNested2_imp {outerLoanOf : LLBCSharp.SymId → LLBC.Loan}
     {tps : List TyParamDecl} {θ : TySubst}
     {A : LLBC.RegionVar → List GVal × List GAbsProj} {P M : LLBC.RegionVar → List GAbsProj} {ℓ : LLBC.Loan}
@@ -1486,7 +1625,7 @@ theorem initExternGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
   | shared hnoBor hfreshLoan =>
     rename_i ρ τ ℓ
     simp only [tvarIn] at htv
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have hb := substGTySym_hasBorrows_false_of_hasBorrowsOf_false_nested2 hval hnoBor
     have hfln := substGStateNested2_freshLoan outerLoanOf tps θ hfreshLoan
       (fun σ => hnoLoanOf σ ℓ ⟨ρ, .inl (List.any_eq_true.mpr ⟨.borrowShr ℓ τ, by simp, by simp [GVal.containsLoan]⟩)⟩)
@@ -1496,7 +1635,7 @@ theorem initExternGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       funext r; dsimp only [lowerNested2MainMap]
       by_cases hrr : r == ρ
       · have heq : r = ρ := beq_iff_eq.mp hrr; subst heq
-        rw [(nested2_find?_none_of_mem_fnRegs hval hexp.1).1]; simp [substGValNested2]
+        rw [(nested2_find?_none_of_static_or_fnRegs hval hexp.1).1]; simp [substGValNested2]
       · cases tps.find? _ with
         | none => simp [hrr]
         | some tp =>
@@ -1507,7 +1646,7 @@ theorem initExternGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
   | mutPlain hnoBor hfreshLoan =>
     rename_i ρ τ ℓ
     simp only [tvarIn] at htv
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have hb := substGTySym_hasBorrows_false_of_hasBorrowsOf_false_nested2 hval hnoBor
     have hfln := substGStateNested2_freshLoan outerLoanOf tps θ hfreshLoan
       (fun σ => hnoLoanOf σ ℓ ⟨ρ, .inl (List.any_eq_true.mpr ⟨.borrowMut ℓ (.ignored τ), by simp, by simp [GVal.containsLoan]⟩)⟩)
@@ -1517,7 +1656,7 @@ theorem initExternGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       funext r; dsimp only [lowerNested2MainMap]
       by_cases hrr : r == ρ
       · have heq : r = ρ := beq_iff_eq.mp hrr; subst heq
-        rw [(nested2_find?_none_of_mem_fnRegs hval hexp.1).1]; simp [substGValNested2]
+        rw [(nested2_find?_none_of_static_or_fnRegs hval hexp.1).1]; simp [substGValNested2]
       · cases tps.find? _ with
         | none => simp [hrr]
         | some tp =>
@@ -1912,7 +2051,7 @@ theorem projOutputGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
           · exact hds.2 (hinj heq ▸ hs')
   | shared hnoBor hfreshSym hfreshLoan =>
     rename_i ρ τ σ ℓ
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have hb := substGTySym_hasBorrows_false_of_hasBorrowsOf_false_nested2 hval hnoBor
     have hfs := substGStateNested2_freshSym outerLoanOf tps θ hfreshSym
     have hfln := substGStateNested2_freshLoan outerLoanOf tps θ hfreshLoan
@@ -1923,7 +2062,7 @@ theorem projOutputGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       funext r; dsimp only [lowerNested2MainMap]
       by_cases hrr : r == ρ
       · have heq : r = ρ := beq_iff_eq.mp hrr; subst heq
-        rw [(nested2_find?_none_of_mem_fnRegs hval hexp.1).1]; simp [substGValNested2, LLBCSharp.Val.mkSym, hb]
+        rw [(nested2_find?_none_of_static_or_fnRegs hval hexp.1).1]; simp [substGValNested2, LLBCSharp.Val.mkSym, hb]
       · cases tps.find? _ with
         | none => simp [hrr]
         | some tp =>
@@ -1934,7 +2073,7 @@ theorem projOutputGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       (noRefInRef_of_hasBorrows_false_n2 _ hb) (hasTopRef_false_of_hasBorrows_false_n2 hb))
   | mutPlain hnoBor hfreshSym hfreshLoan =>
     rename_i ρ τ σ ℓ
-    simp only [explicitRegsIn, Bool.and_eq_true, List.contains_iff_mem] at hexp
+    simp only [explicitRegsIn, Bool.and_eq_true] at hexp
     have hb := substGTySym_hasBorrows_false_of_hasBorrowsOf_false_nested2 hval hnoBor
     have hfs := substGStateNested2_freshSym outerLoanOf tps θ hfreshSym
     have hfln := substGStateNested2_freshLoan outerLoanOf tps θ hfreshLoan
@@ -1945,7 +2084,7 @@ theorem projOutputGen_substNested2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
       funext r; dsimp only [lowerNested2MainMap]
       by_cases hrr : r == ρ
       · have heq : r = ρ := beq_iff_eq.mp hrr; subst heq
-        rw [(nested2_find?_none_of_mem_fnRegs hval hexp.1).1]; simp [substGValNested2]
+        rw [(nested2_find?_none_of_static_or_fnRegs hval hexp.1).1]; simp [substGValNested2]
       · cases tps.find? _ with
         | none => simp [hrr]
         | some tp =>

@@ -2621,7 +2621,8 @@ theorem NestedReorgBaseWF.of_frame_and_abs_nl
       ∃ hv, ρ.getVar (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ))
     (hproj : StateProjWF Ω) (hwaits : Ω.WaitsOnWF) (hpend : Ω.PendingProjWF)
     (hslot : Ω.PendingProjSlotWF)
-    (habs_nr : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true) :
+    (habs_nr : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
+    (hstatic : Ω.StaticRegionsWF) :
     OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext ⊢
       ⌜NestedReorgBaseWF Ω ρ⌝ ∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext := by
@@ -2629,7 +2630,7 @@ theorem NestedReorgBaseWF.of_frame_and_abs_nl
   icases OwnStateNestedBaseFrameAt.extract_envSymWT_nl $$ Hfr with ⟨⟨%henvWT, _⟩, Hfr'⟩
   isplitl []
   · ipureintro
-    refine ⟨hwf, hu, hclean, henv_bor, hshr_bor, ?_, hproj, hwaits, hpend, hslot, habs_nr⟩
+    refine ⟨hwf, hu, hclean, henv_bor, hshr_bor, ?_, hproj, hwaits, hpend, hslot, habs_nr, hstatic⟩
     intro σ τ hcon
     rcases hcon with ⟨id, v, hg, hc⟩ | hA
     · exact (henvWT id v hg) σ τ hc
@@ -2662,13 +2663,19 @@ theorem OwnStateNestedBaseFrameAt.extract_semWF_nl
             (edgesExtraOuts edges A.absId) (edgesExtraIns edges A.absId)
             (edgesExtraShrOuts edges A.absId) (edgesExtraShrIns edges A.absId) := by
       intro A; dsimp only [OwnAbsEntryNested]
-      iintro ⟨Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
-        ⟨%hback, %hq, %hdisj, %hext⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
-      isplitl []; · ipureintro; exact ⟨v_back, hback⟩
-      · iframe Hag
-        iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
-        isplitl []; · ipureintro; exact ⟨hback, hq, hdisj, hext⟩
-        · iframe Hraw Hpsh Hpmut Hres Hboth
+      cases hs : A.isStatic <;> simp only [Bool.false_eq_true, ↓reduceIte]
+      · iintro ⟨Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+          ⟨%hback, %hq, %hdisj, %hext⟩, Hraw, Hpsh, Hpmut, Hres, Hboth⟩
+        isplitl []; · ipureintro; exact ⟨v_back, hback⟩
+        · iframe Hag
+          iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+          isplitl []; · ipureintro; exact ⟨hback, hq, hdisj, hext⟩
+          · iframe Hraw Hpsh Hpmut Hres Hboth
+      · iintro ⟨Hag, %v_back, %hback, %hrest⟩
+        isplitl []; · ipureintro; exact ⟨v_back, hback⟩
+        · iframe Hag
+          iexists v_back
+          ipureintro; exact ⟨hback, hrest⟩
     dsimp only [OwnAbsListNested]
     refine (BI.BigSepL.bigSepL_mono fun {_ _} _ => hent).trans ?_
     refine BI.BigSepL.bigSepL_sep_eqv.1.trans (BI.sep_mono_left ?_)

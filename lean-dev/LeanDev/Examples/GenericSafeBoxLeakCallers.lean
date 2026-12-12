@@ -10,14 +10,16 @@ import LeanDev.Examples.Utils.Ergonomics
 import LeanDev.LinkedProgNestedLift
 
 /-!
-# Concrete Safe `Box::leak` Callers (`Examples/GenericSafeBoxLeakCallers.lean`)
+# Concrete Safe `'static` `Box::leak` Callers (`Examples/GenericSafeBoxLeakCallers.lean`)
 
 Stage 4 concrete `SafeFunDecl`s (`leak_and_swap_int`, `leak_and_swap_cell`) matching
-`substGFunDecl` of `leakAndSwapGenDecl`, together with closed main callers
-(`main_leak_and_swap_int`, `main_leak_and_swap_cell`) and `BorrowChecksSafeNested`
-derivations compiled via `synthesizeFunSemITree?` + `borrowChecksSafeNested_of_flat_compiled`,
-plus concrete `ExternFunNested` tables (`boxLeakCellExterns`, `boxLeakIntExterns`) with
-`WellFormed` and `ExternFnBodySoundNested` proofs.
+`substGFunDecl` of regionless `leakAndSwapGenDecl` (`regions := []`,
+`retTy := .refMut LLBCSharp.staticRegion τ`), together with regionless closed main callers
+(`main_leak_and_swap_int`, `main_leak_and_swap_cell`, both `regions := []`, dropping
+`r : &'static mut τ` cleanly via `dropStaticMut` / `dropStaticLoanMut` / `clearStaticAbs`
+before exit) and `BorrowChecksSafeNested` derivations compiled via `synthesizeFunSemITree?` +
+`borrowChecksSafeNested_of_flat_compiled`, plus concrete `ExternFunNested` tables
+(`boxLeakCellExterns`, `boxLeakIntExterns`) using `boxLeakStaticExternOf`.
 -/
 
 namespace LeanDev.LLBC.GenericSafeBoxLeakCallers
@@ -45,14 +47,14 @@ private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
 /-! ## Section 1: Concrete `leak_and_swap` `SafeFunDecl`s (`Int` and `Cell<Int>`) -/
 
 /-- Concrete `SafeFunDecl` matching `substGFunDecl (fun _ => τ) leakAndSwapGenDecl`
-    (`fn leak_and_swap<'0>(x : τ, y : τ) -> &'0 mut τ`). -/
+    (`fn leak_and_swap(x : τ, y : τ) -> &'static mut τ`, `regions := []`). -/
 def leakAndSwapSafeDeclOf (τ : LLBC.Ty) : SafeFunDecl :=
-  let rTy : LLBC.Ty := .refMut 0 τ
+  let rTy : LLBC.Ty := .refMut LLBCSharp.staticRegion τ
   let rbTy : LLBC.Ty := .refMut 1 τ
   let r2Ty : LLBC.Ty := .refMut 2 τ
   { decl :=
       { name := "leak_and_swap"
-        regions := [0]
+        regions := []
         params := [("x", τ), ("y", τ)]
         locals := [("r1", rTy), ("y_loc", τ), ("r1_rb", rbTy), ("r2", r2Ty), ("u", .unit)]
         retVar := "ret"
@@ -79,13 +81,14 @@ theorem leakAndSwapIntSafeDecl_wf :
 theorem leakAndSwapCellIntSafeDecl_wf :
     funDeclNestedSigWF leakAndSwapCellIntSafeDecl.toSymbolicFunDecl = true := by decide
 
-/-! ## Section 2: Concrete Closed Callers (`main_leak_and_swap_int`, `main_leak_and_swap_cell`) -/
+/-! ## Section 2: Concrete Regionless Closed Callers (`main_leak_and_swap_int`, `main_leak_and_swap_cell`) -/
 
 def mainLeakAndSwapIntDecl : LLBC.FunDecl :=
   let (r, v, cond, ret) :=
-    (Var.of "r" (.refMut 0 .int), Var.of "v" .int, Var.of "cond" .bool, Var.of "ret" .int)
+    (Var.of "r" (.refMut LLBCSharp.staticRegion .int),
+     Var.of "v" .int, Var.of "cond" .bool, Var.of "ret" .int)
   { name := "main_leak_and_swap_int"
-    regions := [0]
+    regions := []
     params := []
     locals := [r.decl, v.decl, cond.decl]
     retVar := ret
@@ -101,10 +104,13 @@ def mainLeakAndSwapIntDecl : LLBC.FunDecl :=
 private abbrev cellIntTy : LLBC.Ty := .adt (cellSpec .int)
 
 def mainLeakAndSwapCellDecl : LLBC.FunDecl :=
-  let (c1, c2, r) := (Var.of "c1" cellIntTy, Var.of "c2" cellIntTy, Var.of "r" (.refMut 0 cellIntTy))
-  let (rc, v, cond, ret) := (Var.of "rc" (.ref 1 cellIntTy), Var.of "v" .int, Var.of "cond" .bool, Var.of "ret" .int)
+  let (c1, c2, r) :=
+    (Var.of "c1" cellIntTy, Var.of "c2" cellIntTy,
+     Var.of "r" (.refMut LLBCSharp.staticRegion cellIntTy))
+  let (rc, v, cond, ret) :=
+    (Var.of "rc" (.ref 1 cellIntTy), Var.of "v" .int, Var.of "cond" .bool, Var.of "ret" .int)
   { name := "main_leak_and_swap_cell"
-    regions := [0, 1]
+    regions := []
     params := []
     locals := [c1.decl, c2.decl, r.decl, rc.decl, v.decl, cond.decl]
     retVar := ret
@@ -126,10 +132,10 @@ theorem mainLeakAndSwapIntDecl_wf :
 theorem mainLeakAndSwapCellDecl_wf :
     funDeclNestedSigWF (SafeFunDecl.ofDecl mainLeakAndSwapCellDecl).toSymbolicFunDecl = true := by decide
 
-/-! ## Section 3: Concrete Extern Tables (`boxLeakIntExterns`, `boxLeakCellExterns`) -/
+/-! ## Section 3: Concrete `'static` Extern Tables (`boxLeakIntExterns`, `boxLeakCellExterns`) -/
 
 def boxLeakExternsOf (τ : LLBC.Ty) : List (ExternFunNested SpecE) :=
-  [ (boxLeakValExternOf τ "box_leak_val").toNested
+  [ (boxLeakStaticExternOf τ "box_leak_val").toNested
   , (memSwapExternOf τ "mem_swap").toNested ]
 
 def boxLeakIntExterns : List (ExternFunNested SpecE) :=
@@ -144,8 +150,7 @@ theorem boxLeakIntExterns_wf : ∀ ef ∈ boxLeakIntExterns, ef.WellFormed := by
   intro ef hef
   simp only [boxLeakIntExterns, boxLeakExternsOf, List.mem_cons, List.not_mem_nil, or_false] at hef
   rcases hef with rfl | rfl
-  · exact ExternFun.toNested_wellFormed (boxLeakValExternOf_wellFormed .int "box_leak_val")
-      (boxLeakValExternOf_isFlatWF .int rfl "box_leak_val")
+  · exact boxLeakStaticExternOf_toNested_wellFormed .int rfl "box_leak_val"
   · exact ExternFun.toNested_wellFormed (memSwapExternOf_wellFormed .int "mem_swap") (by decide)
 
 theorem boxLeakCellExterns_wf : ∀ ef ∈ boxLeakCellExterns, ef.WellFormed := by
@@ -153,8 +158,7 @@ theorem boxLeakCellExterns_wf : ∀ ef ∈ boxLeakCellExterns, ef.WellFormed := 
   simp only [boxLeakCellExterns, boxLeakExternsOf, List.cons_append, List.nil_append,
     List.mem_cons, List.not_mem_nil, or_false] at hef
   rcases hef with rfl | rfl | rfl | rfl
-  · exact ExternFun.toNested_wellFormed (boxLeakValExternOf_wellFormed cellIntTy "box_leak_val")
-      (boxLeakValExternOf_isFlatWF cellIntTy rfl "box_leak_val")
+  · exact boxLeakStaticExternOf_toNested_wellFormed cellIntTy rfl "box_leak_val"
   · exact ExternFun.toNested_wellFormed (memSwapExternOf_wellFormed cellIntTy "mem_swap") (by decide)
   · exact ExternFun.toNested_wellFormed (cellNew_wellFormed .int "cell_new") (by decide)
   · exact ExternFun.toNested_wellFormed (cellGet_wellFormed .int rfl "cell_get") (by decide)
@@ -172,9 +176,7 @@ theorem boxLeakIntExterns_sound {hlc : HasLC} {st : _root_.Iris.Stuckness}
   have hmem_lp : ef ∈ lp.externFuns := hsub ef hef
   simp only [boxLeakIntExterns, boxLeakExternsOf, List.mem_cons, List.not_mem_nil, or_false] at hef
   rcases hef with rfl | rfl
-  · refine externFnBodySound_toNested_leaf_of_mem
-      (boxLeakValExternOf_isFlatWF .int rfl "box_leak_val") hnd hmem_lp ?_
-    exact boxLeakValExternOf_externFnBodySound MSpecs .int rfl rfl
+  · exact boxLeakStaticExternOf_externFnBodySoundNested_of_mem MSpecs .int rfl hnd hmem_lp
   · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd hmem_lp ?_
     exact memSwapExternOf_externFnBodySound MSpecs .int rfl rfl
 
@@ -196,9 +198,7 @@ theorem boxLeakCellExterns_sound {hlc : HasLC} {st : _root_.Iris.Stuckness}
   simp only [boxLeakCellExterns, boxLeakExternsOf, List.cons_append, List.nil_append,
     List.mem_cons, List.not_mem_nil, or_false] at hef
   rcases hef with rfl | rfl | rfl | rfl
-  · refine externFnBodySound_toNested_leaf_of_mem
-      (boxLeakValExternOf_isFlatWF cellIntTy rfl "box_leak_val") hnd hmem_lp ?_
-    exact boxLeakValExternOf_externFnBodySound MSpecs cellIntTy rfl rfl
+  · exact boxLeakStaticExternOf_externFnBodySoundNested_of_mem MSpecs cellIntTy rfl hnd hmem_lp
   · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd hmem_lp ?_
     exact memSwapExternOf_externFnBodySound MSpecs cellIntTy rfl rfl
   · refine externFnBodySound_toNested_leaf_of_mem (by decide) hnd hmem_lp ?_

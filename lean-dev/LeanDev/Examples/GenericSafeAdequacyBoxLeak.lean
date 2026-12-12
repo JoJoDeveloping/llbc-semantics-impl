@@ -194,11 +194,8 @@ theorem mainLeakAndSwapInt_adequate (f_sem_las : FnSem SpecE)
     (hwp_las : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (MSpec : MagicSpecs LLBC.Iris.LLBCS SpecE)
       (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        ITree.Iris.wp MSpec ⊤ (f_sem_las [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
-          ⌜r.1 = .lit (.int vy)⌝ ∗
-          ∃ back, ⌜r.2 = [back]⌝ ∗
-            (∀ w : Int, ITree.Iris.wp MSpec ⊤ (back [.lit (.int w)])
-              (fun outs => iprop(⌜outs = []⌝)))))) :
+        ITree.Iris.wp MSpec ⊤ (f_sem_las [.lit (.int vx), .lit (.int vy)])
+          (fun r => iprop(⌜r = (.lit (.int vy), [])⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_leak_and_swap_int" [])
       (initPLProgRtState (mainLeakAndSwapIntLinkedProg f_sem_las).toPLProg)
@@ -210,7 +207,7 @@ theorem mainLeakAndSwapInt_adequate (f_sem_las : FnSem SpecE)
     boxLeakIntExterns_wf leakAndSwapIntSafeDecl_wf mainLeakAndSwapIntDecl_wf
     (by decide) (by decide) (by decide) hbc_las
     (mainLeakAndSwapInt_borrowChecksSafeNested _)
-    (Hinit := fun [_] γt => ?_)
+    (Hinit := fun [_] _γt => ?_)
   imodintro
   iexists (fun _ => MagicSpecs.empty)
   isplitl []
@@ -229,22 +226,9 @@ theorem mainLeakAndSwapInt_adequate (f_sem_las : FnSem SpecE)
     wp_step_later
     wp_bind
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r.1 = .lit (.int 42)⌝ ∗
-        ∃ back, ⌜r.2 = [back]⌝ ∗
-          (∀ w : Int, ITree.Iris.wp MagicSpecs.empty ⊤ (back [.lit (.int w)])
-            (fun outs => iprop(⌜outs = []⌝))))))
-    · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-      rcases res with ⟨rv, bs⟩
-      dsimp only at hres hbacks
-      subst hres; subst hbacks
-      conv => arg 2; arg 3; norm_itree_lhs
-      try wp_val
-      wp_bind
-      ispecialize Hback $$ %(42 : Int)
-      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-        (Φ₁ := fun outs => iprop(⌜outs = []⌝))) $$ [] Hback
-      iintro %outs %houts
-      subst houts
+      (Φ₁ := fun r => iprop(⌜r = (.lit (.int 42), [])⌝)))
+    · iintro %res %hres
+      subst hres
       conv => arg 2; arg 3; norm_itree_lhs
       try wp_val
     · iapply (hwp_las MagicSpecs.empty 10 42)
@@ -326,11 +310,8 @@ theorem mainLeakAndSwapCell_adequate (f_sem_las : FnSem SpecE)
       (cid₁ cid₂ : Nat),
       ⊢@{IProp CellS}
         ITree.Iris.wp MSpec ⊤
-          (f_sem_las [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => iprop(
-          ⌜r.1 = .adt "Cell" (.nat cid₂)⌝ ∗
-          ∃ back, ⌜r.2 = [back]⌝ ∗
-            (∀ w : Nat, ITree.Iris.wp MSpec ⊤ (back [.adt "Cell" (.nat w)])
-              (fun outs => iprop(⌜outs = []⌝)))))) :
+          (f_sem_las [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)])
+          (fun r => iprop(⌜r = (.adt "Cell" (.nat cid₂), [])⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_leak_and_swap_cell" [])
       (initPLProgRtState (mainLeakAndSwapCellLinkedProg f_sem_las).toPLProg)
@@ -373,7 +354,7 @@ theorem mainLeakAndSwapCell_adequate (f_sem_las : FnSem SpecE)
     rw [wpWith_later]; imodintro; inext
     rw [wpWith_bind_eq]
     iapply (wp_cellNew_int_fSem (cellMagicSpecsIn_self γt) 10 "cell_new" (M := ⊤) (Φ_panic := iprop(False)))
-    iintro %cid₁ Hmod₁
+    iintro %cid₁ _Hmod₁
     step_wp_itree
     rw [wpWith_later]; imodintro; inext
     rw [wpWith_bind_eq]
@@ -383,27 +364,15 @@ theorem mainLeakAndSwapCell_adequate (f_sem_las : FnSem SpecE)
     rw [wpWith_later]; imodintro; inext
     rw [wpWith_bind_eq]
     iapply (wpWith_wand (MSpecs := cellMagicSpecs γt) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid₂)⌝ ∗
-        ∃ back, ⌜r.2 = [back]⌝ ∗
-          (∀ w : Nat, ITree.Iris.wp (cellMagicSpecs γt) ⊤ (back [.adt "Cell" (.nat w)])
-            (fun outs => iprop(⌜outs = []⌝)))))) $$ [Hmod₁ Hmod₂]
-    · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-      rcases res with ⟨rv, bs⟩
-      dsimp only at hres hbacks
-      subst hres; subst hbacks
+      (Φ₁ := fun r => iprop(⌜r = (.adt "Cell" (.nat cid₂), [])⌝))) $$ [Hmod₂]
+    · iintro %res %hres
+      subst hres
       step_wp_itree
       rw [wpWith_later]; imodintro; inext
       rw [wpWith_bind_eq]
       iapply (wp_cellGet_int_fSem (cellMagicSpecsIn_self γt) rfl cid₂ 42 "cell_get" (M := ⊤) (Φ_panic := iprop(False)))
         $$ Hmod₂
-      iintro Hmod₂'
-      step_wp_itree
-      rw [wpWith_bind_eq]
-      ispecialize Hback $$ %cid₂
-      iapply (wpWith_wand (MSpecs := cellMagicSpecs γt) (M := ⊤) (Φ_panic := iprop(False))
-        (Φ₁ := fun outs => iprop(⌜outs = []⌝))) $$ [] Hback
-      iintro %outs %houts
-      subst houts
+      iintro _Hmod₂'
       step_wp_itree
     · iapply (hwp_las (cellMagicSpecs γt) cid₁ cid₂)
 

@@ -537,7 +537,7 @@ private theorem toAbs_valAllSymBs_imp_tsb {v : Val} {As : List RegionAbs} (h : T
     rcases List.mem_append.mp hA with h | h
     · exact .inl (ihl A h w hw σ hs)
     · exact .inr (ihr A h w hw σ hs)
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA w hw σ hs; rcases List.mem_singleton.mp hA with rfl
     rcases List.mem_cons.mp hw with rfl | hmem
     · simp [valAllSymBs] at hs
@@ -559,7 +559,7 @@ private theorem toAbs_containsSym_imp_tsb {v : Val} {As : List RegionAbs} (h : T
     rcases List.mem_append.mp hA with h | h
     · exact .inl (ihl A h w hw σ hs)
     · exact .inr (ihr A h w hw σ hs)
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     intro A hA w hw σ hs; rcases List.mem_singleton.mp hA with rfl
     rcases List.mem_cons.mp hw with rfl | hmem
     · cases hs
@@ -2729,6 +2729,8 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
     (hnoSymB : v.hasNoSymB = Bool.true)
     (haddr : h.hasLLBCAddr = Bool.true)
     (hnr : τ.noRawPtrRegions = Bool.true)
+    (hnoStaticReg : regions.contains staticRegion = Bool.false)
+    (hnoStaticTy : τ.containsRegion staticRegion = Bool.false)
     (hctx_absId : ctx.consumers absId = [] ∧ ∀ cid, ctx.edgeChildTys absId cid = []) :
     let A_helper : RegionAbs :=
       { absId := absId
@@ -3288,7 +3290,10 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
       [Hhelper_abs_1a]
   · rw [hexOut_nil, hexIn_nil, hexShrOut_nil, hexShrIn_nil]
     iapply (OwnAbsEntryNested.of_ownAbsEntry hwaits_helper hnop_helper hnolm_helper hnobm_helper
-      hctx_absId.1)
+      hctx_absId.1 (by
+        cases hs : A_helper.isStatic
+        · rfl
+        · rw [RegionAbs.contains_staticRegion_of_isStatic hs] at hnoStaticReg; cases hnoStaticReg))
     iexact Hhelper_abs_1a
   -- Reconstruct OwnAbsListNested (Ω_l.abs ++ [A_helper])
   ihave Habs_new : OwnAbsListNested (GF := GF) γt M L S S_sym' ρ' ctx fracsReq' fracsOut'
@@ -3344,7 +3349,7 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
   have hwf_new : NestedReorgBaseWF Ω_new ρ' :=
     hwf.preserves_toSymbolicWithBorrows (_R := Unit) hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs
       hfreshSym hfreshAbs hupd hto he hsize hty huniq hnoRefInRef hnoSymB haddr hnr
-      hm_u.valHasType backHelper
+      hnoStaticReg hnoStaticTy hm_u.valHasType backHelper
   have h_env_same_ls : ∀ ℓ id' w, Ω_new id' = some w → w.containsLoanShr ℓ = Bool.true →
       ∃ u, Ω_l id' = some u ∧ u.containsLoanShr ℓ = Bool.true := by
     intro ℓ id' w hg hcs

@@ -462,8 +462,8 @@ private theorem applyCallSymbolicDagITree_eq_pre {R : Type} (fnEnv : FnEnv Eff) 
               ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
                 fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
             ρ_backs
-        if fd.hasMutSignature then
-          match bindCallBacksDagAux fd fd.regions As backs ρ_anon with
+        if fd.hasNonStaticMutSignature then
+          match bindCallBacksDagFor fd As backs ρ_anon with
           | some ρ_backs => runCont ρ_backs
           | none => ITree.panic
         else
@@ -511,8 +511,8 @@ private theorem wpWith_applyCallSymbolicDagITree_pre
                 fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
             ρ_backs
         wpWith MSpecs M Φ_panic
-          (if fd.hasMutSignature then
-            match bindCallBacksDagAux fd fd.regions As backs ρ_anon with
+          (if fd.hasNonStaticMutSignature then
+            match bindCallBacksDagFor fd As backs ρ_anon with
             | some ρ_backs => runCont ρ_backs
             | none => ITree.panic
           else
@@ -1180,7 +1180,7 @@ theorem call_dag_pre_extract
         iprop(⌜fd.params.length = arg_llbcs.length ∧
           arg_hvs.length = fd.params.length ∧
           List.Forall₂ (fun τ q => TyMatchesLLBCDag τ q.1 q.2) (fd.params.map Prod.snd) (arg_llbcs.zip arg_hvs) ∧
-          allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) ∧
+          (allShrs.filter (·.1 != staticRegion)).Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) ∧
           (∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
             ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
           (∀ x ∈ symShrs, x.1 ∈ fd.regions) ∧
@@ -1188,7 +1188,7 @@ theorem call_dag_pre_extract
             ProjInputsDag Ω_n r argVals (fd.params.map Prod.snd) ps_dir ps_nest projs_in pipe_in →
             ∀ p ∈ projs_in, p.isPending = Bool.false →
               ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
-          (∀ r ps_dir ps_nest projs_in pipe_in,
+          (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
             ProjInputsDag Ω_n r argVals (fd.params.map Prod.snd) ps_dir ps_nest projs_in pipe_in →
             ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
               ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
@@ -1272,7 +1272,7 @@ theorem call_dag_pre_extract
         OwnIntermNested (GF := GF) γt E L S S_sym uMap bMap ctx fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut
           f_pool'' (shrFoldNested inShrs) qTargets ls_pool inSymBs L_ext S_ext Ω_n ρ_anon)) := by
   iintro ⟨Hlist, Hinterm, Hwp⟩
-  icases ownIntermNested_focus_pool_dag $$ Hinterm with
+  icases ownIntermNested_focus_pool_static huniq_n $$ Hinterm with
     ⟨⟨%hpool_nd, %hf_pool_cov, %hshr_pos, %hfind_shr⟩, Hpool, Hclose_pool⟩
   icases (ownValFrac_list_valMatchesLLBC_peek (GF := GF) (γt := γt) (L := L) (S := S) (S_sym := S_sym) _) $$ Hlist with
     ⟨Hlist, %hm_args⟩
@@ -1296,7 +1296,7 @@ theorem call_dag_pre_extract
   have hfl_f : fd.isStage1aFlatSig = Bool.false :=
     isStage1aFlatSig_false_of_instSigDag hinst
   cases hinst with
-  | @mk _ _ _ _ _ _ _ _ _ hdag _ _ _ _ _ _ htyped _ _ _ _ _ _ _ hwsDag hord _ _ _ _ =>
+  | @mk _ _ _ _ _ _ _ _ _ hdag _ _ _ _ _ _ htyped _ _ _ _ _ _ _ hwsDag hord _ _ _ _ _ _ _ hnoStaticReg _ _ =>
     obtain ⟨hnsum, hnoDeep, hnoMix, hclean⟩ := wsDag_callArgsDag_guards hdag hwsDag
     have hord_dag : ∀ r ∈ fd.regions,
         nestedArgMutOrderListAuxDag r argVals (fd.params.map Prod.snd) = Bool.true := by
@@ -1321,26 +1321,39 @@ theorem call_dag_pre_extract
           %h_reg_all, %h_inShr_dom, %hin_ok, %hsym_ok⟩,
         Hconcs, Hraw_all, Hpool'', %h_concMut, %h_projMut, %h_projShr⟩
     · iframe Hlist Hpool
-    let inShrs := envInShrs ++ poolInShrs
+    let envInShrs' := envInShrs.filter (fun x => x.1 != staticRegion)
+    let poolInShrs' := poolInShrs.filter (fun x => x.1 != staticRegion)
+    let inShrs := envInShrs' ++ poolInShrs'
+    let dropShrs := (envInShrs ++ poolInShrs).filter (fun x => x.1 == staticRegion)
+    have hinShrs_eq : inShrs = (envInShrs ++ poolInShrs).filter (fun x => x.1 != staticRegion) := by
+      dsimp only [inShrs, envInShrs', poolInShrs']; rw [← List.filter_append]
+    obtain ⟨hpart_shr, hperm_filt, hin_inShrs, hdrop_static, hheld_imp_env, hdom_iff⟩ :=
+      shrFoldNested_split_static hnoStaticReg hperm hin_ok hsym_ok
+    rw [← hinShrs_eq] at hpart_shr hperm_filt hin_inShrs hheld_imp_env hdom_iff
     have hfold_eq : List.foldl FracMap.add FracMap.empty arg_fs = shrFoldNested envInShrs := by
       rw [hfold_acc FracMap.empty, FracMap.empty_add]
     have hheld_imp : ∀ ℓ, ((arg_fs.foldl FracMap.add FracMap.empty) ℓ).isSome = Bool.true →
-        (shrFoldNested inShrs ℓ).isSome = Bool.true := fun ℓ hs => by
-      dsimp only [inShrs]; rw [hfold_eq] at hs
-      rw [shrFoldNested_append, FracMap.isSome_add, hs, Bool.true_or]
+        (shrFoldNested inShrs ℓ).isSome = Bool.true ∨ (shrFoldNested dropShrs ℓ).isSome = Bool.true := fun ℓ hs => by
+      rw [hfold_eq] at hs; exact hheld_imp_env ℓ hs
     have hsum_pool_eq :
-        FracMap.add (shrFoldNested inShrs) f_pool'' =
+        FracMap.add (FracMap.add (shrFoldNested inShrs) (shrFoldNested dropShrs)) f_pool'' =
           FracMap.add (arg_fs.foldl FracMap.add FracMap.empty) f_pool' := by
-      dsimp only [inShrs]; rw [hfold_eq, shrFoldNested_append, FracMap.add_assoc, ← hf_pool_split]
-    ihave Hinterm_fin := Hclose_pool $$ %f_pool'' %(shrFoldNested inShrs)
-      %⟨hf_pool''_cov, hf_pool''_pos, hheld_imp, hsum_pool_eq⟩ Hpool''
+      rw [hpart_shr, hfold_eq, shrFoldNested_append, FracMap.add_assoc, ← hf_pool_split]
+    have h_inShr_dom_fin : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+        ProjInputsDag Ω_n r argVals (fd.params.map Prod.snd) ps_dir ps_nest projs_in pipe_in →
+        ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
+          ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ :=
+      fun r hr ps_dir ps_nest projs_in pipe_in hpj ℓ =>
+        (h_inShr_dom r ps_dir ps_nest projs_in pipe_in hpj ℓ).trans (hdom_iff r hr ℓ)
+    ihave Hinterm_fin := Hclose_pool $$ %f_pool'' %(shrFoldNested inShrs) %(shrFoldNested dropShrs)
+      %⟨hf_pool''_cov, hf_pool''_pos, hdrop_static, hheld_imp, hsum_pool_eq⟩ Hpool''
     imod (unpack_anon_ownVal_list_nl (GF := GF) (γt := γt) (E := E)
       (hl4.trans hl2.symm) (hl4.trans hl5.symm)) $$ Hconcs with ⟨%hval_llbcs, Hown_args⟩
     iapply LLBC.Iris.LUpd_intro
-    iexists envInShrs, poolInShrs, symShrs, allShrs, f_pool'', hlen_pls
+    iexists envInShrs', poolInShrs', symShrs, allShrs, f_pool'', hlen_pls
     isplitl []
     · ipureintro
-      refine ⟨hlen_llbcs, hlen_hvs, htm_args, hperm, ?_, hsym_ok, hin_projs_spine, h_inShr_dom,
+      refine ⟨hlen_llbcs, hlen_hvs, htm_args, hperm_filt, hin_inShrs, hsym_ok, hin_projs_spine, h_inShr_dom_fin,
         fun r ps_dir ps_nest projs_in pipe_in hpj ℓ hmem => ?_,
         fun r₁ r₂ dir₁ nest₁ projs₁ pipe₁ dir₂ nest₂ projs₂ pipe₂ h1 h2 ℓ hm =>
           projInputsDag_dir_nest_disjoint h1 h2 hnd_bms hm,
@@ -1352,9 +1365,6 @@ theorem call_dag_pre_extract
           h_projMut r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj hvs hlen,
         fun r ps_dir ps_nest projs_in pipe_in hpj =>
           h_projShr r ps_dir ps_nest projs_in pipe_in fd.params rfl hpj⟩
-      · intro x hx
-        have := hin_ok x hx
-        exact ⟨this.1, this.2.1, this.2.2⟩
       · have hpos := projInputsDag_bor_sum_pos hpj hmem
         exact ⟨hpos, dag_inBorLoans_wf hΩ₀ hpend₀ hargs hpos⟩
     let idx_pre : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog :=
@@ -1414,8 +1424,8 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
               ρ_backs
           LeanDev.ITree.Iris.wpMWith E Φ_panic
-            (if fd.hasMutSignature then
-              match bindCallBacksDagAux fd fd.regions As backs ρ_anon with
+            (if fd.hasNonStaticMutSignature then
+              match bindCallBacksDagFor fd As backs ρ_anon with
               | some ρ_backs => runCont ρ_backs
               | none => ITree.ITree.panic
             else runCont (bindDefaultCallBacks As ρ_anon))
@@ -1430,11 +1440,11 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     ExtSymCtxPin S_sym_ext S_sym Ω₀ →
     Ω_n.abs = Ω₀.abs →
     fd.regions.Nodup →
-    (∀ τ ∈ paramTys, ∀ ρ ∈ τ.allRegions, ρ ∈ fd.regions) →
-    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
+    (∀ τ ∈ paramTys, ∀ ρ ∈ τ.nonStaticRegions, ρ ∈ fd.regions) →
+    (∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions) →
     (fd.nestedInnerRegionsDag ≠ [] → ∀ τ ∈ paramTys, τ.noRefInRef = Bool.true) →
-    (∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
-      (!fd.emitBack && !fd.hasMutSignature) = Bool.true) →
+    (∀ A ∈ As, A.isStatic = Bool.false → ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
+      (!fd.emitBack && !fd.hasNonStaticMutSignature) = Bool.true) →
     EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
     InstSigDag Ω_n fd.regions paramTys argVals fd.retTy fd.outlives As v_out →
     Ω_abs = Ω_n.pushAbsList As →
@@ -1446,9 +1456,9 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     EqUpToRegions (stateValTy Ω_abs v_out) dest.ty →
     ((v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty) →
     (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
-    As.map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
-    As.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
-    (∀ A ∈ As, A.noPureShr = (fd.hasMutSignature || !fd.isPureShrCallee)) →
+    (As.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTysDag →
+    (As.filter (!·.isStatic)).map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag →
+    (∀ A ∈ As, A.noPureShr = (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee))) →
     (v_p.isBot = Bool.false →
       ρ_anon.getVar (.anon u) = some dv_p ∧
       ∃ hv_r, ρ_anon.getVar (.prog dest.rootVar) = some hv_r ∧
@@ -1460,7 +1470,7 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     fd.params.length = arg_llbcs.length →
     arg_hvs.length = fd.params.length →
     List.Forall₂ (fun τ q => TyMatchesLLBCDag τ q.1 q.2) paramTys (arg_llbcs.zip arg_hvs) →
-    allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) →
+    (allShrs.filter (·.1 != staticRegion)).Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs) →
     (∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
       ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) →
     (∀ x ∈ symShrs, x.1 ∈ fd.regions) →
@@ -1468,7 +1478,7 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
       ProjInputsDag Ω_n r argVals paramTys ps_dir ps_nest projs_in pipe_in →
       ∀ p ∈ projs_in, p.isPending = Bool.false →
         ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) →
-    (∀ r ps_dir ps_nest projs_in pipe_in,
+    (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
       ProjInputsDag Ω_n r argVals paramTys ps_dir ps_nest projs_in pipe_in →
       ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) →
@@ -1562,7 +1572,7 @@ def DagCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
 theorem stmt_callSymbolicDag_of_postHook
     {CtxWF : NestedResCtx GF → Prop}
     (hprog_wf : ∀ (fn : FunName) (fd : FunDecl), prog.findFun? fn = some fd →
-      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
+      (∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) ∧
       (fd.nestedInnerRegionsDag ≠ [] → ∀ τ ∈ fd.params.map Prod.snd, τ.noRefInRef = Bool.true))
     (Hdag_post : DagCallPostHook GF Eff CtxWF prog) :
     CallDagSoundProp GF Eff CtxWF prog := by
@@ -1571,10 +1581,10 @@ theorem stmt_callSymbolicDag_of_postHook
     hsub hnd_prog henv hfn hargs hinst habs hres hlook hoverwrite hupd hfresh
     hsize_p hsize_v henvTys hret_regs heq_out heq_p heq_bor hchild_call hedge_call hnoPureShr
   have hndR : fd.regions.Nodup := hnd_prog fnName fd hfn
-  have hpure : ∀ A ∈ As, ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
-      (!fd.emitBack && !fd.hasMutSignature) = Bool.true := fun A hA _ hnp => by
+  have hpure : ∀ A ∈ As, A.isStatic = Bool.false → ITree.Iris.pureShrM GF Eff = Bool.true → A.noPureShr = Bool.false →
+      (!fd.emitBack && !fd.hasNonStaticMutSignature) = Bool.true := fun A hA hns _ hnp => by
     have h1 := hnoPureShr A hA
-    rw [hnp] at h1
+    simp only [hns, Bool.false_eq_true, ↓reduceIte, hnp] at h1
     have ⟨hmut, h2⟩ := Bool.or_eq_false_iff.mp h1.symm
     rw [Bool.not_eq_false'] at h2
     rw [FunDecl.isPureShrCallee_eq, Bool.and_eq_true] at h2
@@ -1698,8 +1708,8 @@ theorem stmt_callSymbolicDag_of_postHook
             fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
           ρ_backs
       LeanDev.ITree.Iris.wpMWith E Φ_panic
-        (if fd.hasMutSignature then
-          match bindCallBacksDagAux fd fd.regions As backs ρ_anon with
+        (if fd.hasNonStaticMutSignature then
+          match bindCallBacksDagFor fd As backs ρ_anon with
           | some ρ_backs => runCont ρ_backs
           | none => ITree.ITree.panic
         else runCont (bindDefaultCallBacks As ρ_anon))

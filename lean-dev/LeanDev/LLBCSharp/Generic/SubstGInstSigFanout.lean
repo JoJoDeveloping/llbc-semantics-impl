@@ -600,6 +600,22 @@ theorem ExplicitRegScoped.mapRegion_eq {tps : List TyParamDecl} {θ : TySubst}
 def ScopedReg (tps : List TyParamDecl) (θ : TySubst) (r : LLBC.RegionVar) : Prop :=
   ExplicitRegScoped tps θ r ∨ ∃ tp ∈ tps, tp.noBorrows = false ∧ tp.implicitRegion = some r
 
+theorem explicitRegScoped_staticRegion_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true) :
+    ExplicitRegScoped tps θ LLBCSharp.staticRegion := by
+  refine ⟨fun tp htp => ?_, fun tp htp hmem => ?_⟩
+  · have h := List.all_eq_true.mp hnoImpStatic tp htp
+    simpa [bne_iff_ne] using h
+  · have h := (containsRegion_llbc_iff_mem_allRegions _ LLBCSharp.staticRegion).mpr hmem
+    rw [hval.not_containsStatic htp] at h; cases h
+
+theorem scopedReg_staticRegion_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true) :
+    ScopedReg tps θ LLBCSharp.staticRegion :=
+  Or.inl (explicitRegScoped_staticRegion_multi hval hnoImpStatic)
+
 theorem mem_implicitRegsGen_iff {tps : List TyParamDecl} {r : LLBC.RegionVar} :
     r ∈ implicitRegsGen tps ↔ ∃ tp ∈ tps, tp.noBorrows = false ∧ tp.implicitRegion = some r := by
   simp only [implicitRegsGen, List.mem_filterMap]
@@ -646,7 +662,7 @@ theorem mapRegion_inj_of_scoped_multi {tps : List TyParamDecl} {fnRegs : List LL
         have hne_id : tp₂.id ≠ tp₁.id := fun heq => hne (by
           have h := htp_uniq tp₂ htp₂ tp₁ htp₁ heq
           rw [himp₁, himp₂] at h; exact (Option.some.inj h).symm)
-        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2 tp₂ htp₂ hne_id c hc₁ hc₂
+        exact (hval tp₁ htp₁).2.2.2.2.2.2.2.2.2.2.1 tp₂ htp₂ hne_id c hc₁ hc₂
 
 theorem flatMap_mapRegion_contains_iff_multi {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
@@ -2758,41 +2774,44 @@ theorem opaqueSharedRetArgOkGen_substFanout {tps : List TyParamDecl} {fnRegs : L
       (∀ r, retTy.containsRegion tps r = true → ScopedReg tps θ r) →
       opaqueSharedRetArgOkGen tps v τ retTy = true →
       LLBCSharp.opaqueSharedRetArgOk (substGValWith false (fun _ => 0) θ v) (substGTySym θ τ)
-        (substGTySym θ retTy) = true
-  | _, v, τ, .symbolic hnoBor hplain _ _, _, _, _, _, _ =>
-    opaqueSharedRetArgOk_of_isPlain_hasBorrows_false _ _ _
+        (substGTySym θ retTy) = true := by
+  intro allowAny v τ hw
+  induction hw with
+  | symbolic hnoBor hplain _ _ =>
+    intro _ _ _ _ _
+    exact opaqueSharedRetArgOk_of_isPlain_hasBorrows_false _ _ _
       (substGValWith_isPlainVal_of_isPlain false (fun _ => 0) θ hplain)
       (substGTySym_hasBorrows_false_multi hval hnoBor)
-  | _, .pair v₀ v₁, .pair τ₀ τ₁, .pair h₀ h₁, hsh, hexp, hsc, hret_sc, hok => by
+  | pair _ _ ih₀ ih₁ =>
+    intro hsh hexp hsc hret_sc hok
     simp only [GTy.nestedMutShapeOkGen, Bool.and_eq_true] at hsh
     simp only [GTy.allExplicitRegions, List.mem_append] at hexp
     simp only [GTy.containsRegion, Bool.or_eq_true] at hsc
     simp only [opaqueSharedRetArgOkGen, Bool.and_eq_true] at hok
     dsimp only [substGValWith]
     simp only [substGTySym_pair, LLBCSharp.opaqueSharedRetArgOk, Bool.and_eq_true]
-    exact ⟨opaqueSharedRetArgOkGen_substFanout hval himp himp_none himp_uniq htp_uniq hret_sh hret_exp
-        h₀ hsh.1 (fun ρ hρ => hexp ρ (.inl hρ)) (fun r hr => hsc r (.inl hr)) hret_sc hok.1,
-      opaqueSharedRetArgOkGen_substFanout hval himp himp_none himp_uniq htp_uniq hret_sh hret_exp
-        h₁ hsh.2 (fun ρ hρ => hexp ρ (.inr hρ)) (fun r hr => hsc r (.inr hr)) hret_sc hok.2⟩
-  | _, .left v₀ τ₁', .sum τ₀ τ₁, .sumLeft hinner _, hsh, hexp, hsc, hret_sc, hok => by
+    exact ⟨ih₀ hsh.1 (fun ρ hρ => hexp ρ (.inl hρ)) (fun r hr => hsc r (.inl hr)) hret_sc hok.1,
+      ih₁ hsh.2 (fun ρ hρ => hexp ρ (.inr hρ)) (fun r hr => hsc r (.inr hr)) hret_sc hok.2⟩
+  | sumLeft _ _ ih =>
+    intro hsh hexp hsc hret_sc hok
     simp only [GTy.nestedMutShapeOkGen, Bool.and_eq_true] at hsh
     simp only [GTy.allExplicitRegions, List.mem_append] at hexp
     simp only [GTy.containsRegion, Bool.or_eq_true] at hsc
     dsimp only [opaqueSharedRetArgOkGen] at hok
     dsimp only [substGValWith]
     simp only [substGTySym_sum, LLBCSharp.opaqueSharedRetArgOk]
-    exact opaqueSharedRetArgOkGen_substFanout hval himp himp_none himp_uniq htp_uniq hret_sh hret_exp
-      hinner hsh.1 (fun ρ hρ => hexp ρ (.inl hρ)) (fun r hr => hsc r (.inl hr)) hret_sc hok
-  | _, .right τ₀' v₁, .sum τ₀ τ₁, .sumRight hinner _, hsh, hexp, hsc, hret_sc, hok => by
+    exact ih hsh.1 (fun ρ hρ => hexp ρ (.inl hρ)) (fun r hr => hsc r (.inl hr)) hret_sc hok
+  | sumRight _ _ ih =>
+    intro hsh hexp hsc hret_sc hok
     simp only [GTy.nestedMutShapeOkGen, Bool.and_eq_true] at hsh
     simp only [GTy.allExplicitRegions, List.mem_append] at hexp
     simp only [GTy.containsRegion, Bool.or_eq_true] at hsc
     dsimp only [opaqueSharedRetArgOkGen] at hok
     dsimp only [substGValWith]
     simp only [substGTySym_sum, LLBCSharp.opaqueSharedRetArgOk]
-    exact opaqueSharedRetArgOkGen_substFanout hval himp himp_none himp_uniq htp_uniq hret_sh hret_exp
-      hinner hsh.2 (fun ρ hρ => hexp ρ (.inr hρ)) (fun r hr => hsc r (.inr hr)) hret_sc hok
-  | _, .borrowShr ℓ τ_in, .ref ρ _, .shared _ _ _ _ _ _, hsh, hexp, hsc, hret_sc, hok => by
+    exact ih hsh.2 (fun ρ hρ => hexp ρ (.inr hρ)) (fun r hr => hsc r (.inr hr)) hret_sc hok
+  | @shared _ ℓ ρ τ_in _ _ _ _ _ _ _ _ =>
+    intro hsh hexp hsc hret_sc hok
     dsimp only [substGValWith]
     simp only [substGTySym_ref, LLBCSharp.opaqueSharedRetArgOk]
     cases hb_c : (substGTySym θ τ_in).hasBorrows
@@ -2829,9 +2848,15 @@ theorem opaqueSharedRetArgOkGen_substFanout {tps : List TyParamDecl} {fnRegs : L
             subst heq; rw [hret_nr] at hr'; cases hr'
           · simp [Bool.eq_false_iff.mpr hcr]
       · rfl
-  | _, .borrowMut _ _, .refMut _ _, .mutPlain _ _ _ _ _, _, _, _, _, _
-  | _, .borrowMut _ _, .refMut _ _, .mutNested _ _ _ _ _, _, _, _, _, _ => rfl
-  | _, .symB _ τ_sv, _, .symProj _ _ _ _ _ _ _, _, _, _, _, _ => by
+  | mutPlain _ _ _ _ _ | mutNested _ _ _ _ _ _ | staticMut _ _ _ _ _ _ _ _ _ _ =>
+    intro _ _ _ _ _; rfl
+  | staticShared hnoBor _ _ _ _ _ _ _ _ _ _ =>
+    intro _ _ _ _ _
+    dsimp only [substGValWith]
+    simp [substGTySym_ref, LLBCSharp.opaqueSharedRetArgOk,
+      substGTySym_hasBorrows_false_multi hval hnoBor]
+  | @symProj _ _ τ_sv _ _ _ _ _ _ _ _ =>
+    intro _ _ _ _ _
     dsimp only [substGValWith]; cases (substGTySym θ τ_sv).hasBorrows <;> rfl
 
 theorem opaqueSharedRetOkGen_substFanout {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}

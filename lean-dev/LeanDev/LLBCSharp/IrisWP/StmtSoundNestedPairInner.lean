@@ -392,11 +392,15 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
     {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
     {pipeChildTys : RegionVar → List DataTy}
     {outerEdgeTys : RegionVar → RegionVar → List DataTy}
-    {noPureShr : Bool} :
-    let As := buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
+    {noPureShr : Bool}
+    (hnoStatic : fd.regions.contains staticRegion = Bool.false := by decide)
+    {As_extra : List RegionAbs}
+    (hextra_static : As_extra.filter (!·.isStatic) = [] := by rfl) :
+    let As_fin := buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
       pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr
+    let As := As_fin ++ As_extra
     ∀ (backs : List (BackClosure Eff)) (ρ_in ρ_out : SemEnv Eff),
-      (As.map RegionAbs.absId).Nodup →
+      (As_fin.map RegionAbs.absId).Nodup →
       bindCallBacksFor fd As backs ρ_in = some ρ_out →
       ∀ entry ∈ pairRegionsWithNestedBacks fd.regions fd.nestedInnerRegions backs,
         let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) entry.1).getD 0
@@ -418,10 +422,15 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
           match entry.2.2 with
           | [bm] => ρ_out.getBack aid_m = some bm
           | _ => False := by
-  intro As backs ρ_in ρ_out hnd_As hbind entry hentry
+  intro As_fin As backs ρ_in ρ_out hnd_As hbind entry hentry
+  have hfilt : As.filter (!·.isStatic) = As_fin := by
+    dsimp only [As, As_fin]
+    rw [List.filter_append, hextra_static, List.append_nil]
+    exact filter_not_isStatic_buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds
+      outerOf pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys noPureShr hnoStatic
   by_cases hem : fd.nestedInnerRegions.isEmpty = true
-  · have hbind' : bindCallBacks As backs ρ_in = some ρ_out := by
-      simpa [bindCallBacksFor, hem] using hbind
+  · have hbind' : bindCallBacks As_fin backs (bindStaticCallBacks As ρ_in) = some ρ_out := by
+      simpa [bindCallBacksFor, hem, hfilt] using hbind
     have hgo : ∀ (rs : List RegionVar) (bs : List (BackClosure Eff)) (ρ_cur : SemEnv Eff),
         ((rs.flatMap fun ρ =>
           let id_main := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
@@ -488,7 +497,7 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
             rw [getBack_bindCallBacks_of_not_mem hbind_r hnd_r.1, SemEnv.getBack_setBack]
             simp only [↓reduceIte]
           · exact ih bs' _ hnd_r.2 hbind_r e he'
-    have hfin := hgo fd.regions backs ρ_in hnd_As hbind' entry hentry
+    have hfin := hgo fd.regions backs (bindStaticCallBacks As ρ_in) hnd_As hbind' entry hentry
     dsimp only at hfin ⊢
     rcases entry with ⟨er, ⟨eb, ebs⟩⟩
     cases eb
@@ -496,8 +505,8 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
     · rcases ebs with _ | ⟨bp, _ | ⟨bm, _ | _⟩⟩ <;> try exact False.elim hfin
       simp only [↓reduceIte, hem] at hfin ⊢
       exact hfin
-  · have hbind' : bindCallBacksNestedAux fd fd.regions As backs ρ_in = some ρ_out := by
-      simpa [bindCallBacksFor, hem] using hbind
+  · have hbind' : bindCallBacksNestedAux fd fd.regions As_fin backs (bindStaticCallBacks As ρ_in) = some ρ_out := by
+      simpa [bindCallBacksFor, hem, hfilt] using hbind
     have hgo : ∀ (rs : List RegionVar) (bs : List (BackClosure Eff)) (ρ_cur : SemEnv Eff),
         ((rs.flatMap fun ρ =>
           let id_main := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
@@ -591,7 +600,7 @@ theorem bindCallBacksFor_buildNestedAbsList_hback {Eff : LeanDev.ITree.Effect}
                 SemEnv.getBack_setBack]
               simp only [↓reduceIte]
             · exact ih rest _ hnd_r.2 hbind_r e he'
-    have hfin := hgo fd.regions backs ρ_in hnd_As hbind' entry hentry
+    have hfin := hgo fd.regions backs (bindStaticCallBacks As ρ_in) hnd_As hbind' entry hentry
     dsimp only at hfin ⊢
     rcases entry with ⟨er, ⟨eb, ebs⟩⟩
     cases eb

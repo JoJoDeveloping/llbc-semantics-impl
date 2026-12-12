@@ -418,7 +418,8 @@ inductive ToAbsITree {E : Effect} {R : Type} :
       ToAbsITree m_u v [] k k
   | plain {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} (absId : AbsId)
       (regions : List RegionVar) {v : Val} {k : ContITree E R}
-      (hplain : v.isPlainVal = Bool.true) :
+      (hplain : v.isPlainVal = Bool.true)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbsITree m_u v [{ absId := absId, regions := regions, vals := [v] }] k
         (fun ρ => k (ρ.setBack absId (fun _ => .ret [])))
   | sumLeft {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v' : Val} {τ₁ : Ty}
@@ -444,17 +445,20 @@ inductive ToAbsITree {E : Effect} {R : Type} :
       (hdisj : ∀ id ∈ As_l.map RegionAbs.absId, id ∉ As_r.map RegionAbs.absId) :
       ToAbsITree m_u (.pair v_l v_r) (As_l ++ As_r) k k_out
   | sharedBorrow {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} (absId : AbsId)
-      (regions : List RegionVar) (ℓ : Loan) (τ : Ty) {k : ContITree E R} :
+      (regions : List RegionVar) (ℓ : Loan) (τ : Ty) {k : ContITree E R}
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbsITree m_u (.borrowShr ℓ τ)
         [{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }] k
         (fun ρ => k (ρ.setBack absId (fun _ => .ret [])))
   | sharedLoan {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} (absId : AbsId)
-      (regions : List RegionVar) (ℓ : Loan) (v : Val) {k : ContITree E R} :
+      (regions : List RegionVar) (ℓ : Loan) (v : Val) {k : ContITree E R}
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbsITree m_u (.loanShr ℓ v)
         [{ absId := absId, regions := regions, vals := [.loanShr ℓ v] }] k
         (synthesizeToAbsSharedLoanITree m_u v absId k)
   | mutLoan {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} (absId : AbsId)
-      (regions : List RegionVar) (ℓ : Loan) (τ : Ty := .int) {k : ContITree E R} :
+      (regions : List RegionVar) (ℓ : Loan) (τ : Ty := .int) {k : ContITree E R}
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbsITree m_u (.loanMut ℓ τ)
         [{ absId := absId, regions := regions, vals := [.loanMut ℓ τ] }] k
         (fun ρ => k (ρ.setBack absId (fun _ => .ret [])))
@@ -464,7 +468,8 @@ inductive ToAbsITree {E : Effect} {R : Type} :
       (hinner : ToAbs v As)
       (hnotMem : absId ∉ As.map RegionAbs.absId)
       (hsize : v.sizeof = τ.sizeof := by rfl)
-      (hty : v.ty = τ := by first | rfl | assumption) :
+      (hty : v.ty = τ := by first | rfl | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       ToAbsITree m_u (.borrowMut ℓ v)
         [{ absId := absId
            regions := regions
@@ -475,7 +480,9 @@ inductive ToAbsITree {E : Effect} {R : Type} :
       (absId : AbsId) (regions : List RegionVar) (σ : SymId) (τ : Ty)
       {k : ContITree E R}
       (hflat : τ.flatMut = Bool.true)
-      (hforget : τ.isFlatSymForget = Bool.true) :
+      (hforget : τ.isFlatSymForget = Bool.true)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hnoStaticTy : τ.containsRegion staticRegion = Bool.false := by decide) :
       ToAbsITree m_u (.symB σ τ)
         [{ absId := absId
            regions := regions
@@ -488,17 +495,20 @@ theorem ToAbsITree.toToAbs {E : Effect} {R : Type}
     {k k_out : ContITree E R} (h : ToAbsITree m_u v As k k_out) : ToAbs v As := by
   induction h with
   | empty hplain => exact .empty hplain
-  | plain absId regions hplain => exact .plain absId regions hplain
+  | plain absId regions hplain hnoStaticReg => exact .plain absId regions hplain hnoStaticReg
   | sumLeft _ ih => exact .sumLeft ih
   | sumRight _ ih => exact .sumRight ih
   | pair _ _ hdisj ihl ihr => exact .pair ihl ihr hdisj
-  | sharedBorrow absId regions ℓ τ => exact .sharedBorrow absId regions ℓ τ
-  | sharedLoan absId regions ℓ v => exact .sharedLoan absId regions ℓ v
-  | mutLoan absId regions ℓ τ => exact .mutLoan absId regions ℓ τ
-  | mutBorrow absId regions hnoBor hinner hnotMem hsize hty =>
-    exact .mutBorrow absId regions hnoBor hinner hnotMem hsize hty
-  | symB absId regions σ τ hflat hforget =>
-    exact .symB absId regions σ τ hflat hforget
+  | sharedBorrow absId regions ℓ τ hnoStaticReg =>
+    exact .sharedBorrow absId regions ℓ τ hnoStaticReg
+  | sharedLoan absId regions ℓ v hnoStaticReg =>
+    exact .sharedLoan absId regions ℓ v hnoStaticReg
+  | mutLoan absId regions ℓ τ hnoStaticReg =>
+    exact .mutLoan absId regions ℓ τ hnoStaticReg
+  | mutBorrow absId regions hnoBor hinner hnotMem hsize hty hnoStaticReg =>
+    exact .mutBorrow absId regions hnoBor hinner hnotMem hsize hty hnoStaticReg
+  | symB absId regions σ τ hflat hforget hnoStaticReg hnoStaticTy =>
+    exact .symB absId regions σ τ hflat hforget hnoStaticReg hnoStaticTy
 
 theorem ToAbsITree.nodup_absId {E : Effect} {R : Type}
     {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v : Val} {As : List RegionAbs}
@@ -511,7 +521,8 @@ theorem ToAbs.toITree {E : Effect} {R : Type} {v : Val} {As : List RegionAbs} (h
       ∃ k_out, ToAbsITree m_u v As k k_out := by
   induction h with
   | empty hplain => intro m_u k; exact ⟨k, .empty hplain⟩
-  | plain absId regions hplain => intro m_u k; exact ⟨_, .plain absId regions hplain⟩
+  | plain absId regions hplain hnoStaticReg =>
+    intro m_u k; exact ⟨_, .plain absId regions hplain hnoStaticReg⟩
   | sumLeft _ ih =>
     intro m_u k
     obtain ⟨k_out, h_out⟩ := ih _ k
@@ -525,15 +536,18 @@ theorem ToAbs.toITree {E : Effect} {R : Type} {v : Val} {As : List RegionAbs} (h
     obtain ⟨k_r, h_r⟩ := ihr _ k
     obtain ⟨k_out, h_out⟩ := ihl _ k_r
     exact ⟨k_out, .pair h_out h_r hdisj⟩
-  | sharedBorrow absId regions ℓ τ => intro m_u k; exact ⟨_, .sharedBorrow absId regions ℓ τ⟩
-  | sharedLoan absId regions ℓ v => intro m_u k; exact ⟨_, .sharedLoan absId regions ℓ v⟩
-  | mutLoan absId regions ℓ τ => intro m_u k; exact ⟨_, .mutLoan absId regions ℓ τ⟩
-  | mutBorrow absId regions hnoBor hinner hnotMem hsize hty =>
+  | sharedBorrow absId regions ℓ τ hnoStaticReg =>
+    intro m_u k; exact ⟨_, .sharedBorrow absId regions ℓ τ hnoStaticReg⟩
+  | sharedLoan absId regions ℓ v hnoStaticReg =>
+    intro m_u k; exact ⟨_, .sharedLoan absId regions ℓ v hnoStaticReg⟩
+  | mutLoan absId regions ℓ τ hnoStaticReg =>
+    intro m_u k; exact ⟨_, .mutLoan absId regions ℓ τ hnoStaticReg⟩
+  | mutBorrow absId regions hnoBor hinner hnotMem hsize hty hnoStaticReg =>
     intro m_u k
-    exact ⟨_, .mutBorrow absId regions hnoBor hinner hnotMem hsize hty⟩
-  | symB absId regions σ τ hflat hforget =>
+    exact ⟨_, .mutBorrow absId regions hnoBor hinner hnotMem hsize hty hnoStaticReg⟩
+  | symB absId regions σ τ hflat hforget hnoStaticReg hnoStaticTy =>
     intro m_u k
-    exact ⟨_, .symB absId regions σ τ hflat hforget⟩
+    exact ⟨_, .symB absId regions σ τ hflat hforget hnoStaticReg hnoStaticTy⟩
 
 /-- Bridge `projBorrows` output slots from `A₁` (`outTable₁`) onto matching `projLoans` input slots
     of `A₀` (`SlotKey.symProj σ R`) when `projMaskMatch τ R τ' R' = true` (even if `R ≠ R'`). -/
@@ -1266,6 +1280,23 @@ def Val.isShrDropVal : Val → Bool
   | .left v _ | .right v _ => v.isShrDropVal
   | .loanShr _ _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ _ | .symB _ _ => Bool.false
 
+theorem Val.isShrDropVal_of_isPlainVal {v : Val}
+    (h : v.isPlainVal = Bool.true) : v.isShrDropVal = Bool.true := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
+  | pair _ _ ih₀ ih₁ =>
+      simp only [Val.isPlainVal, Bool.and_eq_true] at h
+      simp [Val.isShrDropVal, ih₀ h.1, ih₁ h.2]
+  | left _ _ ih | right _ _ ih => exact ih h
+  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _
+  | borrowRes _ _ | symB _ _ | ignored _ =>
+      simp [Val.isPlainVal] at h
+
+theorem Val.isShrDropVal_of_isStaticShrPayload_hasNoLoans {v : Val}
+    (h : v.isStaticShrPayload = Bool.true) (hnl : v.hasNoLoans = Bool.true) :
+    v.isShrDropVal = Bool.true :=
+  Val.isShrDropVal_of_isPlainVal (Val.isPlainVal_of_isStaticShrPayload_hasNoLoans h hnl)
+
 theorem Val.isShrDropVal_hasNoLoans {v : Val} (h : v.isShrDropVal = Bool.true) :
     v.hasNoLoans = Bool.true := by
   induction v with
@@ -1566,7 +1597,8 @@ inductive StateRelCoreI : State → State → Prop where
       (hA : Ω_l.findAbs? A.absId = some A)
       (hfalse : A.noPureShr = Bool.false)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
-      (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true := by decide) :
+      (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true := by decide)
+      (hnotStatic : A.isStatic = Bool.false := by decide) :
       StateRelCoreI Ω_l (Ω_l.updateAbsNoPureShr A.absId Bool.true)
   | clearAbs {Ω_l : State} {A : RegionAbs}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
@@ -1588,7 +1620,8 @@ inductive StateRelCoreI : State → State → Prop where
       (hnotLoanShr : ∀ ℓ₀ w, v ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
       (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
       (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩)
-      (hcan : v.canTakeImmBor = Bool.true := by decide) :
+      (hcan : v.canTakeImmBor = Bool.true := by decide)
+      (hnotTopAbs : h.insideAbs = Bool.false ∨ h.insideSharedValue = Bool.true := by decide) :
       StateRelCoreI Ω_l Ω_r
   | reborrowMutBorrow {Ω_l Ω₁ : State} {h : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val} {τ : Ty} {u : Unnamed}
       (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v)) (hfreshLoan : Ω_l.FreshLoan ℓ₁)
@@ -1617,14 +1650,16 @@ inductive StateRelCoreI : State → State → Prop where
       (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
       (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
-      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption) :
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       StateRelCoreI Ω_l
         (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] })
   | absEndSharedLoan {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val}
       (hinAbs : h.insideAbs = Bool.true) (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
       (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
       (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
-      (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false := by first | rfl | decide) :
+      (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false := by first | rfl | decide)
+      (hnotTopStatic : h.insideStaticAbs Ω_l = Bool.true → h.insideSharedValue = Bool.true := by decide) :
       StateRelCoreI Ω_l Ω_r
   | absEndSharedLoanDrop {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {v : Val} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A)
@@ -1655,7 +1690,8 @@ inductive StateRelCoreI : State → State → Prop where
       (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
       (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
-      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption) :
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       StateRelCoreI Ω_l
         (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] })
   | absClearValue {Ω_l : State} {A : RegionAbs} {v : Val} {pre suf : List Val}
@@ -1725,7 +1761,9 @@ inductive StateRelCoreI : State → State → Prop where
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
       (hnoSymB : v.hasNoSymB = Bool.true := by decide)
       (haddr : h.hasLLBCAddr = Bool.true := by decide)
-      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hnoStaticTy : τ.containsRegion staticRegion = Bool.false := by decide) :
       StateRelCoreI Ω_l (Ω_mid.pushAbs
         { absId := absId
           regions := regions
@@ -1762,7 +1800,9 @@ inductive StateRelCoreI : State → State → Prop where
       (hnoSymB : v₀.hasNoSymB = Bool.true := by decide)
       (haddr : h.hasLLBCAddr = Bool.true := by decide)
       (hnr : τ_in.noRawPtrRegions = Bool.true := by decide)
-      (hmove : v₀.canMove = Bool.true := by decide) :
+      (hmove : v₀.canMove = Bool.true := by decide)
+      (hnoStaticReg : regions_outer.contains staticRegion = Bool.false := by decide)
+      (hnoStaticTy : τ_in.containsRegion staticRegion = Bool.false := by decide) :
       StateRelCoreI Ω_l
         (((Ω_mid.pushAbs
           { absId := id_outer
@@ -1814,6 +1854,39 @@ inductive StateRelCoreI : State → State → Prop where
       (hlocalFresh : ∀ p ∈ pre ++ suf,
         p.isProjBorrows = Bool.true → p.symId = σ → p.regions ≠ R₁ ∧ p.regions ≠ R₂ := by decide) :
       StateRelCoreI Ω_l (Ω_l.updateAbsProjs A.absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf))
+  | dropStaticMut {Ω_l Ω_r : State} {h_bor : Hole} {ℓ : Loan} {v_plain : Val} {A : RegionAbs} {τ : Ty}
+      (hlook : Ω_l.lookup h_bor = some (.borrowMut ℓ v_plain))
+      (hnotInBor : h_bor.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_bor.insideAbs = Bool.false)
+      (hplain : v_plain.isPlainVal = Bool.true)
+      (hA : A ∈ Ω_l.abs)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hloan : .loanMut ℓ τ ∈ A.vals)
+      (hnoBor : τ.hasBorrows = Bool.false := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hupd : Ω_l.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω_r) :
+      StateRelCoreI Ω_l Ω_r
+  | dropStaticLoanMut {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ : Ty} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hvals : A.vals = pre ++ [.loanMut ℓ τ] ++ suf)
+      (hnoBor : ¬ Ω_l.containsBorrowMut ℓ)
+      (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRelCoreI Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
+  | dropStaticShr {Ω_l Ω_r : State} {h : Hole} {ℓ_s : Loan} {τ : Ty} {A : RegionAbs}
+      (hlook : Ω_l.lookup h = some (.borrowShr ℓ_s τ))
+      (hnotInBor : h.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h.insideAbs = Bool.false)
+      (hA : A ∈ Ω_l.abs)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hloan : A.containsLoanShr ℓ_s = Bool.true)
+      (hupd : Ω_l.update h (.bot (.ref 0 τ)) = some Ω_r) :
+      StateRelCoreI Ω_l Ω_r
+  | introEmptyAbs {Ω_l : State} {absId : AbsId} {regions : List RegionVar}
+      (hfresh : Ω_l.FreshAbsId absId)
+      (hstaticReg : (!regions.contains staticRegion || regions == [staticRegion]) = Bool.true := by decide) :
+      StateRelCoreI Ω_l (Ω_l.pushAbs { absId := absId, regions := regions, vals := [] })
 
 /-- Step-by-step ITree continuation transformer for `StateRel`:
     given `Ω_l ≤ Ω_r` and continuation `k_r` for `Ω_r`, synthesizes continuation `k_l` for `Ω_l`. -/
@@ -1986,7 +2059,8 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hA : Ω_l.findAbs? A.absId = some A)
       (hfalse : A.noPureShr = Bool.false)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide)
-      (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true := by decide) :
+      (hnoPureWaiter : ∀ C ∈ Ω_l.abs, A.absId ∈ C.waitsOn → C.noPureShr = Bool.true := by decide)
+      (hnotStatic : A.isStatic = Bool.false := by decide) :
       StateRelITree Ω_l (Ω_l.updateAbsNoPureShr A.absId Bool.true) k_r k_r
   | clearAbs {Ω_l : State} {A : RegionAbs} {k_r : ContITree E R}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
@@ -2057,7 +2131,8 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
       (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
-      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption) :
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       StateRelITree Ω_l
         (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] })
         k_r (bindValSymsITree v_fresh f_v (fun ρ => k_r (ρ.setBack absId (fun _ => .ret []))))
@@ -2065,7 +2140,8 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hinAbs : h.insideAbs = Bool.true) (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
       (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
       (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
-      (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false := by first | rfl | decide) :
+      (hnoTopBsr : v.hasTopBorrowShrRes = Bool.false := by first | rfl | decide)
+      (hnotTopStatic : h.insideStaticAbs Ω_l = Bool.true → h.insideSharedValue = Bool.true := by decide) :
       StateRelITree Ω_l Ω_r k_r k_r
   | absEndSharedLoanDrop {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {v : Val}
       {pre suf : List Val} {k_r : ContITree E R}
@@ -2100,7 +2176,8 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
       (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
-      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption) :
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide) :
       StateRelITree Ω_l
         (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] })
         k_r (bindValSymsITree v_fresh f_v (fun ρ => k_r (ρ.setBack absId (fun _ => .ret []))))
@@ -2178,7 +2255,9 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
       (hnoSymB : v.hasNoSymB = Bool.true := by decide)
       (haddr : h.hasLLBCAddr = Bool.true := by decide)
-      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hnoStaticReg : regions.contains staticRegion = Bool.false := by decide)
+      (hnoStaticTy : τ.containsRegion staticRegion = Bool.false := by decide) :
       StateRelITree Ω_l (Ω_mid.pushAbs
         { absId := absId
           regions := regions
@@ -2221,7 +2300,9 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hnoSymB : v₀.hasNoSymB = Bool.true := by decide)
       (haddr : h.hasLLBCAddr = Bool.true := by decide)
       (hnr : τ_in.noRawPtrRegions = Bool.true := by decide)
-      (hmove : v₀.canMove = Bool.true := by decide) :
+      (hmove : v₀.canMove = Bool.true := by decide)
+      (hnoStaticReg : regions_outer.contains staticRegion = Bool.false := by decide)
+      (hnoStaticTy : τ_in.containsRegion staticRegion = Bool.false := by decide) :
       StateRelITree Ω_l
         (((Ω_mid.pushAbs
           { absId := id_outer
@@ -2276,6 +2357,43 @@ inductive StateRelITree {E : Effect} {R : Type} :
         p.isProjBorrows = Bool.true → p.symId = σ → p.regions ≠ R₁ ∧ p.regions ≠ R₂ := by decide) :
       StateRelITree Ω_l (Ω_l.updateAbsProjs A.absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf))
         k_r (synthesizeSplitProjBorrowsITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r)
+  | dropStaticMut {Ω_l Ω_r : State} {h_bor : Hole} {ℓ : Loan} {v_plain : Val}
+      {A : RegionAbs} {τ : Ty} {k_r : ContITree E R}
+      (hlook : Ω_l.lookup h_bor = some (.borrowMut ℓ v_plain))
+      (hnotInBor : h_bor.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h_bor.insideAbs = Bool.false)
+      (hplain : v_plain.isPlainVal = Bool.true)
+      (hA : A ∈ Ω_l.abs)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hloan : .loanMut ℓ τ ∈ A.vals)
+      (hnoBor : τ.hasBorrows = Bool.false := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hupd : Ω_l.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω_r) :
+      StateRelITree Ω_l Ω_r k_r k_r
+  | dropStaticLoanMut {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ : Ty}
+      {pre suf : List Val} {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hvals : A.vals = pre ++ [.loanMut ℓ τ] ++ suf)
+      (hnoBor : ¬ Ω_l.containsBorrowMut ℓ)
+      (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRelITree Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf)) k_r k_r
+  | dropStaticShr {Ω_l Ω_r : State} {h : Hole} {ℓ_s : Loan} {τ : Ty}
+      {A : RegionAbs} {k_r : ContITree E R}
+      (hlook : Ω_l.lookup h = some (.borrowShr ℓ_s τ))
+      (hnotInBor : h.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h.insideAbs = Bool.false)
+      (hA : A ∈ Ω_l.abs)
+      (hstatic : A.isStatic = Bool.true := by decide)
+      (hloan : A.containsLoanShr ℓ_s = Bool.true)
+      (hupd : Ω_l.update h (.bot (.ref 0 τ)) = some Ω_r) :
+      StateRelITree Ω_l Ω_r k_r k_r
+  | introEmptyAbs {Ω_l : State} {absId : AbsId} {regions : List RegionVar} {k_r : ContITree E R}
+      (hfresh : Ω_l.FreshAbsId absId)
+      (hstaticReg : (!regions.contains staticRegion || regions == [staticRegion]) = Bool.true := by decide) :
+      StateRelITree Ω_l (Ω_l.pushAbs { absId := absId, regions := regions, vals := [] })
+        k_r (fun ρ => k_r (ρ.setBack absId (fun _ => .ret [])))
   | congr {Ω_l Ω_r : State} {k_r k_l k_l' : ContITree E R}
       (hrel : StateRelITree Ω_l Ω_r k_r k_l) (heq : ∀ ρ, k_l' ρ = k_l ρ) :
       StateRelITree Ω_l Ω_r k_r k_l'
@@ -2298,25 +2416,25 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
     exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL
   | mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL =>
     exact .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL
-  | absTaintNoPureShr hA hfalse huniq hnoPureWaiter =>
-    exact .absTaintNoPureShr hA hfalse huniq hnoPureWaiter
+  | absTaintNoPureShr hA hfalse huniq hnoPureWaiter hnotStatic =>
+    exact .absTaintNoPureShr hA hfalse huniq hnoPureWaiter hnotStatic
   | clearAbs hA hempty hwaits hnoWaiter huniq => exact .clearAbs hA hempty hwaits hnoWaiter huniq
   | freshMutLoan hlook hfreshLoan hupd hfreshAnon _ hsize hnotInShr hnotInAbs hty _ =>
     exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty
-  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan _ _ _ =>
-    exact .freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan
+  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan _ hnotInAbs _ =>
+    exact .freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan (Or.inl hnotInAbs)
   | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon _ hsize huniq hty _ _ =>
     exact .reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty
   | freshSharedBorrow hlook hfreshAnon _ hty => exact .freshSharedBorrow hlook hfreshAnon hty
-  | reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew _ hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
-    exact .reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
-  | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr =>
-    exact .absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr
+  | reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew _ hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg =>
+    exact .reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg
+  | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotTopStatic =>
+    exact .absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hnoTopBsr hnotTopStatic
   | absEndSharedLoanDrop hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan =>
     exact .absEndSharedLoanDrop hA hvals hnoBor hdrop hfreshLoan huniq hborHasLoan
   | absEndDupSharedBorrow hA hvals hloan huniq => exact .absEndDupSharedBorrow hA hvals hloan huniq
-  | reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew _ hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
-    exact .reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
+  | reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew _ hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg =>
+    exact .reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hnoStaticReg
   | absClearValue hA hplain hvals huniq => exact .absClearValue hA hplain hvals huniq
   | absClearSymB hA hvals huniq => exact .absClearSymB hA hvals huniq
   | absDeconstructPair hA hvals hplain₀ hplain₁ huniq => exact .absDeconstructPair hA hvals hplain₀ hplain₁ huniq
@@ -2327,15 +2445,23 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
   | substLoan hfresh hvalid => exact .substLoan hfresh hvalid
   | botCongr hlook hupd hty huniq hnotInBor => exact .botCongr hlook hupd hty huniq hnotInBor
   | borrowCongr hv hlook hupd hty huniq hnotInBor => exact .borrowCongr hv hlook hupd hty huniq hnotInBor
-  | toSymbolicWithBorrows hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs _ hsize hty huniq hnoRefInRef hnoSymB haddr hnr =>
-    exact .toSymbolicWithBorrows hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs hsize hty huniq hnoRefInRef hnoSymB haddr hnr
+  | toSymbolicWithBorrows hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs _ hsize hty huniq hnoRefInRef hnoSymB haddr hnr hnsr hnst =>
+    exact .toSymbolicWithBorrows hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs hsize hty huniq hnoRefInRef hnoSymB haddr hnr hnsr hnst
   | substSymB hbound hfresh hvals => exact .substSymB hbound hfresh hvals
-  | joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta _ hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove =>
-    exact .joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove
+  | joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta _ hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove hnsr hnst =>
+    exact .joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove hnsr hnst
   | splitProjLoans hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal =>
     exact .splitProjLoans hA huniq hprojs hsplit hnr hflat hnotValSym hne₁ hne₂ hndR hfreshGlobal
   | splitProjBorrows hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh =>
     exact .splitProjBorrows hA huniq hprojs hsplit hnr hflat hne₁ hne₂ hneR hlocalFresh
+  | dropStaticMut hlook hnb hna hplain hA hst hloan hnoBor hnr hupd =>
+    exact .dropStaticMut hlook hnb hna hplain hA hst hloan hnoBor hnr hupd
+  | dropStaticLoanMut hA hst hvals hnoBor hfl huniq =>
+    exact .dropStaticLoanMut hA hst hvals hnoBor hfl huniq
+  | dropStaticShr hlook hnb hna hA hst hloan hupd =>
+    exact .dropStaticShr hlook hnb hna hA hst hloan hupd
+  | introEmptyAbs hfresh hstReg =>
+    exact .introEmptyAbs hfresh hstReg
   | congr _ _ ih => exact ih
 
 end LeanDev.LLBCSharp

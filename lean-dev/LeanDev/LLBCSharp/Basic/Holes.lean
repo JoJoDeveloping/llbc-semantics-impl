@@ -95,6 +95,17 @@ theorem uniqueAbsIn_of_insideAbs_false {h : Hole} {Ω : State}
     (hnotAbs : h.insideAbs = Bool.false) : h.UniqueAbsIn Ω := by
   simp [UniqueAbsIn, absId?_eq_none_of_insideAbs_false hnotAbs]
 
+/-- Whether `h` is rooted inside a `'static` region abstraction (`A.isStatic = true`) in `Ω`. -/
+def insideStaticAbs (Ω : State) (h : Hole) : Bool :=
+  match h.absId?.bind Ω.findAbs? with
+  | some A => A.isStatic
+  | none => Bool.false
+
+@[simp]
+theorem insideStaticAbs_of_insideAbs_false {Ω : State} {h : Hole}
+    (hnotAbs : h.insideAbs = Bool.false) : h.insideStaticAbs Ω = Bool.false := by
+  simp [insideStaticAbs, absId?_eq_none_of_insideAbs_false hnotAbs]
+
 /-- Whether `h` addresses a location backed by a concrete LLBC memory cell/address
     (a program variable root or inside a `.borrowMut` outside region abstractions). -/
 def hasLLBCAddr : Hole → Bool

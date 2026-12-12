@@ -251,6 +251,7 @@ theorem endAbstractionNested_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : 
     (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.isStatic = Bool.false)
     (hwf : NestedReorgBaseWF Ω ρ) (hctx : NestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith E Φ_panic
@@ -268,7 +269,7 @@ theorem endAbstractionNested_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : 
   have hwf_n := nestedReorgBaseWF_to_nestedReorgWF hwf habsNoNestedRef hslot.inSlotNodup hslot.outSlotNodup
   have hreorg : ReorgITreeM (E := Eff) (R := R) m Ω (Ω_p.removeWaitsOnAll A.absId) k
       (applyReorgEndAbsNestedITree A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr) :=
-    .endAbstractionNested hm hA hnoLoans hwaits hrel hrelProjs hshr huniq
+    .endAbstractionNested hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hnotStatic
   obtain ⟨_, hu', hclean'⟩ := hreorg.preserves_loanShr hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   obtain ⟨hebl', hshr'⟩ := hreorg.preserves_borrowsHaveLoan hwf.uniqueLoanShr
     hwf.envBorrowsHaveLoan hwf.sharedLoansBorrowsHaveLoan
@@ -287,8 +288,9 @@ theorem endAbstractionNested_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : 
       waitsOnWF := hwf_waits, pendingProjWF := hwf_pend,
       pendingProjSlotWF := hwf_slot',
       absNoNestedRef := fun B hB w hw => by
-        rw [← absValNoNestedRef_eq_nestedAbsValNoNestedRef]; exact hwf'.absNoNestedRef B hB w hw })
-    (reorg_endAbstractionNested_sound hwf_n hm hA hnoLoans hwaits hrel hrelProjs hshr huniq
+        rw [← absValNoNestedRef_eq_nestedAbsValNoNestedRef]; exact hwf'.absNoNestedRef B hB w hw,
+      staticRegionsWF := hreorg.preserves_staticRegionsWFExt hwf.staticRegionsWF })
+    (reorg_endAbstractionNested_sound hwf_n hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hnotStatic
       hctx hresolved hnotInProjs_nested)
 
 /-- Soundness of `ReorgITreeM.splitPendingMutBorrow` over `NestedReorgBaseWF`,

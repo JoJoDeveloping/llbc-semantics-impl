@@ -157,6 +157,10 @@ private theorem OwnAbsEntryNested.congr_resCtxDropLoan {γt : LLBC.ThreadId} {M 
   have hrem_eq : (resCtxDropLoan ctx ℓ).remAbs = ctx.remAbs := rfl
   have hremS_eq : (resCtxDropLoan ctx ℓ).remAbsShr = ctx.remAbsShr := rfl
   dsimp only [OwnAbsEntryNested, InterpAbsNested]
+  by_cases hs : A.isStatic = Bool.true
+  · simp only [hs, ↓reduceIte]; exact .rfl
+  have hns : A.isStatic = Bool.false := Bool.eq_false_iff.mpr hs
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     %hmeta, Hraw, Hpsh, Hpmut, Hres, %hfout, Hboth⟩
   isplitl []; · iexact Hag
@@ -1191,6 +1195,15 @@ private theorem OwnAbsEntryNested.expandSymRefMutNested_owner {γt : LLBC.Thread
           · exact .inr (he ▸ h2)))
       | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => cases hnp)
   dsimp only [OwnAbsEntryNested]
+  have hisStatic_own : A'.isStatic = A.isStatic := rfl
+  rw [hisStatic_own]
+  by_cases hs_own : A.isStatic = Bool.true
+  · simp only [hs_own, ↓reduceIte]
+    iintro ⟨_, %_, _, _, _, %hwf, _⟩
+    have hp := ((RegionAbs.staticWFExt_iff A).mp hwf).1
+    rw [hprojs] at hp; simp at hp
+  have hns_own : A.isStatic = Bool.false := Bool.eq_false_iff.mpr hs_own
+  simp only [hns_own, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
   have hvb : v_back = backA := by rw [hback_old] at hlook; cases hlook; rfl
@@ -1760,6 +1773,24 @@ private theorem OwnAbsEntryNested.expandSymRefMutNested_nonOwner {γt : LLBC.Thr
   have hlen_all_eq : (B'.allInSlotData ctx.edgeChildTys).length = (B.allInSlotData ctx.edgeChildTys).length := by
     dsimp only [RegionAbs.allInSlotData]; simp only [List.length_append, hlen_in_eq, hppj_eq, hch_eq]
   dsimp only [OwnAbsEntryNested]
+  have hisStatic_oth : (B.expandSymRefMutNested σ σ₀ r).isStatic = B.isStatic := rfl
+  rw [hisStatic_oth]
+  by_cases hs_oth : B.isStatic = Bool.true
+  · simp only [hs_oth, ↓reduceIte]
+    iintro ⟨#Hag, %_, %_, %hq, %hf, %hwf, %heo, %hei, %heso, %hesi⟩
+    have hp := ((RegionAbs.staticWFExt_iff B).mp hwf).1
+    have hB_eq : B.expandSymRefMutNested σ σ₀ r = B := by
+      cases B; dsimp only [RegionAbs.expandSymRefMutNested] at hp ⊢; subst hp; rfl
+    isplitl []
+    · dsimp only [RegionAbs.expandSymRefMutNested]
+      iapply (TriplesAddrAgree.transfer fun ℓ_s p ℓ' hT =>
+        ⟨ℓ_s, ℓ', hT, hL_old ℓ_s (NestedShrTriple.regionAbs_containsLoan hT).1,
+          hL_old ℓ' (NestedShrTriple.regionAbs_containsLoan hT).2, rfl⟩) $$ Hag
+    iexists (wrapBackExpandRefMutNested ctx.edgeChildTys ownerId ℓ σ σ₀ r B B' backB)
+    ipureintro
+    exact ⟨hback_new, hq, hf, by rwa [hB_eq], heo, hei, heso, hesi⟩
+  have hns_oth : B.isStatic = Bool.false := Bool.eq_false_iff.mpr hs_oth
+  simp only [hns_oth, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hlook, %hq, %hdisj, %hex⟩, Hraw, Hpsh, Hpmh, Hres, Hinterp⟩
   have hvb : v_back = backB := by rw [hback_old] at hlook; cases hlook; rfl

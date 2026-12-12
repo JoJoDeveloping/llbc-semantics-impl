@@ -2,6 +2,7 @@
   Preservation of `State.WF` Across Refinement (`StateRel`).
 -/
 import LeanDev.LLBCSharp.StateWF.BasicBase
+import LeanDev.LLBCSharp.StateWF.StaticWFBase
 import LeanDev.LLBCSharp.Basic.Refinement
 
 namespace LeanDev.LLBCSharp
@@ -359,6 +360,12 @@ theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
         · exact hfreshMain ⟨B, hold', hBid⟩
         · exact hne_om hBid
       · exact hne_pm hBid
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).1 h
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).1 h
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).1 h
 
 /-- `StateRelCore` preserves `State.NoMixedLoans`. -/
 theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
@@ -1099,6 +1106,12 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
           exact State.AnyValTree.of_lookup hlook (by
             have hp := ToAbs.treeSum_pos_imp (fun _ => rfl) htoAbs hA' hw' hpos
             simp only [Val.treeSum] at ⊢; omega)
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.1 hno
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.1 hno
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.1 hno
 
 private theorem atMostOneOf_of_substSymB_le {cnt₁ cnt₂ : Val → Nat} {Ω : State}
     {σ_new σ_old : SymId}
@@ -1562,6 +1575,12 @@ theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
         exact AtMostOneOf.of_zero_pushAbs
           ((hz₁.of_pushAbs_zero (by simp [listSumCnt, Val.countSym])).of_pushAbs_zero (by simp [listSumCnt]))
           (by change listSumCnt (Val.countSym σ') (As.flatMap RegionAbs.vals) ≤ 1; omega)
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.1 huniqSym
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.1 huniqSym
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.1 huniqSym
 
 /-- `StateRelCore` preserves `State.UniqueLoanMut` across all constructors. -/
 theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
@@ -1984,6 +2003,12 @@ theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
         exact AtMostOneOf.of_zero_pushAbs
           ((hz₁.of_pushAbs_zero houter_z).of_pushAbs_zero (by simp [listSumCnt]))
           (by change listSumCnt (Val.countLoanMut ℓ') (As.flatMap RegionAbs.vals) ≤ 1; omega)
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.1 huniqMut
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.1 huniqMut
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.1 huniqMut
 
 /-- `StateRelCore` preserves `State.UniqueBorrowMut` across all constructors. -/
 theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
@@ -2442,6 +2467,12 @@ theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
           exact AtMostOneOf.of_zero_pushAbs
             ((hz₁.of_pushAbs_zero houter_z).of_pushAbs_zero (by simp [listSumCnt]))
             (by change listSumCnt (Val.countBorrowMut ℓ') (As.flatMap RegionAbs.vals) ≤ 1; omega)
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.2.1 huniqBorrow
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.2.1 huniqBorrow
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.2.1 huniqBorrow
 
 theorem eq_of_find?_of_countP_le_one {As : List RegionAbs} {absId : AbsId} {A B : RegionAbs}
     (hfind : As.find? (fun C => C.absId == absId) = some A)
@@ -2745,6 +2776,12 @@ theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
       obtain ⟨A, hA, hu'⟩ := hu
       have hns : (Val.borrowMut _ _).noStackedLoanShr = Bool.true := h.of_lookup hlook
       exact htoAbs.noStackedLoanShr hns A hA u hu'
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.2.2.1 h
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.2.2.1 h
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.2.2.1 h
 
 theorem StateRelCoreI.preserves_envIsEnvVal {Ω_l Ω_r : State}
     (hrel : StateRelCoreI Ω_l Ω_r) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal := by
@@ -2813,6 +2850,12 @@ theorem StateRelCoreI.preserves_envIsEnvVal {Ω_l Ω_r : State}
     exact h.substSymB _ _
   | joinNestedMutBor _ _ _ _ _ _ _ _ hupd _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact (((h.of_update hupd (fun _ => rfl)).pushAbs _).pushAbs _).pushAbs _
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.2.2.2.1 h
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.2.2.2.1 h
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.2.2.2.1 h
 
 private theorem toAbs_badShr_le (ℓ : Loan) (τ_ref : Ty) {v : Val} {As : List RegionAbs}
     (hto : ToAbs v As) :
@@ -3588,6 +3631,12 @@ theorem StateRelCoreI.preserves_sharedLoansTyped {Ω_l Ω_r : State}
     · rfl
     · change listSumCnt (Val.badBorrowShrResTy ℓ τ_ref) (As.flatMap RegionAbs.vals) = 0
       rw [listSumCnt_flatMap_eq]; omega
+  | dropStaticMut hlook hnb hna _ _ _ _ _ _ hupd | dropStaticShr hlook hnb hna _ _ _ hupd =>
+    exact (dropStaticBor_preserves_baseWF hlook hnb hna hupd).2.2.2.2.2.2.2.1 hslt
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    exact (dropStaticLoanMut_preserves_baseWF hA hvals huniq).2.2.2.2.2.2.2.1 hslt
+  | introEmptyAbs hfresh _ =>
+    exact (introEmptyAbs_preserves_baseWF hfresh).2.2.2.2.2.2.2.1 hslt
 
 theorem StateRelITree.preserves_allUniqueAbs {E : LeanDev.ITree.Effect} {R : Type}
     {Ω_l Ω_r : State} {k_r k_l : ContITree E R}

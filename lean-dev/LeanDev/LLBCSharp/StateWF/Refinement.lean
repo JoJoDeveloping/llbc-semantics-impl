@@ -160,10 +160,10 @@ private theorem State.bindVars_get_mem_or {Ω : State} {kvs : List (Var × Val)}
 theorem InitSym.envBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.EnvBorrowsHaveLoan := by
   cases hinit with
-  | mk hlen _ _ hparams _ _ hA_in _ _ _ _ =>
+  | mk hlen _ _ hparams _ _ hA_in _ _ _ _ _ _ _ _ =>
     intro id v ℓ hid hb
     dsimp only [FunDecl.initSymState] at hid
     rw [State.pushAbsList_apply] at hid
@@ -174,16 +174,20 @@ theorem InitSym.envBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
       · simp [Val.containsBorrowShrRes] at hb
       · rcases State.bindVars_get_mem_or hbv with ⟨x, _, hmem⟩ | hemp
         · obtain ⟨p, hp, ρ, hρ, u, hu, hls⟩ := ProjOutputList.borrowShrRes_has_loanShr hparams hmem hb
-          have hreg := hparams_regs p hp ρ hρ
-          obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hreg
-          let aid := absIds[i]'(hlen ▸ hi)
           right
           rw [FunDecl.initSymState_abs, hA_in]
-          exact ⟨_, List.mem_map.mpr ⟨(aid, fd.regions[i]), List.mem_iff_getElem.mpr
-            ⟨i, by simp [hlen, hi], by simp [aid]⟩, rfl⟩,
-            List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+          by_cases hst : ρ = staticRegion
+          · subst hst
+            exact ⟨_, List.mem_append_right _ (mem_mkStaticOutAbs_of_mem_vals hu),
+              List.any_eq_true.mpr ⟨u, hu, hls⟩⟩
+          · have hreg := hparams_regs p hp ρ ((Ty.mem_nonStaticRegions_iff ρ p.2).mpr ⟨hρ, hst⟩)
+            obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hreg
+            let aid := absIds[i]'(hlen ▸ hi)
+            exact ⟨_, List.mem_append_left _ (List.mem_map.mpr ⟨(aid, fd.regions[i]),
+              List.mem_iff_getElem.mpr ⟨i, by rw [List.length_zip, hlen, Nat.min_self]; exact hi, by simp [aid]⟩, rfl⟩),
+              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
         · simp [State.empty, State.get?] at hemp
-  | mkNested _ _ _ _ _ _ hparams _ _ hA_in _ _ =>
+  | mkNested _ _ _ _ _ _ hparams _ _ hA_in _ _ _ _ _ _ _ =>
     intro id v ℓ hid hb
     dsimp only [FunDecl.initSymState] at hid
     rw [State.pushAbsList_apply] at hid
@@ -195,27 +199,29 @@ theorem InitSym.envBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
       · rcases State.bindVars_get_mem_or hbv with ⟨x, _, hmem⟩ | hemp
         · obtain ⟨p, hp, ρ, hρ, u, hu, hls⟩ :=
             ProjOutputNestedList.borrowShrRes_has_loanShr hparams hmem hb
-          have hreg := hparams_regs p hp ρ hρ
-          by_cases hni : fd.nestedInnerRegions.contains ρ
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ, hreg, by
-              dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ, hreg, by
-              dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+          right
+          rw [FunDecl.initSymState_abs, hA_in]
+          by_cases hst : ρ = staticRegion
+          · subst hst
+            exact ⟨_, List.mem_append_right _ (mem_mkStaticOutAbs_of_mem_vals hu),
+              List.any_eq_true.mpr ⟨u, hu, hls⟩⟩
+          · have hreg := hparams_regs p hp ρ ((Ty.mem_nonStaticRegions_iff ρ p.2).mpr ⟨hρ, hst⟩)
+            by_cases hni : fd.nestedInnerRegions.contains ρ
+            · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ, hreg, by
+                dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩),
+                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+            · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ, hreg, by
+                dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩),
+                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
         · simp [State.empty, State.get?] at hemp
 
 theorem InitSymDag.envBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSymDag fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.EnvBorrowsHaveLoan := by
   cases hinit with
-  | mk _ _ _ _ _ _ hparams _ _ hA_in _ _ _ =>
+  | mk _ _ _ _ _ _ hparams _ _ hA_in _ _ _ _ _ _ =>
     intro id v ℓ hid hb
     dsimp only [FunDecl.initSymState] at hid
     rw [State.pushAbsList_apply] at hid
@@ -227,18 +233,20 @@ theorem InitSymDag.envBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
       · rcases State.bindVars_get_mem_or hbv with ⟨x, _, hmem⟩ | hemp
         · obtain ⟨p, hp, ρ, hρ, u, hu, hls⟩ :=
             ProjOutputDagList.borrowShrRes_has_loanShr hparams hmem hb
-          have hreg := hparams_regs p hp ρ hρ
-          by_cases hni : fd.nestedInnerRegionsDag.contains ρ
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ, hreg, by
-              dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ, hreg, by
-              dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+          right
+          rw [FunDecl.initSymState_abs, hA_in]
+          by_cases hst : ρ = staticRegion
+          · subst hst
+            exact ⟨_, List.mem_append_right _ (mem_mkStaticOutAbs_of_mem_vals hu),
+              List.any_eq_true.mpr ⟨u, hu, hls⟩⟩
+          · have hreg := hparams_regs p hp ρ ((Ty.mem_nonStaticRegions_iff ρ p.2).mpr ⟨hρ, hst⟩)
+            by_cases hni : fd.nestedInnerRegionsDag.contains ρ
+            · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ, hreg, by
+                dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩),
+                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+            · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ, hreg, by
+                dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩),
+                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
         · simp [State.empty, State.get?] at hemp
 
 private theorem State.containsLoanShr_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val}
@@ -643,6 +651,49 @@ private theorem splitPendingByTy_countBorrowShrRes_le (R : List RegionVar)
   | loanShr _ w _ =>
     cases τ <;> simp [splitPendingByTy]
 
+private theorem treeSum_fLoanShr_zero_of_isPlainVal {v : Val}
+    (hp : v.isPlainVal = Bool.true) (ℓ : Loan) : v.treeSum (fLoanShr ℓ) = 0 := by
+  induction v <;> simp_all [Val.isPlainVal, Val.treeSum, fLoanShr]
+
+private theorem freezeStatic_containsLoanShr {Ω Ω₁ : State} {h_bor : Hole}
+    {ℓ_leak ℓ_s : Loan} {v_plain : Val} {A : RegionAbs} {τ : Ty} {pre suf : List Val}
+    (hlook : Ω.lookup h_bor = some (.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)))
+    (hnotInAbs : h_bor.insideAbs = Bool.false)
+    (hplainTy : v_plain.hasPlainTy τ = Bool.true)
+    (hupd : Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω₁)
+    (hA : Ω₁.findAbs? A.absId = some A)
+    (hvals : A.vals = pre ++ [.loanMut ℓ_leak τ] ++ suf)
+    (huniq : Ω₁.UniqueAbsAt A.absId) :
+    ∀ {ℓ}, Ω.containsLoanShr ℓ →
+      (Ω₁.updateAbsVals A.absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf)).containsLoanShr ℓ := by
+  intro ℓ hls
+  have hplain := Val.isPlainVal_of_hasPlainTy hplainTy
+  have hvp_z := treeSum_fLoanShr_zero_of_isPlainVal hplain ℓ
+  by_cases he : ℓ = ℓ_s
+  · subst he
+    refine .inr ⟨{ A with vals := pre ++ [Val.loanShr ℓ v_plain] ++ suf },
+      List.mem_map.mpr ⟨A, List.mem_of_find?_eq_some hA, by simp⟩,
+      List.any_eq_true.mpr ⟨Val.loanShr ℓ v_plain,
+        List.mem_append_left _ (List.mem_append_right _ List.mem_cons_self),
+        by simp [Val.containsLoanShr]⟩⟩
+  · have hls₁ : Ω₁.containsLoanShr ℓ :=
+      State.containsLoanShr_of_hole_update hlook hupd
+        (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+        (by simp [Val.treeSum, fLoanShr, beq_false_of_ne he, hvp_z]) hls
+    rcases hls₁ with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases hEq : (B.absId == A.absId) = Bool.true
+      · have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB hEq; subst hBA
+        have hc_new : (pre ++ [Val.loanShr ℓ_s v_plain] ++ suf).any (Val.containsLoanShr ℓ) = Bool.true := by
+          simp only [RegionAbs.containsLoanShr, hvals, List.any_append, List.any_cons,
+            List.any_nil, Bool.or_eq_true, Val.containsLoanShr, Bool.or_false] at hc' ⊢
+          rcases hc' with hp | hs
+          · exact .inl (.inl hp)
+          · exact .inr hs
+        exact .inr ⟨{ B with vals := pre ++ [Val.loanShr ℓ_s v_plain] ++ suf },
+          List.mem_map.mpr ⟨B, hB, by simp⟩, hc_new⟩
+      · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [Bool.eq_false_iff.mpr hEq]⟩, hc'⟩
+
 theorem ReorgITreeM.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
     {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
     (hno : Ω.EnvBorrowsHaveLoan) (hreorg : ReorgITreeM m Ω Ω' k e) :
@@ -922,6 +973,47 @@ theorem ReorgITreeM.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R :
         simp only [RegionAbs.containsLoanShr] at hc' ⊢
         obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
         exact List.any_eq_true.mpr ⟨z, List.mem_append_left _ hz, hzc⟩
+  | dropStaticMut hlook _ hnotInAbs hplain _ _ _ _ _ hupd =>
+    exact State.envBorrowsHaveLoan_of_hole_update hno hlook hupd
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+      (fun _ _ hb => by simp [Val.containsBorrowShrRes] at hb)
+      (fun ℓ' _ => by simp [Val.treeSum, fLoanShr, treeSum_fLoanShr_zero_of_isPlainVal hplain ℓ'])
+  | @dropStaticLoanMut Ω₀ A _ _ pre suf _ hA _ hvals _ _ huniq =>
+    intro id w ℓ' hid hb
+    rcases hno id w ℓ' hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases he : (B.absId == A.absId) = Bool.true
+      · have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+        have hc_new : (pre ++ suf).any (·.containsLoanShr ℓ') = Bool.true := by
+          simp only [RegionAbs.containsLoanShr, hvals, List.any_append, List.any_cons,
+            List.any_nil, Bool.or_eq_true, Val.containsLoanShr, Bool.or_false] at hc' ⊢
+          exact hc'
+        exact .inr ⟨{ B with vals := pre ++ suf }, List.mem_map.mpr ⟨B, hB, by simp⟩, hc_new⟩
+      · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [Bool.eq_false_iff.mpr he]⟩, hc'⟩
+  | @freezeStatic Ω₀ Ω₁ h_bor ℓ_leak ℓ_s v_plain A τ pre suf _
+      hlook _ hnotInAbs hplainTy hupd _ hA _ hvals _ _ huniq _ _ =>
+    intro id w ℓ hid hb
+    have hid₁ : Ω₁ id = some w := hid
+    obtain ⟨id₀, v₀, v_new, hid₀, hset, _, hbal⟩ :=
+      (state_update_hole_balance (valHoleAdditive_countBorrowShrRes ℓ) hlook hupd
+        (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)).1 hnotInAbs
+    have hls_Ω : Ω₀.containsLoanShr ℓ := by
+      by_cases he : id = id₀
+      · subst he; rw [hset, State.set_self] at hid₁; cases hid₁
+        have hp' := Val.containsBorrowShrRes_iff_countBorrowShrRes_pos.mp hb
+        have hbot0 : (Val.bot (.refMut 0 v_plain.ty)).countBorrowShrRes ℓ = 0 := rfl
+        exact hno id v₀ ℓ hid₀ (Val.containsBorrowShrRes_iff_countBorrowShrRes_pos.mpr (by omega))
+      · rw [hset, State.set_ne _ _ he] at hid₁
+        exact hno id w ℓ hid₁ hb
+    exact freezeStatic_containsLoanShr hlook hnotInAbs hplainTy hupd hA hvals huniq hls_Ω
+  | @clearStaticAbs Ω₀ A _ hA _ hempty _ _ huniq =>
+    intro id w ℓ hid hb
+    rcases hno id w ℓ hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases he : (B.absId == A.absId) = Bool.true
+      · have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+        simp [RegionAbs.containsLoanShr, hempty.1] at hc'
+      · exact .inr ⟨B, List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr he]⟩, hc'⟩
 
 private theorem State.envBorrowsHaveLoan_set_of_none {Ω : State} {id₀ : Ident} {w : Val}
     (hno : Ω.EnvBorrowsHaveLoan) (hnone : Ω id₀ = none)
@@ -1661,6 +1753,33 @@ theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R
             List.any_eq_true.mpr ⟨z, List.mem_flatMap.mpr ⟨A, hA, hz⟩, hzc⟩⟩
       · exact hpush_mid (.inl ⟨id', u', by rw [hset, State.set_ne _ _ he₀, hg'], hc'⟩)
     · exact hpush_mid (.inr ⟨B, by simpa [State.update_abs_eq_of_not_insideAbs hnotInAbs hupd] using hB, hc'⟩)
+  | dropStaticMut hlook _ hnotInAbs hplain _ _ _ _ _ hupd =>
+    exact State.envBorrowsHaveLoan_of_hole_update hno hlook hupd
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+      (fun _ _ hb => by simp [Val.containsBorrowShrRes] at hb)
+      (fun ℓ' _ => by simp [Val.treeSum, fLoanShr, treeSum_fLoanShr_zero_of_isPlainVal hplain ℓ'])
+  | @dropStaticLoanMut Ω₀ A _ _ pre suf _ hA _ hvals _ _ huniq =>
+    intro id w ℓ' hid hb
+    rcases hno id w ℓ' hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases he : (B.absId == A.absId) = Bool.true
+      · have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+        have hc_new : (pre ++ suf).any (·.containsLoanShr ℓ') = Bool.true := by
+          simp only [RegionAbs.containsLoanShr, hvals, List.any_append, List.any_cons,
+            List.any_nil, Bool.or_eq_true, Val.containsLoanShr, Bool.or_false] at hc' ⊢
+          exact hc'
+        exact .inr ⟨{ B with vals := pre ++ suf }, List.mem_map.mpr ⟨B, hB, by simp⟩, hc_new⟩
+      · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [Bool.eq_false_iff.mpr he]⟩, hc'⟩
+  | dropStaticShr hlook _ hnotInAbs _ _ _ hupd =>
+    exact State.envBorrowsHaveLoan_of_hole_update hno hlook hupd
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+      (fun _ _ hb => by simp [Val.containsBorrowShrRes] at hb)
+      (fun _ _ => by simp [Val.treeSum, fLoanShr])
+  | introEmptyAbs _ _ =>
+    intro id w ℓ hid hb
+    rcases hno id w ℓ hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · exact .inr ⟨B, List.mem_append_left _ hB, hc'⟩
 
 /-! ## Shared-Loan Payload Borrow-Loan Matching (`State.SharedLoansBorrowsHaveLoan`) -/
 
@@ -1984,22 +2103,22 @@ private theorem InitExternDagList.findSharedLoan?_eq_none {Ω : State} {τs : Li
 theorem InitSym.sharedLoansBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.SharedLoansBorrowsHaveLoan := by
   cases hinit with
-  | @mk hlen _ _ A_in _ _ hext hparams _ _ hA_in _ _ _ _ =>
+  | mk hlen _ hext hparams _ _ hA_in _ _ _ _ _ _ _ _ =>
+    let A_out_params := (fun {X} (_ : ProjOutputList _ _ _ X) => X) hparams
     intro ℓ_s w_s ℓ hf hb
     dsimp only [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse] at hf
     cases henv : (Iris.Std.FiniteMap.toList (M := StateF)
-        (fd.initSymState paramVals A_in).env).findSome? (fun (_, v) => v.findSharedLoan? ℓ_s) with
+        (fd.initSymState paramVals []).env).findSome? (fun (_, v) => v.findSharedLoan? ℓ_s) with
     | some w' =>
-      obtain ⟨_, ⟨id, v⟩, _, hEq, hfv, _⟩ := List.findSome?_eq_some_iff.mp henv
-      have hm : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF)
-          (fd.initSymState paramVals A_in).env := by rw [hEq]; simp
-      have hid : (fd.initSymState paramVals A_in) id = some v :=
+      obtain ⟨w₁, ⟨id, v⟩, w₂, hEq, hfv, _⟩ := List.findSome?_eq_some_iff.mp henv
+      have hm : (id, v) ∈ w₁ ++ (id, v) :: w₂ := by simp
+      rw [← hEq] at hm
+      have hid : (((State.empty.bindVars ((fd.params.map Prod.fst).zip paramVals)).bindBotVars fd.locals).set
+          (.var fd.retVar) (.bot fd.retTy)) id = some v :=
         (Iris.Std.LawfulFiniteMap.toList_get (M := StateF)).mp hm
-      dsimp only [FunDecl.initSymState] at hid
-      rw [State.pushAbsList_apply] at hid
       by_cases hret : id = .var fd.retVar
       · subst hret; rw [State.set_self] at hid; cases hid; simp [Val.findSharedLoan?] at hfv
       · rw [State.set_ne _ _ hret] at hid
@@ -2011,39 +2130,51 @@ theorem InitSym.sharedLoansBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
             cases hfv
           · simp [State.empty, State.get?] at hemp
     | none =>
+      change (List.findSome? (fun x => Val.findSharedLoan? ℓ_s x.2)
+        (Iris.Std.FiniteMap.toList (fd.initSymState paramVals []).env) <|> _) = some w_s at hf
       rw [henv] at hf
-      obtain ⟨_, A, _, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hf
+      obtain ⟨w₁, A, w₂, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hf
       obtain ⟨_, z, _, hEqz, hfz, _⟩ := List.findSome?_eq_some_iff.mp ha
-      have hAm : A ∈ (fd.initSymState paramVals A_in).abs := by rw [hEqA]; simp
+      have hAm : A ∈ w₁ ++ A :: w₂ := by simp
+      rw [← hEqA] at hAm
       have hzm : z ∈ A.vals := by rw [hEqz]; simp
-      rw [FunDecl.initSymState_abs, hA_in, List.mem_map] at hAm
-      obtain ⟨⟨aid, ρ⟩, _, rfl⟩ := hAm
-      rcases List.mem_append.mp hzm with hext_m | hout_m
-      · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
-      · obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
-          ProjOutputList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
-        have hlen : absIds.length = fd.regions.length := by assumption
-        have hreg := hparams_regs p hp ρ' hρ'
+      rw [FunDecl.initSymState_abs, hA_in, List.mem_append] at hAm
+      have hout_mem : ∃ ρ, z ∈ (A_out_params ρ).1 := by
+        rcases hAm with hfin | hstat
+        · obtain ⟨⟨_, ρ⟩, _, rfl⟩ := List.mem_map.mp hfin
+          rcases List.mem_append.mp hzm with hext_m | hout_m
+          · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
+          · exact ⟨ρ, hout_m⟩
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat
+          exact ⟨staticRegion, hzm⟩
+      obtain ⟨_, hout_m⟩ := hout_mem
+      obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
+        ProjOutputList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
+      right
+      rw [FunDecl.initSymState_abs, hA_in]
+      by_cases hst : ρ' = staticRegion
+      · subst hst
+        exact ⟨_, List.mem_append_right _ (mem_mkStaticOutAbs_of_mem_vals hu),
+          List.any_eq_true.mpr ⟨u, hu, hls⟩⟩
+      · have hreg := hparams_regs p hp ρ' ((Ty.mem_nonStaticRegions_iff ρ' p.2).mpr ⟨hρ', hst⟩)
         obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hreg
         let aid' := absIds[i]'(hlen ▸ hi)
-        right
-        rw [FunDecl.initSymState_abs, hA_in]
-        exact ⟨_, List.mem_map.mpr ⟨(aid', fd.regions[i]), List.mem_iff_getElem.mpr
-          ⟨i, by rw [List.length_zip, hlen, Nat.min_self]; exact hi, by simp [aid']⟩, rfl⟩,
+        exact ⟨_, List.mem_append_left _ (List.mem_map.mpr ⟨(aid', fd.regions[i]), List.mem_iff_getElem.mpr
+          ⟨i, by rw [List.length_zip, hlen, Nat.min_self]; exact hi, by simp [aid']⟩, rfl⟩),
           List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-  | @mkNested _ _ _ _ _ _ A_in _ _ _ _ _ hext hparams _ _ hA_in _ _ =>
+  | mkNested _ _ _ _ _ hext hparams _ _ hA_in _ _ _ _ _ _ _ =>
+    let A_out_params := (fun {X Y} (_ : ProjOutputNestedList _ _ _ X Y) => X) hparams
     intro ℓ_s w_s ℓ hf hb
     dsimp only [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse] at hf
     cases henv : (Iris.Std.FiniteMap.toList (M := StateF)
-        (fd.initSymState paramVals A_in).env).findSome? (fun (_, v) => v.findSharedLoan? ℓ_s) with
+        (fd.initSymState paramVals []).env).findSome? (fun (_, v) => v.findSharedLoan? ℓ_s) with
     | some w' =>
-      obtain ⟨_, ⟨id, v⟩, _, hEq, hfv, _⟩ := List.findSome?_eq_some_iff.mp henv
-      have hm : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF)
-          (fd.initSymState paramVals A_in).env := by rw [hEq]; simp
-      have hid : (fd.initSymState paramVals A_in) id = some v :=
+      obtain ⟨w₁, ⟨id, v⟩, w₂, hEq, hfv, _⟩ := List.findSome?_eq_some_iff.mp henv
+      have hm : (id, v) ∈ w₁ ++ (id, v) :: w₂ := by simp
+      rw [← hEq] at hm
+      have hid : (((State.empty.bindVars ((fd.params.map Prod.fst).zip paramVals)).bindBotVars fd.locals).set
+          (.var fd.retVar) (.bot fd.retTy)) id = some v :=
         (Iris.Std.LawfulFiniteMap.toList_get (M := StateF)).mp hm
-      dsimp only [FunDecl.initSymState] at hid
-      rw [State.pushAbsList_apply] at hid
       by_cases hret : id = .var fd.retVar
       · subst hret; rw [State.set_self] at hid; cases hid; simp [Val.findSharedLoan?] at hfv
       · rw [State.set_ne _ _ hret] at hid
@@ -2055,80 +2186,75 @@ theorem InitSym.sharedLoansBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
             cases hfv
           · simp [State.empty, State.get?] at hemp
     | none =>
+      change (List.findSome? (fun x => Val.findSharedLoan? ℓ_s x.2)
+        (Iris.Std.FiniteMap.toList (fd.initSymState paramVals []).env) <|> _) = some w_s at hf
       rw [henv] at hf
-      obtain ⟨_, A, _, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hf
+      obtain ⟨w₁, A, w₂, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hf
       obtain ⟨_, z, _, hEqz, hfz, _⟩ := List.findSome?_eq_some_iff.mp ha
-      have hAm : A ∈ (fd.initSymState paramVals A_in).abs := by rw [hEqA]; simp
+      have hAm : A ∈ w₁ ++ A :: w₂ := by simp
+      rw [← hEqA] at hAm
       have hzm : z ∈ A.vals := by rw [hEqz]; simp
-      rw [FunDecl.initSymState_abs, hA_in] at hAm
-      dsimp only [buildNestedAbsList] at hAm
-      rw [List.mem_flatMap] at hAm
-      obtain ⟨ρ, _, hmem⟩ := hAm
-      split at hmem
-      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-        rcases hmem with rfl | rfl
-        · cases hzm
-        · rcases List.mem_append.mp hzm with hext_m | hout_m
-          · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
-          · obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
-              ProjOutputNestedList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
-            have hreg := hparams_regs p hp ρ' hρ'
-            by_cases hni : fd.nestedInnerRegions.contains ρ'
-            · right
-              rw [FunDecl.initSymState_abs, hA_in]
-              exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-                dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩,
-                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-            · right
-              rw [FunDecl.initSymState_abs, hA_in]
-              exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-                dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩,
-                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-      · simp only [List.mem_singleton] at hmem
-        subst hmem
-        rcases List.mem_append.mp hzm with hext_m | hout_m
-        · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
-        · obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
-            ProjOutputNestedList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
-          have hreg := hparams_regs p hp ρ' hρ'
-          by_cases hni : fd.nestedInnerRegions.contains ρ'
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-              dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-              dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+      rw [FunDecl.initSymState_abs, hA_in, List.mem_append] at hAm
+      have hout_mem : ∃ ρ, z ∈ (A_out_params ρ).1 := by
+        rcases hAm with hfin | hstat
+        · dsimp only [buildNestedAbsList] at hfin
+          obtain ⟨ρ, _, hmem⟩ := List.mem_flatMap.mp hfin
+          split at hmem
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+            rcases hmem with rfl | rfl
+            · cases hzm
+            · rcases List.mem_append.mp hzm with hext_m | hout_m
+              · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
+              · exact ⟨ρ, hout_m⟩
+          · simp only [List.mem_singleton] at hmem; subst hmem
+            rcases List.mem_append.mp hzm with hext_m | hout_m
+            · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
+            · exact ⟨ρ, hout_m⟩
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat
+          exact ⟨staticRegion, hzm⟩
+      obtain ⟨_, hout_m⟩ := hout_mem
+      obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
+        ProjOutputNestedList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
+      right
+      rw [FunDecl.initSymState_abs, hA_in]
+      by_cases hst : ρ' = staticRegion
+      · subst hst
+        exact ⟨_, List.mem_append_right _ (mem_mkStaticOutAbs_of_mem_vals hu),
+          List.any_eq_true.mpr ⟨u, hu, hls⟩⟩
+      · have hreg := hparams_regs p hp ρ' ((Ty.mem_nonStaticRegions_iff ρ' p.2).mpr ⟨hρ', hst⟩)
+        by_cases hni : fd.nestedInnerRegions.contains ρ'
+        · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ', hreg, by
+            dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩),
+            List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+        · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ', hreg, by
+            dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩),
+            List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
 
 theorem InitSym.borrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.EnvBorrowsHaveLoan ∧ Ω₀.SharedLoansBorrowsHaveLoan :=
   ⟨hinit.envBorrowsHaveLoan hparams_regs, hinit.sharedLoansBorrowsHaveLoan hparams_regs⟩
 
 theorem InitSymDag.sharedLoansBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSymDag fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.SharedLoansBorrowsHaveLoan := by
   cases hinit with
-  | @mk _ _ _ _ _ A_in _ _ _ _ _ hext hparams _ _ hA_in _ _ _ =>
+  | @mk _ A_out_params _ _ _ _ _ _ _ _ _ _ hext hparams _ _ hA_in _ _ _ _ _ _ =>
     intro ℓ_s w_s ℓ hf hb
     dsimp only [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse] at hf
     cases henv : (Iris.Std.FiniteMap.toList (M := StateF)
-        (fd.initSymState paramVals A_in).env).findSome? (fun (_, v) => v.findSharedLoan? ℓ_s) with
+        (fd.initSymState paramVals []).env).findSome? (fun (_, v) => v.findSharedLoan? ℓ_s) with
     | some w' =>
-      obtain ⟨_, ⟨id, v⟩, _, hEq, hfv, _⟩ := List.findSome?_eq_some_iff.mp henv
-      have hm : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF)
-          (fd.initSymState paramVals A_in).env := by rw [hEq]; simp
-      have hid : (fd.initSymState paramVals A_in) id = some v :=
+      obtain ⟨w₁, ⟨id, v⟩, w₂, hEq, hfv, _⟩ := List.findSome?_eq_some_iff.mp henv
+      have hm : (id, v) ∈ w₁ ++ (id, v) :: w₂ := by simp
+      rw [← hEq] at hm
+      have hid : (((State.empty.bindVars ((fd.params.map Prod.fst).zip paramVals)).bindBotVars fd.locals).set
+          (.var fd.retVar) (.bot fd.retTy)) id = some v :=
         (Iris.Std.LawfulFiniteMap.toList_get (M := StateF)).mp hm
-      dsimp only [FunDecl.initSymState] at hid
-      rw [State.pushAbsList_apply] at hid
       by_cases hret : id = .var fd.retVar
       · subst hret; rw [State.set_self] at hid; cases hid; simp [Val.findSharedLoan?] at hfv
       · rw [State.set_ne _ _ hret] at hid
@@ -2140,58 +2266,54 @@ theorem InitSymDag.sharedLoansBorrowsHaveLoan {fd : FunDecl} {absIds : List AbsI
             cases hfv
           · simp [State.empty, State.get?] at hemp
     | none =>
+      change (List.findSome? (fun x => Val.findSharedLoan? ℓ_s x.2)
+        (Iris.Std.FiniteMap.toList (fd.initSymState paramVals []).env) <|> _) = some w_s at hf
       rw [henv] at hf
-      obtain ⟨_, A, _, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hf
+      obtain ⟨w₁, A, w₂, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hf
       obtain ⟨_, z, _, hEqz, hfz, _⟩ := List.findSome?_eq_some_iff.mp ha
-      have hAm : A ∈ (fd.initSymState paramVals A_in).abs := by rw [hEqA]; simp
+      have hAm : A ∈ w₁ ++ A :: w₂ := by simp
+      rw [← hEqA] at hAm
       have hzm : z ∈ A.vals := by rw [hEqz]; simp
-      rw [FunDecl.initSymState_abs, hA_in] at hAm
-      dsimp only [buildDagAbsList] at hAm
-      rw [List.mem_flatMap] at hAm
-      obtain ⟨ρ, _, hmem⟩ := hAm
-      split at hmem
-      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-        rcases hmem with rfl | rfl
-        · cases hzm
-        · rcases List.mem_append.mp hzm with hext_m | hout_m
-          · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
-          · obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
-              ProjOutputDagList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
-            have hreg := hparams_regs p hp ρ' hρ'
-            by_cases hni : fd.nestedInnerRegionsDag.contains ρ'
-            · right
-              rw [FunDecl.initSymState_abs, hA_in]
-              exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-                dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩,
-                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-            · right
-              rw [FunDecl.initSymState_abs, hA_in]
-              exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-                dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩,
-                List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-      · simp only [List.mem_singleton] at hmem
-        subst hmem
-        rcases List.mem_append.mp hzm with hext_m | hout_m
-        · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
-        · obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
-            ProjOutputDagList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
-          have hreg := hparams_regs p hp ρ' hρ'
-          by_cases hni : fd.nestedInnerRegionsDag.contains ρ'
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-              dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
-          · right
-            rw [FunDecl.initSymState_abs, hA_in]
-            exact ⟨_, List.mem_flatMap.mpr ⟨ρ', hreg, by
-              dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩,
-              List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+      rw [FunDecl.initSymState_abs, hA_in, List.mem_append] at hAm
+      have hout_mem : ∃ ρ, z ∈ (A_out_params ρ).1 := by
+        rcases hAm with hfin | hstat
+        · dsimp only [buildDagAbsList] at hfin
+          obtain ⟨ρ, _, hmem⟩ := List.mem_flatMap.mp hfin
+          split at hmem
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+            rcases hmem with rfl | rfl
+            · cases hzm
+            · rcases List.mem_append.mp hzm with hext_m | hout_m
+              · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
+              · exact ⟨ρ, hout_m⟩
+          · simp only [List.mem_singleton] at hmem; subst hmem
+            rcases List.mem_append.mp hzm with hext_m | hout_m
+            · rw [hext.findSharedLoan?_eq_none hext_m ℓ_s] at hfz; cases hfz
+            · exact ⟨ρ, hout_m⟩
+        · obtain ⟨_, rfl⟩ := mem_mkStaticOutAbs hstat
+          exact ⟨staticRegion, hzm⟩
+      obtain ⟨_, hout_m⟩ := hout_mem
+      obtain ⟨p, hp, ρ', hρ', u, hu, hls⟩ :=
+        ProjOutputDagList.abs_findSharedLoan?_has_loanShr hparams hout_m hfz hb
+      right
+      rw [FunDecl.initSymState_abs, hA_in]
+      by_cases hst : ρ' = staticRegion
+      · subst hst
+        exact ⟨_, List.mem_append_right _ (mem_mkStaticOutAbs_of_mem_vals hu),
+          List.any_eq_true.mpr ⟨u, hu, hls⟩⟩
+      · have hreg := hparams_regs p hp ρ' ((Ty.mem_nonStaticRegions_iff ρ' p.2).mpr ⟨hρ', hst⟩)
+        by_cases hni : fd.nestedInnerRegionsDag.contains ρ'
+        · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ', hreg, by
+            dsimp only; simp only [hni, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩),
+            List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
+        · exact ⟨_, List.mem_append_left _ (List.mem_flatMap.mpr ⟨ρ', hreg, by
+            dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩),
+            List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
 
 theorem InitSymDag.borrowsHaveLoan {fd : FunDecl} {absIds : List AbsId}
     {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSymDag fd absIds A_ext paramVals Ω₀)
-    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
+    (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ fd.regions) :
     Ω₀.EnvBorrowsHaveLoan ∧ Ω₀.SharedLoansBorrowsHaveLoan :=
   ⟨hinit.envBorrowsHaveLoan hparams_regs, hinit.sharedLoansBorrowsHaveLoan hparams_regs⟩
 
@@ -3157,6 +3279,76 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {E : LeanDev.ITree.
         simp only [RegionAbs.containsLoanShr] at hc ⊢
         obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc
         exact List.any_eq_true.mpr ⟨z, List.mem_append_left _ hz, hzc⟩
+  | dropStaticMut hlook _ hnotInAbs hplain _ _ _ _ _ hupd =>
+    exact State.allSharedLoansBorrowsHaveLoan_of_hole_update hshr hlook hupd
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+      (fun _ hs => by rcases hs with hw | ⟨_, hw⟩ <;> simp [Val.hasBorInLoanShr, Val.containsBorrowShrRes] at hw)
+      (fun ℓ' _ => by simp [Val.treeSum, fLoanShr, treeSum_fLoanShr_zero_of_isPlainVal hplain ℓ'])
+  | @dropStaticLoanMut Ω₀ A _ _ pre suf _ hA _ hvals _ _ huniq =>
+    intro ℓ' hany'
+    have hany₀ : Ω₀.AnyBorInLoanShr ℓ' := by
+      rcases hany' with ⟨id, z, hg, hz⟩ | ⟨B', hB', z', hz', hzb'⟩
+      · exact .inl ⟨id, z, hg, hz⟩
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        by_cases he : (B.absId == A.absId) = Bool.true
+        · simp only [he, ↓reduceIte] at hz'
+          have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+          refine .inr ⟨B, hB, z', ?_, hzb'⟩
+          rw [hvals]
+          rcases List.mem_append.mp hz' with hp | hs
+          · exact List.mem_append_left _ (List.mem_append_left _ hp)
+          · exact List.mem_append_right _ hs
+        · simp only [Bool.eq_false_iff.mpr he, Bool.false_eq_true, ↓reduceIte] at hz'
+          exact .inr ⟨B, hB, z', hz', hzb'⟩
+    rcases hshr ℓ' hany₀ with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases he : (B.absId == A.absId) = Bool.true
+      · have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+        have hc_new : (pre ++ suf).any (·.containsLoanShr ℓ') = Bool.true := by
+          simp only [RegionAbs.containsLoanShr, hvals, List.any_append, List.any_cons,
+            List.any_nil, Bool.or_eq_true, Val.containsLoanShr, Bool.or_false] at hc' ⊢
+          exact hc'
+        exact .inr ⟨{ B with vals := pre ++ suf }, List.mem_map.mpr ⟨B, hB, by simp⟩, hc_new⟩
+      · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [Bool.eq_false_iff.mpr he]⟩, hc'⟩
+  | @freezeStatic Ω₀ Ω₁ h_bor ℓ_leak ℓ_s v_plain A τ pre suf _
+      hlook _ hnotInAbs hplainTy hupd _ hA _ hvals _ _ huniq _ _ =>
+    have hplain := Val.isPlainVal_of_hasPlainTy hplainTy
+    have hvp_no : ∀ {z : Val}, z.isPlainVal = Bool.true → ∀ ℓ', z.containsBorrowShrRes ℓ' = Bool.false := by
+      intro z hz ℓ'; induction z <;> simp_all [Val.isPlainVal, Val.containsBorrowShrRes]
+    intro ℓ' hany'
+    have hany_Ω : Ω₀.AnyBorInLoanShr ℓ' := by
+      rcases hany' with ⟨id, z, hg, hz⟩ | ⟨B', hB', z', hz', hzb'⟩
+      · rcases State.anyBorInLoanShr_of_hole_update_imp hlook hupd (.inl ⟨id, z, hg, hz⟩) with
+            h₀ | hw | ⟨_, hw⟩
+        · exact h₀
+        · simp [Val.hasBorInLoanShr] at hw
+        · simp [Val.containsBorrowShrRes] at hw
+      · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
+        have hB₀ : B ∈ Ω₀.abs := State.update_abs_eq_of_not_insideAbs hnotInAbs hupd ▸ hB
+        by_cases he : (B.absId == A.absId) = Bool.true
+        · simp only [he, ↓reduceIte] at hz'
+          have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+          rcases List.mem_append.mp hz' with hpre | hsuf
+          · rcases List.mem_append.mp hpre with hp | hmid
+            · exact .inr ⟨B, hB₀, z', by rw [hvals]; exact List.mem_append_left _ (List.mem_append_left _ hp), hzb'⟩
+            · simp only [List.mem_singleton] at hmid; subst hmid
+              simp [Val.hasBorInLoanShr, hvp_no hplain ℓ'] at hzb'
+          · exact .inr ⟨B, hB₀, z', by rw [hvals]; exact List.mem_append_right _ hsuf, hzb'⟩
+        · simp only [Bool.eq_false_iff.mpr he, Bool.false_eq_true, ↓reduceIte] at hz'
+          exact .inr ⟨B, hB₀, z', hz', hzb'⟩
+    exact freezeStatic_containsLoanShr hlook hnotInAbs hplainTy hupd hA hvals huniq (hshr ℓ' hany_Ω)
+  | @clearStaticAbs Ω₀ A _ hA _ hempty _ _ huniq =>
+    intro ℓ hany_r
+    have hany_l : Ω₀.AnyBorInLoanShr ℓ := by
+      rcases hany_r with hE | ⟨B, hB, z, hzm, hzb⟩
+      · exact .inl hE
+      · exact .inr ⟨B, (List.mem_filter.mp hB).1, z, hzm, hzb⟩
+    rcases hshr ℓ hany_l with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases he : (B.absId == A.absId) = Bool.true
+      · have hBA := State.eq_of_findAbs?_of_uniqueAbsAt hA huniq hB he; subst hBA
+        simp [RegionAbs.containsLoanShr, hempty.1] at hc'
+      · exact .inr ⟨B, List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr he]⟩, hc'⟩
 
 theorem ReorgITreeM.preserves_sharedLoansBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
     {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
@@ -3198,7 +3390,7 @@ private theorem ToAbs.hasBorInLoanShr_imp {v : Val} {As : List RegionAbs}
     rcases List.mem_append.mp hA with ha | hb
     · simp [Val.hasBorInLoanShr, iha ha hz hzb]
     · simp [Val.hasBorInLoanShr, ihb hb hz hzb]
-  | mutBorrow _ _ _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
     rw [List.mem_singleton.mp hA] at hz
     rcases List.mem_cons.mp hz with rfl | hflat
     · simp [Val.hasBorInLoanShr] at hzb
@@ -3951,6 +4143,37 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
             List.any_eq_true.mpr ⟨z, List.mem_flatMap.mpr ⟨A, hA, hz⟩, hzc⟩⟩
       · exact hpush_mid (.inl ⟨id', u', by rw [hset, State.set_ne _ _ he₀, hg'], hc'⟩)
     · exact hpush_mid (.inr ⟨B, by simpa [State.update_abs_eq_of_not_insideAbs hnotInAbs hupd] using hB, hc'⟩)
+  | dropStaticMut hlook _ hnotInAbs hplain _ _ _ _ _ hupd =>
+    exact State.allSharedLoansBorrowsHaveLoan_of_hole_update hshr hlook hupd
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+      (fun _ hs => by rcases hs with hw | ⟨_, hw⟩ <;> simp [Val.hasBorInLoanShr, Val.containsBorrowShrRes] at hw)
+      (fun ℓ' _ => by simp [Val.treeSum, fLoanShr, treeSum_fLoanShr_zero_of_isPlainVal hplain ℓ'])
+  | dropStaticLoanMut hA _ hvals _ _ huniq =>
+    refine State.allSharedLoansBorrowsHaveLoan_of_updateAbsVals hshr hA huniq
+      (fun z' hz' _ hzb => ?_) (fun ℓ' hc => ?_)
+    · rw [hvals]
+      rcases List.mem_append.mp hz' with hp | hs
+      · exact ⟨z', List.mem_append_left _ (List.mem_append_left _ hp), hzb⟩
+      · exact ⟨z', List.mem_append_right _ hs, hzb⟩
+    · simp only [RegionAbs.containsLoanShr, hvals, List.any_append, List.any_cons, List.any_nil,
+        Bool.or_eq_true, Val.containsLoanShr, Bool.or_false] at hc ⊢
+      exact hc
+  | dropStaticShr hlook _ hnotInAbs _ _ _ hupd =>
+    exact State.allSharedLoansBorrowsHaveLoan_of_hole_update hshr hlook hupd
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+      (fun _ hs => by rcases hs with hw | ⟨_, hw⟩ <;> simp [Val.hasBorInLoanShr, Val.containsBorrowShrRes] at hw)
+      (fun _ _ => by simp [Val.treeSum, fLoanShr])
+  | @introEmptyAbs Ω_l₀ _ _ _ _ _ =>
+    intro ℓ hany_r
+    have hany_l : Ω_l₀.AnyBorInLoanShr ℓ := by
+      rcases hany_r with hE | ⟨B, hB, z, hzm, hzb⟩
+      · exact .inl hE
+      · rcases List.mem_append.mp hB with hB | hB
+        · exact .inr ⟨B, hB, z, hzm, hzb⟩
+        · simp only [List.mem_singleton] at hB; subst hB; cases hzm
+    rcases hshr ℓ hany_l with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · exact .inr ⟨B, List.mem_append_left _ hB, hc'⟩
 
 theorem StateRelITree.preserves_sharedLoansBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
     {Ω_l Ω_r : State} {k_r k_l : ContITree E R}

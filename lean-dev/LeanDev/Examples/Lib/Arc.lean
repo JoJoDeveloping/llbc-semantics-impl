@@ -981,7 +981,7 @@ def arcCloneFnOf (τ : LLBC.Ty) (name : String := "arc_clone") :
   fun p =>
     if h : (arcCloneSigOf τ name).toSymbolicStub.hasMutSignature = Bool.false then
       cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-          (by rw [EraseReturn, h]
+          (by rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false h]
               simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy, arcSpec, eraseTy,
                 LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]))
         (arcCloneCore τ p)
@@ -1000,7 +1000,7 @@ def arcDerefFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false
     FnLean SpecE (arcDerefSigOf τ name).toSymbolicStub :=
   fun p =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [EraseReturn, arcDerefSig_noMut τ hnb name]
+        (by rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (arcDerefSig_noMut τ hnb name)]
             simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy]))
       (arcDerefCore τ p)
 
@@ -2028,7 +2028,7 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [arcCloneFnOf]
     simp only [arcCloneSig_noMut τ hnb name, ↓reduceDIte]
     have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (arcCloneSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, arcCloneSig_noMut τ hnb name]
+      rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (arcCloneSig_noMut τ hnb name)]
       simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy, arcSpec, eraseTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
     erw [wpWith_cast_ret _ hret_eq]
@@ -2284,7 +2284,7 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     erw [cast_eq]
     dsimp only [arcDerefFnOf]
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (arcDerefSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, arcDerefSig_noMut τ hnb name]
+      rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (arcDerefSig_noMut τ hnb name)]
       simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [arcDerefCore, SpecE.call]
@@ -2555,8 +2555,9 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           iframe Hreg Haddr_out Haddr Hsync_inv Hderef_tok Ha_r Htok_keep Hrem_r
         imodintro
         iframe Hth
-        have hno_mut : i.fd.hasMutSignature = Bool.false := by
-          rw [hi_fd]; exact arcDerefSig_noMut τ hnb name
+        have hno_mut : i.fd.hasNonStaticMutSignature = Bool.false :=
+          hasNonStaticMutSignature_false_of_hasMutSignature_false
+            (by rw [hi_fd]; exact arcDerefSig_noMut τ hnb name)
         have hno_proj : i.fd.hasProjSig = Bool.false := by
           rw [hi_fd]
           dsimp only [arcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
@@ -3166,9 +3167,7 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : (eraseTy (toSymbolicTy τ) ⊕ (Nat × Nat)) =
         EraseReturn (E := SpecE) (arcTryUnwrapSigOf τ name).toSymbolicStub := by
       simp [EraseReturn, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-        hasMutBorrows_eq_false_of_hasBorrows_false hnb, arcSpec, eraseTy,
-        LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
+        arcSpec, eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
     erw [wpWith_cast_ret _ hret_eq]
     dsimp only [arcTryUnwrapCore, SpecE.call]
     rw [wpWith_bind_eq]

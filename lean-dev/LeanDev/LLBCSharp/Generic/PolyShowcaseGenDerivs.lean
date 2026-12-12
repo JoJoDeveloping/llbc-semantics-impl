@@ -326,7 +326,8 @@ theorem substGFunSig_gUseShrPairSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = fal
         outlives := []
         pureShrOk := true } := by
   have har := Decls.allRegions_toSymbolicTy_eq_nil_of_hasBorrows_false τ hnb
-  simp [substGFunSig, gUseShrPairSig, instRegions, instOutlives, dedupRegionsAux, har, substGTy]
+  simp [substGFunSig, gUseShrPairSig, instRegions, instOutlives, dedupRegionsAux,
+    LLBCSharp.Ty.nonStaticRegions, har, substGTy]
 
 /-- `fn dup_shr<'0, T: 'static>(x : &'0 T) -> Int`:
     showcases Rust's `&'0 T : Copy` even when `T : !Copy` (`Cell<Int>`):
@@ -493,7 +494,8 @@ def dupShr_eval_raw :
       dupShr_Ω₂_b [.borrowShr 1 (.tvar 0), .borrowShr 1 (.tvar 0)]
       (.sym 1 .int) [dupShr_call_abs] dupShr_Ω_abs := by
     refine GInstSig.mk (paramTys := [dupShr_rTy, dupShr_rTy]) (retTy := .int)
-      (absIds := [1]) (pipeIds := []) (mainImpIds := [])
+      (absIds := [1]) (pipeIds := []) (mainImpIds := []) (staticId := 100)
+      (hstaticId := ⟨by decide, by unfold GState.FreshAbsId GState.hasAbsId; decide⟩)
       (A_in_vals := fun r => if r == 0 then [.borrowShr 1 (.tvar 0), .borrowShr 1 (.tvar 0)] else [])
       (A_in_projs := fun _ => []) (P_in := fun _ => [])
       (A_out := fun _ => ([], [])) (P_out := fun _ => []) (M_out := fun _ => [])
@@ -540,7 +542,7 @@ def dupShr_eval_raw :
     refine ⟨by decide, by decide, by decide, by decide, by decide,
       (fun hc => Bool.noConfusion hc), (fun hf => Bool.noConfusion hf),
       (fun hs => Bool.noConfusion hs), (fun hsy => Bool.noConfusion hsy),
-      (fun _ => rfl), (fun ho => absurd rfl ho), ?_, ?_⟩
+      (fun _ => rfl), (fun ho => absurd rfl ho), ?_, ?_, rfl, nofun, fun _ => rfl, nofun⟩
     · intro ρ hρ; cases hρ
     · intro tp' htp' hne; simp [gUseShrPairSig] at htp'; subst htp'; exact absurd rfl hne
   exact SymEvalStmtGen.seq hs1
@@ -1130,18 +1132,29 @@ def funDeclFlatSubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
   adtTyArgsNoBorrows gfd.tyParams gfd.retTy &&
   gfd.outlives.isEmpty &&
   gfd.tyParams.all (fun tp => tp.noBorrows ||
-    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty)
+    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty) &&
+  !gfd.regions.contains LLBCSharp.staticRegion &&
+  gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) &&
+  gfd.params.all (fun p => GTy.staticShapeOkOf gfd.tyParams p.2) &&
+  gfd.locals.all (fun p => GTy.staticShapeOkOf gfd.tyParams p.2) &&
+  GTy.staticShapeOkOf gfd.tyParams gfd.retTy &&
+  GStmt.staticShapeOkOf gfd.tyParams gfd.body
 
 theorem funDeclFlatSubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
     (hval : ValidTySubst gfd.tyParams gfd.regions θ)
     (hb : funDeclFlatSubstWFBool gfd θ = true := by decide) :
     FunDeclFlatSubstWF gfd θ := by
+  have hb_orig := hb
   simp only [funDeclFlatSubstWFBool, Bool.and_eq_true, decide_eq_true_eq,
     List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
-    beq_iff_eq, bne_iff_ne] at hb
-  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
-    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩
-  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_⟩
+    beq_iff_eq] at hb
+  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
+    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩, _h17⟩, h18⟩, h19⟩, h20⟩, h21⟩
+  have h17' : (gfd.tyParams.all fun tp => tp.outlivesRegions.all fun x => x != LLBCSharp.staticRegion) = true := by
+    simp only [funDeclFlatSubstWFBool, Bool.and_eq_true] at hb_orig
+    exact hb_orig.1.1.1.1.2
+  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_,
+    h16, h17', h18, h19, h20, h21⟩
   · intro tp htp hnb
     rcases h1 tp htp with hnb_t | his
     · cases hnb.symm.trans hnb_t
@@ -1158,7 +1171,7 @@ theorem funDeclFlatSubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
     rcases h4 tp htp tp' htp' with (h1 | h1) | h2
     · exact hne h1
     · exact Bool.false_ne_true (h1.symm.trans his)
-    · exact h2 heq
+    · exact (bne_iff_ne.mp h2) heq
   · intro tp htp hnb
     rcases h5 tp htp with hnb_t | hsh
     · cases hnb.symm.trans hnb_t
@@ -1318,7 +1331,8 @@ theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List LLBC.Reg
       (fun _ hm => by cases hm), (fun _ hm => by cases hm)⟩
   | mergeAbs =>
     exact mergeConcreteValidBool_sound tps θ _ _ _ _ h
-  | toAbsSymB | substLoan | mergeAbsWaits | mergeParentChildWaits =>
+  | toAbsSymB | substLoan | mergeAbsWaits | mergeParentChildWaits
+  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs =>
     simp [stateRelValidBool] at h
   | absPermProjs =>
     intro A_c hA_c

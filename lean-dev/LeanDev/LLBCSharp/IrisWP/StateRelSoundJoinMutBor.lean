@@ -1644,11 +1644,17 @@ private theorem joinNested_outer_entry {γt : LLBC.ThreadId} {M : CoPset}
     {ctx : NestedResCtx GF} {γ_sync : GName} {ℓ₀ ℓ_pp : Loan} {τ_in : Ty}
     {id_outer id_pipe id_main : AbsId} {regions_outer : List RegionVar}
     (hbor : τ_in.hasBorrows = Bool.true) (hflat : τ_in.flatMut = Bool.true)
-    (hL_eq : L' ℓ_pp = L' ℓ₀) (hget : ρ'.getBack id_outer = some (fun inVals => .ret inVals)) :
+    (hL_eq : L' ℓ_pp = L' ℓ₀) (hget : ρ'.getBack id_outer = some (fun inVals => .ret inVals))
+    (hnoStaticReg : regions_outer.contains LLBCSharp.staticRegion = Bool.false) :
     let ctx' := joinNestedCtx γ_sync ctx ℓ₀ ℓ_pp id_outer id_pipe id_main
     let A_outer : RegionAbs := { absId := id_outer, regions := regions_outer, vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [], edgeOutTys := [(id_pipe, [])] }
     (γ_sync ↪●MAP (∅ : RtStateF LLBC.Val)) ⊢ OwnAbsEntryNested (GF := GF) γt M L' S S_sym' ρ' ctx' FracMap.empty FracMap.empty A_outer := by
-  intro ctx' A_outer; iintro Hauth; dsimp only [OwnAbsEntryNested]; isplitl []
+  intro ctx' A_outer
+  have hns : A_outer.isStatic = Bool.false := by
+    cases hs : A_outer.isStatic
+    · rfl
+    · rw [LLBCSharp.RegionAbs.contains_staticRegion_of_isStatic hs] at hnoStaticReg; cases hnoStaticReg
+  iintro Hauth; dsimp only [OwnAbsEntryNested]; rw [hns]; simp only [Bool.false_eq_true, ↓reduceIte]; isplitl []
   · iapply TriplesAddrAgree.of_empty; rintro _ _ _ ⟨_, hz, hT⟩
     rcases List.mem_cons.mp hz with rfl | hz
     · cases hT
@@ -1761,7 +1767,8 @@ private theorem absPendingProjOutputs_skip_loans {γt : LLBC.ThreadId} {M : CoPs
 private theorem joinNested_pipe_entry {γt : LLBC.ThreadId} {M : CoPset}
     {L' : Loan → LLBC.Loan} {S : ShrCtx} {S_sym' : SymCtx} {ρ' : SemEnv Eff}
     {ctx : NestedResCtx GF} {γ_sync : GName} {ℓ₀ ℓ_pp : Loan} {τ_in : Ty}
-    {id_outer id_pipe id_main : AbsId} (hne_op : id_outer ≠ id_pipe) :
+    {id_outer id_pipe id_main : AbsId} (hne_op : id_outer ≠ id_pipe)
+    (hnoStaticTy : τ_in.containsRegion LLBCSharp.staticRegion = Bool.false) :
     let regs_in := τ_in.distinctRegions
     let ctx' := joinNestedCtx γ_sync ctx ℓ₀ ℓ_pp id_outer id_pipe id_main
     let A_pipe : RegionAbs :=
@@ -1774,7 +1781,13 @@ private theorem joinNested_pipe_entry {γt : LLBC.ThreadId} {M : CoPset}
     ρ'.getBack id_pipe = some backPipe →
     ⊢@{IProp GF} OwnAbsEntryNested γt M L' S S_sym' ρ' ctx' FracMap.empty FracMap.empty A_pipe := by
   intro regs_in ctx' A_pipe backPipe hget
-  have hnd_reg := (distinctRegions_nodup_and_mem τ_in).1
+  obtain ⟨hnd_reg, hmem_reg⟩ := distinctRegions_nodup_and_mem τ_in
+  have hns : A_pipe.isStatic = Bool.false := by
+    cases hs : A_pipe.isStatic
+    · rfl
+    · have hm := List.contains_iff_mem.mp (LLBCSharp.RegionAbs.contains_staticRegion_of_isStatic hs)
+      rw [(Ty.mem_allRegions_iff_containsRegion LLBCSharp.staticRegion τ_in).mp ((hmem_reg LLBCSharp.staticRegion).mp hm)] at hnoStaticTy
+      cases hnoStaticTy
   have hno_b : ∀ p ∈ regs_in.map (fun r => AbsProj.pendingProjBorrows ℓ_pp τ_in [r]), p.isPendingProjLoans = Bool.false := fun _ hp => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl
   have hno_l : ∀ p ∈ regs_in.map (fun r => AbsProj.pendingProjLoans ℓ₀ τ_in [r]), p.isPendingProjBorrows = Bool.false := fun _ hp => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl
   have hppl_eq : A_pipe.pendingProjLoansData = regs_in.filterMap fun r => (giveBackDataTy? [r] τ_in).map fun dty => (.pending ℓ₀ [r], dty) := by
@@ -1794,7 +1807,7 @@ private theorem joinNested_pipe_entry {γt : LLBC.ThreadId} {M : CoPset}
           simp only [Option.map_some, List.nodup_cons]; refine ⟨fun hm => hr.1 ?_, ih hr.2⟩
           obtain ⟨r', hr', hfr'⟩ := List.mem_filterMap.mp hm; cases hgt : giveBackDataTy? [r'] τ_in <;> rw [hgt] at hfr' <;> cases hfr'; exact hr'
     exact hnd_aux regs_in hnd_reg
-  dsimp only [OwnAbsEntryNested]; isplitl []; · iapply TriplesAddrAgree.of_empty; rintro _ _ _ ⟨_, h, _⟩; cases h
+  dsimp only [OwnAbsEntryNested]; rw [hns]; simp only [Bool.false_eq_true, ↓reduceIte]; isplitl []; · iapply TriplesAddrAgree.of_empty; rintro _ _ _ ⟨_, h, _⟩; cases h
   iexists backPipe, [], [], iprop(emp), iprop(emp), iprop(emp)
   isplitl []; · ipureintro; exact ⟨hget, (fun _ h => by simp [FracMap.empty] at h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   isplitl []; · simp [rawShrTokBag]; ipureintro; trivial
@@ -1901,7 +1914,8 @@ private theorem joinNested_main_entry {γt : LLBC.ThreadId} {M : CoPset}
     (hS_pp : S_sym' σ_pp = some (.owned u_llbc (shrOfEntries xs))) (hm_sym : SymTyMatchesOwn τ_in u_llbc hv_bor)
     (htok_sym : SymShrTokMatch (shrOfEntries xs) (symShrLeaves τ_in u_llbc hv_bor)) (hbm : borrowMutLLBCMatch L' v₀ u_llbc)
     (hxs : ∀ p ∈ xs, L' p.1 = p.2.1 ∧ S p.1 = some (p.2.2.2.1, p.2.2.2.2))
-    (hfb_isSome : ∀ ℓ, ((fracOfEntries xs) ℓ).isSome = v₀.containsBorrowShrRes ℓ) (hcount_le : ∀ ℓ, v₀.countBorrowMut ℓ ≤ 1) :
+    (hfb_isSome : ∀ ℓ, ((fracOfEntries xs) ℓ).isSome = v₀.containsBorrowShrRes ℓ) (hcount_le : ∀ ℓ, v₀.countBorrowMut ℓ ≤ 1)
+    (hnoStaticTy : τ_in.containsRegion LLBCSharp.staticRegion = Bool.false) :
     let regs_in := τ_in.distinctRegions
     let ctx' := joinNestedCtx γ_sync ctx ℓ₀ ℓ_pp id_outer id_pipe id_main
     let A_main : RegionAbs :=
@@ -1920,6 +1934,12 @@ private theorem joinNested_main_entry {γt : LLBC.ThreadId} {M : CoPset}
   obtain ⟨hprojs_nil, hbr_eq, hls_eq, _, hloan_tys, hbor_tys, hbmd_eq⟩ := toAbs_of_canMove_hasNoSymB_props htoAbs hmove hnoSymB hmp
   have hprojs_main : A_main.projs = regs_in.map (fun r => .projLoans σ_pp τ_in [r]) := by simp [A_main, hprojs_nil]
   obtain ⟨hnd_reg, hmem_reg⟩ := distinctRegions_nodup_and_mem τ_in
+  have hns : A_main.isStatic = Bool.false := by
+    cases hs : A_main.isStatic
+    · rfl
+    · have hm := List.contains_iff_mem.mp (LLBCSharp.RegionAbs.contains_staticRegion_of_isStatic hs)
+      rw [(Ty.mem_allRegions_iff_containsRegion LLBCSharp.staticRegion τ_in).mp ((hmem_reg LLBCSharp.staticRegion).mp hm)] at hnoStaticTy
+      cases hnoStaticTy
   have hshr_bag : absProjShrInputs (GF := GF) γt S_sym' (regs_in.map fun r => .projLoans σ_pp τ_in [r]) ={M}=∗
       ∃ ls_out, ⌜ls_out.Nodup ∧ (∀ ℓ, ((fracOfEntries xs) ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗ shrTokBag γt L' S (fracOfEntries xs) ls_out := by
     iintro Hpsi; ihave Hreg := absProjShrInputs_projLoans_regions hS_pp regs_in $$ Hpsi
@@ -1927,7 +1947,7 @@ private theorem joinNested_main_entry {γt : LLBC.ThreadId} {M : CoPset}
     icases symRawShrTokBag_to_shrTokBag (L := L') (S := S) hxs $$ Hraw with ⟨%ls_out, %hls, Hbag⟩
     imodintro; iexists ls_out; isplitl []; · ipureintro; exact hls
     · iexact Hbag
-  dsimp only [OwnAbsEntryNested]; isplitl []
+  dsimp only [OwnAbsEntryNested]; rw [hns]; simp only [Bool.false_eq_true, ↓reduceIte]; isplitl []
   · iapply TriplesAddrAgree.of_empty; rintro ℓ_s _ _ ⟨z, hz, hT⟩
     have hc : (As.flatMap RegionAbs.vals).any (Val.containsLoanShr ℓ_s) = Bool.true := List.any_eq_true.mpr ⟨z, hz, (valShrTriples_containsLoanShr hT).1⟩
     rw [hls_eq ℓ_s] at hc; cases hc
@@ -2185,7 +2205,9 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
     (hnoSymB : v₀.hasNoSymB = Bool.true)
     (_haddr : h.hasLLBCAddr = Bool.true)
     (hnr : τ_in.noRawPtrRegions = Bool.true)
-    (hmove : v₀.canMove = Bool.true) :
+    (hmove : v₀.canMove = Bool.true)
+    (hnoStaticReg : regions_outer.contains LLBCSharp.staticRegion = Bool.false)
+    (hnoStaticTy : τ_in.containsRegion LLBCSharp.staticRegion = Bool.false) :
     let A_outer : RegionAbs :=
       { absId := id_outer, regions := regions_outer,
         vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in], projs := [], waitsOn := [],
@@ -2261,15 +2283,15 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
     have hto_sym : ∀ {v : Val} {Bs : List RegionAbs}, ToAbs v Bs → ∀ B ∈ Bs, ∀ w ∈ B.vals, ∀ s ∈ valAllSymBs w, s ∈ valAllSymBs v := by
       intro v Bs hto; induction hto with
       | empty _ => intro _ hB; cases hB
-      | plain _ _ _ | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+      | plain _ _ _ _ | sharedBorrow _ _ _ _ _ | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ _ =>
         intro _ hB _ hw _ hs; simp only [List.mem_singleton] at hB; subst hB; simp only [List.mem_singleton] at hw; subst hw; exact hs
       | sumLeft _ ih | sumRight _ ih => intro B hB w hw s hs; exact ih B hB w hw s hs
       | pair _ _ _ ihl ihr => intro B hB w hw s hs; exact (List.mem_append.mp hB).elim (fun hl => List.mem_append_left _ (ihl B hl w hw s hs)) (fun hr => List.mem_append_right _ (ihr B hr w hw s hs))
-      | mutBorrow _ _ _ _ _ _ _ ih =>
+      | mutBorrow _ _ _ _ _ _ _ _ ih =>
         intro _ hB w hw s hs; simp only [List.mem_singleton] at hB; subst hB
         rcases List.mem_cons.mp hw with rfl | h_rest; · cases hs
         · obtain ⟨C, hC, hwC⟩ := List.mem_flatMap.mp h_rest; exact ih C hC w hwC s hs
-      | symB _ _ _ _ _ _ => intro _ hB _ hw; simp only [List.mem_singleton] at hB; subst hB; cases hw
+      | symB _ _ _ _ _ _ _ _ => intro _ hB _ hw; simp only [List.mem_singleton] at hB; subst hB; cases hw
     exact List.flatMap_eq_nil_iff.mpr fun w hw => List.eq_nil_iff_forall_not_mem.mpr fun s hs => by
       obtain ⟨B, hB, hwB⟩ := List.mem_flatMap.mp hw
       have hmem := hto_sym htoAbs B hB w hwB s hs; rw [valAllSymBs_eq_nil_of_hasNoSymB hnoSymB] at hmem; cases hmem
@@ -2496,15 +2518,15 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
   · simp only [fracsAbsReq', fracsAbsOut', beq_self_eq_true, Bool.true_or, ↓reduceIte, beq_false_of_ne hne_op, beq_false_of_ne hne_om, Bool.false_eq_true]
     iapply (joinNested_outer_entry (L' := L') (S := S) (S_sym' := S_sym') (ρ' := ρ') (ctx := ctx) (γ_sync := γ_sync) (ℓ₀ := ℓ₀) (ℓ_pp := ℓ_pp) (τ_in := τ_in)
       (id_outer := id_outer) (id_pipe := id_pipe) (id_main := id_main) (regions_outer := regions_outer) hbor hflat
-      (by rw [hL'_pp, hL'_ne ℓ₀ (hnot_fresh_loan ℓ₀ fun hf => hf (.inl ⟨id_r, v_r, hget_r, hcl_of_bm (hbm_vr (ℓ := ℓ₀) hvl_r (by simp [Val.containsBorrowMut]))⟩))]) hget_outer)
+      (by rw [hL'_pp, hL'_ne ℓ₀ (hnot_fresh_loan ℓ₀ fun hf => hf (.inl ⟨id_r, v_r, hget_r, hcl_of_bm (hbm_vr (ℓ := ℓ₀) hvl_r (by simp [Val.containsBorrowMut]))⟩))]) hget_outer hnoStaticReg)
     iexact Hauth
   ihave Hpipe : OwnAbsEntryNested (GF := GF) γt M L' S S_sym' ρ' ctx' (fracsAbsReq' id_pipe) (fracsAbsOut' id_pipe) A_pipe [] [] $$ []
   · simp only [fracsAbsReq', fracsAbsOut', beq_self_eq_true, Bool.true_or, Bool.or_true, ↓reduceIte, beq_false_of_ne hne_op.symm, beq_false_of_ne hne_pm, Bool.false_eq_true]
     iapply (joinNested_pipe_entry (L' := L') (S := S) (S_sym' := S_sym') (ρ' := ρ') (ctx := ctx) (γ_sync := γ_sync) (ℓ₀ := ℓ₀) (ℓ_pp := ℓ_pp) (τ_in := τ_in)
-      (id_outer := id_outer) (id_pipe := id_pipe) (id_main := id_main) hne_op hget_pipe)
+      (id_outer := id_outer) (id_pipe := id_pipe) (id_main := id_main) hne_op hnoStaticTy hget_pipe)
   ihave Hmain : OwnAbsEntryNested (GF := GF) γt M L' S S_sym' ρ' ctx' (fracsAbsReq' id_main) (fracsAbsOut' id_main) A_main [] [] $$ []
   · simp only [fracsAbsReq', fracsAbsOut', beq_self_eq_true, Bool.or_true, ↓reduceIte, hfb_u]
-    iapply (joinNested_main_entry hne_om hne_pm hflat hnr hmove hnoSymB hmutPlain heq_vty htoAbs hS_pp hm_u htok_u hbm' hxs' hfb_isSome hcount_le hget_main)
+    iapply (joinNested_main_entry hne_om hne_pm hflat hnr hmove hnoSymB hmutPlain heq_vty htoAbs hS_pp hm_u htok_u hbm' hxs' hfb_isSome hcount_le hnoStaticTy hget_main)
   have hnoEdge_new : ∀ aid, (aid = id_outer ∨ aid = id_pipe ∨ aid = id_main) →
       edgesExtraOuts (GF := GF) edges aid = [] ∧ edgesExtraIns (GF := GF) edges aid = [] ∧
       edgesExtraShrOuts (GF := GF) edges aid = [] ∧ edgesExtraShrIns (GF := GF) edges aid = [] := by
@@ -2617,7 +2639,7 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
     StateRelITree.joinNestedMutBor (k_r := k_r) (regions_outer := regions_outer)
       hlook hbor hflat hnotInBor hnotInAbs hmutPlain hfreshLoan hfreshSym
       hupd htoAbs he hfreshOuter hfreshPipe hfreshMain hne_op hne_om hne_pm _hsize hty huniq
-      _hnoRef hnoSymB _haddr hnr hmove
+      _hnoRef hnoSymB _haddr hnr hmove hnoStaticReg hnoStaticTy
   have hu_r : Ω_r.UniqueLoanShr := hrel.preserves_uniqueLoanShr hnd hul
   have hfz_cl : ∀ {ℓ} {z : Val} {w}, z.findSharedLoan? ℓ = some w → z.containsLoanShr ℓ = Bool.true := by
     intro ℓ z; induction z with

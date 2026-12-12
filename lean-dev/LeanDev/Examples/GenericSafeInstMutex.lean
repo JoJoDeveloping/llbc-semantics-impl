@@ -62,18 +62,31 @@ private def funDeclFlatSubstWFBool (gfd : GFunDecl) (θ : TySubst) : Bool :=
   adtTyArgsNoBorrows gfd.tyParams gfd.retTy &&
   gfd.outlives.isEmpty &&
   gfd.tyParams.all (fun tp => tp.noBorrows ||
-    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty)
+    !(LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows || tp.outlivesRegions.isEmpty) &&
+  !gfd.regions.contains LLBCSharp.staticRegion &&
+  gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) &&
+  gfd.params.all (fun p => p.2.staticShapeOkOf gfd.tyParams) &&
+  gfd.locals.all (fun p => p.2.staticShapeOkOf gfd.tyParams) &&
+  gfd.retTy.staticShapeOkOf gfd.tyParams &&
+  gfd.body.staticShapeOkOf gfd.tyParams
 
 private theorem funDeclFlatSubstWF_of_bool {gfd : GFunDecl} {θ : TySubst}
     (hval : ValidTySubst gfd.tyParams gfd.regions θ)
     (hb : funDeclFlatSubstWFBool gfd θ = true := by decide) :
     FunDeclFlatSubstWF gfd θ := by
+  have hs1 : gfd.regions.contains LLBCSharp.staticRegion = false := by
+    simp only [funDeclFlatSubstWFBool, Bool.and_eq_true, Bool.not_eq_true'] at hb
+    exact hb.1.1.1.1.1.2
+  have hs2 : gfd.tyParams.all (fun tp => tp.outlivesRegions.all (· != LLBCSharp.staticRegion)) = true := by
+    simp only [funDeclFlatSubstWFBool, Bool.and_eq_true] at hb
+    exact hb.1.1.1.1.2
   simp only [funDeclFlatSubstWFBool, Bool.and_eq_true, decide_eq_true_eq,
     List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff,
     beq_iff_eq, bne_iff_ne] at hb
-  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
-    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩
-  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_⟩
+  rcases hb with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnd, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩,
+    h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, _⟩, _⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩
+  refine ⟨hval, hnd, ?_, ?_, ?_, ?_, ?_, h6, h7, h8, h9, h10, h11, h12, h13, h14, ?_,
+    hs1, hs2, hs3, hs4, hs5, hs6⟩
   · intro tp htp hnb
     rcases h1 tp htp with hnb_t | his
     · cases hnb.symm.trans hnb_t
@@ -186,6 +199,10 @@ private def stateRelValidBool (tps : List TyParamDecl) (fnRegs : List LLBC.Regio
       decide (A_c.pendingProjLoansData.Nodup ∧ A_c.pendingProjBorrowsData.Nodup)
   | _, _, .absClearValue .. => true
   | _, _, .absTaintNoPureShr .. => true
+  | _, _, .dropStaticMut ..
+  | _, _, .dropStaticLoanMut ..
+  | _, _, .dropStaticShr ..
+  | _, _, .introEmptyAbs .. => false
 
 private theorem validForConcrete_toAbs_nil {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} {Ω_l : GState} {u : LLBCSharp.Unnamed} {v : GVal}
@@ -235,7 +252,8 @@ private theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List 
     simp only [stateRelValidBool, List.isEmpty_iff] at h
     subst h
     exact validForConcrete_toAbs_nil
-  | toAbsSymB | mergeAbs | mergeAbsWaits | mergeParentChildWaits =>
+  | toAbsSymB | mergeAbs | mergeAbsWaits | mergeParentChildWaits
+  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs =>
     simp [stateRelValidBool] at h
   | substLoan =>
     dsimp only [stateRelValidBool] at h

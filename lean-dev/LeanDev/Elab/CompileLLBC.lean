@@ -149,14 +149,18 @@ def State.liveSymSchema (Ω : State) : List (SymId × DataTy) :=
   Ω.allSymsI.eraseDups.map fun σ => (σ, Ω.findSymTy σ)
 
 theorem restrictToState_eq_of_lists {E : Effect} (Ω : State) (ρ₁ ρ₂ : SemEnv E)
-    (ids : List Ident) (syms : List SymId) (absIds : List AbsId)
+    (ids : List Ident) (syms : List SymId) (absIds staticAbsIds : List AbsId)
     (hids : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).all (fun p =>
       if p.2.isBot = Bool.false then ids.contains p.1 else Bool.true) = Bool.true)
     (hsyms : Ω.allSymsI.all (fun σ => syms.contains σ) = Bool.true)
-    (habs : Ω.abs.all (fun A => absIds.contains A.absId) = Bool.true)
+    (habs : ∀ A ∈ Ω.abs,
+      (A.regions = [staticRegion] ∧ A.absId ∈ staticAbsIds) ∨
+      (A.isStatic = Bool.false ∧ A.absId ∈ absIds))
     (hagreeIds : ∀ id ∈ ids, ρ₁.getVar (identKey id) = ρ₂.getVar (identKey id))
     (hagreeSyms : ∀ σ ∈ syms, ρ₁.getVar (.sym σ) = ρ₂.getVar (.sym σ))
-    (hagreeBacks : ∀ a ∈ absIds, ρ₁.getBack a = ρ₂.getBack a) :
+    (hagreeBacks : ∀ a ∈ absIds, ρ₁.getBack a = ρ₂.getBack a)
+    (hagreeStaticBacks : ∀ a ∈ staticAbsIds,
+      (ρ₁.getBack a).isSome = (ρ₂.getBack a).isSome) :
     ρ₁.restrictToState Ω = ρ₂.restrictToState Ω := by
   refine SemEnv.restrictToState_eq_of_live_agree Ω ρ₁ ρ₂ ?_ ?_ ?_
   · intro id v hid hnb
@@ -171,9 +175,58 @@ theorem restrictToState_eq_of_lists {E : Effect} (Ω : State) (ρ₁ ρ₂ : Sem
     simp only [List.contains_eq_mem, decide_eq_true_eq] at hall
     exact hagreeSyms σ hall
   · intro A hA
-    have hall := List.all_eq_true.mp habs A hA
-    simp only [List.contains_eq_mem, decide_eq_true_eq] at hall
-    exact hagreeBacks A.absId hall
+    rcases habs A hA with ⟨hreg, hmemS⟩ | ⟨hns, hmemF⟩
+    · rw [(RegionAbs.isStatic_iff A).mpr hreg]
+      simp [hagreeStaticBacks A.absId hmemS]
+    · rw [hns]
+      simp [hagreeBacks A.absId hmemF]
+
+theorem abs_mem_static_or {absIds staticAbsIds : List AbsId} {A : RegionAbs}
+    (hreg : A.regions = [staticRegion])
+    (hmem : staticAbsIds.contains A.absId = Bool.true) :
+    (A.regions = [staticRegion] ∧ A.absId ∈ staticAbsIds) ∨
+    (A.isStatic = Bool.false ∧ A.absId ∈ absIds) :=
+  Or.inl ⟨hreg, List.contains_iff_mem.mp hmem⟩
+
+theorem abs_mem_nonStatic_or {absIds staticAbsIds : List AbsId} {A : RegionAbs}
+    (hns : A.isStatic = Bool.false)
+    (hmem : absIds.contains A.absId = Bool.true) :
+    (A.regions = [staticRegion] ∧ A.absId ∈ staticAbsIds) ∨
+    (A.isStatic = Bool.false ∧ A.absId ∈ absIds) :=
+  Or.inr ⟨hns, List.contains_iff_mem.mp hmem⟩
+
+def unitBackClosure {E : Effect} : BackClosure E := fun _ => .ret []
+
+theorem getBack_restrictToState_nonStatic_of_findAbs? {E : Effect} (Ω : State) (ρ : SemEnv E)
+    {aId : AbsId} {A : RegionAbs}
+    (hfind : Ω.findAbs? aId = some A)
+    (hns : A.isStatic = Bool.false) :
+    (ρ.restrictToState Ω).getBack aId = ρ.getBack aId := by
+  have hfind' : Ω.abs.find? (fun B => B.absId == aId) = some A := hfind
+  have hbeq := List.find?_some hfind'
+  have hid : A.absId = aId := eq_of_beq hbeq
+  rw [← hid] at hfind ⊢
+  exact SemEnv.getBack_restrictToState_of_findAbs? Ω ρ hfind hns
+
+theorem getBack_restrictToState_static_some {E : Effect} (Ω : State) (ρ : SemEnv E)
+    {aId : AbsId} {A : RegionAbs} {b₀ : BackClosure E}
+    (hfind : Ω.findAbs? aId = some A)
+    (hreg : A.regions = [staticRegion])
+    (hb : ρ.getBack aId = some b₀) :
+    (ρ.restrictToState Ω).getBack aId = some unitBackClosure := by
+  have hfind' : Ω.abs.find? (fun B => B.absId == aId) = some A := hfind
+  have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfind'
+  have hbeq := List.find?_some hfind'
+  have hid : A.absId = aId := eq_of_beq hbeq
+  rw [← hid] at hfind hb ⊢
+  rw [SemEnv.getBack_restrictToState_eq Ω ρ hA, hb, hfind]
+  simp [(RegionAbs.isStatic_iff A).mpr hreg]
+  rfl
+
+theorem isSome_eq_of_eq_some {α : Type _} {o₁ o₂ : Option α} {x₁ x₂ : α}
+    (h₁ : o₁ = some x₁) (h₂ : o₂ = some x₂) : o₁.isSome = o₂.isSome := by
+  rw [h₁, h₂]
+  rfl
 
 def mkLoopRawEnv {E : Effect} (vars : List (VarKey × DataTy))
     (xs : EraseTupleD (vars.map Prod.snd)) : SemEnv E :=
@@ -373,7 +426,7 @@ instance : Lean.ToExpr State where
 deriving instance Lean.ToExpr for JoinCert
 
 theorem wrapReturnData_eq_of_parts {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true)
     {ret_c : eraseTy fd.retTy} {bs_c : EraseBackTuple E fd fd.regions}
     {dv_ret : DataVal} {backs : List (BackClosure E)}
     (hret : toDataVal fd.retTy ret_c = dv_ret)
@@ -382,14 +435,14 @@ theorem wrapReturnData_eq_of_parts {E : Effect} (fd : FunDecl)
   simp only [wrapReturnData, hmut, dite_true, cast_cast, cast_eq, hret, hbs]
 
 theorem wrapReturnData_pure_eq {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false)
     {ret_c : eraseTy fd.retTy} {dv_ret : DataVal}
     (hret : toDataVal fd.retTy ret_c = dv_ret) :
     wrapReturnData (E := E) fd (cast (by simp [EraseReturn, hmut]) ret_c) = (dv_ret, []) := by
   simp only [wrapReturnData, hmut, Bool.false_eq_true, dite_false, cast_cast, cast_eq, hret]
 
 theorem wrapReturnDataDag_eq_of_parts {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true)
     {ret_c : eraseTy fd.retTy} {bs_c : EraseBackTupleDag E fd fd.regions}
     {dv_ret : DataVal} {backs : List (BackClosure E)}
     (hret : toDataVal fd.retTy ret_c = dv_ret)
@@ -398,7 +451,7 @@ theorem wrapReturnDataDag_eq_of_parts {E : Effect} (fd : FunDecl)
   simp only [wrapReturnDataDag, hmut, dite_true, cast_cast, cast_eq, hret, hbs]
 
 theorem wrapReturnDataDag_pure_eq {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false)
     {ret_c : eraseTy fd.retTy} {dv_ret : DataVal}
     (hret : toDataVal fd.retTy ret_c = dv_ret) :
     wrapReturnDataDag (E := E) fd (cast (by simp [EraseReturnDag, hmut]) ret_c) = (dv_ret, []) := by
@@ -2027,11 +2080,31 @@ private partial def resolveGetBackRestrict (extra : NameHashSet) (e : Expr)
       | Option.some _ aStruct =>
         let findExpr ← mkAppM ``LeanDev.LLBCSharp.State.findAbs? #[ω, aId]
         let hFind := mkAppN (mkConst ``id [Level.zero]) #[← mkEq findExpr optA, ← mkEqRefl optA]
-        let hA ← mkAppOptM ``LeanDev.LLBCSharp.mem_abs_of_findAbs?
-          #[some ω, some aId, some aStruct, some hFind]
-        let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.SemEnv.getBack_restrictToState
-          #[some eff, some ω, some ρ₀, some aStruct, some hA]
-        peelBackStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρ₀, aId]) pf₁
+        let regsRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.regions #[aStruct])
+        let isStat ← match ← whnfList? extra regsRaw with
+          | some [rExpr] =>
+            pure ((← Meta.evalNat (← stage1Whnf extra rExpr) |>.run) == some 0xFFFFFFFF)
+          | _ => pure false
+        if isStat then
+          let subGet ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρ₀, aId]
+          let some (resSub, pfSub) ← resolveGetBackRestrict extra subGet (some subGet) | return none
+          match_expr resSub with
+          | Option.some _ b₀ =>
+            let staticRegList ← mkListExpr (mkConst ``LeanDev.LLBCSharp.RegionVar)
+              [mkConst ``LeanDev.LLBCSharp.staticRegion]
+            let hReg ← mkEqRefl staticRegList
+            let unitBc ← mkAppOptM ``LeanDev.LLBCSharp.unitBackClosure #[some eff]
+            let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+            let someUnit ← mkAppOptM ``Option.some #[some bcTy, some unitBc]
+            let pf ← mkAppOptM ``LeanDev.LLBCSharp.getBack_restrictToState_static_some
+              #[some eff, some ω, some ρ₀, some aId, some aStruct, some b₀, some hFind, some hReg, some pfSub]
+            return some (someUnit, pf)
+          | _ => return none
+        else
+          let hns ← mkEqRefl (mkConst ``Bool.false)
+          let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.getBack_restrictToState_nonStatic_of_findAbs?
+            #[some eff, some ω, some ρ₀, some aId, some aStruct, some hFind, some hns]
+          peelBackStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρ₀, aId]) pf₁
       | _ => return none
     | _ =>
       if triedWhnf then
@@ -2717,19 +2790,22 @@ private def normalizeDataValUnreduced?
   return ← finish clean pMid
 
 structure LoopSchemaInfo where
-  eff         : Expr
-  omega       : Expr
-  identPairs  : List (Expr × Expr)
-  symPairs    : List (Expr × Expr)
-  allSyms     : List Expr
-  absInfos    : List (Expr × Expr × Expr)
-  absIds      : List Expr
-  varsExpr    : Expr
-  idsExpr     : Expr
-  symsExpr    : Expr
-  absExpr     : Expr
-  stateTy     : Expr
-  typedBacks  : Bool := false
+  eff           : Expr
+  omega         : Expr
+  rawAbsList    : List Expr := []
+  identPairs    : List (Expr × Expr)
+  symPairs      : List (Expr × Expr)
+  allSyms       : List Expr
+  absInfos      : List (Expr × Expr × Expr)
+  absIds        : List Expr
+  staticAbsIds  : List Expr := []
+  varsExpr      : Expr
+  idsExpr       : Expr
+  symsExpr      : Expr
+  absExpr       : Expr
+  staticAbsExpr : Expr
+  stateTy       : Expr
+  typedBacks    : Bool := false
 
 private def mkProdExpr (xs : List Expr) : MetaM Expr := do
   match xs with
@@ -2751,9 +2827,8 @@ private def mkBackTupleTy (eff : Expr) (typedBacks : Bool) : List (Expr × Expr 
     let tl ← mkBackTupleTy eff typedBacks (i₁ :: rest)
     mkAppM ``Prod #[hd, tl]
 
-private def mkBackListFromExpr (eff : Expr) (typedBacks : Bool)
-    (absInfos : List (Expr × Expr × Expr)) (b : Expr) : MetaM Expr := do
-  let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+private def mkBackExprListFromExpr (_eff : Expr) (typedBacks : Bool)
+    (absInfos : List (Expr × Expr × Expr)) (b : Expr) : MetaM (List Expr) := do
   let unwrap (x : Expr) : MetaM Expr :=
     if typedBacks then mkAppM ``LeanDev.LLBCSharp.TypedBackClosure.raw #[x] else pure x
   let rec go (xs : List (Expr × Expr × Expr)) (e : Expr) : MetaM (List Expr) := do
@@ -2764,7 +2839,12 @@ private def mkBackListFromExpr (eff : Expr) (typedBacks : Bool)
       let hd ← unwrap (← mkAppM ``Prod.fst #[e])
       let tl ← go (y :: ys) (← mkAppM ``Prod.snd #[e])
       return hd :: tl
-  mkListExpr bcTy (← go absInfos b)
+  go absInfos b
+
+private def mkBackListFromExpr (eff : Expr) (typedBacks : Bool)
+    (absInfos : List (Expr × Expr × Expr)) (b : Expr) : MetaM Expr := do
+  let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+  mkListExpr bcTy (← mkBackExprListFromExpr eff typedBacks absInfos b)
 
 private partial def normalizeNativeTy (ty : Expr) : MetaM Expr := do
   let w ← withOpaqueConsts (llbcOpaqueSet.insert ``LeanDev.ITree.ITree)
@@ -2828,6 +2908,13 @@ private def boundSymsInEnv (extra : NameHashSet) (omega rho : Expr) : MetaM (Lis
           out := out ++ [σNat]
   return out
 
+private def isStaticRegionAbsExpr (extra : NameHashSet) (aExpr : Expr) : MetaM Bool := do
+  let regsRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.regions #[aExpr])
+  match ← whnfList? extra regsRaw with
+  | some [rExpr] =>
+    return (← Meta.evalNat (← stage1Whnf extra rExpr) |>.run) == some 0xFFFFFFFF
+  | _ => return false
+
 def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool := false)
     (boundSyms? : Option (List Nat) := none) :
     MetaM LoopSchemaInfo := do
@@ -2855,18 +2942,22 @@ def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool
   let absRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.abs #[omega])
   let some rawAbsList ← whnfList? extra absRaw | throwError "mkLoopSchemaInfo: failed abs"
   let nilData ← mkAppOptM ``List.nil #[some (mkConst ``LeanDev.LLBCSharp.DataTy)]
-  let absInfos ← rawAbsList.mapM fun aExpr => do
+  let mut absInfos : List (Expr × Expr × Expr) := []
+  let mut staticAbsIds : List Expr := []
+  for aExpr in rawAbsList do
     let aId ← normNatExpr extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[aExpr])
-    if typedBacks then
+    if ← isStaticRegionAbsExpr extra aExpr then
+      staticAbsIds := staticAbsIds ++ [aId]
+    else if typedBacks then
       let inRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.loanMutDataTys #[aExpr])
       let some inList ← whnfList? extra inRaw | throwError "mkLoopSchemaInfo: failed loanMutDataTys"
       let inTys ← mkListExpr (mkConst ``LeanDev.LLBCSharp.DataTy) (← inList.mapM (normDataTy extra))
       let outRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.borrowMutDataTys #[aExpr])
       let some outList ← whnfList? extra outRaw | throwError "mkLoopSchemaInfo: failed borrowMutDataTys"
       let outTys ← mkListExpr (mkConst ``LeanDev.LLBCSharp.DataTy) (← outList.mapM (normDataTy extra))
-      return (aId, inTys, outTys)
+      absInfos := absInfos ++ [(aId, inTys, outTys)]
     else
-      return (aId, nilData, nilData)
+      absInfos := absInfos ++ [(aId, nilData, nilData)]
   let absIds := absInfos.map Prod.fst
   let varPairs ← (identPairs.mapM fun (id, τ) => do pure (← mkAppM ``LeanDev.LLBCSharp.identKey #[id], τ))
   let symVarPairs ← (symPairs.mapM fun (σ, τ) => do pure (← mkAppM ``LeanDev.LLBCSharp.VarKey.sym #[σ], τ))
@@ -2879,18 +2970,30 @@ def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool
   let idsExpr ← mkListExpr (mkConst ``LeanDev.LLBCSharp.Ident) (identPairs.map Prod.fst)
   let symsExpr ← mkListExpr (mkConst ``Nat) allSyms
   let absExpr ← mkListExpr (mkConst ``Nat) absIds
+  let staticAbsExpr ← mkListExpr (mkConst ``Nat) staticAbsIds
   let stateTy ← if absInfos.isEmpty then pure tupTy
     else mkAppM ``Prod #[tupTy, ← mkBackTupleTy eff typedBacks absInfos]
-  return { eff, omega, identPairs, symPairs, allSyms, absInfos, absIds, varsExpr, idsExpr, symsExpr, absExpr, stateTy, typedBacks }
+  return { eff, omega, rawAbsList, identPairs, symPairs, allSyms, absInfos, absIds, staticAbsIds,
+           varsExpr, idsExpr, symsExpr, absExpr, staticAbsExpr, stateTy, typedBacks }
 
 def LoopSchemaInfo.mkRawEnv (s : LoopSchemaInfo) (a : Expr) : MetaM Expr := do
-  if s.absIds.isEmpty then
+  if s.absIds.isEmpty && s.staticAbsIds.isEmpty then
     mkAppOptM ``LeanDev.LLBCSharp.mkLoopRawEnv #[some s.eff, some s.varsExpr, some a]
   else
-    let tup ← mkAppM ``Prod.fst #[a]
-    let bs ← mkBackListFromExpr s.eff s.typedBacks s.absInfos (← mkAppM ``Prod.snd #[a])
+    let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[s.eff]
+    let unitBc ← mkAppOptM ``LeanDev.LLBCSharp.unitBackClosure #[some s.eff]
+    let staticBs := s.staticAbsIds.map (fun _ => unitBc)
+    let (tup, allIdsExpr, bsList) ← if s.absIds.isEmpty then
+      pure (a, s.staticAbsExpr, staticBs)
+    else do
+      let tup ← mkAppM ``Prod.fst #[a]
+      let finBs ← mkBackExprListFromExpr s.eff s.typedBacks s.absInfos (← mkAppM ``Prod.snd #[a])
+      let allIds ← if s.staticAbsIds.isEmpty then pure s.absExpr
+        else mkListExpr (mkConst ``Nat) (s.absIds ++ s.staticAbsIds)
+      pure (tup, allIds, finBs ++ staticBs)
+    let bs ← mkListExpr bcTy bsList
     mkAppOptM ``LeanDev.LLBCSharp.mkLoopRawEnvBacks
-      #[some s.eff, some s.varsExpr, some s.absExpr, some tup, some bs]
+      #[some s.eff, some s.varsExpr, some allIdsExpr, some tup, some bs]
 
 def LoopSchemaInfo.mkEncFn (s : LoopSchemaInfo) : MetaM Expr := do
   withLocalDeclD (← mkFreshUserName `a) s.stateTy fun a => do
@@ -2992,6 +3095,14 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
       else pure b
       backs := backs ++ [bObj]; backRaws := backRaws ++ [b]; backPfs := backPfs ++ [pGet]
     | _ => throwError "LoopSchemaInfo.extractStateAndProof: unbound back {aId}"
+  let mut staticBackRaws : List Expr := []
+  let mut staticBackPfs : List Expr := []
+  for aId in s.staticAbsIds do
+    let (opt, pGet) ← llbcWhnfUnstuck extra (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, aId])
+    match_expr opt with
+    | Option.some _ b =>
+      staticBackRaws := staticBackRaws ++ [b]; staticBackPfs := staticBackPfs ++ [pGet]
+    | _ => throwError "LoopSchemaInfo.extractStateAndProof: unbound static back {aId}"
   let tupClean ← mkProdExpr cleans
   let cleanState ← if s.absIds.isEmpty then pure tupClean else mkAppM ``Prod.mk #[tupClean, ← mkProdExpr backs]
   let rawEnv ← s.mkRawEnv cleanState
@@ -3009,8 +3120,19 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
     varChain ← mkAppM ``LeanDev.LLBCSharp.SemEnv.setVar #[varChain, k, dv]
   let hVarChain ← mkDefEqProof varRawEnv varChain
   let semTy ← mkAppM ``LeanDev.LLBCSharp.SemEnv #[s.eff]
-  let bsExpr? ← if s.absIds.isEmpty then pure none
-    else pure (some (← mkBackListFromExpr s.eff s.typedBacks s.absInfos (← mkAppM ``Prod.snd #[cleanState])))
+  let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[s.eff]
+  let unitBc ← mkAppOptM ``LeanDev.LLBCSharp.unitBackClosure #[some s.eff]
+  let allBacksInfo? : Option (Expr × Expr) ←
+    if s.absIds.isEmpty && s.staticAbsIds.isEmpty then pure none
+    else if s.absIds.isEmpty then
+      let bsE ← mkListExpr bcTy (s.staticAbsIds.map (fun _ => unitBc))
+      pure (some (s.staticAbsExpr, bsE))
+    else do
+      let finBs ← mkBackExprListFromExpr s.eff s.typedBacks s.absInfos (← mkAppM ``Prod.snd #[cleanState])
+      let allIds ← if s.staticAbsIds.isEmpty then pure s.absExpr
+        else mkListExpr (mkConst ``Nat) (s.absIds ++ s.staticAbsIds)
+      let allBs ← mkListExpr bcTy (finBs ++ s.staticAbsIds.map (fun _ => unitBc))
+      pure (some (allIds, allBs))
   let proveVarAgree := fun (kExpr pf : Expr) => do
     let getChainE ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[varChain, kExpr]
     let some (resC, pfChain) ← resolveGetVarRestrict extra getChainE (some getChainE) | do
@@ -3023,11 +3145,11 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
       mkLambdaFVars #[r] (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[r, kExpr])
     let pChainToVarRaw ← mkCongrArgFast getFn (← mkEqSymm hVarChain)
     let pStep ← mkEqTransFast pfEq (← mkEqTransFast (← mkEqSymm pfChain) pChainToVarRaw)
-    match bsExpr? with
+    match allBacksInfo? with
     | none => return pStep
-    | some bsExpr =>
+    | some (allIdsE, bsExpr) =>
       let pBacks ← mkAppOptM ``LeanDev.LLBCSharp.getVar_mkLoopRawEnvBacks
-        #[some s.eff, some s.varsExpr, some s.absExpr, some tupOrFst, some bsExpr, some kExpr]
+        #[some s.eff, some s.varsExpr, some allIdsE, some tupOrFst, some bsExpr, some kExpr]
       mkEqTransFast pStep (← mkEqSymm pBacks)
   idPfs ← (idPfs.zip (s.identPairs.map Prod.fst)).mapM fun (pf, id) => do
     proveVarAgree (← mkAppM ``LeanDev.LLBCSharp.identKey #[id]) pf
@@ -3044,10 +3166,13 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
       unless opt.isAppOf ``Option.none do
         throwError "LoopSchemaInfo.extractStateAndProof: unexpected bound sym {σ} not in schema"
       proveVarAgree kExpr pGet
-  if !s.absIds.isEmpty then
+  let mut staticAgreePfs : List Expr := []
+  if !s.absIds.isEmpty || !s.staticAbsIds.isEmpty then
     let mut backChain := varRawEnv
     for (aId, bRaw) in s.absIds.zip backRaws do
       backChain ← mkAppM ``LeanDev.LLBCSharp.SemEnv.setBack #[backChain, aId, bRaw]
+    for aId in s.staticAbsIds do
+      backChain ← mkAppM ``LeanDev.LLBCSharp.SemEnv.setBack #[backChain, aId, unitBc]
     let hBackChain ← mkDefEqProof rawEnv backChain
     backPfs ← (backPfs.zip s.absIds).mapM fun (pf, aId) => do
       let getChainE ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[backChain, aId]
@@ -3061,6 +3186,21 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
         mkLambdaFVars #[r] (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[r, aId])
       let pChainToRaw ← mkCongrArgFast getFn (← mkEqSymm hBackChain)
       mkEqTransFast pfEq (← mkEqTransFast (← mkEqSymm pfChain) pChainToRaw)
+    staticAgreePfs ← ((staticBackPfs.zip staticBackRaws).zip s.staticAbsIds).mapM fun ((pfRho, bRho), aId) => do
+      let getChainE ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[backChain, aId]
+      let some (resC, pfChain) ← resolveGetBackRestrict extra getChainE (some getChainE)
+        | throwError "extractStateAndProof: failed to resolve static back {aId} in rawEnv"
+      let bRawC ← match_expr resC with
+        | Option.some _ x => pure x
+        | _ => throwError "extractStateAndProof: expected some for static back {aId} in rawEnv"
+      let getFn ← withLocalDeclD `r semTy fun r => do
+        mkLambdaFVars #[r] (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[r, aId])
+      let pRawToChain ← mkCongrArgFast getFn hBackChain
+      let pfRaw ← mkEqTransFast pRawToChain pfChain
+      mkAppOptM ``LeanDev.LLBCSharp.isSome_eq_of_eq_some
+        #[some bcTy, some (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, aId]),
+          some (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rawEnv, aId]),
+          some bRho, some bRawC, some pfRho, some pfRaw]
   let pIdPred ← withLocalDeclD `id (mkConst ``LeanDev.LLBCSharp.Ident) fun id => do
     mkLambdaFVars #[id] (← mkEq (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[rho, ← mkAppM ``LeanDev.LLBCSharp.identKey #[id]])
       (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[rawEnv, ← mkAppM ``LeanDev.LLBCSharp.identKey #[id]]))
@@ -3070,13 +3210,48 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
   let pBackPred ← withLocalDeclD `a (mkConst ``Nat) fun a => do
     mkLambdaFVars #[a] (← mkEq (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, a])
       (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rawEnv, a]))
+  let pStaticBackPred ← withLocalDeclD `a (mkConst ``Nat) fun a => do
+    mkLambdaFVars #[a] (← mkEq
+      (← mkAppM ``Option.isSome #[← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, a]])
+      (← mkAppM ``Option.isSome #[← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rawEnv, a]]))
+  let staticRegList ← mkListExpr (mkConst ``LeanDev.LLBCSharp.RegionVar)
+    [mkConst ``LeanDev.LLBCSharp.staticRegion]
+  let pAbsMemPred ← withLocalDeclD `A (mkConst ``LeanDev.LLBCSharp.RegionAbs) fun aVar => do
+    let aRegs ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.regions #[aVar]
+    let aIdE ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[aVar]
+    let aIsStat ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.isStatic #[aVar]
+    let leftConj ← mkAppM ``And #[← mkEq aRegs staticRegList, ← mkAppM ``Membership.mem #[s.staticAbsExpr, aIdE]]
+    let rightConj ← mkAppM ``And #[← mkEq aIsStat (mkConst ``Bool.false), ← mkAppM ``Membership.mem #[s.absExpr, aIdE]]
+    mkLambdaFVars #[aVar] (← mkAppM ``Or #[leftConj, rightConj])
+  let bt ← mkEqRefl (mkConst ``Bool.true)
+  let bf ← mkEqRefl (mkConst ``Bool.false)
+  let hRegRefl ← mkEqRefl staticRegList
+  let absMemPfs ← s.rawAbsList.mapM fun aExpr => do
+    if ← isStaticRegionAbsExpr extra aExpr then
+      mkAppOptM ``LeanDev.LLBCSharp.abs_mem_static_or
+        #[some s.absExpr, some s.staticAbsExpr, some aExpr, some hRegRefl, some bt]
+    else
+      mkAppOptM ``LeanDev.LLBCSharp.abs_mem_nonStatic_or
+        #[some s.absExpr, some s.staticAbsExpr, some aExpr, some bf, some bt]
+  let hAbsRaw ← mkForallMemChain (mkConst ``LeanDev.LLBCSharp.RegionAbs) pAbsMemPred s.rawAbsList absMemPfs
+  let omegaAbsE ← mkAppM ``LeanDev.LLBCSharp.State.abs #[s.omega]
+  let rawAbsListE ← mkListExpr (mkConst ``LeanDev.LLBCSharp.RegionAbs) s.rawAbsList
+  let hAbs ← if omegaAbsE == rawAbsListE then pure hAbsRaw
+    else do
+      let listFn ← withLocalDeclD `xs (← mkAppM ``List #[mkConst ``LeanDev.LLBCSharp.RegionAbs]) fun xs => do
+        let body ← withLocalDeclD `A (mkConst ``LeanDev.LLBCSharp.RegionAbs) fun aVar => do
+          mkForallFVars #[aVar] (← mkArrow (← mkAppM ``Membership.mem #[xs, aVar]) (pAbsMemPred.beta #[aVar]))
+        mkLambdaFVars #[xs] body
+      let pTypeEq ← mkCongrArg listFn (← mkDefEqProof rawAbsListE omegaAbsE)
+      mkAppOptM ``Eq.mp #[none, none, some pTypeEq, some hAbsRaw]
   let hAgreeId ← mkForallMemChain (mkConst ``LeanDev.LLBCSharp.Ident) pIdPred (s.identPairs.map Prod.fst) idPfs
   let hAgreeSym ← mkForallMemChain (mkConst ``Nat) pSymPred s.allSyms allSymPfs
   let hAgreeBack ← mkForallMemChain (mkConst ``Nat) pBackPred s.absIds backPfs
-  let bt ← mkEqRefl (mkConst ``Bool.true)
+  let hAgreeStaticBack ← mkForallMemChain (mkConst ``Nat) pStaticBackPred s.staticAbsIds staticAgreePfs
   let pf ← mkAppOptM ``LeanDev.LLBCSharp.restrictToState_eq_of_lists
-    #[some s.eff, some s.omega, some rho, some rawEnv, some s.idsExpr, some s.symsExpr, some s.absExpr,
-      some bt, some bt, some bt, some hAgreeId, some hAgreeSym, some hAgreeBack]
+    #[some s.eff, some s.omega, some rho, some rawEnv, some s.idsExpr, some s.symsExpr,
+      some s.absExpr, some s.staticAbsExpr,
+      some bt, some bt, some hAbs, some hAgreeId, some hAgreeSym, some hAgreeBack, some hAgreeStaticBack]
   return (cleanState, pf)
 
 end Elab
@@ -3108,14 +3283,14 @@ theorem bool_rec_dep_decide_eq_ite {α : Type _} {P : Bool → Prop} (p : Prop) 
 theorem eq_symm_apply {α : Type _} {x y : α} (h : x = y) : y = x := h.symm
 
 theorem wrapReturnData_pure_raw {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false)
     (r : EraseReturn E fd) (r' : eraseTy fd.retTy) (hr : HEq r r') :
     wrapReturnData (E := E) fd r = (toDataVal fd.retTy r', []) := by
   simp only [wrapReturnData, hmut, Bool.false_eq_true, dite_false]
   exact Prod.ext (congrArg (toDataVal fd.retTy) (eq_of_heq ((cast_heq _ r).trans hr))) rfl
 
 theorem wrapReturnData_mut_raw {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true)
     (r : EraseReturn E fd) (r' : eraseTy fd.retTy × EraseBackTuple E fd fd.regions) (hr : HEq r r') :
     wrapReturnData (E := E) fd r =
       (toDataVal fd.retTy r'.1, wrapBackTuple fd fd.regions r'.2) := by
@@ -3124,14 +3299,14 @@ theorem wrapReturnData_mut_raw {E : Effect} (fd : FunDecl)
   rw [heq]
 
 theorem wrapReturnDataNested_pure_raw {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false)
     (r : EraseReturnNested E fd) (r' : eraseTy fd.retTy) (hr : HEq r r') :
     wrapReturnDataNested (E := E) fd r = (toDataVal fd.retTy r', []) := by
   simp only [wrapReturnDataNested, hmut, Bool.false_eq_true, dite_false]
   exact Prod.ext (congrArg (toDataVal fd.retTy) (eq_of_heq ((cast_heq _ r).trans hr))) rfl
 
 theorem wrapReturnDataNested_mut_raw {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true)
     (r : EraseReturnNested E fd) (r' : eraseTy fd.retTy × EraseBackTupleNested E fd fd.regions) (hr : HEq r r') :
     wrapReturnDataNested (E := E) fd r =
       (toDataVal fd.retTy r'.1, wrapBackTupleNested fd fd.regions r'.2) := by
@@ -3224,14 +3399,14 @@ theorem wrapBackTupleNested_cons_outer {E : Effect} (fd : FunDecl) (ρ ρ₁ : R
   rw [h1, h2, hm, htl]; rfl
 
 theorem wrapReturnDataDag_pure_raw {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.false)
     (r : EraseReturnDag E fd) (r' : eraseTy fd.retTy) (hr : HEq r r') :
     wrapReturnDataDag (E := E) fd r = (toDataVal fd.retTy r', []) := by
   simp only [wrapReturnDataDag, hmut, Bool.false_eq_true, dite_false]
   exact Prod.ext (congrArg (toDataVal fd.retTy) (eq_of_heq ((cast_heq _ r).trans hr))) rfl
 
 theorem wrapReturnDataDag_mut_raw {E : Effect} (fd : FunDecl)
-    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true)
+    (hmut : (fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = Bool.true)
     (r : EraseReturnDag E fd) (r' : eraseTy fd.retTy × EraseBackTupleDag E fd fd.regions) (hr : HEq r r') :
     wrapReturnDataDag (E := E) fd r =
       (toDataVal fd.retTy r'.1, wrapBackTupleDag fd fd.regions r'.2) := by
@@ -4188,12 +4363,13 @@ private def loopNeedsTypedBacks (extra : NameHashSet) (w : Expr) : MetaM Bool :=
       let absRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.abs #[ωInv])
       let some rawAbsList ← whnfList? extra absRaw | return false
       for aExpr in rawAbsList do
-        let inRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.loanMutDataTys #[aExpr])
-        if let some inList ← whnfList? extra inRaw then
-          if ← inList.anyM (dataTyNeedsSplit extra) then return true
-        let outRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.borrowMutDataTys #[aExpr])
-        if let some outList ← whnfList? extra outRaw then
-          if ← outList.anyM (dataTyNeedsSplit extra) then return true
+        unless ← isStaticRegionAbsExpr extra aExpr do
+          let inRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.loanMutDataTys #[aExpr])
+          if let some inList ← whnfList? extra inRaw then
+            if ← inList.anyM (dataTyNeedsSplit extra) then return true
+          let outRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.RegionAbs.borrowMutDataTys #[aExpr])
+          if let some outList ← whnfList? extra outRaw then
+            if ← outList.anyM (dataTyNeedsSplit extra) then return true
       return false
     | _ => return false
   | _ => return false
@@ -4482,7 +4658,7 @@ private def unwrapWrapFnBody? (mode : SigMode) (extra : NameHashSet)
   let gCall := mkApp g argsG
   let regsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fdG]
   let hmut ← stage1Whnf extra (← mkAppM ``Bool.and
-    #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.hasMutSignature #[fdG],
+    #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.hasNonStaticMutSignature #[fdG],
       ← mkAppM ``Bool.not #[← mkAppM ``List.isEmpty #[regsExpr]]])
   let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fdG]
   let eraseRet ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.eraseTy #[retTyExpr])
@@ -4964,7 +5140,7 @@ private def mkFnRetAdapterBody (mode : SigMode) (extra : NameHashSet) (eff fd : 
   let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fd]
   let regsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fd]
   let hmut ← stage1Whnf extra (← mkAppM ``Bool.and
-    #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.hasMutSignature #[fd],
+    #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.hasNonStaticMutSignature #[fd],
       ← mkAppM ``Bool.not #[← mkAppM ``List.isEmpty #[regsExpr]]])
   let eraseRet ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.eraseTy #[retTyExpr])
   let isMut := hmut.isAppOf ``Bool.true
@@ -5223,29 +5399,37 @@ theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnE
     (hno : fd.nestedInnerRegions = [])
     (h : BorrowChecksSem prog fnEnv fd fnSem) :
     BorrowChecksSemNested prog fnEnv fd fnSem := by
-  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, _hflat⟩
-  have habs : Ω₀.abs.map RegionAbs.absId = absIds := by
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr, _hflat⟩
+  have habs : (Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId = absIds := by
     cases hinit with
-    | mk hlenAbs _ _ _ _ _ hA_in =>
-      rw [FunDecl.initSymState_abs, hA_in, List.map_map]
-      have hmap : ∀ (l₁ : List AbsId) (l₂ : List RegionVar)
-          (f : AbsId × RegionVar → RegionAbs),
-          (∀ p, (f p).absId = p.1) →
-          l₁.length = l₂.length →
-          (l₁.zip l₂).map (RegionAbs.absId ∘ f) = l₁ := by
-        intro l₁; induction l₁ with
-        | nil => intro _ _ _ _; rfl
-        | cons a as ih =>
-          intro l₂ f hf hl
-          cases l₂ with
-          | nil => simp at hl
-          | cons ρ rs =>
-            simp only [List.length_cons, Nat.succ.injEq] at hl
-            rw [List.zip_cons_cons, List.map_cons, Function.comp_apply, hf]
-            exact congrArg (a :: ·) (ih rs f hf hl)
-      exact hmap absIds fd.regions _ (fun ⟨_, _⟩ => rfl) hlenAbs
+    | mk hlenAbs _ _ _ _ _ hA_in _ _ _ _ _ _ hnoSt =>
+      rw [FunDecl.initSymState_abs, hA_in, List.filter_append, filter_not_isStatic_mkStaticOutAbs,
+        List.append_nil, List.filter_eq_self.mpr, List.map_map]
+      · have hmap : ∀ (l₁ : List AbsId) (l₂ : List RegionVar)
+            (f : AbsId × RegionVar → RegionAbs),
+            (∀ p, (f p).absId = p.1) →
+            l₁.length = l₂.length →
+            (l₁.zip l₂).map (RegionAbs.absId ∘ f) = l₁ := by
+          intro l₁; induction l₁ with
+          | nil => intro _ _ _ _; rfl
+          | cons a as ih =>
+            intro l₂ f hf hl
+            cases l₂ with
+            | nil => simp at hl
+            | cons ρ rs =>
+              simp only [List.length_cons, Nat.succ.injEq] at hl
+              rw [List.zip_cons_cons, List.map_cons, Function.comp_apply, hf]
+              exact congrArg (a :: ·) (ih rs f hf hl)
+        exact hmap absIds fd.regions _ (fun ⟨_, _⟩ => rfl) hlenAbs
+      · intro A hA
+        obtain ⟨⟨id, ρ⟩, hmem, rfl⟩ := List.mem_map.mp hA
+        have hρ : ρ ∈ fd.regions := (List.of_mem_zip hmem).2
+        have hne : ρ ≠ staticRegion := fun heq => by
+          subst heq; rw [List.contains_iff_mem.mpr hρ] at hnoSt; cases hnoSt
+        simp [RegionAbs.isStatic, hne]
     | mkNested hne => exact absurd hno hne
-  have hcont : ∀ Ω₁ : State, @finalContNestedITree E fd (Ω₀.abs.map RegionAbs.absId) Ω₁ =
+  have hcont : ∀ Ω₁ : State,
+      @finalContNestedITree E fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁ =
       @finalContITree E fd absIds := by
     intro Ω₁
     rw [habs]
@@ -5255,14 +5439,13 @@ theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnE
     split <;> try rfl
     split <;> try rfl
     simp [adaptFinalBacksNested, hno, normalizeFinalBacksNested_eq_of_noNested fd hno]
-  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, ?_, ?_⟩
-  · intro args; rw [habs]; exact hfn args
-  · intro i hi
-    rcases hbr i hi with hpan | ⟨Ω', Ω₁, hret_ev, hfin, hrel⟩
-    · exact Or.inl hpan
-    · refine Or.inr ⟨Ω', Ω₁, hret_ev, hfin, ?_⟩
-      rw [hcont Ω₁]
-      exact hrel
+  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, ?_⟩
+  intro i hi
+  rcases hbr i hi with hpan | ⟨Ω', Ω₁, hret_ev, hfin, hrel⟩
+  · exact Or.inl hpan
+  · refine Or.inr ⟨Ω', Ω₁, hret_ev, hfin, ?_⟩
+    rw [hcont Ω₁]
+    exact hrel
 
 def buildFnEnv {E : Effect} (entries : List (FunName × FnSem E)) (base : FnEnv E) : FnEnv E :=
   fun nm =>

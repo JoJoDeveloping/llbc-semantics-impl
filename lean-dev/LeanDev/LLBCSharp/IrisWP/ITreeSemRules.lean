@@ -1812,16 +1812,66 @@ theorem bindCallBacks_exists_of_length_eq {E : Effect} (As : List RegionAbs)
     | nil => simp at hlen
     | cons b bs => exact ih bs (ρ.setBack A.absId b) (by simpa using hlen)
 
+@[simp] theorem getVar_bindStaticCallBacks {E : Effect} (As : List RegionAbs) (ρ : SemEnv E)
+    (key : VarKey) : (bindStaticCallBacks As ρ).getVar key = ρ.getVar key := by
+  induction As generalizing ρ with
+  | nil => rfl
+  | cons A _ ih =>
+    dsimp only [bindStaticCallBacks]
+    split
+    · exact (ih _).trans (by simp [SemEnv.getVar, SemEnv.setBack])
+    · exact ih _
+
+theorem getBack_bindStaticCallBacks_of_not_mem {E : Effect} (As : List RegionAbs) (ρ : SemEnv E)
+    {a : AbsId} (hnot : a ∉ (As.filter RegionAbs.isStatic).map RegionAbs.absId) :
+    (bindStaticCallBacks As ρ).getBack a = ρ.getBack a := by
+  induction As generalizing ρ with
+  | nil => rfl
+  | cons A As ih =>
+    dsimp only [bindStaticCallBacks]
+    by_cases hs : A.isStatic = Bool.true
+    · simp only [List.filter_cons_of_pos hs, List.map_cons, List.mem_cons, not_or] at hnot
+      simp only [hs, ↓reduceIte]
+      rw [ih _ hnot.2]
+      simp [SemEnv.getBack, SemEnv.setBack, hnot.1]
+    · have hsf : A.isStatic = Bool.false := Bool.eq_false_iff.mpr hs
+      simp only [List.filter_cons_of_neg hs] at hnot
+      simp only [hsf, Bool.false_eq_true, ↓reduceIte]
+      exact ih _ hnot
+
+theorem getBack_bindStaticCallBacks_of_isStatic {E : Effect} (As : List RegionAbs) (ρ : SemEnv E)
+    {A : RegionAbs} (hnodup : (As.map RegionAbs.absId).Nodup)
+    (hmem : A ∈ As) (hs : A.isStatic = Bool.true) :
+    (bindStaticCallBacks As ρ).getBack A.absId = some (fun _ => .ret []) := by
+  induction As generalizing ρ with
+  | nil => simp at hmem
+  | cons A' As ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    rcases List.mem_cons.mp hmem with rfl | hmem'
+    · dsimp only [bindStaticCallBacks]
+      simp only [hs, ↓reduceIte]
+      rw [getBack_bindStaticCallBacks_of_not_mem]
+      · simp [SemEnv.getBack, SemEnv.setBack]
+      · intro hm
+        rcases List.mem_map.mp hm with ⟨B, hB, hBid⟩
+        exact hnodup.1 (List.mem_map.mpr ⟨B, (List.mem_filter.mp hB).1, hBid⟩)
+    · dsimp only [bindStaticCallBacks]
+      split
+      · exact ih _ hnodup.2 hmem'
+      · exact ih _ hnodup.2 hmem'
+
 @[simp] theorem bindCallBacksFor_eq_bindCallBacks {E : Effect} (fd : FunDecl)
     (As : List RegionAbs) (backs : List (BackClosure E)) (ρ : SemEnv E)
     (h : fd.nestedInnerRegions.isEmpty = true) :
-    bindCallBacksFor fd As backs ρ = bindCallBacks As backs ρ := by
+    bindCallBacksFor fd As backs ρ =
+      bindCallBacks (As.filter (!·.isStatic)) backs (bindStaticCallBacks As ρ) := by
   simp [bindCallBacksFor, h]
 
 @[simp] theorem bindCallBacksFor_of_empty {E : Effect} (fd : FunDecl)
     (As : List RegionAbs) (backs : List (BackClosure E)) (ρ : SemEnv E)
     (h : fd.nestedInnerRegions = []) :
-    bindCallBacksFor fd As backs ρ = bindCallBacks As backs ρ := by
+    bindCallBacksFor fd As backs ρ =
+      bindCallBacks (As.filter (!·.isStatic)) backs (bindStaticCallBacks As ρ) := by
   simp [bindCallBacksFor, h]
 
 theorem getVar_bindCallBacksNestedAux {E : Effect} {fd : FunDecl}
@@ -1861,8 +1911,8 @@ theorem getVar_bindCallBacksFor {E : Effect} {fd : FunDecl} {As : List RegionAbs
     ρ'.getVar key = ρ.getVar key := by
   dsimp only [bindCallBacksFor] at h
   split at h
-  · exact getVar_bindCallBacks h key
-  · exact getVar_bindCallBacksNestedAux h key
+  · exact (getVar_bindCallBacks h key).trans (getVar_bindStaticCallBacks As ρ key)
+  · exact (getVar_bindCallBacksNestedAux h key).trans (getVar_bindStaticCallBacks As ρ key)
 
 theorem applyCallSymbolicITree_eq_none {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
     (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
@@ -1894,7 +1944,7 @@ theorem applyCallSymbolicITree_eq {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω 
               ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
                 fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
             ρ_backs
-        if fd.hasMutSignature then
+        if fd.hasNonStaticMutSignature then
           match bindCallBacksFor fd As backs ρ_anon with
           | some ρ_backs => runCont ρ_backs
           | none => ITree.panic
@@ -1947,7 +1997,7 @@ theorem applyCallSymbolicITree_eq_ret {E : Effect} {R : Type} (fnEnv : FnEnv E) 
     (hfn : fnEnv fnName = some fnSem)
     (hcall : fnSem argDvs = ITree.ret (dv_ret, backs))
     (hag : ValLiveAgreeData (v_out.expandShrLoans As) dv_ret dv_ret)
-    (hbacks : if fd.hasMutSignature then
+    (hbacks : if fd.hasNonStaticMutSignature then
         bindCallBacksFor fd As backs (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p) = some ρ_backs
       else ρ_backs = bindDefaultCallBacks As (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p))
     (hupd : translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret)
@@ -1963,7 +2013,7 @@ theorem applyCallSymbolicITree_eq_ret {E : Effect} {R : Type} (fnEnv : FnEnv E) 
   have hsym_anon : ∀ σ : SymId,
       (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p).getVar (.sym σ) = ρ.getVar (.sym σ) := by
     intro σ; cases v_p.isBot <;> simp [SemEnv.getVar, SemEnv.setVar]
-  cases hmut : fd.hasMutSignature <;> simp only [hmut, ↓reduceIte, Bool.false_eq_true] at hbacks ⊢
+  cases hmut : fd.hasNonStaticMutSignature <;> simp only [hmut, ↓reduceIte, Bool.false_eq_true] at hbacks ⊢
   · subst hbacks
     exact congrArg ITree.later (callRunContITree_eq Ω dest As v_out k ρ _ hag
       (fun x => by simp [getVar_bindDefaultCallBacks, hprog_anon x])
@@ -2049,43 +2099,54 @@ def initSymsEnv {E : Effect} (paramVals : List Val) (argVals : List DataVal) (As
   (paramVals.zip argVals).foldl
     (fun acc (v_param, dv_param) => SemEnv.bindValSyms (v_param.expandShrLoans As) dv_param acc) ρ
 
-def initAbsEnv {E : Effect} (absIds : List AbsId) (ρ : SemEnv E) : SemEnv E :=
-  absIds.foldl (fun acc absId => acc.setBack absId (fun vals => .ret vals)) ρ
+def initAbsEnv {E : Effect} (absIds : List AbsId) (As : List RegionAbs) (ρ : SemEnv E) : SemEnv E :=
+  absIds.foldl (fun acc absId =>
+    let b : BackClosure E :=
+      if (As.find? (·.absId == absId)).any RegionAbs.isStatic then
+        fun _ => .ret []
+      else
+        fun vals => .ret vals
+    acc.setBack absId b) ρ
 
 def initSymEnv {E : Effect} (fd : FunDecl) (absIds : List AbsId)
     (paramVals : List Val) (As : List RegionAbs) (argVals : List DataVal) : SemEnv E :=
-  initAbsEnv absIds (initSymsEnv paramVals argVals As (initParamsEnv (fd.params.map Prod.fst) argVals))
+  initAbsEnv absIds As (initSymsEnv paramVals argVals As (initParamsEnv (fd.params.map Prod.fst) argVals))
 
-@[simp] theorem getVar_initAbsEnv {E : Effect} (absIds : List AbsId) (ρ : SemEnv E) (key : VarKey) :
-    (initAbsEnv absIds ρ).getVar key = ρ.getVar key := by
+@[simp] theorem getVar_initAbsEnv {E : Effect} (absIds : List AbsId) (As : List RegionAbs)
+    (ρ : SemEnv E) (key : VarKey) :
+    (initAbsEnv absIds As ρ).getVar key = ρ.getVar key := by
   induction absIds generalizing ρ with
   | nil => rfl
   | cons a bs ih =>
-    rw [show initAbsEnv (a :: bs) ρ = initAbsEnv bs (ρ.setBack a fun vals => .ret vals) from rfl, ih]
-    rfl
+    dsimp only [initAbsEnv, List.foldl_cons]
+    exact ih _
 
-@[simp] theorem getBack_initAbsEnv_of_not_mem {E : Effect} (absIds : List AbsId) (ρ : SemEnv E)
-    {a : AbsId} (hnot : a ∉ absIds) :
-    (initAbsEnv absIds ρ).getBack a = ρ.getBack a := by
+@[simp] theorem getBack_initAbsEnv_of_not_mem {E : Effect} (absIds : List AbsId) (As : List RegionAbs)
+    (ρ : SemEnv E) {a : AbsId} (hnot : a ∉ absIds) :
+    (initAbsEnv absIds As ρ).getBack a = ρ.getBack a := by
   induction absIds generalizing ρ with
   | nil => rfl
   | cons b bs ih =>
     simp only [List.mem_cons, not_or] at hnot
-    rw [show initAbsEnv (b :: bs) ρ = initAbsEnv bs (ρ.setBack b fun vals => .ret vals) from rfl,
-      ih _ hnot.2]
+    change (initAbsEnv bs As _).getBack a = ρ.getBack a
+    rw [ih _ hnot.2]
     simp [SemEnv.getBack, SemEnv.setBack, hnot.1]
 
-@[simp] theorem getBack_initAbsEnv_of_mem {E : Effect} (absIds : List AbsId) (ρ : SemEnv E)
-    {a : AbsId} (hmem : a ∈ absIds) :
-    (initAbsEnv absIds ρ).getBack a = some (fun vals => .ret vals) := by
+@[simp] theorem getBack_initAbsEnv_of_mem {E : Effect} (absIds : List AbsId) (As : List RegionAbs)
+    (ρ : SemEnv E) {a : AbsId} (hmem : a ∈ absIds) :
+    (initAbsEnv absIds As ρ).getBack a =
+      some (if (As.find? (·.absId == a)).any RegionAbs.isStatic then
+        fun _ => .ret []
+      else
+        fun vals => .ret vals) := by
   induction absIds generalizing ρ with
   | nil => simp at hmem
   | cons b bs ih =>
-    rw [show initAbsEnv (b :: bs) ρ = initAbsEnv bs (ρ.setBack b fun vals => .ret vals) from rfl]
+    change (initAbsEnv bs As _).getBack a = _
     by_cases htail : a ∈ bs
     · exact ih _ htail
     · rcases List.mem_cons.mp hmem with rfl | hmem'
-      · rw [getBack_initAbsEnv_of_not_mem _ _ htail]; simp [SemEnv.getBack, SemEnv.setBack]
+      · rw [getBack_initAbsEnv_of_not_mem _ _ _ htail]; simp [SemEnv.getBack, SemEnv.setBack]
       · exact absurd hmem' htail
 
 @[simp] theorem getVar_initSymsEnv_prog {E : Effect} (paramVals : List Val)
@@ -2203,15 +2264,34 @@ private theorem getVar_foldl_zip_setVar_prog {E : Effect} (params : List Var)
     (paramVals : List Val) (As : List RegionAbs) (argVals : List DataVal)
     {a : AbsId} (hmem : a ∈ absIds) :
     (initSymEnv (E := E) fd absIds paramVals As argVals).getBack a =
-      some (fun vals => .ret vals) :=
-  getBack_initAbsEnv_of_mem absIds _ hmem
+      some (if (As.find? (·.absId == a)).any RegionAbs.isStatic then
+        fun _ => .ret []
+      else
+        fun vals => .ret vals) :=
+  getBack_initAbsEnv_of_mem absIds As _ hmem
+
+theorem getBack_initSymEnv_of_mem_nonStatic {E : Effect} (fd : FunDecl) (absIds : List AbsId)
+    (paramVals : List Val) (As : List RegionAbs) (argVals : List DataVal)
+    {a : AbsId} (hmem : a ∈ absIds)
+    (hns : (As.find? (·.absId == a)).any RegionAbs.isStatic = Bool.false) :
+    (initSymEnv (E := E) fd absIds paramVals As argVals).getBack a =
+      some (fun vals => .ret vals) := by
+  rw [getBack_initSymEnv_of_mem fd absIds paramVals As argVals hmem, hns]; rfl
+
+theorem getBack_initSymEnv_of_mem_static {E : Effect} (fd : FunDecl) (absIds : List AbsId)
+    (paramVals : List Val) (As : List RegionAbs) (argVals : List DataVal)
+    {a : AbsId} (hmem : a ∈ absIds)
+    (hs : (As.find? (·.absId == a)).any RegionAbs.isStatic = Bool.true) :
+    (initSymEnv (E := E) fd absIds paramVals As argVals).getBack a =
+      some (fun _ => .ret []) := by
+  rw [getBack_initSymEnv_of_mem fd absIds paramVals As argVals hmem, hs]; rfl
 
 @[simp] theorem getBack_initSymEnv_of_not_mem {E : Effect} (fd : FunDecl) (absIds : List AbsId)
     (paramVals : List Val) (As : List RegionAbs) (argVals : List DataVal)
     {a : AbsId} (hnot : a ∉ absIds) :
     (initSymEnv (E := E) fd absIds paramVals As argVals).getBack a = none := by
   dsimp only [initSymEnv]
-  rw [getBack_initAbsEnv_of_not_mem _ _ hnot, getBack_initSymsEnv, getBack_initParamsEnv]
+  rw [getBack_initAbsEnv_of_not_mem _ _ _ hnot, getBack_initSymsEnv, getBack_initParamsEnv]
 
 private theorem forall_mem_zip_of_forall₂ {α β : Type} {R : α → β → Prop}
     {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) :
@@ -2274,12 +2354,12 @@ theorem lookupBacksITree_eq_some_of_forall₂ {E : Effect} (ρ : SemEnv E)
 theorem finalContITree_eq {E : Effect} (fd : FunDecl) (absIds : List AbsId) (ρ : SemEnv E)
     {dv_ret : DataVal} {backs : List (BackClosure E)}
     (hret : if fd.retTy == .unit then dv_ret = .lit .unit else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasMutSignature then lookupBacksITree ρ absIds = some backs else backs = []) :
+    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ absIds = some backs else backs = []) :
     finalContITree fd absIds ρ = ITree.ret (dv_ret, normalizeFinalBacks fd backs) := by
   dsimp only [finalContITree]
   cases hu : fd.retTy == .unit <;> simp only [hu, ↓reduceIte, Bool.false_eq_true] at hret ⊢
-  · simp [hret]; cases hm : fd.hasMutSignature <;> simp_all
-  · subst hret; simp; cases hm : fd.hasMutSignature <;> simp_all
+  · simp [hret]; cases hm : fd.hasNonStaticMutSignature <;> simp_all
+  · subst hret; simp; cases hm : fd.hasNonStaticMutSignature <;> simp_all
 
 section IrisWP
 
@@ -2355,7 +2435,7 @@ theorem wpWith_applyCallSymbolicITree {hlc : HasLC} {GF : BundledGFunctors} [Inv
                 fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
             ρ_backs
         wpWith MSpecs M Φ_panic
-          (if fd.hasMutSignature then
+          (if fd.hasNonStaticMutSignature then
             match bindCallBacksFor fd As backs ρ_anon with
             | some ρ_backs => runCont ρ_backs
             | none => ITree.panic
@@ -2374,7 +2454,7 @@ theorem wpWith_applyCallSymbolicITree_ret {hlc : HasLC} {GF : BundledGFunctors} 
     (hargs : EvalArgsListITree Ω args ρ = ITree.ret argDvs)
     (hfn : fnEnv fnName = some fnSem) (hcall : fnSem argDvs = ITree.ret (dv_ret, backs))
     (hag : ValLiveAgreeData (v_out.expandShrLoans As) dv_ret dv_ret)
-    (hbacks : if fd.hasMutSignature then
+    (hbacks : if fd.hasNonStaticMutSignature then
         bindCallBacksFor fd As backs (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p) = some ρ_backs
       else ρ_backs = bindDefaultCallBacks As (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p))
     (hupd : translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret)
@@ -2405,7 +2485,7 @@ theorem wpWith_finalContITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen h
     (fd : FunDecl) (absIds : List AbsId) (ρ : SemEnv E)
     {dv_ret : DataVal} {backs : List (BackClosure E)}
     (hret : if fd.retTy == .unit then dv_ret = .lit .unit else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasMutSignature then lookupBacksITree ρ absIds = some backs else backs = [])
+    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ absIds = some backs else backs = [])
     (Φ : FnRetData E → IProp GF) :
     wpWith MSpecs M Φ_panic (finalContITree fd absIds ρ) Φ =
       iprop(|={M}=> Φ (dv_ret, normalizeFinalBacks fd backs)) := by

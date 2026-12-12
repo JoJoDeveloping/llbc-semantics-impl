@@ -28,13 +28,14 @@ open LeanDev.ITree (Effect ITree BaseE SumE)
 
 /-! ## Section 1: `taintFloorState` Transport & Multi-Region Type/Hole Helpers -/
 
-/-- Optionally taint `noPureShr := true` across all abstractions in `S` (matching
-    `InitSym`/`FinalSym`'s `fd.hasMutSignature || !fd.isPureShrCallee` floor). -/
+/-- Optionally taint `noPureShr := true` across all non-`'static` abstractions in `S` (matching
+    `InitSym`/`FinalSym`'s `fd.hasNonStaticMutSignature || !fd.isPureShrCallee` floor and
+    `SubstInitFinalDagFanout.taintAllNoPureShr`). -/
 @[reducible] def taintFloorState (b : Bool) (S : LLBCSharp.State) : LLBCSharp.State :=
-  if b then { S with abs := S.abs.map (fun A => { A with noPureShr := true }) } else S
+  if b then { S with abs := S.abs.map (fun A => { A with noPureShr := A.noPureShr || !A.regions.contains LLBCSharp.staticRegion }) } else S
 
 private def taintAbs (A : LLBCSharp.RegionAbs) : LLBCSharp.RegionAbs :=
-  { A with noPureShr := true }
+  { A with noPureShr := A.noPureShr || !A.regions.contains LLBCSharp.staticRegion }
 
 theorem taintFloorState_false (S : LLBCSharp.State) :
     taintFloorState false S = S := rfl
@@ -236,7 +237,13 @@ theorem taintFloorState_updateAbsListMulti (S : LLBCSharp.State)
   intro B _
   have hid : (taintAbs B).absId = B.absId := rfl
   rw [hid]
-  cases targets.find? (fun t => t.pipeId == B.absId) <;> simp [taintAbs]
+  cases targets.find? (fun t => t.pipeId == B.absId) with
+  | none => rfl
+  | some t =>
+    dsimp only [taintAbs]
+    congr 1
+    cases B.noPureShr <;> cases !B.regions.contains LLBCSharp.staticRegion <;>
+      cases !LLBCSharp.noShrPipeSymB t.R_reg v_gb <;> rfl
 
 theorem taintFloorState_updateAbsListMultiKeepNoPureShr (b : Bool) (S : LLBCSharp.State)
     (targets : List LLBCSharp.SplitPendingTarget) (v_gb : LLBCSharp.Val) (τ_in : LLBCSharp.Ty) :
@@ -817,13 +824,76 @@ theorem applyReorgSplitPendingMultiITree_taintFloor {E : Effect} {R_eff : Type}
                   cases ρ.getBack absId <;> cases targets.foldlM (f Ω₂) ρ <;> rfl
         | _ => rfl
 
+private theorem taintFloorState_insideStaticAbs (S : LLBCSharp.State) (h : LLBCSharp.Hole) :
+    h.insideStaticAbs (taintFloorState true S) = h.insideStaticAbs S := by
+  dsimp only [LLBCSharp.Hole.insideStaticAbs]
+  cases h.absId? with
+  | none => rfl
+  | some aid =>
+    dsimp only [Option.bind_some]
+    rw [taintFloorState_findAbs?]
+    cases S.findAbs? aid <;> rfl
+
+private theorem taintFloorState_containsBorrowMut (S : LLBCSharp.State) (ℓ : LLBC.Loan) :
+    (taintFloorState true S).containsBorrowMut ℓ ↔ S.containsBorrowMut ℓ := by
+  simp only [LLBCSharp.State.containsBorrowMut, taintFloorState_true]
+  constructor <;> rintro (⟨id, v, hv, hb⟩ | ⟨A, hA, hb⟩)
+  · exact Or.inl ⟨id, v, hv, hb⟩
+  · obtain ⟨A₀, hA₀, rfl⟩ := List.mem_map.mp hA
+    exact Or.inr ⟨A₀, hA₀, hb⟩
+  · exact Or.inl ⟨id, v, hv, hb⟩
+  · exact Or.inr ⟨taintAbs A, List.mem_map.mpr ⟨A, hA, rfl⟩, hb⟩
+
+private theorem taintFloorState_containsBorrowRes (S : LLBCSharp.State) (ℓ : LLBC.Loan) :
+    (taintFloorState true S).containsBorrowRes ℓ ↔ S.containsBorrowRes ℓ := by
+  simp only [LLBCSharp.State.containsBorrowRes, taintFloorState_true]
+  constructor <;> rintro (⟨id, v, hv, hb⟩ | ⟨A, hA, hb⟩)
+  · exact Or.inl ⟨id, v, hv, hb⟩
+  · obtain ⟨A₀, hA₀, rfl⟩ := List.mem_map.mp hA
+    exact Or.inr ⟨A₀, hA₀, hb⟩
+  · exact Or.inl ⟨id, v, hv, hb⟩
+  · exact Or.inr ⟨taintAbs A, List.mem_map.mpr ⟨A, hA, rfl⟩, hb⟩
+
+private theorem taintFloorState_updateAbsVals (S : LLBCSharp.State)
+    (aid : LLBCSharp.AbsId) (vals' : List LLBCSharp.Val) :
+    taintFloorState true (S.updateAbsVals aid vals') =
+      (taintFloorState true S).updateAbsVals aid vals' := by
+  rcases S with ⟨env, abs⟩
+  dsimp only [taintFloorState_true, LLBCSharp.State.updateAbsVals]
+  simp only [LLBCSharp.State.mk.injEq, true_and, List.map_map, Function.comp_def]
+  apply List.map_congr_left
+  intro B _
+  have hid : (taintAbs B).absId = B.absId := rfl
+  rw [hid]
+  by_cases hB : B.absId == aid <;> simp [hB, taintAbs]
+
+private theorem eq_of_findAbs?_unique {Ω : LLBCSharp.State} {aid : LLBCSharp.AbsId}
+    {A B : LLBCSharp.RegionAbs} (hfind : Ω.findAbs? aid = some A)
+    (huniq : Ω.UniqueAbsAt aid) (hB : B ∈ Ω.abs) (hBid : B.absId = aid) :
+    B = A := by
+  rcases Ω with ⟨env, abs⟩
+  dsimp only [LLBCSharp.State.findAbs?, LLBCSharp.State.UniqueAbsAt] at hfind huniq hB
+  induction abs with
+  | nil => cases hB
+  | cons C Cs ih =>
+    simp only [List.find?_cons, List.countP_cons] at hfind huniq
+    rcases List.mem_cons.mp hB with rfl | hCs
+    · simp [hBid] at hfind; exact hfind
+    · by_cases hC : C.absId == aid
+      · simp only [hC, ↓reduceIte] at huniq
+        have hpos : 0 < Cs.countP (fun X => X.absId == aid) :=
+          List.countP_pos_iff.mpr ⟨B, hCs, beq_iff_eq.mpr hBid⟩
+        omega
+      · simp only [hC, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hfind huniq
+        exact ih hfind huniq hCs
+
 theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMode} :
     ∀ (b : Bool) {Ω Ω' : LLBCSharp.State} {k k_out : LLBCSharp.ContITree E R},
       LLBCSharp.ReorgITreeM m Ω Ω' k k_out →
       LLBCSharp.ReorgITreeM m (taintFloorState b Ω) (taintFloorState b Ω') k k_out
   | false, _, _, _, _, h => h
   | true, Ω, Ω', k, _, .endMutBorrow (Ω₁ := Ω₁) (h_loan := h_loan) (h_borrow := h_borrow)
-      (ℓ := ℓ) (τ := τ) (v := v) hloan hbor hnb hna hv hu₁ hu₂ hs hp huniq hty hnp hnn => by
+      (ℓ := ℓ) (τ := τ) (v := v) hloan hbor hnb hna hv hu₁ hu₂ hs hp huniq hty hnp hnn hnst => by
     have hloan' : (taintFloorState true Ω).lookup h_loan = some (.loanMut ℓ τ) := by
       rw [taintFloorState_lookup]; exact hloan
     have hbor' : (taintFloorState true Ω).lookup h_borrow = some (.borrowMut ℓ v) := by
@@ -841,20 +911,22 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
       exact hnp B₀ hB₀ p hp'
     refine LLBCSharp.ReorgITreeM.congr
       (LLBCSharp.ReorgITreeM.endMutBorrow (k := k) hloan' hbor' hnb hna hv hu₁' hu₂' hs hp
-        ((taintFloorState_uniqueAbsIn Ω h_loan).mpr huniq) hty hnp' hnn) ?_
+        ((taintFloorState_uniqueAbsIn Ω h_loan).mpr huniq) hty hnp' hnn
+        (by rwa [taintFloorState_insideStaticAbs])) ?_
     intro ρ
     exact (congrFun (applyReorgEndMutITree_taintFloor Ω h_loan h_borrow k) ρ).symm
   | true, _, _, _, _, .endSharedReservedBorrow hlook hv hnb hna hloan hu =>
     LLBCSharp.ReorgITreeM.endSharedReservedBorrow
       (by rwa [taintFloorState_lookup]) hv hnb hna (by rwa [taintFloorState_lookup])
       (by rw [taintFloorState_update, hu]; rfl)
-  | true, _, _, _, _, .endSharedLoan hlook hnoBor hu hfres huniq hnoTop =>
+  | true, _, _, _, _, .endSharedLoan hlook hnoBor hu hfres huniq hnoTop hnst =>
     LLBCSharp.ReorgITreeM.endSharedLoan
       (by rwa [taintFloorState_lookup])
       (fun hc => hnoBor ((taintFloorState_containsBorrowShrRes _ _).mp hc))
       (by rw [taintFloorState_update, hu]; rfl)
       (fun hAbs => (taintFloorState_freshLoan _ _).mpr (hfres hAbs))
       ((taintFloorState_uniqueAbsIn _ _).mpr huniq) hnoTop
+      (by rwa [taintFloorState_insideStaticAbs])
   | true, _, _, _, _, .activateReserved hloan hbor hlna hbna hv hns hc₁ hc₂ hnoLoan hu₁ hu₂ hs hty =>
     LLBCSharp.ReorgITreeM.activateReserved
       (by rwa [taintFloorState_lookup]) (by rwa [taintFloorState_lookup])
@@ -949,7 +1021,7 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
         (by rw [taintFloorState_findAbs?, howner]; rfl)
         ((taintFloorState_uniqueAbsAt _ _).mpr huo) hho habs)
       (fun ρ => (applyReorgExpandSymRefITree_taintFloor Ω h σ σ₀ r τ₀ _ ρ).symm)
-  | true, Ω, _, _, _, .endAbstraction (A := A) hm hA hnl hwaits hnw hrel hrelP hshr huniq => by
+  | true, Ω, _, _, _, .endAbstraction (A := A) hm hA hnl hwaits hnw hrel hrelP hshr huniq hnst => by
     have hrel' := taintFloorState_releaseAbsValsI hrel
     rw [taintFloorState_removeAbs] at hrel'
     have hrelP' := taintFloorState_releaseAbsProjsI hrelP
@@ -964,7 +1036,7 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
           rw [taintFloorState_true, List.mem_map] at hC
           rcases hC with ⟨C₀, hC₀, rfl⟩
           exact hnw C₀ hC₀)
-        hrel' hrelP' hshr' ((taintFloorState_uniqueAbsAt _ _).mpr huniq)) ?_
+        hrel' hrelP' hshr' ((taintFloorState_uniqueAbsAt _ _).mpr huniq) hnst) ?_
     intro ρ
     dsimp only [LLBCSharp.applyReorgEndAbsITree]
     have hid : (taintAbs A).absId = A.absId := rfl
@@ -972,7 +1044,7 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
     cases ρ.getBack A.absId <;> rfl
   | true, Ω, _, _, _, .endAbstractionNested (Ω_mid := Ω_mid) (Ω_p := Ω_p) (A := A)
       (pairs := pairs) (nestedPairs := nestedPairs) (shrPairs := shrPairs) (links := links) (k_shr := k_shr)
-      hm hA hnl hwaits hrel hrelP hshr huniq => by
+      hm hA hnl hwaits hrel hrelP hshr huniq hnst => by
     have hrel' := taintFloorState_releaseAbsValsNestedI hrel
     rw [taintFloorState_removeAbs] at hrel'
     have hrelP' := taintFloorState_releaseAbsProjsI hrelP
@@ -985,7 +1057,7 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
     refine LLBCSharp.ReorgITreeM.congr
       (LLBCSharp.ReorgITreeM.endAbstractionNested (Ω_mid := taintFloorState true Ω_mid)
         (Ω_p := taintFloorState true Ω_p) (A := taintAbs A) hm hA' hnl hwaits hrel' hrelP' hshr'
-        ((taintFloorState_uniqueAbsAt _ _).mpr huniq)) ?_
+        ((taintFloorState_uniqueAbsAt _ _).mpr huniq) hnst) ?_
     intro ρ
     have hid : (taintAbs A).absId = A.absId := rfl
     have hrem : ((taintFloorState true Ω).removeAbs (taintAbs A).absId).abs =
@@ -1011,15 +1083,24 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
             ((taintAbs A_pipe).vals ++ (LLBCSharp.splitPendingByTy R_reg v_gb τ_in).2.1)
             (pre_p ++ suf_p ++ (LLBCSharp.splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
           pipeId ((taintAbs A_pipe).noPureShr || !LLBCSharp.noShrPipeSymB R_reg v_gb)) := by
+      have hall_pipe : ∀ B ∈ Ω₂.abs, B.absId = pipeId → B = A_pipe :=
+        fun B hB heq => eq_of_findAbs?_unique hpipe huniqP hB heq
       rcases Ω₂ with ⟨env, abs⟩
       simp only [taintFloorState_true, LLBCSharp.State.updateAbs,
         LLBCSharp.State.updateAbsNoPureShr, LLBCSharp.State.mk.injEq, true_and,
         List.map_map, Function.comp_def]
       apply List.map_congr_left
-      intro B _
+      intro B hB
       have hid : (taintAbs B).absId = B.absId := rfl
       rw [hid]
-      by_cases heq : B.absId = pipeId <;> simp [taintAbs, heq]
+      by_cases heq : B.absId = pipeId
+      · have hBA := hall_pipe B hB heq
+        subst hBA
+        simp only [heq, beq_self_eq_true, ↓reduceIte, taintAbs]
+        congr 1
+        cases B.noPureShr <;> cases !B.regions.contains LLBCSharp.staticRegion <;>
+          cases !LLBCSharp.noShrPipeSymB R_reg v_gb <;> rfl
+      · simp [taintAbs, beq_false_of_ne heq]
     rw [heq_post]
     refine LLBCSharp.ReorgITreeM.congr
       (LLBCSharp.ReorgITreeM.splitPendingMutBorrow (Ω₁ := taintFloorState true Ω₁)
@@ -1068,6 +1149,42 @@ theorem reorgITreeM_taintFloorState {E : Effect} {R : Type} {m : LLBCSharp.SymMo
           exact hnoPend ℓ_m hℓm B₀ hB₀ p hp)) ?_
     intro ρ
     exact (congrFun (applyReorgSplitPendingMultiITree_taintFloor Ω h_loan h_borrow ℓ τ_in targets k_in) ρ).symm
+  | true, _, _, _, _, .dropStaticMut (A := A) hlook hnb hna hp hA hst hloan hnoBor hnr hu =>
+    LLBCSharp.ReorgITreeM.dropStaticMut (A := taintAbs A)
+      (by rwa [taintFloorState_lookup]) hnb hna hp
+      (List.mem_map.mpr ⟨A, hA, rfl⟩) hst hloan hnoBor hnr
+      (by rw [taintFloorState_update, hu]; rfl)
+  | true, Ω, _, _, _, .dropStaticLoanMut (A := A) (pre := pre) (suf := suf)
+      hA hst hvals hnoBor hfresh huniq => by
+    rw [taintFloorState_updateAbsVals]
+    exact LLBCSharp.ReorgITreeM.dropStaticLoanMut (A := taintAbs A)
+      (by have hid : (taintAbs A).absId = A.absId := rfl; rw [hid, taintFloorState_findAbs?, hA]; rfl)
+      hst hvals
+      (fun hc => hnoBor ((taintFloorState_containsBorrowMut _ _).mp hc))
+      (by rw [← taintFloorState_updateAbsVals]; exact (taintFloorState_freshLoan _ _).mpr hfresh)
+      ((taintFloorState_uniqueAbsAt _ _).mpr huniq)
+  | true, Ω, _, _, _, .freezeStatic (Ω₁ := Ω₁) (A := A) (pre := pre) (suf := suf)
+      hlook hnb hna hp hu hnoBorMut hA hst hvals hnoBor hnr huniq hfresh hnoBorRes => by
+    rw [taintFloorState_updateAbsVals]
+    exact LLBCSharp.ReorgITreeM.freezeStatic (Ω₁ := taintFloorState true Ω₁) (A := taintAbs A)
+      (by rwa [taintFloorState_lookup]) hnb hna hp
+      (by rw [taintFloorState_update, hu]; rfl)
+      (fun hc => hnoBorMut ((taintFloorState_containsBorrowMut _ _).mp hc))
+      (by have hid : (taintAbs A).absId = A.absId := rfl; rw [hid, taintFloorState_findAbs?, hA]; rfl)
+      hst hvals hnoBor hnr
+      ((taintFloorState_uniqueAbsAt _ _).mpr huniq)
+      (by rw [← taintFloorState_updateAbsVals]; exact (taintFloorState_freshLoan _ _).mpr hfresh)
+      (fun hc => hnoBorRes ((taintFloorState_containsBorrowRes _ _).mp hc))
+  | true, Ω, _, _, _, .clearStaticAbs (A := A) hA hst hemp hw hnw huniq => by
+    rw [taintFloorState_removeAbs]
+    exact LLBCSharp.ReorgITreeM.clearStaticAbs (A := taintAbs A)
+      (by have hid : (taintAbs A).absId = A.absId := rfl; rw [hid, taintFloorState_findAbs?, hA]; rfl)
+      hst hemp hw
+      (fun C hC => by
+        rw [taintFloorState_true, List.mem_map] at hC
+        rcases hC with ⟨C₀, hC₀, rfl⟩
+        exact hnw C₀ hC₀)
+      ((taintFloorState_uniqueAbsAt _ _).mpr huniq)
   | true, _, _, _, _, .seq h₁ h₂ =>
     LLBCSharp.ReorgITreeM.seq
       (reorgITreeM_taintFloorState true h₁) (reorgITreeM_taintFloorState true h₂)
@@ -1574,6 +1691,12 @@ theorem pipePairsAdjacent_releaseAbsProjsGen {tps : List TyParamDecl}
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih =>
     exact ih (pipePairsAdjacent_updateAbsProjs h _ _)
 
+theorem pipePairsAdjacent_updateAbsVals {Ω : GState} (h : PipePairsAdjacent Ω.abs)
+    (aid : LLBCSharp.AbsId) (vals' : List GVal) :
+    PipePairsAdjacent (Ω.updateAbsVals aid vals').abs :=
+  pipePairsAdjacent_map_of_shape _ (fun B₁ B₂ => by
+    dsimp only [isFanoutPipeMainPair]; split <;> split <;> rfl) h
+
 theorem pipePairsAdjacent_updateGAbsListMulti (tps : List TyParamDecl)
     {Ω : GState} (h : PipePairsAdjacent Ω.abs)
     (targets : List GSplitPendingTarget) (v_gb : GVal) (τ_in : GTy) :
@@ -1626,6 +1749,12 @@ theorem uniqueAbsAt_resolvePendingLoanProjs {Ω : GState} {aid : LLBCSharp.AbsId
   exact uniqueAbsAt_map_of_absId
     (f := fun B => { B with projs := B.projs.map (GAbsProj.resolvePendingLoan ℓ σ_new) })
     (fun _ => rfl) h
+
+theorem uniqueAbsAt_updateAbsVals {Ω : GState} {aid aid' : LLBCSharp.AbsId}
+    (h : Ω.UniqueAbsAt aid) (vals' : List GVal) :
+    (Ω.updateAbsVals aid' vals').UniqueAbsAt aid := by
+  dsimp only [GState.UniqueAbsAt, GState.updateAbsVals]
+  exact uniqueAbsAt_map_of_absId (fun B => by split <;> rfl) h
 
 theorem uniqueAbsAt_updateAbsProjs {Ω : GState} {aid aid' : LLBCSharp.AbsId}
     (h : Ω.UniqueAbsAt aid) (projs' : List GAbsProj) :
@@ -2420,14 +2549,14 @@ def lowerReorgGenContFanout {E : Effect.{0}} {R : Type} (tps : List TyParamDecl)
   | _, _, .trans h₀₁ h₁₂ => fun k =>
     lowerReorgGenContFanout tps θ h₀₁ (lowerReorgGenContFanout tps θ h₁₂ k)
   | Ω, _, .endMutBorrow (h_loan := h_loan) (h_borrow := h_borrow)
-      _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     LLBCSharp.applyReorgEndMutITree (substGStateFanout tps θ Ω)
       (substGHoleFanout h_loan) (substGHoleFanout h_borrow)
   | _, _, .endShrBorrow _ _ _ _ _ _ => fun k => k
-  | Ω, _, .endSharedLoan (h := h) _ _ _ _ _ _ =>
+  | Ω, _, .endSharedLoan (h := h) _ _ _ _ _ _ _ =>
     LLBCSharp.applyReorgEndShrLoanITree (substGStateFanout tps θ Ω) (substGHoleFanout h)
   | _, _, .activateReserved _ _ _ _ _ _ _ _ _ _ _ _ _ => fun k => k
-  | Ω, _, .endAbstraction (A := A) _ _ _ _ _ hrel _ _ =>
+  | Ω, _, .endAbstraction (A := A) _ _ _ _ _ hrel _ _ _ =>
     if A.isErased tps θ then fun k => k
     else
       let Ω₀ := substGStateFanout tps θ Ω
@@ -2441,7 +2570,7 @@ def lowerReorgGenContFanout {E : Effect.{0}} {R : Type} (tps : List TyParamDecl)
         fun k =>
           LLBCSharp.applyReorgEndAbsNestedITree Ac₀ Ω_rem0.abs Ω_mid_c [] pairs nestedPairs
             (K_shr (lowerEndAbsTailCont A.absId Ω_mid_c tailZip k))
-  | Ω, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _ =>
+  | Ω, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _ _ =>
     if A.isErased tps θ then fun k => k
     else
       let Ω₀ := substGStateFanout tps θ Ω
@@ -2465,6 +2594,10 @@ def lowerReorgGenContFanout {E : Effect.{0}} {R : Type} (tps : List TyParamDecl)
     if targets_c.isEmpty then fun k => k
     else LLBCSharp.applyReorgSplitPendingMultiITree (substGStateFanout tps θ Ω)
       (substGHoleFanout h_loan) (substGHoleFanout h_borrow) ℓ (substGTySym θ τ_in) targets_c
+  | _, _, .dropStaticMut .. => fun k => k
+  | _, _, .dropStaticLoanMut .. => fun k => k
+  | _, _, .freezeStatic .. => fun k => k
+  | _, _, .clearStaticAbs .. => fun k => k
 
 /-! ## Section 4: `ReorgGen.validFanout` & Fan-Out ITree Lowering Soundness -/
 
@@ -2584,16 +2717,16 @@ def ReorgGen.validFanout (taintFloor : Bool) (tps : List TyParamDecl) (θ : TySu
     ∀ {Ω₀ Ω₁ : GState}, ReorgGen tps Ω₀ Ω₁ → Prop
   | _, _, .refl _ => True
   | _, _, .trans h₀₁ h₁₂ => h₀₁.validFanout taintFloor tps θ ∧ h₁₂.validFanout taintFloor tps θ
-  | _, _, .endMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ => True
+  | _, _, .endMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ => True
   | _, _, .endShrBorrow _ _ _ _ _ _ => True
-  | _, _, .endSharedLoan _ _ _ _ _ _ => True
+  | _, _, .endSharedLoan _ _ _ _ _ _ _ => True
   | _, _, .activateReserved _ _ _ _ _ _ _ _ _ _ _ _ _ => True
-  | Ω, _, .endAbstraction (A := A) _ _ _ _ _ hrel _ _ =>
+  | Ω, _, .endAbstraction (A := A) _ _ _ _ _ hrel _ _ _ =>
     A.isErased tps θ = false →
     let Ω_rem := (substGStateFanout tps θ Ω).removeAbs (fanoutAbsId A.absId 0)
     let (_, _, shrPairs, _) := lowerReleaseValsAuxFanout θ Ω_rem hrel
     hrel.validFanout A.isFannedOut A.projs tps θ ∧ canBindShrReleasesFanout Ω_rem shrPairs = true
-  | Ω, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _ =>
+  | Ω, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _ _ =>
     A.isErased tps θ = false →
     let Ω_rem := (substGStateFanout tps θ Ω).removeAbs (fanoutAbsId A.absId 0)
     let (_, _, shrPairs, _) := lowerReleaseValsAuxFanout θ Ω_rem hrel
@@ -2605,6 +2738,10 @@ def ReorgGen.validFanout (taintFloor : Bool) (tps : List TyParamDecl) (θ : TySu
       _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     ReorgGen.splitPendingValidFanout taintFloor tps θ Ω₂ h_loan ℓ τ_in v_gb targets ∧
     ReorgGen.splitPendingTaintOkFanout taintFloor tps θ Ω₂ τ_in v_gb targets
+  | _, _, .dropStaticMut .. => True
+  | _, _, .dropStaticLoanMut .. => True
+  | _, _, .freezeStatic .. => True
+  | _, _, .clearStaticAbs .. => True
 
 theorem uniqueAbsIn_of_all_reorg {Ω : GState} (h : ∀ aid, Ω.UniqueAbsAt aid)
     (h₀ : GHole) : h₀.UniqueAbsIn Ω := by
@@ -2616,19 +2753,24 @@ theorem uniqueAbsAt_reorgGen {tps : List TyParamDecl} :
     ∀ {Ω₀ Ω₁ : GState}, ReorgGen tps Ω₀ Ω₁ → ∀ aid, Ω₀.UniqueAbsAt aid → Ω₁.UniqueAbsAt aid
   | _, _, .refl _, _, h => h
   | _, _, .trans h₀₁ h₁₂, aid, h => uniqueAbsAt_reorgGen h₁₂ aid (uniqueAbsAt_reorgGen h₀₁ aid h)
-  | _, _, .endMutBorrow _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _, _, h =>
+  | _, _, .endMutBorrow _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _ _, _, h =>
     uniqueAbsAt_updateHole? (uniqueAbsAt_updateHole? h hupd₁) hupd₂
   | _, _, .endShrBorrow _ _ _ _ _ hupd, _, h => uniqueAbsAt_updateHole? h hupd
-  | _, _, .endSharedLoan _ _ hupd _ _ _, _, h => uniqueAbsAt_updateHole? h hupd
+  | _, _, .endSharedLoan _ _ hupd _ _ _ _, _, h => uniqueAbsAt_updateHole? h hupd
   | _, _, .activateReserved _ _ _ _ _ _ _ _ _ hupd₁ hupd₂ _ _, _, h =>
     uniqueAbsAt_updateHole? (uniqueAbsAt_updateHole? h hupd₁) hupd₂
-  | _, _, .endAbstraction _ _ _ _ _ hrel _ _, _, h =>
+  | _, _, .endAbstraction _ _ _ _ _ hrel _ _ _, _, h =>
     uniqueAbsAt_releaseAbsValsGen (uniqueAbsAt_removeAbs h) hrel
-  | _, _, .endAbstractionNested _ _ _ _ hrel _ hrelProjs _, _, h =>
+  | _, _, .endAbstractionNested _ _ _ _ hrel _ hrelProjs _ _, _, h =>
     uniqueAbsAt_removeWaitsOnAll (uniqueAbsAt_releaseAbsProjsGen
       (uniqueAbsAt_releaseAbsValsGen (uniqueAbsAt_removeAbs h) hrel) hrelProjs)
   | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ hupd₁ hupd₂ _ _, _, h =>
     uniqueAbsAt_updateGAbsListMulti tps (uniqueAbsAt_updateHole? (uniqueAbsAt_updateHole? h hupd₁) hupd₂) _ _ _
+  | _, _, .dropStaticMut _ _ _ _ _ _ _ _ _ _ _ hupd, _, h => uniqueAbsAt_updateHole? h hupd
+  | _, _, .dropStaticLoanMut .., _, h => uniqueAbsAt_updateAbsVals h _
+  | _, _, .freezeStatic _ _ _ _ _ hupd _ _ _ _ _ _ _ _ _ _ _ _, _, h =>
+    uniqueAbsAt_updateAbsVals (uniqueAbsAt_updateHole? h hupd) _
+  | _, _, .clearStaticAbs .., _, h => uniqueAbsAt_removeAbs h
 
 theorem erasedAbsEmptyVals_reorgGen {taintFloor : Bool} (tps : List TyParamDecl) (θ : TySubst) :
     ∀ {Ω₀ Ω₁ : GState} (h : ReorgGen tps Ω₀ Ω₁),
@@ -2641,22 +2783,22 @@ theorem erasedAbsEmptyVals_reorgGen {taintFloor : Bool} (tps : List TyParamDecl)
     exact erasedAbsEmptyVals_reorgGen tps θ h₁₂
       (erasedAbsEmptyVals_reorgGen tps θ h₀₁ her huniqAll hv.1) huniq₁ hv.2
   | _, _, .endMutBorrow (Ω := Ω) (h_loan := h_loan) (h_borrow := h_borrow)
-      _ _ _ hnotInAbs _ hupd₁ hupd₂ _ _ _ _ _ _, her, huniqAll, _ => by
+      _ _ _ hnotInAbs _ hupd₁ hupd₂ _ _ _ _ _ _ _, her, huniqAll, _ => by
     have huniq_bor := GHole.uniqueAbsIn_of_insideAbs_false Ω hnotInAbs
     have her₁ := erasedAbsEmptyVals_updateHole? tps θ her huniq_bor hupd₁
     have huniq_loan₁ := uniqueAbsIn_of_all_reorg (fun aid => uniqueAbsAt_updateHole? (huniqAll aid) hupd₁) h_loan
     exact erasedAbsEmptyVals_updateHole? tps θ her₁ huniq_loan₁ hupd₂
   | _, _, .endShrBorrow (h := h) _ _ _ hnotInAbs _ hupd, her, _, _ =>
     erasedAbsEmptyVals_updateHole? tps θ her (GHole.uniqueAbsIn_of_insideAbs_false _ hnotInAbs) hupd
-  | _, _, .endSharedLoan _ _ hupd _ _ huniq, her, _, _ =>
+  | _, _, .endSharedLoan _ _ hupd _ _ huniq _, her, _, _ =>
     erasedAbsEmptyVals_updateHole? tps θ her huniq hupd
   | _, _, .activateReserved (h_loan := h_loan) (h_borrow := h_borrow)
       _ _ hloanNotAbs hborNotAbs _ _ _ _ _ hupd₁ hupd₂ _ _, her, _, _ => by
     have her₁ := erasedAbsEmptyVals_updateHole? tps θ her (GHole.uniqueAbsIn_of_insideAbs_false _ hborNotAbs) hupd₁
     exact erasedAbsEmptyVals_updateHole? tps θ her₁ (GHole.uniqueAbsIn_of_insideAbs_false _ hloanNotAbs) hupd₂
-  | _, _, .endAbstraction (A := A) _ _ _ _ _ hrel _ _, her, _, _ =>
+  | _, _, .endAbstraction (A := A) _ _ _ _ _ hrel _ _ _, her, _, _ =>
     erasedAbsEmptyVals_releaseAbsValsGen tps θ (erasedAbsEmptyVals_removeAbs tps θ her A.absId) hrel
-  | _, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _, her, _, _ =>
+  | _, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _ _, her, _, _ =>
     erasedAbsEmptyVals_removeWaitsOnAll tps θ
       (erasedAbsEmptyVals_releaseAbsProjsGen tps θ
         (erasedAbsEmptyVals_releaseAbsValsGen tps θ (erasedAbsEmptyVals_removeAbs tps θ her A.absId) hrel)
@@ -2671,25 +2813,42 @@ theorem erasedAbsEmptyVals_reorgGen {taintFloor : Bool} (tps : List TyParamDecl)
     obtain ⟨_, _, huniqP, _⟩ := hpipes t ht
     have hBA := uniqueAbsAt_all_eq_reorg hAp huniqP B hB hBeq
     rwa [hBA]
+  | _, _, .dropStaticMut _ _ hnotInAbs _ _ _ _ _ _ _ _ hupd, her, _, _ =>
+    erasedAbsEmptyVals_updateHole? tps θ her (GHole.uniqueAbsIn_of_insideAbs_false _ hnotInAbs) hupd
+  | _, _, .dropStaticLoanMut hA hnotImp _ _ _ _ _ _ huniq, her, _, _ =>
+    erasedAbsEmptyVals_updateAbsVals tps θ her hA huniq
+      (by simp [GRegionAbs.isErased, hnotImp]) _
+  | _, _, .freezeStatic _ _ hnotInAbs _ _ hupd _ hA hnotImp _ _ _ _ _ _ huniq _ _, her, _, _ => by
+    have her₁ := erasedAbsEmptyVals_updateHole? tps θ her
+      (GHole.uniqueAbsIn_of_insideAbs_false _ hnotInAbs) hupd
+    exact erasedAbsEmptyVals_updateAbsVals tps θ her₁ hA huniq
+      (by simp [GRegionAbs.isErased, hnotImp]) _
+  | _, _, .clearStaticAbs (A := A) .., her, _, _ =>
+    erasedAbsEmptyVals_removeAbs tps θ her A.absId
 
 theorem pipePairsAdjacent_reorgGen {tps : List TyParamDecl} :
     ∀ {Ω₀ Ω₁ : GState}, ReorgGen tps Ω₀ Ω₁ →
       PipePairsAdjacent Ω₀.abs → PipePairsAdjacent Ω₁.abs
   | _, _, .refl _, h => h
   | _, _, .trans h₀₁ h₁₂, h => pipePairsAdjacent_reorgGen h₁₂ (pipePairsAdjacent_reorgGen h₀₁ h)
-  | _, _, .endMutBorrow _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _, h =>
+  | _, _, .endMutBorrow _ _ _ _ _ hupd₁ hupd₂ _ _ _ _ _ _ _, h =>
     pipePairsAdjacent_updateHole? (pipePairsAdjacent_updateHole? h hupd₁) hupd₂
   | _, _, .endShrBorrow _ _ _ _ _ hupd, h => pipePairsAdjacent_updateHole? h hupd
-  | _, _, .endSharedLoan _ _ hupd _ _ _, h => pipePairsAdjacent_updateHole? h hupd
+  | _, _, .endSharedLoan _ _ hupd _ _ _ _, h => pipePairsAdjacent_updateHole? h hupd
   | _, _, .activateReserved _ _ _ _ _ _ _ _ _ hupd₁ hupd₂ _ _, h =>
     pipePairsAdjacent_updateHole? (pipePairsAdjacent_updateHole? h hupd₁) hupd₂
-  | _, _, .endAbstraction _ _ _ _ _ hrel _ _, h =>
+  | _, _, .endAbstraction _ _ _ _ _ hrel _ _ _, h =>
     pipePairsAdjacent_releaseAbsValsGen (pipePairsAdjacent_removeAbs h _) hrel
-  | _, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _, h =>
+  | _, _, .endAbstractionNested (A := A) _ _ _ _ hrel _ hrelProjs _ _, h =>
     pipePairsAdjacent_removeWaitsOnAll (pipePairsAdjacent_releaseAbsProjsGen
       (pipePairsAdjacent_releaseAbsValsGen (pipePairsAdjacent_removeAbs h A.absId) hrel) hrelProjs) A.absId
   | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ hupd₁ hupd₂ _ _, h =>
     pipePairsAdjacent_updateGAbsListMulti tps (pipePairsAdjacent_updateHole? (pipePairsAdjacent_updateHole? h hupd₁) hupd₂) _ _ _
+  | _, _, .dropStaticMut _ _ _ _ _ _ _ _ _ _ _ hupd, h => pipePairsAdjacent_updateHole? h hupd
+  | _, _, .dropStaticLoanMut .., h => pipePairsAdjacent_updateAbsVals h _ _
+  | _, _, .freezeStatic _ _ _ _ _ hupd _ _ _ _ _ _ _ _ _ _ _ _, h =>
+    pipePairsAdjacent_updateAbsVals (pipePairsAdjacent_updateHole? h hupd) _ _
+  | _, _, .clearStaticAbs .., h => pipePairsAdjacent_removeAbs h _
 
 /-! ### Section 4B: Single-Step & Release-Loop Soundness -/
 
@@ -2710,6 +2869,7 @@ theorem reorgGen_endMutBorrow_fanout_sound {E : Effect} {R : Type}
     (hnr : h_loan.insideAbs = true → τ.noRawPtrRegionsGen tps = true)
     (huniq : h_loan.UniqueAbsIn Ω)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p = .pendingProjBorrows ℓ p.ty p.regions))
+    (hnotStatic : h_loan.insideStaticAbs Ω = false)
     (her : ErasedAbsEmptyVals tps θ Ω)
     (huniqAll : ∀ aid, Ω.UniqueAbsAt aid)
     (k : LLBCSharp.ContITree E R) :
@@ -2752,6 +2912,8 @@ theorem reorgGen_endMutBorrow_fanout_sound {E : Effect} {R : Type}
       rw [substGHoleFanout_insideAbs hclean_loan] at hAbs
       have htb' := substGTySym_hasBorrows_false_multi hval (hplain_abs hAbs).2
       simp [htb'])
+    (substGHoleFanout_insideStaticAbs_false false (fun _ => 0) (fun _ htp => hval.not_containsStatic htp)
+      hclean_loan huniq hnotStatic)
 
 theorem reorgGen_endShrBorrow_fanout_sound {E : Effect} {R : Type}
     (tps : List TyParamDecl) (θ : TySubst)
@@ -2787,6 +2949,7 @@ theorem reorgGen_endShrBorrow_fanout_sound {E : Effect} {R : Type}
 
 theorem reorgGen_endSharedLoan_fanout_sound {E : Effect} {R : Type}
     (tps : List TyParamDecl) (θ : TySubst)
+    (hnc : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).containsRegion LLBCSharp.staticRegion = false)
     {Ω Ω' : GState} {h : GHole} {ℓ : LLBC.Loan} {v : GVal}
     (hlook : Ω.lookupHole? h = some (.loanShr ℓ v))
     (hnoBor : Ω.containsBorrowShrRes ℓ = false)
@@ -2794,6 +2957,7 @@ theorem reorgGen_endSharedLoan_fanout_sound {E : Effect} {R : Type}
     (hfres_abs : h.insideAbs = true → Ω'.FreshLoan ℓ)
     (hnoTopBsr : h.insideAbs = true → v.hasTopBorrowShrResGen = false)
     (huniq : h.UniqueAbsIn Ω)
+    (hnotTopStatic : h.insideStaticAbs Ω = true → h.insideSharedValue = true)
     (her : ErasedAbsEmptyVals tps θ Ω)
     (k : LLBCSharp.ContITree E R) :
     LLBCSharp.ReorgITree
@@ -2813,6 +2977,9 @@ theorem reorgGen_endSharedLoan_fanout_sound {E : Effect} {R : Type}
       rw [substGHoleFanout_insideAbs hclean] at hAbs
       rw [substGValWith_hasTopBorrowShrRes_fanout]
       exact hnoTopBsr hAbs)
+    (fun hst => by
+      rw [substGHoleFanout_insideSharedValue hclean]
+      exact hnotTopStatic (substGHoleFanout_insideStaticAbs_imp_true false (fun _ => 0) hnc hclean huniq hst))
 
 theorem reorgGen_activateReserved_fanout_sound {E : Effect} {R : Type}
     (tps : List TyParamDecl) (θ : TySubst)
@@ -3559,7 +3726,8 @@ theorem lowerEndAbsTailCont_sound {E : Effect} {R : Type}
     (aid : LLBCSharp.AbsId) (rest : List (LLBC.RegionVar × Nat)) (Ω_curr : LLBCSharp.State)
     (huniqAll : ∀ x, Ω_curr.UniqueAbsAt x)
     (hfind : ∀ p ∈ rest, ∃ Ac, Ω_curr.findAbs? (fanoutAbsId aid p.2) = some Ac ∧
-      Ac.vals = [] ∧ Ac.projs = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true)
+      Ac.vals = [] ∧ Ac.projs = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true ∧
+      Ac.isStatic = false)
     (hnoWait : ∀ p ∈ rest, ∀ B ∈ Ω_curr.abs, fanoutAbsId aid p.2 ∉ B.waitsOn)
     (hnodup : (rest.map Prod.snd).Nodup)
     (k : LLBCSharp.ContITree E R) :
@@ -3571,7 +3739,7 @@ theorem lowerEndAbsTailCont_sound {E : Effect} {R : Type}
     simpa [lowerEndAbsTailCont] using LLBCSharp.ReorgITreeM.none
   | cons hd rest ih =>
     rcases hd with ⟨c, idx⟩
-    obtain ⟨Ac, hAc, hvals, hprojs, hwaits, hnoLoans⟩ := hfind (c, idx) List.mem_cons_self
+    obtain ⟨Ac, hAc, hvals, hprojs, hwaits, hnoLoans, hnotStatic⟩ := hfind (c, idx) List.mem_cons_self
     dsimp only [lowerEndAbsTailCont]
     rw [hAc]
     let Ω_rem := Ω_curr.removeAbs (fanoutAbsId aid idx)
@@ -3599,6 +3767,7 @@ theorem lowerEndAbsTailCont_sound {E : Effect} {R : Type}
         (by rw [hvals]; exact .nil _) (by rw [hprojs]; exact .nil _)
         (.nil (k := lowerEndAbsTailCont aid Ω_rem rest k))
         (by simpa [hAcId] using huniqAll (fanoutAbsId aid idx))
+        hnotStatic
       dsimp only [Ω_rem] at hrem_wait hstep' ⊢
       rw [hAcId, hrem_wait] at hstep'
       exact hstep'
@@ -3762,15 +3931,16 @@ theorem reorgGen_endAbstraction_fanout_sound {E : Effect} {R : Type}
     (hrel : ReleaseAbsValsGen tps (Ω.removeAbs A.absId) A.vals Ω' rels)
     (hprojs : A.projs = [])
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.regions.contains LLBCSharp.staticRegion = false)
     (her : ErasedAbsEmptyVals tps θ Ω)
     (huniqAll : ∀ aid, Ω.UniqueAbsAt aid)
     (hadj : PipePairsAdjacent Ω.abs)
-    (hv : (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq).validFanout false tps θ)
+    (hv : (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq hnotStatic).validFanout false tps θ)
     (k : LLBCSharp.ContITree E R) :
     LLBCSharp.ReorgITree
       (substGStateFanout tps θ Ω) (substGStateFanout tps θ Ω') k
       (lowerReorgGenContFanout tps θ
-        (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq) k) := by
+        (ReorgGen.endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq hnotStatic) k) := by
   dsimp only [lowerReorgGenContFanout]
   by_cases herA : A.isErased tps θ = true
   · simp only [herA, ↓reduceIte]
@@ -3799,7 +3969,11 @@ theorem reorgGen_endAbstraction_fanout_sound {E : Effect} {R : Type}
       omega
     | some Ac₀ =>
       rw [hget0] at hfind0
-      have hAc0_def : ∃ regs cOpt, Ac₀ = substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A 0 regs cOpt := by
+      have hfr_ns : (A.fanoutRegions tps θ).contains LLBCSharp.staticRegion = false :=
+        fanoutRegions_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnotStatic
+      have hAc0_def : ∃ regs cOpt,
+          regs.contains LLBCSharp.staticRegion = false ∧
+          Ac₀ = substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A 0 regs cOpt := by
         by_cases hf : A.isFannedOut = true
         · simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hf,
             List.getElem?_map, Option.map_eq_some_iff] at hget0
@@ -3810,12 +3984,21 @@ theorem reorgGen_endAbstraction_fanout_sound {E : Effect} {R : Type}
           | some c0 =>
             simp only [h0, Option.map_some, Nat.zero_add, Option.some.injEq, Prod.mk.injEq] at hzip
             rcases hzip with ⟨rfl, rfl⟩
-            exact ⟨[c0], some c0, rfl⟩
+            have hc0_ns : [c0].contains LLBCSharp.staticRegion = false := by
+              rw [Bool.eq_false_iff]; intro hm
+              have hst : LLBCSharp.staticRegion = c0 := List.mem_singleton.mp (List.contains_iff_mem.mp hm)
+              have hc0_mem := List.mem_of_getElem? h0
+              rw [← hst] at hc0_mem
+              exact Bool.noConfusion ((List.contains_iff_mem.mpr hc0_mem).symm.trans hfr_ns)
+            exact ⟨[c0], some c0, hc0_ns, rfl⟩
         · have hff : A.isFannedOut = false := Bool.eq_false_iff.mpr hf
           simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hff,
             List.getElem?_cons_zero, Option.some.injEq] at hget0
-          exact ⟨A.fanoutRegions tps θ, none, hget0.symm⟩
-      rcases hAc0_def with ⟨regs0, cOpt0, hAc0_eq⟩
+          exact ⟨A.fanoutRegions tps θ, none, hfr_ns, hget0.symm⟩
+      rcases hAc0_def with ⟨regs0, cOpt0, hregs0_ns, hAc0_eq⟩
+      have hAc0_notStatic : Ac₀.isStatic = false := by
+        rw [hAc0_eq]; dsimp only [substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic]
+        rw [beq_eq_false_iff_ne]; intro heq; rw [heq] at hregs0_ns; simp at hregs0_ns
       have hAc0_id : Ac₀.absId = fanoutAbsId A.absId 0 := by rw [hAc0_eq]; rfl
       have hAc0_vals : Ac₀.vals = A.vals.map (substGValWith false (fun _ => 0) θ) := by
         rw [hAc0_eq]; simp [substGRegionAbsOne, fanoutExtraVals]
@@ -3915,6 +4098,7 @@ theorem reorgGen_endAbstraction_fanout_sound {E : Effect} {R : Type}
                 bindShrReleasesITree_of_bindShrReleasesITreeFanout? hK_shr
                   (lowerEndAbsTailCont A.absId Ω_mid_c tailZip k))
           (by simpa [hAc0_id] using substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0)
+          hAc0_notStatic
         rw [hAc0_id] at hst
         have hmid_wait' : (lowerReleaseValsAuxFanout θ
             ((substGStateFanoutWith false (fun x => 0) tps θ Ω).removeAbs (fanoutAbsId A.absId 0))
@@ -3925,7 +4109,8 @@ theorem reorgGen_endAbstraction_fanout_sound {E : Effect} {R : Type}
         rw [hmid_wait'] at hst
         exact hst
       have htail_find : ∀ p ∈ tailZip, ∃ Ac, Ω_mid_c.findAbs? (fanoutAbsId A.absId p.2) = some Ac ∧
-          Ac.vals = [] ∧ Ac.projs = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true := by
+          Ac.vals = [] ∧ Ac.projs = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true ∧
+          Ac.isStatic = false := by
         intro ⟨c, idx⟩ hp
         by_cases hf : A.isFannedOut = true
         · simp only [tailZip, hf, ↓reduceIte] at hp
@@ -3952,7 +4137,15 @@ theorem reorgGen_endAbstraction_fanout_sound {E : Effect} {R : Type}
             rw [LLBCSharp.State.findAbs?_removeAbs_ne _ hne0]; exact hfind_idx
           have hAc_projs : Ac.projs = [] := by simp [Ac, substGRegionAbsOne, fanoutMappedProjs, hprojs]
           have hmid_find := findAbs?_lowerReleaseValsAuxFanout θ hrel hrem_find (by simp [hAc_projs])
-          refine ⟨Ac, hmid_find, ?_, hAc_projs, ?_, hasNoActiveLoans_of_substGRegionAbsOne _ hnoLoans idx [c] (some c)⟩
+          have hAc_ns : Ac.isStatic = false := by
+            dsimp only [Ac, substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic]
+            rw [beq_eq_false_iff_ne]; intro heq
+            have hc_eq : c = LLBCSharp.staticRegion := List.singleton_inj.mp heq
+            have hc_mem := List.mem_of_getElem? hget
+            rw [hc_eq] at hc_mem
+            exact Bool.noConfusion ((List.contains_iff_mem.mpr hc_mem).symm.trans hfr_ns)
+          refine ⟨Ac, hmid_find, ?_, hAc_projs, ?_,
+            hasNoActiveLoans_of_substGRegionAbsOne _ hnoLoans idx [c] (some c), hAc_ns⟩
           · have : (idx == 0) = false := beq_false_of_ne (by omega)
             simp [Ac, substGRegionAbsOne, fanoutExtraVals, this]
           · simp [Ac, substGRegionAbsOne, hwaits]

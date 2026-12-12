@@ -1126,14 +1126,14 @@ theorem ToAbs.triples_sub {v : LLBCSharp.Val} {As : List RegionAbs} (h : LLBCSha
     intro B hB z hz ℓs p ℓ hT
     simp only [List.mem_singleton] at hB; subst hB
     simp only [List.mem_singleton] at hz; subst hz; cases hT
-  | mutBorrow absId regions _ _ _ _ _ ih =>
+  | mutBorrow absId regions _ _ _ _ _ _ ih =>
     intro B hB z hz ℓs p ℓ hT
     simp only [List.mem_singleton] at hB; subst hB
     rcases List.mem_cons.mp hz with rfl | hz
     · cases hT
     · obtain ⟨C, hC, hzC⟩ := List.mem_flatMap.mp hz
       exact ih C hC z hzC ℓs p ℓ hT
-  | symB absId regions σ τ _ _ =>
+  | symB =>
     intro B hB z hz ℓs p ℓ hT
     simp only [List.mem_singleton] at hB; subst hB
     cases hz

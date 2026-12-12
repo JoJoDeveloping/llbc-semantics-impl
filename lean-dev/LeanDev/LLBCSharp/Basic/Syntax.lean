@@ -80,6 +80,9 @@ abbrev AbsId := Nat
 /-- Region (lifetime) identifier (`ρ ∈ RegionVar`). -/
 abbrev RegionVar := Nat
 
+/-- Reserved `'static` region identifier (`0xFFFFFFFF`), never listed in `fd.regions`. -/
+abbrev staticRegion : LLBC.RegionVar := 0xFFFFFFFF
+
 /-- Pair and sum projections (`f ::= fst | snd | left | right`). -/
 inductive Field where
   | fst
@@ -369,6 +372,253 @@ def isSend : Ty → Bool
 
 end Ty
 
+/-! ## Raw-Pointer Region-Absence & `'static` Shape Predicates (`Ty.noRawPtrRegions`, `Ty.staticShapeOk`) -/
+
+mutual
+/-- Whether `τs : LLBC.TyList` contains no region variables anywhere (including under `.rawPtr`). -/
+def llbcListHasNoRegions : LLBC.TyList → Bool
+  | .nil => Bool.true
+  | .cons τ τs => llbcHasNoRegions τ && llbcListHasNoRegions τs
+
+/-- Whether `s : LLBC.AdtSpec` contains no region variables anywhere (including under `.rawPtr`). -/
+def llbcAdtHasNoRegions : LLBC.AdtSpec → Bool
+  | .mk _ args _ _ _ rs _ => rs.isEmpty && llbcListHasNoRegions args
+
+/-- Whether `τ : LLBC.Ty` contains no region variables anywhere (including under `.rawPtr`). -/
+def llbcHasNoRegions : LLBC.Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => llbcHasNoRegions τ₀ && llbcHasNoRegions τ₁
+  | .ref _ _ | .refMut _ _ => Bool.false
+  | .rawPtr τ | .unsafeCell τ => llbcHasNoRegions τ
+  | .adt s => llbcAdtHasNoRegions s
+end
+
+/-- Whether `τ : LLBCSharp.Ty` contains no region variables anywhere (including under `.rawPtr`). -/
+def Ty.hasNoRegions : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasNoRegions && τ₁.hasNoRegions
+  | .ref _ _ | .refMut _ _ => Bool.false
+  | .rawPtr τ | .unsafeCell τ => τ.hasNoRegions
+  | .adt s => llbcAdtHasNoRegions s
+
+mutual
+/-- Whether `τs : LLBC.TyList` contains no regions in any `.rawPtr` target. -/
+def llbcTyListNoRawPtrRegions : LLBC.TyList → Bool
+  | .nil => Bool.true
+  | .cons τ τs => llbcTyNoRawPtrRegions τ && llbcTyListNoRawPtrRegions τs
+
+/-- Whether `s : LLBC.AdtSpec` contains no regions in any `.rawPtr` target. -/
+def adtSpecNoRawPtrRegions : LLBC.AdtSpec → Bool
+  | .mk _ args _ _ _ _ _ => llbcTyListNoRawPtrRegions args
+
+/-- Whether `τ : LLBC.Ty` contains no regions in any `.rawPtr` target. -/
+def llbcTyNoRawPtrRegions : LLBC.Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => llbcTyNoRawPtrRegions τ₀ && llbcTyNoRawPtrRegions τ₁
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => llbcTyNoRawPtrRegions τ
+  | .rawPtr τ => llbcHasNoRegions τ
+  | .adt s => adtSpecNoRawPtrRegions s
+end
+
+/-- Whether `τ : LLBCSharp.Ty` contains no regions in any `.rawPtr` target. -/
+def Ty.noRawPtrRegions : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.noRawPtrRegions && τ₁.noRawPtrRegions
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => τ.noRawPtrRegions
+  | .rawPtr τ => τ.hasNoRegions
+  | .adt s => adtSpecNoRawPtrRegions s
+
+/-- Flat-pointee `'static` shape check on `LLBC.Ty`: directly under `&'static U` or `&'static mut U`,
+    `U` is borrow-free (`!U.hasBorrows && llbcTyNoRawPtrRegions U`), and `staticRegion` is forbidden
+    inside `.sum`, `.adt`, `.unsafeCell`, and non-static `.ref` / `.refMut`. -/
+def llbcTyStaticShapeOk : LLBC.Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ => llbcTyStaticShapeOk τ₀ && llbcTyStaticShapeOk τ₁
+  | .sum τ₀ τ₁ =>
+      !τ₀.containsRegion staticRegion && !τ₁.containsRegion staticRegion &&
+      llbcTyStaticShapeOk τ₀ && llbcTyStaticShapeOk τ₁
+  | .ref ρ τ | .refMut ρ τ =>
+      if ρ == staticRegion then !τ.hasBorrows && llbcTyNoRawPtrRegions τ
+      else !τ.containsRegion staticRegion && llbcTyStaticShapeOk τ
+  | .unsafeCell τ => !τ.containsRegion staticRegion && llbcTyStaticShapeOk τ
+  | .adt s => !s.containsRegion staticRegion
+
+/-- Flat-pointee `'static` shape check on `LLBCSharp.Ty`: directly under `&'static U` or `&'static mut U`,
+    `U` is borrow-free (`!U.hasBorrows && U.noRawPtrRegions`), and `staticRegion` is forbidden
+    inside `.sum`, `.adt`, `.unsafeCell`, and non-static `.ref` / `.refMut`. -/
+def Ty.staticShapeOk : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ => τ₀.staticShapeOk && τ₁.staticShapeOk
+  | .sum τ₀ τ₁ =>
+      !τ₀.containsRegion staticRegion && !τ₁.containsRegion staticRegion &&
+      τ₀.staticShapeOk && τ₁.staticShapeOk
+  | .ref ρ τ | .refMut ρ τ =>
+      if ρ == staticRegion then !τ.hasBorrows && τ.noRawPtrRegions
+      else !τ.containsRegion staticRegion && τ.staticShapeOk
+  | .unsafeCell τ => !τ.containsRegion staticRegion && τ.staticShapeOk
+  | .adt s => !s.containsRegion staticRegion
+
+theorem Ty.staticShapeOk_of_not_containsStatic {τ : Ty}
+    (hnc : (!τ.containsRegion staticRegion) = Bool.true) :
+    τ.staticShapeOk = Bool.true := by
+  induction τ with
+  | bool | int | unit | rawPtr _ => rfl
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+      simp only [Ty.containsRegion, Bool.not_or, Bool.and_eq_true] at hnc
+      simp [Ty.staticShapeOk, ih₀ hnc.1, ih₁ hnc.2]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+      simp only [Ty.containsRegion, Bool.not_or, Bool.and_eq_true] at hnc
+      simp [Ty.staticShapeOk, hnc.1, hnc.2, ih₀ hnc.1, ih₁ hnc.2]
+  | ref ρ τ ih | refMut ρ τ ih =>
+      simp only [Ty.containsRegion, Bool.not_or, Bool.and_eq_true] at hnc
+      have hne : (ρ == staticRegion) = Bool.false := by
+        cases h : ρ == staticRegion
+        · rfl
+        · have heq : staticRegion = ρ := (eq_of_beq h).symm
+          have hbe : (staticRegion == ρ) = Bool.true := beq_iff_eq.mpr heq
+          rw [hbe] at hnc
+          cases hnc.1
+      dsimp only [Ty.staticShapeOk]
+      rw [hne]
+      simp [hnc.2, ih hnc.2]
+  | unsafeCell τ ih =>
+      dsimp only [Ty.containsRegion, Ty.staticShapeOk] at hnc ⊢
+      simp [hnc, ih hnc]
+  | adt s =>
+      exact hnc
+
+alias staticShapeOk_of_not_containsStatic := Ty.staticShapeOk_of_not_containsStatic
+
+theorem Ty.staticShapeOk_of_containsStatic_false {τ : Ty}
+    (hnc : τ.containsRegion staticRegion = Bool.false) :
+    τ.staticShapeOk = Bool.true :=
+  Ty.staticShapeOk_of_not_containsStatic (by simp [hnc])
+
+private theorem llbcTyList_containsRegion_false_of_hasBorrows_false (ρ : RegionVar) :
+    ∀ (τs : LLBC.TyList), τs.hasBorrows = Bool.false → τs.containsRegion ρ = Bool.false
+  | .nil, _ => rfl
+  | .cons τ τs, h => by
+      simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at h
+      simp [LLBC.TyList.containsRegion,
+        llbcTy_containsRegion_false_of_hasBorrows_false ρ τ h.1,
+        llbcTyList_containsRegion_false_of_hasBorrows_false ρ τs h.2]
+where
+  llbcTy_containsRegion_false_of_hasBorrows_false (ρ : RegionVar) :
+      ∀ (τ : LLBC.Ty), τ.hasBorrows = Bool.false → τ.containsRegion ρ = Bool.false
+    | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
+    | .pair τ₀ τ₁, h | .sum τ₀ τ₁, h => by
+        simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+        simp [LLBC.Ty.containsRegion,
+          llbcTy_containsRegion_false_of_hasBorrows_false ρ τ₀ h.1,
+          llbcTy_containsRegion_false_of_hasBorrows_false ρ τ₁ h.2]
+    | .ref _ _, h | .refMut _ _, h => by simp [LLBC.Ty.hasBorrows] at h
+    | .unsafeCell τ, h => llbcTy_containsRegion_false_of_hasBorrows_false ρ τ h
+    | .adt (.mk _ args _ _ _ rs _), h => by
+        simp only [LLBC.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows, Bool.or_eq_false_iff,
+          Bool.not_eq_false', List.isEmpty_iff] at h
+        rcases h with ⟨rfl, hargs⟩
+        simp [LLBC.Ty.containsRegion, LLBC.AdtSpec.containsRegion,
+          llbcTyList_containsRegion_false_of_hasBorrows_false ρ args hargs]
+
+theorem Ty.containsRegion_false_of_hasBorrows_false {τ : Ty} (ρ : RegionVar)
+    (h : τ.hasBorrows = Bool.false) : τ.containsRegion ρ = Bool.false := by
+  induction τ with
+  | bool | int | unit | rawPtr _ => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+      simp [Ty.containsRegion, ih₀ h.1, ih₁ h.2]
+  | ref _ _ _ | refMut _ _ _ => simp [Ty.hasBorrows] at h
+  | unsafeCell _ ih => exact ih h
+  | adt s =>
+      cases s with
+      | mk n args sz m f rs bms =>
+        exact llbcTyList_containsRegion_false_of_hasBorrows_false.llbcTy_containsRegion_false_of_hasBorrows_false
+          ρ (.adt (.mk n args sz m f rs bms)) h
+
+theorem Ty.staticShapeOk_of_hasBorrows_false {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.staticShapeOk = Bool.true :=
+  Ty.staticShapeOk_of_containsStatic_false (Ty.containsRegion_false_of_hasBorrows_false staticRegion h)
+
+alias staticShapeOk_of_hasBorrows_false := Ty.staticShapeOk_of_hasBorrows_false
+
+theorem llbcTyStaticShapeOk_of_not_containsStatic {τ : LLBC.Ty}
+    (hnc : (!τ.containsRegion staticRegion) = Bool.true) :
+    llbcTyStaticShapeOk τ = Bool.true := by
+  induction τ with
+  | bool | int | unit | rawPtr _ => rfl
+  | pair _ _ ih₀ ih₁ =>
+      simp only [LLBC.Ty.containsRegion, Bool.not_or, Bool.and_eq_true] at hnc
+      simp [llbcTyStaticShapeOk, ih₀ hnc.1, ih₁ hnc.2]
+  | sum _ _ ih₀ ih₁ =>
+      simp only [LLBC.Ty.containsRegion, Bool.not_or, Bool.and_eq_true] at hnc
+      simp [llbcTyStaticShapeOk, hnc.1, hnc.2, ih₀ hnc.1, ih₁ hnc.2]
+  | ref ρ _ ih | refMut ρ _ ih =>
+      simp only [LLBC.Ty.containsRegion, Bool.not_or, Bool.and_eq_true] at hnc
+      have hne : (ρ == staticRegion) = Bool.false := by
+        cases h : ρ == staticRegion
+        · rfl
+        · have heq : staticRegion = ρ := (eq_of_beq h).symm
+          have hbe : (staticRegion == ρ) = Bool.true := beq_iff_eq.mpr heq
+          rw [hbe] at hnc
+          cases hnc.1
+      dsimp only [llbcTyStaticShapeOk]
+      rw [hne]
+      simp [hnc.2, ih hnc.2]
+  | unsafeCell _ ih =>
+      dsimp only [LLBC.Ty.containsRegion, llbcTyStaticShapeOk] at hnc ⊢
+      simp [hnc, ih hnc]
+  | adt _ => exact hnc
+
+theorem llbcTyStaticShapeOk_of_hasBorrows_false {τ : LLBC.Ty}
+    (h : τ.hasBorrows = Bool.false) : llbcTyStaticShapeOk τ = Bool.true :=
+  llbcTyStaticShapeOk_of_not_containsStatic
+    (by simp [llbcTyList_containsRegion_false_of_hasBorrows_false.llbcTy_containsRegion_false_of_hasBorrows_false staticRegion τ h])
+
+/-- Structural conversion from `LLBC.Ty` to `LLBCSharp.Ty` (definitionally matching `toSymbolicTy`
+    in `LeanDev.Translation.Syntax`). -/
+def Ty.ofLLBCTy : LLBC.Ty → Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair (ofLLBCTy τ₀) (ofLLBCTy τ₁)
+  | .sum τ₀ τ₁ => .sum (ofLLBCTy τ₀) (ofLLBCTy τ₁)
+  | .ref ρ τ => .ref ρ (ofLLBCTy τ)
+  | .refMut ρ τ => .refMut ρ (ofLLBCTy τ)
+  | .rawPtr τ => .rawPtr (ofLLBCTy τ)
+  | .unsafeCell τ => .unsafeCell (ofLLBCTy τ)
+  | .adt s => .adt s
+
+theorem llbcHasNoRegions_eq_ofLLBCTy (τ : LLBC.Ty) :
+    llbcHasNoRegions τ = (Ty.ofLLBCTy τ).hasNoRegions := by
+  induction τ <;> simp [llbcHasNoRegions, Ty.ofLLBCTy, Ty.hasNoRegions, *]
+
+theorem llbcTyNoRawPtrRegions_eq_ofLLBCTy (τ : LLBC.Ty) :
+    llbcTyNoRawPtrRegions τ = (Ty.ofLLBCTy τ).noRawPtrRegions := by
+  induction τ <;>
+    simp [llbcTyNoRawPtrRegions, Ty.ofLLBCTy, Ty.noRawPtrRegions, llbcHasNoRegions_eq_ofLLBCTy, *]
+
+theorem llbcTyContainsRegion_eq_ofLLBCTy (ρ : RegionVar) (τ : LLBC.Ty) :
+    τ.containsRegion ρ = (Ty.ofLLBCTy τ).containsRegion ρ := by
+  induction τ <;> simp [LLBC.Ty.containsRegion, Ty.ofLLBCTy, Ty.containsRegion, *]
+
+theorem llbcTyHasBorrows_eq_ofLLBCTy (τ : LLBC.Ty) :
+    τ.hasBorrows = (Ty.ofLLBCTy τ).hasBorrows := by
+  induction τ <;> simp [LLBC.Ty.hasBorrows, Ty.ofLLBCTy, Ty.hasBorrows, *]
+
+theorem llbcTyStaticShapeOk_eq_ofLLBCTy (τ : LLBC.Ty) :
+    llbcTyStaticShapeOk τ = (Ty.ofLLBCTy τ).staticShapeOk := by
+  induction τ <;>
+    simp [llbcTyStaticShapeOk, Ty.ofLLBCTy, Ty.staticShapeOk,
+      llbcTyNoRawPtrRegions_eq_ofLLBCTy,
+      llbcTyContainsRegion_eq_ofLLBCTy, llbcTyHasBorrows_eq_ofLLBCTy, *]
+
+/-- Generic bridge from `llbcTyStaticShapeOk` to any homomorphic `conv : LLBC.Ty → Ty`
+    (such as `toSymbolicTy` in `LeanDev.Translation.Syntax`). -/
+theorem llbcTyStaticShapeOk_iff_of_conv (conv : LLBC.Ty → Ty)
+    (heq : ∀ τ, conv τ = Ty.ofLLBCTy τ) (τ : LLBC.Ty) :
+    llbcTyStaticShapeOk τ = (conv τ).staticShapeOk := by
+  rw [heq τ, llbcTyStaticShapeOk_eq_ofLLBCTy]
+
 /-- Places (`p ::= x : τ | *p | p.f`). -/
 inductive Place where
   | var (x : Var) (τ : Ty := .int)
@@ -397,6 +647,11 @@ def rootVar : Place → Var
 @[simp] theorem rootVar_var (x : Var) (τ : Ty) : (Place.var x τ).rootVar = x := rfl
 @[simp] theorem rootVar_deref (p : Place) : (Place.deref p).rootVar = p.rootVar := rfl
 @[simp] theorem rootVar_proj (p : Place) (f : Field) : (Place.proj p f).rootVar = p.rootVar := rfl
+
+/-- Check `Ty.staticShapeOk` on the root variable annotation of a place `p`. -/
+def staticShapeOk : Place → Bool
+  | .var _ τ => τ.staticShapeOk
+  | .deref p | .proj p _ => p.staticShapeOk
 
 end Place
 
@@ -462,6 +717,33 @@ inductive Stmt where
   | cont (i : Nat)
   | call (dest : Place) (fnName : FunName) (args : List Operand)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Check `Ty.staticShapeOk` on all type annotations inside an `Operand`. -/
+def Operand.staticShapeOk : Operand → Bool
+  | .move p | .copy p => p.staticShapeOk
+  | .lit _ => Bool.true
+  | .left op τ₁ => op.staticShapeOk && τ₁.staticShapeOk
+  | .right op τ₀ => op.staticShapeOk && τ₀.staticShapeOk
+  | .pair op₀ op₁ => op₀.staticShapeOk && op₁.staticShapeOk
+
+/-- Check `Ty.staticShapeOk` on all type annotations inside an `Rval`. -/
+def Rval.staticShapeOk : Rval → Bool
+  | .op o | .unop _ o => o.staticShapeOk
+  | .binop _ o₀ o₁ => o₀.staticShapeOk && o₁.staticShapeOk
+  | .mutBorrow p | .sharedBorrow p | .reservedBorrow p | .rawPtr p => p.staticShapeOk
+
+alias Rvalue.staticShapeOk := Rval.staticShapeOk
+
+/-- Check `Ty.staticShapeOk` recursively on all type annotations in a statement `s`. -/
+def Stmt.staticShapeOk : Stmt → Bool
+  | .skip | .ret | .panic | .brk _ | .cont _ => Bool.true
+  | .seq s₀ s₁ => s₀.staticShapeOk && s₁.staticShapeOk
+  | .assign p rv => p.staticShapeOk && rv.staticShapeOk
+  | .ite cond s₀ s₁ => cond.staticShapeOk && s₀.staticShapeOk && s₁.staticShapeOk
+  | .matchSum p s₀ s₁ => p.staticShapeOk && s₀.staticShapeOk && s₁.staticShapeOk
+  | .output p => p.staticShapeOk
+  | .loop s => s.staticShapeOk
+  | .call dest _ args => dest.staticShapeOk && args.all Operand.staticShapeOk
 
 /-- Top-level function declaration
     `fn f<regions>(params) (locals) (retVar : retTy) { body }` (Figure 12 of arXiv:2404.02680). -/

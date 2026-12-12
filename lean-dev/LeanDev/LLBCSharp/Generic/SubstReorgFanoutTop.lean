@@ -1642,7 +1642,8 @@ theorem lowerEndAbsNestedTailCont_sound {E : Effect.{0}} {R : Type}
       ∀ {Ω_c : LLBCSharp.State},
         (∀ p ∈ rest, ∃ Ac, Ω_c.findAbs? (fanoutAbsId A.absId p.2) = some Ac ∧
           Ac.vals = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true ∧
-          Ac.projs = fanoutMappedProjs false tps θ (some p.1) A.projs) →
+          Ac.projs = fanoutMappedProjs false tps θ (some p.1) A.projs ∧
+          Ac.isStatic = false) →
         ProjsSliceRel tps θ doneRegs prevOpt
           (rest.map (fun p => fanoutAbsId A.absId p.2))
           (rest.map (fun p => fanoutAbsId A.absId p.2))
@@ -1735,7 +1736,7 @@ theorem lowerEndAbsNestedTailCont_sound {E : Effect.{0}} {R : Type}
   | (c, idx) :: rest, doneRegs, prevOpt, hprev, hsub_done, hcov, hdj, hnd_fst, hnd_snd,
       Ω_c, htail_find, hrel, k => by
     dsimp only [lowerEndAbsNestedTailCont]
-    obtain ⟨Ac, hAc_find, hAc_vals, hAc_waits, hAc_noLoans, hAc_projs⟩ :=
+    obtain ⟨Ac, hAc_find, hAc_vals, hAc_waits, hAc_noLoans, hAc_projs, hAc_ns⟩ :=
       htail_find (c, idx) List.mem_cons_self
     rw [hAc_find]
     dsimp only
@@ -1792,6 +1793,7 @@ theorem lowerEndAbsNestedTailCont_sound {E : Effect.{0}} {R : Type}
         (LLBCSharp.BindShrReleasesITree.nil
           (lowerEndAbsNestedTailCont tps θ A.absId Ω_next hrelProjs rest k))
         (by rw [hAc_id]; exact hrel.2.1 cid)
+        hAc_ns
       simpa [hAc_id] using hst
     have hdone_next : ∀ r, r ∈ (c :: doneRegs) ↔ (some c = some r ∨ r ∈ doneRegs) := by
       intro r; simp [List.mem_cons, eq_comm]
@@ -1799,9 +1801,11 @@ theorem lowerEndAbsNestedTailCont_sound {E : Effect.{0}} {R : Type}
       (by simpa [List.map_cons, cid] using hslice_p)
     have htail_find_next : ∀ p ∈ rest, ∃ Ac', Ω_next.findAbs? (fanoutAbsId A.absId p.2) = some Ac' ∧
         Ac'.vals = [] ∧ Ac'.waitsOn = [] ∧ Ac'.hasNoActiveLoans = true ∧
-        Ac'.projs = fanoutMappedProjs false tps θ (some p.1) A.projs := by
+        Ac'.projs = fanoutMappedProjs false tps θ (some p.1) A.projs ∧
+        Ac'.isStatic = false := by
       intro p hp
-      obtain ⟨Ac', hAc'_f, hAc'_v, hAc'_w, hAc'_nl, hAc'_p⟩ := htail_find p (List.mem_cons_of_mem _ hp)
+      obtain ⟨Ac', hAc'_f, hAc'_v, hAc'_w, hAc'_nl, hAc'_p, hAc'_ns⟩ :=
+        htail_find p (List.mem_cons_of_mem _ hp)
       have hne_idx : fanoutAbsId A.absId p.2 ≠ cid := by
         intro heq
         have hp2 := (fanoutAbsId_inj heq).2
@@ -1812,7 +1816,7 @@ theorem lowerEndAbsNestedTailCont_sound {E : Effect.{0}} {R : Type}
       have hp_f : Ω_p_c.findAbs? (fanoutAbsId A.absId p.2) = some Ac' := by
         rw [lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh p.2 hrelProjs hA_fresh]; exact hrem_f
       refine ⟨{ Ac' with waitsOn := Ac'.waitsOn.filter (· != cid) },
-        findAbs?_removeWaitsOnAll_some hp_f, hAc'_v, ?_, hAc'_nl, hAc'_p⟩
+        findAbs?_removeWaitsOnAll_some hp_f, hAc'_v, ?_, hAc'_nl, hAc'_p, hAc'_ns⟩
       simp [hAc'_w]
     have hsub_done_next : ∀ d ∈ (c :: doneRegs), d ∈ A.fanoutRegions tps θ := fun d hd => by
       rcases List.mem_cons.mp hd with rfl | hd'
@@ -1997,15 +2001,16 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
     (hfreshProjs : hrel.freshForProjsGen A.projs)
     (hrelProjs : ReleaseAbsProjsGen tps Ω_mid A.projs Ω_p)
     (huniq : Ω.UniqueAbsAt A.absId)
+    (hnotStatic : A.regions.contains LLBCSharp.staticRegion = false)
     (her : ErasedAbsEmptyVals tps θ Ω)
     (huniqAll : ∀ aid, Ω.UniqueAbsAt aid)
     (hadj : PipePairsAdjacent Ω.abs)
-    (hv : (ReorgGen.endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq).validFanout false tps θ)
+    (hv : (ReorgGen.endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq hnotStatic).validFanout false tps θ)
     (k : LLBCSharp.ContITree E R) :
     LLBCSharp.ReorgITree
       (substGStateFanout tps θ Ω) (substGStateFanout tps θ (Ω_p.removeWaitsOnAll A.absId)) k
       (lowerReorgGenContFanout tps θ
-        (ReorgGen.endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq) k) := by
+        (ReorgGen.endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq hnotStatic) k) := by
   dsimp only [lowerReorgGenContFanout]
   by_cases herA : A.isErased tps θ = true
   · simp only [herA, ↓reduceIte]
@@ -2028,7 +2033,10 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
       omega
     | some Ac₀ =>
       rw [hget0] at hfind0
+      have hfr_ns : (A.fanoutRegions tps θ).contains LLBCSharp.staticRegion = false :=
+        fanoutRegions_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnotStatic
       have hAc0_def : ∃ regs cOpt,
+          regs.contains LLBCSharp.staticRegion = false ∧
           cOpt = (if A.isFannedOut then (A.fanoutRegions tps θ)[0]? else none) ∧
           Ac₀ = substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A 0 regs cOpt := by
         by_cases hf : A.isFannedOut = true
@@ -2041,12 +2049,21 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
           | some c0 =>
             simp only [h0, Option.map_some, Nat.zero_add, Option.some.injEq, Prod.mk.injEq] at hzip
             rcases hzip with ⟨rfl, rfl⟩
-            exact ⟨[c0], some c0, by simp [hf], rfl⟩
+            have hc0_ns : [c0].contains LLBCSharp.staticRegion = false := by
+              rw [Bool.eq_false_iff]; intro hm
+              have hst : LLBCSharp.staticRegion = c0 := List.mem_singleton.mp (List.contains_iff_mem.mp hm)
+              have hc0_mem := List.mem_of_getElem? h0
+              rw [← hst] at hc0_mem
+              exact Bool.noConfusion ((List.contains_iff_mem.mpr hc0_mem).symm.trans hfr_ns)
+            exact ⟨[c0], some c0, hc0_ns, by simp [hf], rfl⟩
         · have hff : A.isFannedOut = false := Bool.eq_false_iff.mpr hf
           simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hff,
             List.getElem?_cons_zero, Option.some.injEq] at hget0
-          exact ⟨A.fanoutRegions tps θ, none, by simp [hff], hget0.symm⟩
-      rcases hAc0_def with ⟨regs0, cOpt0, hcOpt0, hAc0_eq⟩
+          exact ⟨A.fanoutRegions tps θ, none, hfr_ns, by simp [hff], hget0.symm⟩
+      rcases hAc0_def with ⟨regs0, cOpt0, hregs0_ns, hcOpt0, hAc0_eq⟩
+      have hAc0_notStatic : Ac₀.isStatic = false := by
+        rw [hAc0_eq]; dsimp only [substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic]
+        rw [beq_eq_false_iff_ne]; intro heq; rw [heq] at hregs0_ns; simp at hregs0_ns
       have hAc0_id : Ac₀.absId = fanoutAbsId A.absId 0 := by rw [hAc0_eq]; rfl
       have hAc0_vals : Ac₀.vals = A.vals.map (substGValWith false (fun _ => 0) θ) := by
         rw [hAc0_eq]; simp [substGRegionAbsOne, fanoutExtraVals]
@@ -2119,7 +2136,8 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
       have huniq0 : ∀ x, Ω_mid0.UniqueAbsAt x := uniq_lowerReleaseValsAuxFanout θ hrel huniq_rem0
       have htail_find : ∀ p ∈ tailZip, ∃ Ac, Ω_mid0.findAbs? (fanoutAbsId A.absId p.2) = some Ac ∧
           Ac.vals = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true ∧
-          Ac.projs = fanoutMappedProjs false tps θ (some p.1) A.projs := by
+          Ac.projs = fanoutMappedProjs false tps θ (some p.1) A.projs ∧
+          Ac.isStatic = false := by
         intro ⟨c, idx⟩ hp
         by_cases hf : A.isFannedOut = true
         · simp only [tailZip, hf, ↓reduceIte] at hp
@@ -2164,7 +2182,15 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
               dsimp only [substGAbsProjAt?] at hsub
               split at hsub <;> cases hsub
           have hmid_find := findAbs?_lowerReleaseValsAuxFanout θ hrel hrem_find hAc_npl
-          refine ⟨Ac, hmid_find, ?_, ?_, hasNoActiveLoans_of_substGRegionAbsOne _ hnoLoans idx [c] (some c), rfl⟩
+          have hAc_ns : Ac.isStatic = false := by
+            dsimp only [Ac, substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic]
+            rw [beq_eq_false_iff_ne]; intro heq
+            have hc_eq : c = LLBCSharp.staticRegion := List.singleton_inj.mp heq
+            have hc_mem := List.mem_of_getElem? hget
+            rw [hc_eq] at hc_mem
+            exact Bool.noConfusion ((List.contains_iff_mem.mpr hc_mem).symm.trans hfr_ns)
+          refine ⟨Ac, hmid_find, ?_, ?_,
+            hasNoActiveLoans_of_substGRegionAbsOne _ hnoLoans idx [c] (some c), rfl, hAc_ns⟩
           · have : (idx == 0) = false := beq_false_of_ne (by omega)
             simp [Ac, substGRegionAbsOne, fanoutExtraVals, this]
           · simp [Ac, substGRegionAbsOne, hwaits]
@@ -2175,7 +2201,7 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
         rw [← zipIdx_drop1_map_fanoutIds A tps θ hner] at hmem
         rw [List.mem_map] at hmem
         rcases hmem with ⟨⟨c, idx⟩, hp, hBeq⟩
-        obtain ⟨Ac, hAc_find, _, _, hAc_nl, _⟩ := htail_find (c, idx) hp
+        obtain ⟨Ac, hAc_find, _, _, hAc_nl, _, _⟩ := htail_find (c, idx) hp
         have hB_find := state_findAbs?_eq_some_of_mem_reorg (huniq0 B.absId) hB rfl
         dsimp only at hBeq
         rw [← hBeq, hAc_find] at hB_find
@@ -2232,6 +2258,7 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
                 bindShrReleasesITree_of_bindShrReleasesITreeFanout? hK_shr
                   (lowerEndAbsNestedTailCont tps θ A.absId Ω_after0 hrelProjs tailZip k))
           (by simpa [hAc0_id] using substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0)
+          hAc0_notStatic
         dsimp only [substGStateFanout, Ω₀, Ω_rem0, Ω_mid0, res0, links0, Ω_p0, Ω_after0] at hst ⊢
         simpa [hAc0_id] using hst
       by_cases hf : A.isFannedOut = true
@@ -2316,14 +2343,15 @@ theorem reorgGen_endAbstractionNested_fanout_sound {E : Effect} {R : Type}
         have htail_find0 : ∀ p ∈ (A.fanoutRegions tps θ).zipIdx.drop 1,
             ∃ Ac, Ω_after0.findAbs? (fanoutAbsId A.absId p.2) = some Ac ∧
             Ac.vals = [] ∧ Ac.waitsOn = [] ∧ Ac.hasNoActiveLoans = true ∧
-            Ac.projs = fanoutMappedProjs false tps θ (some p.1) A.projs := by
+            Ac.projs = fanoutMappedProjs false tps θ (some p.1) A.projs ∧
+            Ac.isStatic = false := by
           intro p hp
-          obtain ⟨Ac, hAc_f, hAc_v, hAc_w, hAc_nl, hAc_p⟩ := htail_find p (by
+          obtain ⟨Ac, hAc_f, hAc_v, hAc_w, hAc_nl, hAc_p, hAc_ns⟩ := htail_find p (by
             simp only [tailZip, hf, ↓reduceIte]; exact hp)
           have hpf : Ω_p0.findAbs? (fanoutAbsId A.absId p.2) = some Ac := by
             rw [lowerReleaseProjsAtAux_preserves_findAbs?_of_fresh p.2 hrelProjs hA_fresh]; exact hAc_f
           refine ⟨{ Ac with waitsOn := Ac.waitsOn.filter (· != fanoutAbsId A.absId 0) },
-            findAbs?_removeWaitsOnAll_some hpf, hAc_v, by simp [hAc_w], hAc_nl, hAc_p⟩
+            findAbs?_removeWaitsOnAll_some hpf, hAc_v, by simp [hAc_w], hAc_nl, hAc_p, hAc_ns⟩
         have hstep_tail := lowerEndAbsNestedTailCont_sound hval hner hf hA_fresh huniq_mid hrelProjs
           (by rw [← hf]; exact hv_projs)
           ((A.fanoutRegions tps θ).zipIdx.drop 1) [c0] cOpt0 ⟨c0, List.mem_cons_self, hc0_eq⟩
@@ -2513,6 +2541,344 @@ theorem reorgGen_splitPendingMutBorrow_fanout_sound {E : Effect} {R : Type}
     at hlifted
   exact hlifted
 
+theorem substGStateFanoutWith_not_containsBorrowMut
+    (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
+    (tps : List TyParamDecl) (θ : TySubst)
+    {Ω : GState} {ℓ : LLBC.Loan}
+    (hne : expandRefMut = true → ∀ σ, loanOf σ ≠ ℓ)
+    (hno : Ω.containsBorrowMut ℓ = false) :
+    ¬ (substGStateFanoutWith expandRefMut loanOf tps θ Ω).containsBorrowMut ℓ := by
+  intro hc
+  have h1 : Ω.containsBorrowMut ℓ = true := by
+    simp only [GState.containsBorrowMut, Bool.or_eq_true, List.any_eq_true]
+    rcases hc with ⟨id, v, hid, hv⟩ | ⟨Ac, hAc, hbor⟩
+    · rw [substGStateFanoutWith_lookupIdent?] at hid
+      cases hl : Ω.lookupIdent? id with
+      | none => rw [hl] at hid; cases hid
+      | some vg =>
+        rw [hl] at hid
+        simp only [Option.map_some, Option.some.injEq] at hid
+        subst hid
+        have hmem_env : ∀ {xs : List (LLBCSharp.Ident × GVal)},
+            xs.lookup id = some vg → (id, vg) ∈ xs := by
+          intro xs h
+          induction xs with
+          | nil => cases h
+          | cons hd tl ih =>
+            rcases hd with ⟨a, b⟩
+            dsimp only [List.lookup] at h
+            cases hka : id == a
+            · rw [hka] at h; exact List.mem_cons_of_mem _ (ih h)
+            · rw [hka] at h; injection h with hb; subst hb
+              rw [beq_iff_eq.mp hka]; exact List.mem_cons_self
+        exact Or.inl ⟨(id, vg), hmem_env hl,
+          substGValWith_containsBorrowMut_imp expandRefMut loanOf θ hne hv⟩
+    · dsimp only [substGStateFanoutWith] at hAc
+      rw [mem_substGAbsListFanout_iff] at hAc
+      obtain ⟨A, hA, hsub⟩ := hAc
+      dsimp only [substGRegionAbsFanout?] at hsub
+      split at hsub
+      · cases hsub
+      · have hex : ∃ idx regs cOpt,
+            Ac = substGRegionAbsOne expandRefMut loanOf tps θ (mkFanoutMeta tps θ Ω.abs) A idx regs cOpt := by
+          split at hsub
+          · obtain ⟨⟨c, idx⟩, _, rfl⟩ := List.mem_map.mp hsub
+            exact ⟨idx, [c], some c, rfl⟩
+          · simp only [List.mem_singleton] at hsub; exact ⟨0, A.fanoutRegions tps θ, none, hsub⟩
+        rcases hex with ⟨idx, regs, cOpt, rfl⟩
+        simp only [LLBCSharp.RegionAbs.containsBorrowMut, List.any_eq_true, substGRegionAbsOne] at hbor
+        obtain ⟨v, hv_mem, hv_bor⟩ := hbor
+        rcases List.mem_append.mp hv_mem with hv_vals | hv_extra
+        · split at hv_vals
+          · obtain ⟨vg, hvg, rfl⟩ := List.mem_map.mp hv_vals
+            exact Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨vg, hvg,
+              substGValWith_containsBorrowMut_imp expandRefMut loanOf θ hne hv_bor⟩⟩
+          · cases hv_vals
+        · dsimp only [fanoutExtraVals] at hv_extra
+          cases he : expandRefMut
+          · rw [he] at hv_extra; cases hv_extra
+          · rw [he] at hv_extra
+            simp only [↓reduceIte, List.mem_filterMap] at hv_extra
+            obtain ⟨p, _, hp_ex⟩ := hv_extra
+            cases p with
+            | projLoans σ τ R =>
+              dsimp only [] at hp_ex
+              cases hτ : substGTySym θ τ <;> rw [hτ] at hp_ex <;> try cases hp_ex
+              cases cOpt <;> dsimp only [] at hp_ex
+              · split at hp_ex
+                · injection hp_ex with hv_eq; subst hv_eq; cases hv_bor
+                · cases hp_ex
+              · split at hp_ex
+                · injection hp_ex with hv_eq; subst hv_eq; cases hv_bor
+                · cases hp_ex
+            | projBorrows σ τ R =>
+              dsimp only [] at hp_ex
+              cases hτ : substGTySym θ τ <;> rw [hτ] at hp_ex <;> try cases hp_ex
+              cases cOpt <;> dsimp only [] at hp_ex
+              · split at hp_ex
+                · injection hp_ex with hv_eq; subst hv_eq
+                  have heq : ℓ = loanOf σ := by simpa [LLBCSharp.Val.containsBorrowMut] using hv_bor
+                  exact False.elim (hne he σ heq.symm)
+                · cases hp_ex
+              · split at hp_ex
+                · injection hp_ex with hv_eq; subst hv_eq
+                  have heq : ℓ = loanOf σ := by simpa [LLBCSharp.Val.containsBorrowMut] using hv_bor
+                  exact False.elim (hne he σ heq.symm)
+                · cases hp_ex
+            | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => cases hp_ex
+  rw [hno] at h1; cases h1
+
+theorem reorgGen_dropStaticMut_fanout_sound {E : Effect} {R : Type}
+    {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegs θ)
+    {Ω Ω' : GState} {h_bor : GHole} {ℓ : LLBC.Loan} {v_plain : GVal}
+    {A : GRegionAbs} {τ : GTy}
+    (hlook : Ω.lookupHole? h_bor = some (.borrowMut ℓ v_plain))
+    (hnotInBor : h_bor.insideBorrowedValue = false)
+    (hnotInAbs : h_bor.insideAbs = false)
+    (hplain : v_plain.isPlain tps = true)
+    (hA : A ∈ Ω.abs)
+    (hnotImp : A.isImplicit = false)
+    (hregs : A.regions = [LLBCSharp.staticRegion])
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    (hloan : .loanMut ℓ τ ∈ A.vals)
+    (hnoBor : τ.hasBorrowsOf tps = false)
+    (hnr : τ.noRawPtrRegionsOf tps = true)
+    (hupd : Ω.updateHole? h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω')
+    (her : ErasedAbsEmptyVals tps θ Ω)
+    (k : LLBCSharp.ContITree E R) :
+    LLBCSharp.ReorgITree (substGStateFanout tps θ Ω) (substGStateFanout tps θ Ω') k k := by
+  have hclean := lookupHole?_some_isRootedClean hlook
+  have huniq_b := GHole.uniqueAbsIn_of_insideAbs_false Ω hnotInAbs
+  have hlook_c := substGStateFanoutWith_lookupHole? false (fun _ => 0) tps θ her huniq_b hlook
+  dsimp only [substGValWith] at hlook_c
+  have hupd_c := substGStateFanoutWith_updateHole? false (fun _ => 0) tps θ her huniq_b hupd
+  have hbot : substGValWith false (fun _ => 0) θ (.bot (.refMut 0 v_plain.ty)) =
+      .bot (.refMut 0 (substGValWith false (fun _ => 0) θ v_plain).ty) := by
+    simp [substGValWith, substGValWith_ty_eq_of_isPlain false (fun _ => 0) θ hplain]
+  rw [hbot] at hupd_c
+  have hner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hnf : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+  let Ac := substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A 0 (A.fanoutRegions tps θ) none
+  have hAc_mem : Ac ∈ (substGStateFanout tps θ Ω).abs := by
+    dsimp only [substGStateFanout, substGStateFanoutWith]
+    rw [mem_substGAbsListFanout_iff]
+    exact ⟨A, hA, by simp [substGRegionAbsFanout?, hner, hnf, Ac]⟩
+  have hAc_st : Ac.isStatic = true := by
+    simp [Ac, substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic,
+      fanoutRegions_static_of_noImpStatic θ hnoImpStatic hregs]
+  have hloan_c : LLBCSharp.Val.loanMut ℓ (substGTySym θ τ) ∈ Ac.vals := by
+    dsimp only [Ac, substGRegionAbsOne, fanoutExtraVals]
+    simp only [beq_self_eq_true, ↓reduceIte]
+    exact by simpa [substGValWith] using List.mem_map_of_mem (f := substGValWith false (fun _ => 0) θ) hloan
+  exact LLBCSharp.ReorgITreeM.dropStaticMut hlook_c
+    (by simpa [substGHoleFanout_insideBorrowedValue hclean] using hnotInBor)
+    (by simpa [substGHoleFanout_insideAbs hclean] using hnotInAbs)
+    (substGValWith_isPlainVal_of_isPlain false (fun _ => 0) θ hplain)
+    hAc_mem hAc_st hloan_c
+    (substGTySym_hasBorrows_false_multi hval hnoBor)
+    (substGTySym_noRawPtrRegions_multi hval τ hnr)
+    hupd_c
+
+theorem reorgGen_dropStaticLoanMut_fanout_sound {E : Effect} {R : Type}
+    (tps : List TyParamDecl) (θ : TySubst)
+    {Ω : GState} {A : GRegionAbs} {ℓ : LLBC.Loan} {τ : GTy} {pre suf : List GVal}
+    (hA : Ω.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hregs : A.regions = [LLBCSharp.staticRegion])
+    (_hprojs : A.projs = [])
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    (hvals : A.vals = pre ++ [.loanMut ℓ τ] ++ suf)
+    (hnoBor : Ω.containsBorrowMut ℓ = false)
+    (hfreshLoan : (Ω.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+    (huniq : Ω.UniqueAbsAt A.absId)
+    (k : LLBCSharp.ContITree E R) :
+    LLBCSharp.ReorgITree
+      (substGStateFanout tps θ Ω)
+      (substGStateFanout tps θ (Ω.updateAbsVals A.absId (pre ++ suf))) k k := by
+  have hner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hnf : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+  obtain ⟨Ac, hsubA, hupd_eq⟩ :=
+    substGStateFanoutWith_updateAbsVals false (fun _ => 0) tps θ hA huniq hner (pre ++ suf)
+  have hAc_eq : Ac = substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A 0
+      (A.fanoutRegions tps θ) none := by
+    simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hnf,
+      List.drop_succ_cons, List.drop_nil, List.cons.injEq, and_true] at hsubA
+    exact hsubA.symm
+  have hdrop_nil : Ac.vals.drop (A.vals.map (substGValWith false (fun _ => 0) θ)).length = [] := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, fanoutExtraVals]
+  rw [hdrop_nil, List.append_nil, List.map_append] at hupd_eq
+  have hAc_id : Ac.absId = fanoutAbsId A.absId 0 := by rw [hAc_eq]; rfl
+  have hcnt_pos := GRegionAbs.fanoutCount_pos_of_not_erased (tps := tps) (θ := θ) hner
+  have hfind : (substGStateFanout tps θ Ω).findAbs? Ac.absId = some Ac := by
+    rw [hAc_id]
+    have hf := substGStateFanoutWith_findAbs?_of_not_erased false (fun _ => 0) tps θ hA huniq hner hcnt_pos
+    rw [hAc_eq]
+    simpa [substGStateFanout, substGRegionAbsFanout?, hner, hnf] using hf
+  have hAc_st : Ac.isStatic = true := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic,
+      fanoutRegions_static_of_noImpStatic θ hnoImpStatic hregs]
+  have hAc_vals : Ac.vals = pre.map (substGValWith false (fun _ => 0) θ) ++
+      [.loanMut ℓ (substGTySym θ τ)] ++ suf.map (substGValWith false (fun _ => 0) θ) := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, fanoutExtraVals, hvals, substGValWith]
+  have hfresh_c := substGStateFanoutWith_freshLoan false (fun _ => 0) tps θ (fun h => by cases h) hfreshLoan
+  dsimp only [substGStateFanout] at hfind ⊢
+  rw [hupd_eq, ← hAc_id] at hfresh_c ⊢
+  exact LLBCSharp.ReorgITreeM.dropStaticLoanMut hfind hAc_st hAc_vals
+    (substGStateFanoutWith_not_containsBorrowMut false (fun _ => 0) tps θ (fun h => by cases h) hnoBor)
+    hfresh_c
+    (hAc_id ▸ substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0)
+
+theorem reorgGen_freezeStatic_fanout_sound {E : Effect} {R : Type}
+    {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegs θ)
+    {Ω Ω₁ : GState} {h_bor : GHole} {ℓ_leak ℓ_s : LLBC.Loan} {v_plain : GVal}
+    {A : GRegionAbs} {τ : GTy} {pre suf : List GVal}
+    (hlook : Ω.lookupHole? h_bor = some (.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)))
+    (hnotInBor : h_bor.insideBorrowedValue = false)
+    (hnotInAbs : h_bor.insideAbs = false)
+    (hplain : v_plain.isPlain tps = true)
+    (hty : v_plain.ty.eqUpToRegions τ = true)
+    (hupd : Ω.updateHole? h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω₁)
+    (hnoBorMut : Ω₁.containsBorrowMut ℓ_leak = false)
+    (hA : Ω₁.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hregs : A.regions = [LLBCSharp.staticRegion])
+    (_hprojs : A.projs = [])
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    (hvals : A.vals = pre ++ [.loanMut ℓ_leak τ] ++ suf)
+    (hnoBor : τ.hasBorrowsOf tps = false)
+    (hnr : τ.noRawPtrRegionsOf tps = true)
+    (huniq : Ω₁.UniqueAbsAt A.absId)
+    (hfreshLeak : (Ω₁.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ_leak)
+    (hnoBorRes : Ω₁.containsBorrowRes ℓ_s = false)
+    (her : ErasedAbsEmptyVals tps θ Ω)
+    (k : LLBCSharp.ContITree E R) :
+    LLBCSharp.ReorgITree
+      (substGStateFanout tps θ Ω)
+      (substGStateFanout tps θ (Ω₁.updateAbsVals A.absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf)))
+      k k := by
+  have hclean := lookupHole?_some_isRootedClean hlook
+  have huniq_b := GHole.uniqueAbsIn_of_insideAbs_false Ω hnotInAbs
+  have hlook_c := substGStateFanoutWith_lookupHole? false (fun _ => 0) tps θ her huniq_b hlook
+  dsimp only [substGValWith] at hlook_c
+  have hupd_c := substGStateFanoutWith_updateHole? false (fun _ => 0) tps θ her huniq_b hupd
+  have hbot : substGValWith false (fun _ => 0) θ (.bot (.refMut 0 v_plain.ty)) =
+      .bot (.refMut 0 (substGValWith false (fun _ => 0) θ v_plain).ty) := by
+    simp [substGValWith, substGValWith_ty_eq_of_isPlain false (fun _ => 0) θ hplain]
+  rw [hbot] at hupd_c
+  have hner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hnf : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+  obtain ⟨Ac, hsubA, hupd_vals⟩ :=
+    substGStateFanoutWith_updateAbsVals false (fun _ => 0) tps θ hA huniq hner
+      (pre ++ [.loanShr ℓ_s v_plain] ++ suf)
+  obtain ⟨Ac₀, hsubA₀, hupd_vals₀⟩ :=
+    substGStateFanoutWith_updateAbsVals false (fun _ => 0) tps θ hA huniq hner (pre ++ suf)
+  have hAc_eq : Ac = substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω₁.abs) A 0
+      (A.fanoutRegions tps θ) none := by
+    simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hnf,
+      List.drop_succ_cons, List.drop_nil, List.cons.injEq, and_true] at hsubA
+    exact hsubA.symm
+  have hAc₀_eq : Ac₀ = Ac := by
+    rw [hAc_eq]
+    simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hnf,
+      List.drop_succ_cons, List.drop_nil, List.cons.injEq, and_true] at hsubA₀
+    exact hsubA₀.symm
+  rw [hAc₀_eq] at hupd_vals₀
+  have hdrop_nil : Ac.vals.drop (A.vals.map (substGValWith false (fun _ => 0) θ)).length = [] := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, fanoutExtraVals]
+  rw [hdrop_nil, List.append_nil] at hupd_vals hupd_vals₀
+  have hAc_id : Ac.absId = fanoutAbsId A.absId 0 := by rw [hAc_eq]; rfl
+  have hcnt_pos := GRegionAbs.fanoutCount_pos_of_not_erased (tps := tps) (θ := θ) hner
+  have hfind : (substGStateFanout tps θ Ω₁).findAbs? Ac.absId = some Ac := by
+    rw [hAc_id]
+    have hf := substGStateFanoutWith_findAbs?_of_not_erased false (fun _ => 0) tps θ hA huniq hner hcnt_pos
+    rw [hAc_eq]
+    simpa [substGStateFanout, substGRegionAbsFanout?, hner, hnf] using hf
+  have hAc_st : Ac.isStatic = true := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic,
+      fanoutRegions_static_of_noImpStatic θ hnoImpStatic hregs]
+  have hAc_vals : Ac.vals = pre.map (substGValWith false (fun _ => 0) θ) ++
+      [.loanMut ℓ_leak (substGTySym θ τ)] ++ suf.map (substGValWith false (fun _ => 0) θ) := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, fanoutExtraVals, hvals, substGValWith]
+  have hfresh_c := substGStateFanoutWith_freshLoan false (fun _ => 0) tps θ (fun h => by cases h) hfreshLeak
+  dsimp only [substGStateFanout] at hfind ⊢
+  rw [hupd_vals₀, List.map_append, ← hAc_id] at hfresh_c
+  rw [hupd_vals, List.map_append, List.map_append, ← hAc_id]
+  dsimp only [List.map, substGValWith]
+  exact LLBCSharp.ReorgITreeM.freezeStatic hlook_c
+    (by simpa [substGHoleFanout_insideBorrowedValue hclean] using hnotInBor)
+    (by simpa [substGHoleFanout_insideAbs hclean] using hnotInAbs)
+    (substGValWith_hasPlainTy_multi false (fun _ => 0) hval hplain hty hnoBor hnr)
+    hupd_c
+    (substGStateFanoutWith_not_containsBorrowMut false (fun _ => 0) tps θ (fun h => by cases h) hnoBorMut)
+    hfind hAc_st hAc_vals
+    (substGTySym_hasBorrows_false_multi hval hnoBor)
+    (substGTySym_noRawPtrRegions_multi hval τ hnr)
+    (hAc_id ▸ substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0)
+    hfresh_c
+    (substGStateFanoutWith_not_containsBorrowRes false (fun _ => 0) tps θ hnoBorRes)
+
+theorem reorgGen_clearStaticAbs_fanout_sound {E : Effect} {R : Type}
+    (tps : List TyParamDecl) (θ : TySubst)
+    {Ω : GState} {A : GRegionAbs}
+    (hA : Ω.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hregs : A.regions = [LLBCSharp.staticRegion])
+    (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true)
+    (hempty : A.vals = [] ∧ A.projs = [])
+    (hwaits : A.waitsOn = [])
+    (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn)
+    (hnoEdgeOut : ∀ C ∈ Ω.abs, C.absId ≠ A.absId → A.absId ∉ C.edgeOutIds)
+    (huniq : Ω.UniqueAbsAt A.absId)
+    (hadj : PipePairsAdjacent Ω.abs)
+    (k : LLBCSharp.ContITree E R) :
+    LLBCSharp.ReorgITree (substGStateFanout tps θ Ω)
+      (substGStateFanout tps θ (Ω.removeAbs A.absId)) k k := by
+  have hner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hnf : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+  have hids : A.fanoutIds tps θ = [fanoutAbsId A.absId 0] := by
+    simp [GRegionAbs.fanoutIds, GRegionAbs.fanoutCount, hner, hnf]
+  have hrem := substGStateFanoutWith_removeAbs_of_not_erased false (fun _ => 0) tps θ
+    hA huniq hnoEdgeOut (fun C hC _ => hnoWaiter C hC) hadj
+  rw [hids, List.foldl_cons, List.foldl_nil] at hrem
+  let Ac := substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω.abs) A 0
+    (A.fanoutRegions tps θ) none
+  have hAc_id : Ac.absId = fanoutAbsId A.absId 0 := rfl
+  have hcnt_pos := GRegionAbs.fanoutCount_pos_of_not_erased (tps := tps) (θ := θ) hner
+  have hfind : (substGStateFanout tps θ Ω).findAbs? Ac.absId = some Ac := by
+    have hf := substGStateFanoutWith_findAbs?_of_not_erased false (fun _ => 0) tps θ hA huniq hner hcnt_pos
+    simpa [substGStateFanout, substGRegionAbsFanout?, hner, hnf, Ac, hAc_id] using hf
+  have hAc_st : Ac.isStatic = true := by
+    simp [Ac, substGRegionAbsOne, LLBCSharp.RegionAbs.isStatic,
+      fanoutRegions_static_of_noImpStatic θ hnoImpStatic hregs]
+  have hAc_empty : Ac.vals = [] ∧ Ac.projs = [] := by
+    simp [Ac, substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, hempty.1, hempty.2]
+  have hAc_waits : Ac.waitsOn = [] := by simp [Ac, substGRegionAbsOne, hwaits]
+  have hnoWaiter_c : ∀ C ∈ (substGStateFanout tps θ Ω).abs, Ac.absId ∉ C.waitsOn := by
+    intro C hC hin
+    have hself := substGStateFanoutWith_removeWaitsOnAll_eq_self false (fun _ => 0) tps θ hnoWaiter 0
+    have hBc_map := congrArg LLBCSharp.State.abs hself
+    dsimp only [LLBCSharp.State.removeWaitsOnAll] at hBc_map
+    have hmem_map : ∀ {α : Type} {f : α → α} {xs : List α}, xs.map f = xs → ∀ x ∈ xs, f x = x := by
+      intro α f xs hm x hx
+      induction xs with
+      | nil => cases hx
+      | cons y ys ih =>
+        simp only [List.map_cons, List.cons.injEq] at hm
+        rcases List.mem_cons.mp hx with rfl | hy
+        · exact hm.1
+        · exact ih hm.2 hy
+    have hCeq := hmem_map hBc_map C hC
+    have hflt : C.waitsOn.filter (· != fanoutAbsId A.absId 0) = C.waitsOn :=
+      congrArg LLBCSharp.RegionAbs.waitsOn hCeq
+    rw [hAc_id, ← hflt, List.mem_filter] at hin
+    simp at hin
+  dsimp only [substGStateFanout] at hfind hnoWaiter_c ⊢
+  rw [hrem, ← hAc_id]
+  exact LLBCSharp.ReorgITreeM.clearStaticAbs hfind hAc_st hAc_empty hAc_waits hnoWaiter_c
+    (hAc_id ▸ substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0)
+
 /-- Top-level fan-out lowering theorem for `ReorgGen` into `LLBCSharp.ReorgITree`,
     parameterized by `taintFloor : Bool := false`. -/
 theorem reorgGen_substFanout_itree_comp {E : Effect} {R : Type}
@@ -2537,35 +2903,56 @@ theorem reorgGen_substFanout_itree_comp {E : Effect} {R : Type}
     have h0 := reorgGen_substFanout_itree_comp hval taintFloor h₀₁ her huniqAll hadj hv.1
       (lowerReorgGenContFanout tps θ h₁₂ k)
     LLBCSharp.ReorgITreeM.seq h0 h1
-  | _, _, .endMutBorrow hloan hbor hnb hna hvalid hupd₁ hupd₂ hsize hty hplain hnr huniq hnp,
+  | _, _, .endMutBorrow hloan hbor hnb hna hvalid hupd₁ hupd₂ hsize hty hplain hnr huniq hnp hnst,
       her, huniqAll, _, _, k =>
     reorgITreeM_taintFloorState taintFloor
       (reorgGen_endMutBorrow_fanout_sound hval hloan hbor hnb hna hvalid hupd₁ hupd₂
-        hsize hty hplain hnr huniq hnp her huniqAll k)
+        hsize hty hplain hnr huniq hnp hnst her huniqAll k)
   | _, _, .endShrBorrow hlook hv_b hnb hna hloan hupd, her, huniqAll, _, _, k =>
     reorgITreeM_taintFloorState taintFloor
       (reorgGen_endShrBorrow_fanout_sound tps θ hlook hv_b hnb hna hloan hupd her huniqAll k)
-  | _, _, .endSharedLoan hlook hnoBor hupd hfres hnoTop huniq, her, _, _, _, k =>
+  | _, _, .endSharedLoan hlook hnoBor hupd hfres hnoTop huniq hnst, her, _, _, _, k =>
     reorgITreeM_taintFloorState taintFloor
-      (reorgGen_endSharedLoan_fanout_sound tps θ hlook hnoBor hupd hfres hnoTop huniq her k)
+      (reorgGen_endSharedLoan_fanout_sound tps θ (fun _ htp => hval.not_containsStatic htp)
+        hlook hnoBor hupd hfres hnoTop huniq hnst her k)
   | _, _, .activateReserved hloan hbor hlna hbna hvalid hns hc₁ hc₂ hnl hu₁ hu₂ hs ht,
       her, _, _, _, k =>
     reorgITreeM_taintFloorState taintFloor
       (reorgGen_activateReserved_fanout_sound tps θ hloan hbor hlna hbna hvalid hns
         hc₁ hc₂ hnl hu₁ hu₂ hs ht her k)
-  | _, _, .endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq,
+  | _, _, .endAbstraction hA hnoLoans hwaits hnoWaiter hnoEdgeOut hrel hprojs huniq hnst,
       her, huniqAll, hadj, hv, k =>
     reorgITreeM_taintFloorState taintFloor
       (reorgGen_endAbstraction_fanout_sound hval hA hnoLoans hwaits hnoWaiter hnoEdgeOut
-        hrel hprojs huniq her huniqAll hadj hv k)
-  | _, _, .endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq,
+        hrel hprojs huniq hnst her huniqAll hadj hv k)
+  | _, _, .endAbstractionNested hA hnoLoans hwaits hnoEdgeOut hrel hfreshProjs hrelProjs huniq hnst,
       her, huniqAll, hadj, hv, k =>
     reorgITreeM_taintFloorState taintFloor
       (reorgGen_endAbstractionNested_fanout_sound hval hA hnoLoans hwaits hnoEdgeOut
-        hrel hfreshProjs hrelProjs huniq her huniqAll hadj hv k)
+        hrel hfreshProjs hrelProjs huniq hnst her huniqAll hadj hv k)
   | _, _, .splitPendingMutBorrow hne hnd hdisj hloan hloanAbs hbor hnb hna hbt hs htg hu₁ hu₂ hpipes huniq,
       her, huniqAll, _, hv, k =>
     reorgGen_splitPendingMutBorrow_fanout_sound taintFloor tps θ hne hnd hdisj hloan hloanAbs
       hbor hnb hna hbt hs htg hu₁ hu₂ hpipes huniq her huniqAll hv k
+  | _, _, .dropStaticMut hlook hnb hna hplain hA hnotImp hregs hnoImp hloan hnoBor hnr hupd,
+      her, _, _, _, k =>
+    reorgITreeM_taintFloorState taintFloor
+      (reorgGen_dropStaticMut_fanout_sound hval hlook hnb hna hplain hA hnotImp hregs hnoImp
+        hloan hnoBor hnr hupd her k)
+  | _, _, .dropStaticLoanMut hA hnotImp hregs hprojs hnoImp hvals hnoBor hfresh huniq,
+      _, _, _, _, k =>
+    reorgITreeM_taintFloorState taintFloor
+      (reorgGen_dropStaticLoanMut_fanout_sound tps θ hA hnotImp hregs hprojs hnoImp
+        hvals hnoBor hfresh huniq k)
+  | _, _, .freezeStatic hlook hnb hna hplain hty hupd hnoBorMut hA hnotImp hregs hprojs hnoImp
+      hvals hnoBor hnr huniq hfresh hnoBorRes, her, _, _, _, k =>
+    reorgITreeM_taintFloorState taintFloor
+      (reorgGen_freezeStatic_fanout_sound hval hlook hnb hna hplain hty hupd hnoBorMut
+        hA hnotImp hregs hprojs hnoImp hvals hnoBor hnr huniq hfresh hnoBorRes her k)
+  | _, _, .clearStaticAbs hA hnotImp hregs hnoImp hempty hwaits hnoWaiter hnoEdgeOut huniq,
+      _, _, hadj, _, k =>
+    reorgITreeM_taintFloorState taintFloor
+      (reorgGen_clearStaticAbs_fanout_sound tps θ hA hnotImp hregs hnoImp hempty hwaits
+        hnoWaiter hnoEdgeOut huniq hadj k)
 
 end LeanDev.LLBCSharp.Generic

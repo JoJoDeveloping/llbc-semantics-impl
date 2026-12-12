@@ -1575,12 +1575,8 @@ private theorem listIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E
         iexact Hk
       · iexact Haddr_ret
     · ipureintro; trivial
-  have hno_mut : i.fd.hasMutSignature = Bool.false := by
-    rw [hfd]
-    simp [listIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
-      LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, intListSpec,
-      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.typeArgs,
-      LLBC.TyList.hasMutBorrowsIn]
+  have hno_mut : i.fd.hasNonStaticMutSignature = Bool.false := by
+    rw [hfd]; decide
   have hno_proj : i.fd.hasProjSig = Bool.false := by
     rw [hfd]
     simp [listIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,

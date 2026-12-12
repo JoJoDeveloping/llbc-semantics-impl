@@ -2347,6 +2347,10 @@ theorem OwnAbsEntryNested.splitLoanMultiCtx_transfer {γt : LLBC.ThreadId} {M : 
   have h1 : (splitLoanMultiCtx ctx loanKeys borKeys γOf).edgeChildTys = ctx.edgeChildTys := rfl
   have h2 : (splitLoanMultiCtx ctx loanKeys borKeys γOf).consumers = ctx.consumers := rfl
   have h3 : (splitLoanMultiCtx ctx loanKeys borKeys γOf).childTys = ctx.childTys := rfl
+  by_cases hs : A.isStatic = Bool.true
+  · simp only [hs, ↓reduceIte]; exact .rfl
+  have hns : A.isStatic = Bool.false := Bool.eq_false_iff.mpr hs
+  simp only [hns, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     %hp, Hraw, Hpsh, Hpmh, Hres, %hbr, Hboth⟩
   isplitl []; · iexact Hag
@@ -3217,6 +3221,56 @@ theorem splitPendingOuterMulti {M : CoPset} {γt : LLBC.ThreadId} {L : Loan → 
     simp [isNestedMutSlot, hborTy.1, hborTy.2]
   iintro HA Hpt_ℓ Hshr_ℓ Hauths
   irevert HA; dsimp only [OwnAbsEntryNested]
+  have hisStatic_out : A_outer'.isStatic = A_outer.isStatic := rfl
+  rw [hisStatic_out]
+  by_cases hs_out : A_outer.isStatic = Bool.true
+  · simp only [hs_out, ↓reduceIte]
+    iintro ⟨_, %_, _, _, _, %hwf, _⟩
+    exfalso
+    have hv := ((RegionAbs.staticWFExt_iff A_outer).mp hwf).2.2.2.2 v_rl (List.mem_of_getElem? hidx)
+    have hpay : ∀ {u : Val} {vh' : ValHole},
+        u.lookup vh' = some (.loanMut ℓ τ_in) → u.isStaticShrPayload = Bool.true → False := by
+      intro u; induction u with
+      | pair a b iha ihb =>
+        intro vh' h hp; simp only [LLBCSharp.Val.isStaticShrPayload, Bool.and_eq_true] at hp
+        rcases Hole.ValHole.cases_head vh' with rfl | ⟨δ, vh'', rfl⟩
+        · cases h
+        · rw [Val.lookup_prepend] at h; cases δ <;> try contradiction
+          · exact iha h hp.1
+          · exact ihb h hp.2
+      | left a _ ih | right a _ ih =>
+        intro vh' h hp; rcases Hole.ValHole.cases_head vh' with rfl | ⟨δ, vh'', rfl⟩
+        · cases h
+        · rw [Val.lookup_prepend] at h; cases δ <;> try contradiction
+          exact ih h hp
+      | loanShr _ a ih =>
+        intro vh' h hp; simp only [LLBCSharp.Val.isStaticShrPayload, Bool.and_eq_true] at hp
+        rcases Hole.ValHole.cases_head vh' with rfl | ⟨δ, vh'', rfl⟩
+        · cases h
+        · rw [Val.lookup_prepend] at h; cases δ <;> try contradiction
+          exact ih h hp.2
+      | lit _ | rawPtr _ _ _ | sym _ _ =>
+        intro vh' h _; rcases Hole.ValHole.cases_head vh' with rfl | ⟨δ, _, rfl⟩
+        · cases h
+        · rw [Val.lookup_prepend] at h; cases δ <;> cases h
+      | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ | symB _ _ | ignored _ =>
+        intro _ _ hp; cases hp
+    cases v_rl with
+    | loanMut ℓ' U =>
+      rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, _, rfl⟩
+      · simp only [Val.lookup, Option.some.injEq, Val.loanMut.injEq] at hvl
+        rcases hvl with ⟨_, rfl⟩
+        simp [Val.isStaticAbsVal, hborTy.1] at hv
+      · rw [Val.lookup_prepend] at hvl; cases δ <;> cases hvl
+    | loanShr _ v_s =>
+      simp only [Val.isStaticAbsVal, Bool.and_eq_true] at hv
+      rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+      · cases hvl
+      · rw [Val.lookup_prepend] at hvl; cases δ <;> try contradiction
+        exact hpay hvl hv.2
+    | _ => cases hv
+  have hns_out : A_outer.isStatic = Bool.false := Bool.eq_false_iff.mpr hs_out
+  simp only [hns_out, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hv_back, %hq_req, %happlied_no, %hexIn_mem⟩, Hraw, Hpsh_own, Hpmh_own, Hres_own, Hinterp⟩
   rw [hv_back_old] at hv_back; cases hv_back
@@ -5559,6 +5613,15 @@ theorem splitPendingPipeMulti {M : CoPset} {γt : LLBC.ThreadId} {L : Loan → L
     · iapply (absPendingProjShrOutputs_pipeProjs_emp_dag hpipe_p_noShr); ipureintro; trivial
   iintro HA
   irevert HA; dsimp only [OwnAbsEntryNested]
+  have hisStatic_pipe : A_pipe'.isStatic = A_pipe.isStatic := rfl
+  rw [hisStatic_pipe]
+  by_cases hs_pipe : A_pipe.isStatic = Bool.true
+  · simp only [hs_pipe, ↓reduceIte]
+    iintro ⟨_, %_, _, _, _, %hwf, _⟩
+    have hp := ((RegionAbs.staticWFExt_iff A_pipe).mp hwf).1
+    rw [hpending] at hp; simp at hp
+  have hns_pipe : A_pipe.isStatic = Bool.false := Bool.eq_false_iff.mpr hs_pipe
+  simp only [hns_pipe, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
     ⟨%hv_back, %hq_req, %happlied_no, %hexIn_mem⟩, Hraw, Hpsh_own, Hpmh_own, Hres_own, Hinterp⟩
   rw [hv_back_old] at hv_back; cases hv_back

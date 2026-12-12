@@ -323,6 +323,8 @@ theorem extern_post_proj_single {prog : LLBCSharp.Prog}
       (shrTokAt ρ []) (shrTokAt ρ i.shrArgs) unitBackITree (!i.fd.emitBack) -∗
     funSpecPost γt E i (.val vs_ret) := by
   iintro Hown HΨ Habs
+  have _hno_ns : i.fd.hasNonStaticMutSignature = Bool.false :=
+    hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut
   iapply (extern_post_plain v_ret_llbc hv_ret hno_mut hlen_vs his_llbc hno_loan hlen_v htm hshr_empty)
     $$ Hown HΨ
   rw [hregs]
@@ -1097,11 +1099,15 @@ section SymbolicTyAndSymEvalHelpers
 @[simp] theorem toSymbolicTy_hasMutBorrows_adt (s : LLBC.AdtSpec) :
     (LLBCSharp.toSymbolicTy (.adt s)).hasMutBorrows = s.hasMutBorrowsIn s.allRegions := rfl
 
+@[simp] theorem toSymbolicTy_hasNonStaticMutBorrows_adt (s : LLBC.AdtSpec) :
+    (LLBCSharp.toSymbolicTy (.adt s)).hasNonStaticMutBorrows =
+      s.hasMutBorrowsIn (s.allRegions.filter (· != LLBCSharp.staticRegion)) := rfl
+
 theorem toSymbolicFunDecl_hasMutSignature_false_of_all (fd : LLBC.FunDecl)
-    (hp : ∀ p ∈ fd.params, (LLBCSharp.toSymbolicTy p.2).hasMutBorrows = Bool.false)
-    (hr : (LLBCSharp.toSymbolicTy fd.retTy).hasMutBorrows = Bool.false) :
-    (LLBCSharp.toSymbolicFunDecl fd).hasMutSignature = Bool.false := by
-  rw [LLBCSharp.FunDecl.hasMutSignature_eq_false_iff]
+    (hp : ∀ p ∈ fd.params, (LLBCSharp.toSymbolicTy p.2).hasNonStaticMutBorrows = Bool.false)
+    (hr : (LLBCSharp.toSymbolicTy fd.retTy).hasNonStaticMutBorrows = Bool.false) :
+    (LLBCSharp.toSymbolicFunDecl fd).hasNonStaticMutSignature = Bool.false := by
+  rw [LLBCSharp.FunDecl.hasNonStaticMutSignature_eq_false_iff]
   refine ⟨rfl, ?_, hr⟩
   rw [List.any_eq_false]
   intro q hq
@@ -1109,18 +1115,24 @@ theorem toSymbolicFunDecl_hasMutSignature_false_of_all (fd : LLBC.FunDecl)
   rcases hq with ⟨p, hp_mem, rfl⟩
   simp [LLBCSharp.toSymbolicVarTy, hp p hp_mem]
 
+alias toSymbolicFunDecl_hasNonStaticMutSignature_false_of_all :=
+  toSymbolicFunDecl_hasMutSignature_false_of_all
+
 theorem toSymbolicStub_hasMutSignature_false_of_all (sig : LLBC.FunSig)
     (he : sig.emitBack = Bool.false)
-    (hp : ∀ p ∈ sig.params, (LLBCSharp.toSymbolicTy p.2).hasMutBorrows = Bool.false)
-    (hr : (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows = Bool.false) :
-    sig.toSymbolicStub.hasMutSignature = Bool.false := by
-  rw [LLBCSharp.FunDecl.hasMutSignature_eq_false_iff]
+    (hp : ∀ p ∈ sig.params, (LLBCSharp.toSymbolicTy p.2).hasNonStaticMutBorrows = Bool.false)
+    (hr : (LLBCSharp.toSymbolicTy sig.retTy).hasNonStaticMutBorrows = Bool.false) :
+    sig.toSymbolicStub.hasNonStaticMutSignature = Bool.false := by
+  rw [LLBCSharp.FunDecl.hasNonStaticMutSignature_eq_false_iff]
   refine ⟨he, ?_, hr⟩
   rw [List.any_eq_false]
   intro q hq
   simp only [LLBC.FunSig.toSymbolicStub, List.mem_map] at hq
   rcases hq with ⟨p, hp_mem, rfl⟩
   simp [hp p hp_mem]
+
+alias toSymbolicStub_hasNonStaticMutSignature_false_of_all :=
+  toSymbolicStub_hasMutSignature_false_of_all
 
 mutual
 
@@ -1244,9 +1256,9 @@ theorem borrowChecksSem_congr_prog_noCalls {E : LeanDev.ITree.Effect} {prog₀ p
     · rfl
     · have hm := LLBCSharp.Stmt.callsFun?_mem_calledFuns _ fn hc
       rw [hno] at hm; cases hm
-  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hwf, hfn, hbr, hflat⟩
   exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit,
-    symEvalStmtITree_congr_noCalls hnc heval, hlen, hpr, hrr, hfn, hbr, hflat⟩
+    symEvalStmtITree_congr_noCalls hnc heval, hlen, hwf, hfn, hbr, hflat⟩
 
 end SymbolicTyAndSymEvalHelpers
 

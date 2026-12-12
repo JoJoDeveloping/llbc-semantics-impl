@@ -456,7 +456,7 @@ theorem ToAbs.noStackedLoanShr {v : Val} {As : List RegionAbs}
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu; subst hu
     rfl
-  | mutBorrow absId regions hnoBorBot hinner hnotMem hsize hty ih =>
+  | mutBorrow absId regions hnoBorBot hinner hnotMem hsize hty _ ih =>
     simp only [Val.noStackedLoanShr] at hns
     intro A hA u hu
     simp only [List.mem_singleton] at hA; subst hA
@@ -464,7 +464,7 @@ theorem ToAbs.noStackedLoanShr {v : Val} {As : List RegionAbs}
     · rfl
     · rcases List.mem_flatMap.mp hu with ⟨A', hA', hu'⟩
       exact ih hns A' hA' u hu'
-  | symB _ _ _ _ _ _ =>
+  | symB =>
     intro A hA u hu
     simp only [List.mem_singleton] at hA; subst hA
     nomatch hu

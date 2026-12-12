@@ -697,7 +697,11 @@ def StateRelGen.validNested2 (tps : List TyParamDecl) (θ : TySubst) :
     else True
   | _, _, .absPermProjs (A := A) .. =>
     A.isImplicit = true ∨ (A.projs.all fun p => !p.isPending) = true
-  | _, _, _ => False
+  | _, _, .toAbsSymB .. | _, _, .substLoan .. | _, _, .reborrowMutBorrow ..
+  | _, _, .mergeAbs .. | _, _, .mergeAbsWaits .. | _, _, .mergeParentChildWaits ..
+  | _, _, .absPerm .. | _, _, .absClearValue .. | _, _, .absTaintNoPureShr ..
+  | _, _, .dropStaticMut .. | _, _, .dropStaticLoanMut .. | _, _, .dropStaticShr ..
+  | _, _, .introEmptyAbs .. => False
 
 /-- Decidable checker for `StateRelGen.validNested2`. -/
 def stateRelValidNested2Bool (tps : List TyParamDecl) (θ : TySubst) :
@@ -724,7 +728,11 @@ def stateRelValidNested2Bool (tps : List TyParamDecl) (θ : TySubst) :
     else true
   | _, _, .absPermProjs (A := A) .. =>
     A.isImplicit || A.projs.all fun p => !p.isPending
-  | _, _, _ => false
+  | _, _, .toAbsSymB .. | _, _, .substLoan .. | _, _, .reborrowMutBorrow ..
+  | _, _, .mergeAbs .. | _, _, .mergeAbsWaits .. | _, _, .mergeParentChildWaits ..
+  | _, _, .absPerm .. | _, _, .absClearValue .. | _, _, .absTaintNoPureShr ..
+  | _, _, .dropStaticMut .. | _, _, .dropStaticLoanMut .. | _, _, .dropStaticShr ..
+  | _, _, .introEmptyAbs .. => false
 
 theorem stateRelValidNested2Bool_sound {tps : List TyParamDecl} {θ : TySubst} :
     ∀ {Ω₀ Ω₁ : GState} {h : StateRelGen tps Ω₀ Ω₁},
@@ -767,7 +775,9 @@ theorem stateRelValidNested2Bool_sound {tps : List TyParamDecl} {θ : TySubst} :
     dsimp only [StateRelGen.validNested2]; exact Bool.or_eq_true _ _ |>.mp hv
   | _, _, .toAbsSymB .., hv | _, _, .substLoan .., hv | _, _, .reborrowMutBorrow .., hv
   | _, _, .mergeAbs .., hv | _, _, .mergeAbsWaits .., hv | _, _, .mergeParentChildWaits .., hv
-  | _, _, .absPerm .., hv | _, _, .absClearValue .., hv | _, _, .absTaintNoPureShr .., hv => by
+  | _, _, .absPerm .., hv | _, _, .absClearValue .., hv | _, _, .absTaintNoPureShr .., hv
+  | _, _, .dropStaticMut .., hv | _, _, .dropStaticLoanMut .., hv | _, _, .dropStaticShr .., hv
+  | _, _, .introEmptyAbs .., hv => by
     dsimp only [stateRelValidNested2Bool] at hv; cases hv
 
 /-- Synthesize the concrete ITree continuation transformer `k_l` from `k_r` for
@@ -1023,11 +1033,10 @@ theorem stateRelGen_preserves_invariants_n2 {outerLoanOf : LLBCSharp.SymId → L
         intro B _; dsimp only [Function.comp_def]
         by_cases h0 : B.absId == nestedTvarAbsId A.absId 0 <;> simp [h0]
     exact ⟨hvs₁, hdisj₁, hnodup₁, habs₁⟩
-  | toAbsSymB _ _ _ _ _ _ | substLoan _ _ | reborrowMutBorrow _ _ _ _ _ _ _ _ _
-  | mergeAbs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-  | mergeAbsWaits _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-  | mergeParentChildWaits _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-  | absPerm _ _ _ | absClearValue _ _ _ | absTaintNoPureShr _ _ _ _ => cases hv
+  | toAbsSymB | substLoan | reborrowMutBorrow
+  | mergeAbs | mergeAbsWaits | mergeParentChildWaits
+  | absPerm | absClearValue | absTaintNoPureShr
+  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs => cases hv
 
 private theorem list_perm_flatMap_n2 {α β : Type _} {xs ys : List α} (h : xs.Perm ys)
     (f : α → List β) : (xs.flatMap f).Perm (ys.flatMap f) := by
@@ -1486,11 +1495,10 @@ theorem stateRelGen_substNested2_taintOk {E : Effect} {R : Type}
         ⟨hpend.1 ▸ List.nodup_nil, hpend.2 ▸ List.nodup_nil⟩
       refine ⟨LLBCSharp.StateRelITree.absPermProjs (A := Ac) (k_r := k_r) hf_c hp_c hpend_c hu_c, ?_⟩
       exact .absPermProjs (A := Ac) (hA := hf_c) (hperm := hp_c) (hpendNodup := hpend_c) (huniq := hu_c)
-  | toAbsSymB _ _ _ _ _ _ | substLoan _ _ | reborrowMutBorrow _ _ _ _ _ _ _ _ _
-  | mergeAbs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-  | mergeAbsWaits _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-  | mergeParentChildWaits _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-  | absPerm _ _ _ | absClearValue _ _ _ | absTaintNoPureShr _ _ _ _ => cases hv
+  | toAbsSymB | substLoan | reborrowMutBorrow
+  | mergeAbs | mergeAbsWaits | mergeParentChildWaits
+  | absPerm | absClearValue | absTaintNoPureShr
+  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs => cases hv
 
 theorem stateRelGen_substNested2 {E : Effect} {R : Type}
     (outerLoanOf : LLBCSharp.SymId → LLBC.Loan) (hinj : Function.Injective outerLoanOf)

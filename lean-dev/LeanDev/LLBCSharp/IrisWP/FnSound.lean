@@ -29,8 +29,7 @@ theorem fn_body_sound_sym {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckne
     (hbc : BorrowChecksSem prog_sym fnEnv (toSymbolicFunDecl fd) f_sem)
     (hflat_prog : ∀ fn fd_s, prog_sym.findFun? fn = some fd_s →
       fd_s.nestedInnerRegions = [] ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      fd_s.regionsStaticWF = Bool.true ∧
       hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
       fd_s.outlives = []) :
     ⊢@{IProp GF}
@@ -65,8 +64,7 @@ theorem fn_body_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckness} 
     (hbc : BorrowChecksSem (toSymbolicProg prog) fnEnv (toSymbolicFunDecl fd) f_sem)
     (hflat_prog : ∀ fn fd_s, (toSymbolicProg prog).findFun? fn = some fd_s →
       fd_s.nestedInnerRegions = [] ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      fd_s.regionsStaticWF = Bool.true ∧
       hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
       fd_s.outlives = []) :
     ⊢@{IProp GF}
@@ -124,15 +122,14 @@ theorem prog_fnSpecs_quant_sound {hlc : HasLC} {st : Iris.Stuckness}
     exact InitSym.nodup_regions hinit
   have hflat_prog : ∀ fn fd_s, (toSymbolicProg prog).findFun? fn = some fd_s →
       fd_s.nestedInnerRegions = [] ∧
-      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
-      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      fd_s.regionsStaticWF = Bool.true ∧
       hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
       fd_s.outlives = [] := by
     intro fn fd_s hf
     obtain ⟨f_sem, _, absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body,
-      hinit, _, _, hregs_p, hregs_r, _, _, hflat⟩ :=
+      hinit, _, _, hwf, _, _, hflat⟩ :=
       hbc fd_s (List.mem_of_find?_eq_some hf)
-    exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false, InitSym.outlives_eq_nil hinit⟩
+    exact ⟨hflat, hwf, hinit.hasSelfNestedMut_false, InitSym.outlives_eq_nil hinit⟩
   iintro #Hprog
   iloeb as IH
   iintro !> %γt %E %hsub
@@ -223,7 +220,7 @@ theorem itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stu
         (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal) (backHVs : List (BackClosure Eff)),
           ⌜w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
             TyMatchesLLBC (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
-            φ (hv_ret, if (toSymbolicFunDecl fd).hasMutSignature then backHVs else [])⌝ ∗
+            φ (hv_ret, if (toSymbolicFunDecl fd).hasNonStaticMutSignature then backHVs else [])⌝ ∗
           LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret))) := by
   letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs }
   have hps_sym : (toSymbolicFunDecl fd).params = [] := by simp [toSymbolicFunDecl, hparams]
