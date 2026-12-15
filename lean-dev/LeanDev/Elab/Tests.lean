@@ -430,8 +430,8 @@ def boxLeakStaticIntFd : FunDecl where
 
 def boxLeakStaticEnv : FnEnv EmptyE
   | "box_leak_static_int" => some fun
-    | [dv] => .ret (dv, [])
-    | _ => ITree.panic
+    | [dv] => .ret (.inl (dv, []))
+    | _ => ITree.ub
   | _ => none
 
 def addTenFinFd : FunDecl where
@@ -799,5 +799,312 @@ example :
       Int × Int × Int → ITree (BaseE ⊕ₑ EmptyE) (Int × (Unit → ITree (BaseE ⊕ₑ EmptyE) Int))) =
     static_and_fin_loop := rfl
 end StaticLoopProg
+
+/-! ## 10. Phase 4 Panic/Unwinding, Abort, Recursive Tier-1 Unwind, & Tier-3 (`FnLeanPanic*`) Suite -/
+
+-- 10a. Self-recursive panicking Tier-1 function (`ITree.mrec` + `ITree.unwind`)
+def checkedSumRecDecl : LeanDev.LLBC.FunDecl where
+  name := "checked_sum_rec"
+  regions := []
+  params := [("n", .int)]
+  locals := [("c_neg", .bool), ("c_zero", .bool), ("n1", .int), ("sub", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "c_neg" .bool) (.binop .le (.copy (.var "n" .int)) (.lit (.int (-1)))))
+      (.ite (.move (.var "c_neg" .bool))
+        .panic
+        (.seq (.assign (.var "c_zero" .bool) (.binop .eq (.copy (.var "n" .int)) (.lit (.int 0))))
+          (.seq (.ite (.move (.var "c_zero" .bool))
+            (.assign (.var "ret" .int) (.op (.lit (.int 0))))
+            (.seq (.assign (.var "n1" .int) (.binop .sub (.copy (.var "n" .int)) (.lit (.int 1))))
+              (.seq (.call (.var "sub" .int) "checked_sum_rec" [.move (.var "n1" .int)])
+                (.assign (.var "ret" .int) (.binop .add (.move (.var "n" .int)) (.move (.var "sub" .int)))))))
+            .ret)))
+
+#compile_llbc [checkedSumRecDecl] checkedSumRecDecl
+
+example : (checked_sum_rec : Int → ITree (BaseE ⊕ₑ EmptyE) Int) = checked_sum_rec := rfl
+
+-- 10b. Double-panic `.abort` guard (`onUnwind := .abort` makes `mayUnwind = false` and emits `_noUnwind`)
+def mayFailTier1Decl : LeanDev.LLBC.FunDecl where
+  name := "may_fail_tier1"
+  regions := []
+  params := [("x", .int)]
+  locals := [("c", .bool)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "c" .bool) (.binop .le (.copy (.var "x" .int)) (.lit (.int 0))))
+      (.ite (.move (.var "c" .bool))
+        .panic
+        (.seq (.assign (.var "ret" .int) (.op (.move (.var "x" .int)))) .ret))
+
+def guardedByAbortDecl : LeanDev.LLBC.FunDecl where
+  name := "guarded_by_abort"
+  regions := []
+  params := [("x", .int)]
+  locals := [("y", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.call (.var "y" .int) "may_fail_tier1" [.move (.var "x" .int)] .abort)
+      (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "y" .int)) (.lit (.int 1))))
+        .ret)
+
+namespace AbortGuardProg
+def abortGuardProg : LeanDev.LLBC.Prog := [mayFailTier1Decl, guardedByAbortDecl]
+#compile_llbc_prog abortGuardProg
+example : HasDeepNoUnwind.deepNoUnwind guarded_by_abort := guarded_by_abort_noUnwind
+end AbortGuardProg
+
+-- 10c. Mixed Tier-1 + Tier-2 + Tier-3 (Stage 1a Flat) `#compile_llbc_prog`
+def tier2AddDecl : LeanDev.LLBC.FunDecl where
+  name := "ref_add"
+  regions := [0]
+  params := [("r", .refMut 0 .int), ("d", .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .unit
+  body :=
+    .seq (.assign (.deref (.var "r" (.refMut 0 .int)))
+        (.binop .add (.copy (.deref (.var "r" (.refMut 0 .int)))) (.move (.var "d" .int))))
+      (.seq (.assign (.var "ret" .unit) (.op (.lit .unit))) .ret)
+
+def tier3CheckedIncrDecl : LeanDev.LLBC.FunDecl where
+  name := "checked_incr"
+  regions := [0]
+  params := [("r", .refMut 0 .int), ("lim", .int)]
+  locals := [("nv", .int), ("bad", .bool)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "nv" .int)
+        (.binop .add (.copy (.deref (.var "r" (.refMut 0 .int)))) (.lit (.int 1))))
+    (.seq (.assign (.deref (.var "r" (.refMut 0 .int))) (.op (.copy (.var "nv" .int))))
+    (.seq (.assign (.var "bad" .bool) (.binop .le (.copy (.var "lim" .int)) (.copy (.var "nv" .int))))
+      (.ite (.move (.var "bad" .bool))
+        .panic
+        (.seq (.assign (.var "ret" .int) (.op (.move (.var "nv" .int)))) .ret))))
+
+def tier1CallerUnwDecl : LeanDev.LLBC.FunDecl where
+  name := "caller_tier3_unw"
+  regions := [0]
+  params := [("init", .int), ("lim", .int)]
+  locals := [("y", .int), ("p1", .refMut 0 .int), ("u", .unit), ("p2", .refMut 0 .int), ("v", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "y" .int) (.op (.move (.var "init" .int))))
+    (.seq (.assign (.var "p1" (.refMut 0 .int)) (.mutBorrow (.var "y" .int)))
+    (.seq (.call (.var "u" .unit) "ref_add" [.move (.var "p1" (.refMut 0 .int)), .lit (.int 5)])
+    (.seq (.assign (.var "p2" (.refMut 0 .int)) (.mutBorrow (.var "y" .int)))
+    (.seq (.call (.var "v" .int) "checked_incr" [.move (.var "p2" (.refMut 0 .int)), .move (.var "lim" .int)])
+    (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "v" .int)) (.copy (.var "y" .int))))
+      .ret)))))
+
+def tier1CallerRecoverDecl : LeanDev.LLBC.FunDecl where
+  name := "caller_tier3_recover"
+  regions := [0]
+  params := [("init", .int), ("lim", .int)]
+  locals := [("y", .int), ("p", .refMut 0 .int), ("v", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "y" .int) (.op (.move (.var "init" .int))))
+    (.seq (.assign (.var "p" (.refMut 0 .int)) (.mutBorrow (.var "y" .int)))
+    (.seq (.call (.var "v" .int) "checked_incr"
+        [.move (.var "p" (.refMut 0 .int)), .move (.var "lim" .int)]
+        (.seq (.assign (.var "ret" .int) (.op (.copy (.var "y" .int)))) .ret))
+    (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "v" .int)) (.copy (.var "y" .int))))
+      .ret)))
+
+namespace MixedTier3FlatProg
+def mixedTier3Prog : LeanDev.LLBC.Prog :=
+  [tier2AddDecl, tier3CheckedIncrDecl, tier1CallerUnwDecl, tier1CallerRecoverDecl]
+
+#compile_llbc_prog mixedTier3Prog
+
+-- Tier 2 signature: `(PUnit × (PUnit → ITree _ Int))`
+example :
+    (ref_add : Int × Int → ITree (BaseE ⊕ₑ EmptyE) (PUnit × (PUnit → ITree (BaseE ⊕ₑ EmptyE) Int))) =
+    ref_add := rfl
+
+-- Tier 3 signature: `(Int × (PUnit → ITree _ Int)) ⊕ (PUnit → ITree _ Int)` + `BorrowChecksITreePanic`
+example :
+    (checked_incr :
+      Int × Int →
+        ITree (BaseE ⊕ₑ EmptyE)
+          ((Int × (PUnit → ITree (BaseE ⊕ₑ EmptyE) Int)) ⊕ (PUnit → ITree (BaseE ⊕ₑ EmptyE) Int))) =
+    checked_incr := rfl
+
+example :
+    BorrowChecksITreePanic (toSymbolicProg mixedTier3Prog)
+      (buildFnEnv [("ref_add", wrapFnToSem (toSymbolicFunDecl tier2AddDecl) ref_add)] (fun _ => none))
+      (toSymbolicFunDecl tier3CheckedIncrDecl) checked_incr :=
+  checked_incr_borrow_checks
+
+-- `<prog>_fnEnv` wraps Tier-3 `checked_incr` with `wrapFnToSemPanic`:
+example :
+    mixedTier3Prog_fnEnv "checked_incr" =
+      some (wrapFnToSemPanic (toSymbolicFunDecl tier3CheckedIncrDecl) checked_incr) := by
+  simp
+
+-- Tier 1 callers keep clean `Int × Int → ITree (BaseE ⊕ₑ EmptyE) Int` signature:
+example : (caller_tier3_unw : Int × Int → ITree (BaseE ⊕ₑ EmptyE) Int) = caller_tier3_unw := rfl
+example : (caller_tier3_recover : Int × Int → ITree (BaseE ⊕ₑ EmptyE) Int) = caller_tier3_recover := rfl
+end MixedTier3FlatProg
+
+-- 10d. Tier-3 Stage 1b Nested (`&'0 mut &'1 mut Int` conditional panic)
+def tier3NestedSetDecl : LeanDev.LLBC.FunDecl where
+  name := "nested_checked_set"
+  regions := [0, 1]
+  params := [("pp", .refMut 0 (.refMut 1 .int)), ("fail", .bool)]
+  locals := []
+  retVar := "ret"
+  retTy := .unit
+  body :=
+    .seq (.assign (.deref (.deref (.var "pp" (.refMut 0 (.refMut 1 .int))))) (.op (.lit (.int 77))))
+      (.ite (.move (.var "fail" .bool))
+        .panic
+        (.seq (.assign (.var "ret" .unit) (.op (.lit .unit))) .ret))
+
+def tier3NestedIdDecl : LeanDev.LLBC.FunDecl where
+  name := "nested_checked_id"
+  regions := [0, 1]
+  params := [("pp", .refMut 0 (.refMut 1 .int)), ("fail", .bool)]
+  locals := []
+  retVar := "ret"
+  retTy := .refMut 0 (.refMut 1 .int)
+  body :=
+    .ite (.move (.var "fail" .bool))
+      .panic
+      (.seq (.assign (.var "ret" (.refMut 0 (.refMut 1 .int)))
+          (.op (.move (.var "pp" (.refMut 0 (.refMut 1 .int))))))
+        .ret)
+
+namespace Tier3NestedProg
+def tier3NestedProg : LeanDev.LLBC.Prog := [tier3NestedSetDecl, tier3NestedIdDecl]
+#compile_llbc_prog tier3NestedProg
+
+example :
+    BorrowChecksITreePanicNested
+      (SafeProg.toSymbolicProg (SafeProg.inferOfProg tier3NestedProg))
+      (fun _ => none)
+      (SafeFunDecl.toSymbolicFunDecl (SafeFunDecl.inferOfDecl tier3NestedSetDecl))
+      nested_checked_set :=
+  nested_checked_set_borrow_checks
+
+example :
+    BorrowChecksITreePanicNested
+      (SafeProg.toSymbolicProg (SafeProg.inferOfProg tier3NestedProg))
+      (buildFnEnv [("nested_checked_set",
+        wrapFnToSemPanicNested
+          (SafeFunDecl.toSymbolicFunDecl (SafeFunDecl.inferOfDecl tier3NestedSetDecl))
+          nested_checked_set)] (fun _ => none))
+      (SafeFunDecl.toSymbolicFunDecl (SafeFunDecl.inferOfDecl tier3NestedIdDecl))
+      nested_checked_id :=
+  nested_checked_id_borrow_checks
+end Tier3NestedProg
+
+-- 10e. Tier-3 Stage 2b DAG (`outlives := [(0, 1)]` conditional reborrow + panic dropping `retVar`)
+def tier3DagChooseDecl : LeanDev.LLBC.FunDecl where
+  name := "dag_choose_or_panic"
+  regions := [0, 1]
+  outlives := [(0, 1)]
+  params := [("take_first", .bool), ("fail", .bool), ("x", .refMut 0 .int), ("y", .refMut 1 .int)]
+  locals := []
+  retVar := "ret"
+  retTy := .refMut 1 .int
+  body :=
+    .seq (.ite (.move (.var "take_first" .bool))
+        (.assign (.var "ret" (.refMut 1 .int)) (.mutBorrow (.deref (.var "x" (.refMut 0 .int)))))
+        (.assign (.var "ret" (.refMut 1 .int)) (.op (.move (.var "y" (.refMut 1 .int))))))
+      (.ite (.move (.var "fail" .bool))
+        .panic
+        .ret)
+
+namespace Tier3DagProg
+def tier3DagProg : LeanDev.LLBC.Prog := [tier3DagChooseDecl]
+#compile_llbc_prog tier3DagProg
+
+example :
+    BorrowChecksITreePanicDag
+      (SafeProg.toSymbolicProg (SafeProg.inferOfProg tier3DagProg))
+      (fun _ => none)
+      (SafeFunDecl.toSymbolicFunDecl (SafeFunDecl.inferOfDecl tier3DagChooseDecl))
+      dag_choose_or_panic :=
+  dag_choose_or_panic_borrow_checks
+end Tier3DagProg
+
+-- 10f. Cross-program `wrapFnToSemPanic` auto-detection & explicit `(externMayUnwind := ...)` option
+namespace ExternUnwindTests
+def checkedIncrExtStub : FunDecl where
+  name := "checked_incr"
+  regions := [0]
+  params := [("r", .refMut 0 .int), ("lim", .int)]
+  locals := []
+  retVar := "_extern_ret"
+  retTy := .int
+  body := .panic
+
+def extCallerFd : FunDecl := toSymbolicFunDecl tier1CallerRecoverDecl
+
+-- Auto-detects `wrapFnToSemPanic` in `mixedTier3Prog_fnEnv` without explicit `(externMayUnwind := ...)`:
+#compile_llbc (name := ext_caller_auto) (fnEnv := MixedTier3FlatProg.mixedTier3Prog_fnEnv)
+  [checkedIncrExtStub, extCallerFd] extCallerFd
+
+-- Explicit `(externMayUnwind := ...)` option on `#compile_llbc`:
+#compile_llbc (name := ext_caller_opt) (fnEnv := MixedTier3FlatProg.mixedTier3Prog_fnEnv)
+  (externMayUnwind := fun nm => nm == "checked_incr")
+  [checkedIncrExtStub, extCallerFd] extCallerFd
+
+example : (ext_caller_auto : Int × Int → ITree (BaseE ⊕ₑ EmptyE) Int) = ext_caller_opt := rfl
+end ExternUnwindTests
+
+-- 10g. Strict Zero-Extra-Axiom Verification (`[propext, Classical.choice, Quot.sound]` only)
+/--
+info: 'LeanDev.Elab.Tests.checked_sum_rec_borrow_checks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms checked_sum_rec_borrow_checks
+
+/--
+info: 'LeanDev.Elab.Tests.AbortGuardProg.abortGuardProg_borrow_checks' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms AbortGuardProg.abortGuardProg_borrow_checks
+
+/--
+info: 'LeanDev.Elab.Tests.MixedTier3FlatProg.mixedTier3Prog_borrow_checks' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms MixedTier3FlatProg.mixedTier3Prog_borrow_checks
+
+/--
+info: 'LeanDev.Elab.Tests.Tier3NestedProg.tier3NestedProg_borrow_checks' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms Tier3NestedProg.tier3NestedProg_borrow_checks
+
+/--
+info: 'LeanDev.Elab.Tests.Tier3DagProg.tier3DagProg_borrow_checks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Tier3DagProg.tier3DagProg_borrow_checks
+
+/--
+info: 'LeanDev.Elab.Tests.ExternUnwindTests.ext_caller_opt_borrow_checks' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms ExternUnwindTests.ext_caller_opt_borrow_checks
 
 end LeanDev.Elab.Tests

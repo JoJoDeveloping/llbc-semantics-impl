@@ -2897,6 +2897,102 @@ theorem lwp_call_cps_or_panic_nl {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E :
     iapply (PL.Iris.wp_bubble_eff (Ki := .storeR dest) rfl)
     iintro !>; iframe Hth Hpan
 
+theorem lwp_call_cps_onUnwind_or_abort_nl {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : CoPset}
+    {env : PL.Iris.VarEnv} {dest : LLBC.Place} {fnName : LLBCSharp.FunName}
+    {args : List LLBC.Operand} {onUnwind : LLBC.Stmt}
+    {Φ : PL.Iris.RtVal → IProp GF} :
+    LLBC.Iris.LWP γt (PL.Iris.Expr.call fnName (args.map (LLBC.Iris.toRuntimeOperand env))) s E (fun w =>
+      iprop(|={E}=>
+        ((∃ v, ⌜w = .val v⌝ ∗
+          LLBC.Iris.LWP γt (.store (LLBC.Iris.toRuntimePlace env dest) (.val (.val v))) s E
+            (fun w' => iprop(⌜w' ≠ .eff .panic⌝ ∗ |={E}=> Φ w'))) ∨
+         (⌜w = .eff .panic⌝ ∗
+          LLBC.Iris.LWP γt (LLBC.Iris.toRuntimeStmt env onUnwind) s E Φ) ∨
+         (⌜w = .eff .abort⌝ ∗ Φ (.eff .abort))))) ⊢
+      LLBC.Iris.LWP γt (LLBC.Iris.toRuntimeStmt env (.call dest fnName args onUnwind)) s E Φ := by
+  rw [LLBC.Iris.toRuntimeStmt_call_onUnwind env dest fnName args onUnwind]
+  let e_dest := LLBC.Iris.toRuntimePlace env dest
+  let e_args := args.map (LLBC.Iris.toRuntimeOperand env)
+  have hpan_case :
+      LLBC.Iris.LWP γt (PL.Iris.Expr.call fnName e_args) s E (fun w =>
+        iprop(|={E}=>
+          ((∃ v, ⌜w = .val v⌝ ∗
+            LLBC.Iris.LWP γt (.store e_dest (.val (.val v))) s E
+              (fun w' => iprop(⌜w' ≠ .eff .panic⌝ ∗ |={E}=> Φ w'))) ∨
+           (⌜w = .eff .panic⌝ ∗
+            LLBC.Iris.LWP γt (LLBC.Iris.toRuntimeStmt env .panic) s E Φ) ∨
+           (⌜w = .eff .abort⌝ ∗ Φ (.eff .abort))))) ⊢
+        LLBC.Iris.LWP γt (.store e_dest (.call fnName e_args)) s E Φ := by
+    change _ ⊢ LLBC.Iris.LWP γt ((PL.Iris.EctxItem.storeR e_dest).fillItem (.call fnName e_args)) s E Φ
+    iintro Hcall
+    iapply (lwp_bind_fillItem (.storeR e_dest))
+    iapply lwp_wand $$ Hcall
+    iintro %w Hw
+    iapply fupd_lwp
+    imod Hw
+    imodintro
+    icases Hw with (⟨%v, %hw, Hstore⟩ | ⟨%hw, Hpan⟩ | ⟨%hw, Habort⟩)
+    · subst hw
+      dsimp only [PL.Iris.EctxItem.fillItem]
+      iapply lwp_fupd
+      iapply lwp_wand $$ Hstore
+      iintro %w' ⟨_, HΦ⟩
+      iexact HΦ
+    · subst hw
+      rw [LLBC.Iris.toRuntimeStmt_panic]
+      iapply (LLBC.Iris.lwp_bubble_eff_lwp (Ki := .storeR e_dest) rfl)
+      iintro !>
+      iexact Hpan
+    · subst hw
+      iapply (LLBC.Iris.lwp_bubble_eff (Ki := .storeR e_dest) rfl)
+      iintro !>
+      iexact Habort
+  have hgen_case : ∀ (e_unw : PL.Iris.Expr),
+      LLBC.Iris.LWP γt (PL.Iris.Expr.call fnName e_args) s E (fun w =>
+        iprop(|={E}=>
+          ((∃ v, ⌜w = .val v⌝ ∗
+            LLBC.Iris.LWP γt (.store e_dest (.val (.val v))) s E
+              (fun w' => iprop(⌜w' ≠ .eff .panic⌝ ∗ |={E}=> Φ w'))) ∨
+           (⌜w = .eff .panic⌝ ∗
+            LLBC.Iris.LWP γt e_unw s E Φ) ∨
+           (⌜w = .eff .abort⌝ ∗ Φ (.eff .abort))))) ⊢
+        LLBC.Iris.LWP γt (.onUnwind (.store e_dest (.call fnName e_args)) e_unw) s E Φ := by
+    intro e_unw
+    refine BI.Entails.trans ?_ LLBC.Iris.lwp_onUnwind_bind
+    change _ ⊢ LLBC.Iris.LWP γt ((PL.Iris.EctxItem.storeR e_dest).fillItem (.call fnName e_args)) s E _
+    iintro Hcall
+    iapply (lwp_bind_fillItem (.storeR e_dest))
+    iapply lwp_wand $$ Hcall
+    iintro %w Hw
+    iapply fupd_lwp
+    imod Hw
+    imodintro
+    icases Hw with (⟨%v, %hw, Hstore⟩ | ⟨%hw, Hpan⟩ | ⟨%hw, Habort⟩)
+    · subst hw
+      dsimp only [PL.Iris.EctxItem.fillItem]
+      iapply lwp_fupd
+      iapply lwp_wand $$ Hstore
+      iintro %w' ⟨%hne, >HΦ⟩
+      imodintro
+      cases w' with
+      | val v' => iintro !>; iexact HΦ
+      | eff eff =>
+        cases eff <;> try exact False.elim (hne rfl)
+        all_goals (iintro !>; iexact HΦ)
+    · subst hw
+      iapply (LLBC.Iris.lwp_bubble_eff (Ki := .storeR e_dest) rfl)
+      iintro !> !>
+      iexact Hpan
+    · subst hw
+      iapply (LLBC.Iris.lwp_bubble_eff (Ki := .storeR e_dest) rfl)
+      iintro !> !>
+      iexact Habort
+  cases onUnwind with
+  | panic => exact hpan_case
+  | skip | seq _ _ | assign _ _ | ite _ _ _ | matchSum _ _ _ | output _ | ret | abort
+  | loop _ | brk _ | cont _ | callUnwind _ _ _ _ =>
+    exact hgen_case _
+
 theorem unpack_anon_ownVal_list_nl {γt : LLBC.ThreadId} {E : CoPset} :
     ∀ {pls : List PL.PLVal} {llbcs : List LLBC.Val} {anons : List LLBC.Unnamed},
       pls.length = llbcs.length → pls.length = anons.length →

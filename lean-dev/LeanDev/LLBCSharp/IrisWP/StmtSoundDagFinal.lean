@@ -108,7 +108,7 @@ private theorem projResMut_tyMatchesFlatten_dag {γt : LLBC.ThreadId} {r : Regio
       · iexact H0'
     | _ => iintro Hfalse; iexfalso; iexact Hfalse
 
-private theorem concreteProjMut_tyMatchesFlatten_dag {γt : LLBC.ThreadId} {r : RegionVar} :
+theorem concreteProjMut_tyMatchesFlatten_dag {γt : LLBC.ThreadId} {r : RegionVar} :
     ∀ (slots : List (Ty × LLBC.Val)) {tgtTys : List DataTy}
       {hm : TyFlattenTargetMatchDagList r (slots.map Prod.fst) tgtTys}
       (hvs : List DataVal),
@@ -175,7 +175,7 @@ private theorem eraseDups_eq_nil_iff_dag {α : Type _} [BEq α] [LawfulBEq α] (
   · intro h; subst h; rfl
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem collectNestedOuterRegionsDag_empty_of_not_inner
+theorem collectNestedOuterRegionsDag_empty_of_not_inner
     {fd : FunDecl} {r : RegionVar} (hr : r ∈ fd.regions) (hni : r ∉ fd.nestedInnerRegionsDag) :
     (∀ p ∈ fd.params, p.2.collectNestedOuterRegionsDag r = []) ∧
     fd.retTy.collectNestedOuterRegionsDag r = [] := by
@@ -210,7 +210,7 @@ private theorem collectNestedOuterRegionsDag_empty_of_not_inner
   exact ⟨fun p hp => he.1 p hp, he.2⟩
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem not_inner_vanish_ty {r : RegionVar} :
+theorem not_inner_vanish_ty {r : RegionVar} :
     ∀ {τ : Ty}, τ.collectNestedOuterRegionsDag r = [] →
       (∀ v_l, llbcDagParamMutSlotsAt r τ v_l = []) ∧
       (∀ v_l, llbcDagAdtShrSlotsAt r τ v_l = []) ∧
@@ -508,7 +508,7 @@ private theorem projInputsDag_nest_countBorrowMut_pos {Ω : State} {r : RegionVa
     · have := ih p hptl; simp only [List.map_cons, List.sum_cons]; omega
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projInputsDag_pipe_nest_disjoint
+theorem projInputsDag_pipe_nest_disjoint
     {Ω : State} {r₁ r₂ : RegionVar} {vs : List Val} {τs : List Ty}
     {dir₁ nest₁ : List Val} {projs₁ pipe₁ : List AbsProj}
     {dir₂ nest₂ : List Val} {projs₂ pipe₂ : List AbsProj}
@@ -618,7 +618,7 @@ private theorem projInputDag_nest_pipe_empty_of_collect_empty {Ω : State} {r : 
         simp [hne', hne'', hcf, r0.1, r0.2.1]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projInputsDag_nest_pipe_empty_of_not_inner
+theorem projInputsDag_nest_pipe_empty_of_not_inner
     {fd : FunDecl} {Ω : State} {r : RegionVar} {vs : List Val}
     {dir nest : List Val} {projs pipe : List AbsProj}
     (hr : r ∈ fd.regions) (hni : r ∉ fd.nestedInnerRegionsDag)
@@ -693,7 +693,7 @@ private theorem projInputDag_vals_clean {Ω : State} {r : RegionVar}
       · exact ih w hw_n
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projInputsDag_vals_clean {Ω : State} {r : RegionVar}
+theorem projInputsDag_vals_clean {Ω : State} {r : RegionVar}
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
     (h : ProjInputsDag Ω r vs τs dir nest projs pipe) :
     ∀ w ∈ dir ++ nest,
@@ -735,7 +735,7 @@ private theorem llbcMutProjSlotsAt_eq_nil_of_hasBorrows_false_dag {r : RegionVar
     cases v_llbc <;> simp [llbcMutProjSlotsAt, hg]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem forall₂_getElem_dag {α β : Type _} {R : α → β → Prop} :
+theorem forall₂_getElem_dag {α β : Type _} {R : α → β → Prop} :
     ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys →
       ∀ (i : Nat) (hx : i < xs.length) (hy : i < ys.length), R xs[i] ys[i]
   | _ :: _, _ :: _, .cons h0 _, 0, _, _ => h0
@@ -743,7 +743,7 @@ private theorem forall₂_getElem_dag {α β : Type _} {R : α → β → Prop} 
     forall₂_getElem_dag htl i (Nat.lt_of_succ_lt_succ hx) (Nat.lt_of_succ_lt_succ hy)
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem llbcMutProjSlotsAt_eq_nil_of_mayEmitDirectMutProjDag_false {r : RegionVar}
+theorem llbcMutProjSlotsAt_eq_nil_of_mayEmitDirectMutProjDag_false {r : RegionVar}
     {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (htm : TyMatchesLLBCDag τ v_llbc hv) (hmay : τ.mayEmitDirectMutProjDag r = Bool.false) :
     llbcMutProjSlotsAt r τ v_llbc = [] := by
@@ -991,7 +991,7 @@ private theorem projInputDag_projBorrows_eq_nil_of_hasNonStaticMutBorrows_false 
       giveBackDataTy?_singleton_eq_none_of_hasNonStaticMutBorrows_false hr_ns hsh hm]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projInputsDag_projBorrows_eq_nil_of_hasNonStaticMutBorrows_false {Ω : State} {r : RegionVar}
+theorem projInputsDag_projBorrows_eq_nil_of_hasNonStaticMutBorrows_false {Ω : State} {r : RegionVar}
     (hr_ns : r ≠ staticRegion)
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
     (hsh : ∀ τ ∈ τs, τ.staticShapeOk = Bool.true)
@@ -1052,7 +1052,7 @@ private theorem projInputDag_dir_hasNoBorrows_mut_eq_nil_of_hasNonStaticMutBorro
     split <;> rfl
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projInputsDag_bms_eq_nil_of_hasNonStaticMutBorrows_false {Ω : State} {r : RegionVar}
+theorem projInputsDag_bms_eq_nil_of_hasNonStaticMutBorrows_false {Ω : State} {r : RegionVar}
     (hr_ns : r ≠ staticRegion)
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
     (hsh : ∀ τ ∈ τs, τ.staticShapeOk = Bool.true)
@@ -1090,7 +1090,7 @@ private theorem projInputDag_projs_projBorrows {Ω : State} {r : RegionVar}
     intro p hp; simp only [List.mem_singleton] at hp; subst hp; exact ⟨σ, τ_p, rfl⟩
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projInputsDag_projs_projBorrows {Ω : State} {r : RegionVar}
+theorem projInputsDag_projs_projBorrows {Ω : State} {r : RegionVar}
     {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
     (h : ProjInputsDag Ω r vs τs dir nest projs pipe) :
     ∀ p ∈ projs, ∃ σ τ', p = .projBorrows σ τ' [r] := by
@@ -1173,7 +1173,7 @@ private theorem tyMatchesLLBCDag_llbcMutProjSlotsAt_map_giveBackDataTy {r : Regi
     cases hg : giveBackDataTy? [r] (.adt s) <;> simp [hg, giveBackDataTy]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem dag_mainOutDataTysDagAt_eq_srcSlotTys {r : RegionVar}
+theorem dag_mainOutDataTysDagAt_eq_srcSlotTys {r : RegionVar}
     {fd : FunDecl} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {projMutOut : List (Ty × LLBC.Val)}
     (hlen_llbcs : fd.params.length = arg_llbcs.length)
@@ -1261,7 +1261,7 @@ private theorem dag_mainOutDataTysDagAt_eq_srcSlotTys {r : RegionVar}
   · simp [List.map_nil, List.append_nil]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem find?_zip_fst_eq_of_mem_dag :
+theorem find?_zip_fst_eq_of_mem_dag :
     ∀ {xs : List AbsId} {ys : List RegionVar}, xs.Nodup → ys.Nodup → xs.length = ys.length →
       ∀ {y : RegionVar}, y ∈ ys →
         (xs.zip ys).find? (fun p => p.1 == (lookupDagAbsId? (xs.zip ys) y).getD 0) =
@@ -1293,7 +1293,7 @@ private theorem find?_zip_fst_eq_of_mem_dag :
         exact ih hndX.2 hndY.2 hlen hy'
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem lookupDagAbsId?_some_of_mem_dag :
+theorem lookupDagAbsId?_some_of_mem_dag :
     ∀ {xs : List AbsId} {ys : List RegionVar}, xs.length = ys.length →
       ∀ {y : RegionVar}, y ∈ ys →
         ∃ id, lookupDagAbsId? (xs.zip ys) y = some id ∧ id = (lookupDagAbsId? (xs.zip ys) y).getD 0 := by
@@ -1343,7 +1343,7 @@ private theorem mem_of_mem_eraseDups_dag {α : Type _} [BEq α] [LawfulBEq α] :
   · cases h
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem outlivesChildrenFor_mem_regions {regions nestedInner : List RegionVar}
+theorem outlivesChildrenFor_mem_regions {regions nestedInner : List RegionVar}
     {outerOf : RegionVar → List RegionVar} {outlives : List (RegionVar × RegionVar)}
     {rl rs : RegionVar} (hrs : rs ∈ outlivesChildrenFor regions nestedInner outerOf outlives rl) :
     rs ∈ regions := by
@@ -1358,7 +1358,7 @@ private theorem outlivesChildrenFor_mem_regions {regions nestedInner : List Regi
   · cases hfm
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem dag_mainPairs_find?_helpers
+theorem dag_mainPairs_find?_helpers
     {absIds pipeIds : List AbsId} {regions nestedInner : List RegionVar}
     (hndR : regions.Nodup) (_hsub : ∀ r ∈ nestedInner, r ∈ regions) (hndNI : nestedInner.Nodup)
     (hlenA : absIds.length = regions.length) (hlenP : pipeIds.length = nestedInner.length)
@@ -1421,7 +1421,7 @@ private theorem shrFoldNested_filter_le_dag (shrs : List RetShrLeafDag) (p : Ret
       exact optQpLe_trans ih (optQpLe_add_right _ _)
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem foldAbsFrac_buildDagAbsList_eq {fd : FunDecl} {absIds pipeIds : List AbsId}
+theorem foldAbsFrac_buildDagAbsList_eq {fd : FunDecl} {absIds pipeIds : List AbsId}
     {outerOf : RegionVar → List RegionVar} {outlives : List (RegionVar × RegionVar)}
     {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
     {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
@@ -1536,7 +1536,7 @@ private theorem foldAbsFrac_buildDagAbsList_eq {fd : FunDecl} {absIds pipeIds : 
     rw [List.filter_eq_self.mpr fun x hx => List.contains_iff_mem.mpr (hin_regs x hx)]))
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem nestedMutInnerDataTysAtDag_eq_nil_of_hasNonStaticMutBorrows_false {r : RegionVar} :
+theorem nestedMutInnerDataTysAtDag_eq_nil_of_hasNonStaticMutBorrows_false {r : RegionVar} :
     ∀ {τ : Ty}, τ.staticShapeOk = Bool.true → τ.hasNonStaticMutBorrows = Bool.false →
       τ.nestedMutInnerDataTysAtDag r = []
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
@@ -1558,7 +1558,7 @@ private theorem nestedMutInnerDataTysAtDag_eq_nil_of_hasNonStaticMutBorrows_fals
       nestedMutInnerDataTysAtDag_eq_nil_of_hasNonStaticMutBorrows_false hsh.2 h.2]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem directMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar}
+theorem directMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar}
     (hr_ns : r ≠ staticRegion) :
     ∀ {τ : Ty}, τ.hasNonStaticMutBorrows = Bool.false → τ.directMutDataTysAt r = []
   | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .unsafeCell _, _
@@ -1577,7 +1577,7 @@ private theorem directMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r
       directMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag hr_ns h.2]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem projMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar}
+theorem projMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar}
     (hr_ns : r ≠ staticRegion) :
     ∀ {τ : Ty}, τ.staticShapeOk = Bool.true → τ.hasNonStaticMutBorrows = Bool.false →
       τ.projMutDataTysAt r = []
@@ -1594,7 +1594,7 @@ private theorem projMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r :
       projMutDataTysAt_eq_nil_of_hasNonStaticMutBorrows_false_dag hr_ns hsh.2 h.2]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem llbcMutProjSlotsAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar}
+theorem llbcMutProjSlotsAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar}
     (hr_ns : r ≠ staticRegion)
     {τ : Ty} {v_llbc : LLBC.Val} (hsh : τ.staticShapeOk = Bool.true)
     (h : τ.hasNonStaticMutBorrows = Bool.false) :
@@ -1615,7 +1615,7 @@ private theorem llbcMutProjSlotsAt_eq_nil_of_hasNonStaticMutBorrows_false_dag {r
     cases v_llbc <;> simp [llbcMutProjSlotsAt, hg]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem llbcDagParamMutSlotsSym_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar} :
+theorem llbcDagParamMutSlotsSym_eq_nil_of_hasNonStaticMutBorrows_false_dag {r : RegionVar} :
     ∀ {τ : Ty} {v : Val} {v_llbc : LLBC.Val},
       τ.staticShapeOk = Bool.true → τ.hasNonStaticMutBorrows = Bool.false →
         llbcDagParamMutSlotsSym r τ v v_llbc = []
@@ -1704,7 +1704,7 @@ private theorem hasNonStaticMutSignature_false_src_eq_tgt_dag
   simp
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem activeLoanMutTys_eq_nil_of_containsLoanMut_false
+theorem activeLoanMutTys_eq_nil_of_containsLoanMut_false
     (v : Val) (hcm : ∀ ℓ, v.containsLoanMut ℓ = Bool.false) : activeLoanMutTys v = [] := by
   induction v with
   | loanMut ℓ _ => have := hcm ℓ; simp [Val.containsLoanMut] at this
@@ -1785,7 +1785,7 @@ private theorem retShrLeafDag_v_in_clean {Ω_n : State} {τ : Ty} {v_out : Val}
     exact ⟨hcl.1, activeBorrowMutTys_eq_nil_of_clean_dag hunf, fun σ hcs =>
       let ⟨s, hs, hseq⟩ := hcl.2 σ hcs; hseq ▸ hsy_info s hs⟩
 
-private theorem filterMap_pair_snd_flatMap {α β : Type _} (L : List α)
+theorem filterMap_pair_snd_flatMap {α β : Type _} (L : List α)
     (lookup : α → Option β) (f : α → List DataTy) (g : α → List DataTy)
     (hlk : ∀ a ∈ L, (lookup a).isSome = Bool.true)
     (hfg : ∀ a ∈ L, f a = g a) :
@@ -3042,7 +3042,7 @@ private theorem dag_main_shr_entails_helpers
   exact ⟨hps_in', hps_out', hqreq_dom, hfout_dom, hshrs_perm, hall_shrs_perm,
     hmap_shrs', hmap_inShrs, hS_shrs_f, hS_in_f⟩
 
-private theorem bigSepL_mem_conseq {α : Type _} {P Q : α → IProp GF} :
+theorem bigSepL_mem_conseq {α : Type _} {P Q : α → IProp GF} :
     ∀ {xs : List α}, (∀ x ∈ xs, P x ⊢ Q x) → ([∗list] x ∈ xs, P x) ⊢ ([∗list] x ∈ xs, Q x)
   | [], _ => .rfl
   | x :: xs, h => by
@@ -3194,7 +3194,7 @@ private theorem wellTypedArgDag_projInputs_containsLoan {Ω : State} {regions : 
     exact .inl ⟨_, hloan, by simp [Val.containsLoan]⟩
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem wellTypedArgsDag_projInputs_containsLoan {Ω : State} {regions : List RegionVar} :
+theorem wellTypedArgsDag_projInputs_containsLoan {Ω : State} {regions : List RegionVar} :
     ∀ {vs : List Val} {τs : List Ty},
       WellTypedArgsDag Ω regions vs τs →
       ∀ {v : Val}, v ∈ vs → ∀ {ℓ : Loan}, v.containsLoan ℓ = Bool.true →
@@ -3253,7 +3253,7 @@ private theorem valShrNodes_false_of_no_findSharedLoan? :
     intro _ _ _ hn; cases hn
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem valShrTriples_false_of_no_findSharedLoan? :
+theorem valShrTriples_false_of_no_findSharedLoan? :
     ∀ {w : Val}, (∀ ℓ, w.findSharedLoan? ℓ = none) → ∀ ℓs p ℓ, ¬ valShrTriples w ℓs p ℓ := by
   intro w
   induction w with
@@ -3278,7 +3278,7 @@ private theorem valShrTriples_false_of_no_findSharedLoan? :
     intro _ _ _ _ ht; cases ht
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] in
-private theorem perm_buildDagAbsList_main_vals_symBs
+theorem perm_buildDagAbsList_main_vals_symBs
     {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
     {outerOf : RegionVar → List RegionVar} {outlives : List (RegionVar × RegionVar)}
     {pipeProjs mainProjs : RegionVar → List AbsProj}
@@ -3629,7 +3629,7 @@ private theorem dag_pipe_entry_entails
   rw [outerRegionsOfInnerDagTys_eq_fd]
   iexact Hpipe
 
-private theorem dag_main_of_specs
+theorem dag_main_of_specs
     {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {E : CoPset}
     {L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym' : SymCtx}
@@ -3784,7 +3784,7 @@ private theorem dag_main_of_specs
     (concreteAbsInterpDagMainG_pureShr (E := E) hwaits hpure hpipe_edge hfa_outlIn hfa_outlIn_shr
       hcons_eq hfa_nestOut_shr hfa_outlOut_shr hno_pend_all hps_in' hps_out' hshrs_perm
       hall_shrs_perm hmap_shrs hmap_inShrs hS_shrs_f hS_in_f)
-    (fun mainIns nestedIns Φ_panic Ψ ls_in hlen hnd hcov => by
+    (fun mainIns nestedIns Φ_fail Ψ ls_in hlen hnd hcov => by
       iintro ⟨Hfun_conc, Hwp, Hmut, Hpmut, Hch, Hch_shr, Hshr, Hpsi⟩
       icases (concreteAbsInterpDagMainG_mutRun_prep (ctx' := ctx') (srcSlotTys := srcSlotTys) (b_main := b_main)
         hwaits hpipe_edge hfa_outlIn hfa_outlIn_shr hno_pend_all hfa_loans hlen_loans hlen_projLoans
@@ -3796,10 +3796,10 @@ private theorem dag_main_of_specs
       let tgtTys := A.allOutSlotData.map Prod.snd ++ A.childOutTys
       let postWrap : List DataVal → IProp GF := fun outVals =>
         if srcTys == tgtTys then Ψ outVals
-        else LeanDev.ITree.Iris.wpMWith E Φ_panic
+        else LeanDev.ITree.Iris.wpMWithFail E Φ_fail
           (_root_.LeanDev.ITree.ITree.ret (E := _root_.LeanDev.ITree.BaseE ⊕ₑ Eff)
             (flattenDataValsToTys srcTys tgtTys outVals)) Ψ
-      ihave Hfun1 := Hfun_conc $$ %mainIns %nestedIns %Φ_panic %postWrap %hlen_ins' Hwp'
+      ihave Hfun1 := Hfun_conc $$ %mainIns %nestedIns %Φ_fail %postWrap %hlen_ins' Hwp'
       ihave Hfun2 := Hfun1 $$ Hmut Hpmut_c Hrem_c HremShr_c
       imod Hfun2 $$ HoutlIn_c HoutlShr_c Htok_in Hcp_in with
         ⟨%outVals, %hlen_out, HΨ_w, Hbm_c, Hpm_c, Hres_c, Hnest_out, HnestShr_out, Houtl_out, HoutlShr_out,
@@ -3859,7 +3859,7 @@ private theorem list_nodup_count_le_one_dag {α : Type _} [DecidableEq α] :
       simp [List.count_eq_zero.mpr hnd.1]
     · simp [beq_false_of_ne hax, ih]
 
-private theorem list_filter_contains_length_eq_dag {rs ni : List RegionVar}
+theorem list_filter_contains_length_eq_dag {rs ni : List RegionVar}
     (hndR : rs.Nodup) (hsub : ∀ r ∈ ni, r ∈ rs) (hndNI : ni.Nodup) :
     (rs.filter (fun r => ni.contains r)).length = ni.length := by
   refine List.Perm.length_eq (List.perm_iff_count.mpr fun r => ?_)
@@ -3876,7 +3876,7 @@ private theorem list_filter_contains_length_eq_dag {rs ni : List RegionVar}
       hr (List.contains_iff_mem.mp (List.mem_filter.mp hm).2)
     rw [List.count_eq_zero.mpr hnmF, List.count_eq_zero.mpr hr]
 
-private theorem mem_pairRegionsWithDagBacks_flag {E : LeanDev.ITree.Effect} :
+theorem mem_pairRegionsWithDagBacks_flag {E : LeanDev.ITree.Effect} :
     ∀ (rs ni : List RegionVar) (bs : List (BackClosure E)) {entry},
       entry ∈ pairRegionsWithDagBacks rs ni bs → entry.2.1 = ni.contains entry.1
   | [], _, _, _, h => by cases h
@@ -3901,7 +3901,7 @@ private theorem mem_pairRegionsWithDagBacks_flag {E : LeanDev.ITree.Effect} :
         · exact (Bool.eq_false_iff.mpr hnc).symm
         · exact mem_pairRegionsWithDagBacks_flag rs ni bs1 htl
 
-private theorem mem_pairRegionsWithDagBacks_default {E : LeanDev.ITree.Effect} :
+theorem mem_pairRegionsWithDagBacks_default {E : LeanDev.ITree.Effect} :
     ∀ (rs : List RegionVar) {entry : RegionVar × Bool × List (BackClosure E)},
       entry ∈ pairRegionsWithDagBacks rs []
         (rs.flatMap fun r => if ([] : List RegionVar).contains r then [unitBackITreeNested, unitBackITreeNested] else [unitBackITreeNested]) →
@@ -3915,7 +3915,7 @@ private theorem mem_pairRegionsWithDagBacks_default {E : LeanDev.ITree.Effect} :
     · obtain ⟨h1, h2⟩ := mem_pairRegionsWithDagBacks_default rs htl
       exact ⟨.tail _ h1, h2⟩
 
-private theorem containsLoanShr_false_of_findSharedLoan?_none_dag {ℓ : Loan} :
+theorem containsLoanShr_false_of_findSharedLoan?_none_dag {ℓ : Loan} :
     ∀ (z : Val), z.findSharedLoan? ℓ = none → z.containsLoanShr ℓ = Bool.false := by
   intro z
   induction z with
@@ -3987,7 +3987,7 @@ private theorem retUnfoldedValMatchDag_noLoanMut_dag
     simp [Val.containsLoanMut, retUnfoldedValMatchDag_noLoanMut_dag h0,
       retUnfoldedValMatchDag_noLoanMut_dag h1]
 
-private theorem activeBorrowsMutData_eq_nil_of_activeBorrowMutTys_eq_nil :
+theorem activeBorrowsMutData_eq_nil_of_activeBorrowMutTys_eq_nil :
     ∀ v : Val, activeBorrowMutTys v = [] → Val.activeBorrowsMutData v = []
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _
   | .sym _ _ | .symB _ _ | .ignored _ => fun _ => rfl
@@ -4001,7 +4001,7 @@ private theorem activeBorrowsMutData_eq_nil_of_activeBorrowMutTys_eq_nil :
   | .borrowMut _ _ => fun h => by simp [activeBorrowMutTys] at h
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem evalOp_containsLoan_sub_dag {m : SymMode} {Ω₀ Ω₁ : State}
+theorem evalOp_containsLoan_sub_dag {m : SymMode} {Ω₀ Ω₁ : State}
     {op : Operand} {v : Val} (hev : EvalOp m Ω₀ op v Ω₁)
     {ℓ : Loan} (hc : Ω₀.containsLoan ℓ) :
     Ω₁.containsLoan ℓ ∨ v.containsLoan ℓ = Bool.true := by
@@ -4026,7 +4026,7 @@ private theorem evalOp_containsLoan_sub_dag {m : SymMode} {Ω₀ Ω₁ : State}
     · exact .inr (by simp [Val.containsLoan, h2])
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem instSigDag_unpack {Ω : State} {regions : List RegionVar}
+theorem instSigDag_unpack {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
     {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs} {v_out : Val}
     (hinst : InstSigDag Ω regions paramTys argVals retTy outlives As v_out) :
@@ -4087,7 +4087,7 @@ theorem dag_call_post_hook (prog : Prog) :
   intro R γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
     fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool'' ls_pool
     Ω₀ Ω_n Ω_abs Ω' ρ₀ ρ_anon dest fnName args fd argVals As v_out v_p h u k
-    arg_pls arg_llbcs arg_hvs vs_ret dv_p envInShrs poolInShrs symShrs allShrs Φ_panic Ψ
+    arg_pls arg_llbcs arg_hvs vs_ret dv_p envInShrs poolInShrs symShrs allShrs Φ_fail Ψ _Ψ_unw
     hfn hlen_pls _paramTys _inShrs _idx _hsub hnd_prog hctx₀ hwf₀ henv hstep_n hL_ext_dom0 hpin₀ habs_n hndR
     hparams_regs hret_regs hparams_noRef hpure hargs hinst habs hres hlook hoverwrite hupd hfresh
     hsize_p hsize_v henvTys heq_out heq_p heq_bor hchild_call hedge_call hnoPureShr
@@ -4230,7 +4230,7 @@ theorem dag_call_post_hook (prog : Prog) :
             (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
           LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
           rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-          (|={E}=> _idx.Ψ_itree (hv_ret, if fd.hasNonStaticMutSignature then backHVs else [])) ∗
+          (|={E}=> _idx.Ψ_itree (.inl (hv_ret, if fd.hasNonStaticMutSignature then backHVs else []))) ∗
           ([∗list] entry ∈ pairRegionsWithDagBacks fd.regions nestedInner
               (if fd.hasNonStaticMutSignature then backHVs else
                 fd.regions.flatMap fun r =>
@@ -5124,13 +5124,13 @@ theorem dag_call_post_hook (prog : Prog) :
       iintro ⟨%hback_m, Hm⟩
       iapply (hmain_ent ρ_abs r hr bm hback_m)
       iexact Hm
-    ihave Hwp_it' : LeanDev.ITree.Iris.wpMWith E Φ_panic
+    ihave Hwp_it' : LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
           (fun ρ_sym => LeanDev.ITree.ITree.bind
             (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
             fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
           ρ_backs) Ψ $$ [Hwp_it]
-    · dsimp only [_idx]
+    · dsimp only [_idx, runCallDagOkBranch]
       simp only [hms, hbind_for, ↓reduceIte]
       iexact Hwp_it
     let pipePredG : RegionVar → BackClosure Eff → IProp GF := fun r bp =>
@@ -5229,7 +5229,7 @@ theorem dag_call_post_hook (prog : Prog) :
       (ρ_n := ρ_anon) (ρ_abs := ρ_abs) (ρ_backs := ρ_backs)
       (regions := fd.regions) (As := As) (A_in := A_in) (A_out := A_out) (P_out := P_out)
       (vs_ret := vs_ret) (hv_ret := hv_ret) (dv_p := dv_p) (newEdges := [])
-      (k := k) (Φ_panic := Φ_panic) (Ψ := Ψ)
+      (k := k) (Φ_fail := Φ_fail) (Ψ := Ψ)
       UniversalNestedCtxWF hCtxWF' henv hstep_n
       hρ_backs_prog hρ_backs_sym hρ_backs_anon hρ_backs_back_old
       hρ_anon_peek habs_n_wf habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
@@ -5349,13 +5349,13 @@ theorem dag_call_post_hook (prog : Prog) :
       rw [getBack_bindValSyms, hgb, hbm_nil]
       simp only [hchild_m, hsrc_tgt, beq_self_eq_true, ↓reduceIte]
       rfl
-    ihave Hwp_it' : LeanDev.ITree.Iris.wpMWith E Φ_panic
+    ihave Hwp_it' : LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
           (fun ρ_sym => LeanDev.ITree.ITree.bind
             (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
             fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
           ρ_backs) Ψ $$ [Hwp_it]
-    · dsimp only [_idx]
+    · dsimp only [_idx, runCallDagOkBranch]
       simp only [hmf, Bool.false_eq_true, ↓reduceIte]
       iexact Hwp_it
     let pipePredD : RegionVar → BackClosure Eff → IProp GF := fun r bp =>
@@ -5435,7 +5435,7 @@ theorem dag_call_post_hook (prog : Prog) :
       (ρ_n := ρ_anon) (ρ_abs := ρ_abs) (ρ_backs := ρ_backs)
       (regions := fd.regions) (As := As) (A_in := A_in) (A_out := A_out) (P_out := P_out)
       (vs_ret := vs_ret) (hv_ret := hv_ret) (dv_p := dv_p) (newEdges := [])
-      (k := k) (Φ_panic := Φ_panic) (Ψ := Ψ)
+      (k := k) (Φ_fail := Φ_fail) (Ψ := Ψ)
       UniversalNestedCtxWF hCtxWF' henv hstep_n
       hρ_backs_prog hρ_backs_sym hρ_backs_anon hρ_backs_back_old
       hρ_anon_peek habs_n_wf habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v

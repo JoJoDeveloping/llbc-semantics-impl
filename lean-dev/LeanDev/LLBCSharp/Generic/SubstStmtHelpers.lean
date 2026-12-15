@@ -22,7 +22,7 @@ private def translateValCoreITree {E : Effect}
   | .lit l => some (fun _ => .ret (.lit (LLBCSharp.evalLitData l)))
   | .rawPtr bi off _ => some (fun _ => .ret (.rawPtr bi off))
   | .sym σ _ | .symB σ _ =>
-    some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+    some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
   | .pair v₀ v₁ =>
     match translateValCoreITree chase v₀, translateValCoreITree chase v₁ with
     | some f₀, some f₁ =>
@@ -336,6 +336,7 @@ def lowerReorgGenCont {E : Effect.{0}} {R : Type} (tps : List TyParamDecl) (θ :
   | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => fun k => k
   | _, _, .dropStaticMut _ _ _ _ _ _ _ _ _ _ _ _ => fun k => k
   | _, _, .dropStaticLoanMut _ _ _ _ _ _ _ _ _ => fun k => k
+  | _, _, .dropStaticLoanShr .. => fun k => k
   | _, _, .freezeStatic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => fun k => k
   | _, _, .clearStaticAbs _ _ _ _ _ _ _ _ _ => fun k => k
 
@@ -363,6 +364,7 @@ def ReorgGen.shrReleasesOk (tps : List TyParamDecl) (θ : TySubst) :
   | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => True
   | _, _, .dropStaticMut _ _ _ _ _ _ _ _ _ _ _ _ => True
   | _, _, .dropStaticLoanMut _ _ _ _ _ _ _ _ _ => True
+  | _, _, .dropStaticLoanShr .. => True
   | _, _, .freezeStatic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => True
   | _, _, .clearStaticAbs _ _ _ _ _ _ _ _ _ => True
 
@@ -1584,6 +1586,7 @@ theorem reorgGen_subst_itree_comp {E : Effect} {R : Type} {tps : List TyParamDec
       (substGStateWith_not_containsBorrowMut false (fun _ => 0) tps θ (fun h => by cases h) hnoBor)
       hfresh_c
       (hAc_id ▸ substGStateWith_uniqueAbsAt false (fun _ => 0) tps θ huniq)
+  | _, _, .dropStaticLoanShr .., _, hns, _, _ => False.elim hns
   | Ω, _, .freezeStatic (Ω₁ := Ω₁) (ℓ_leak := ℓ_leak) (ℓ_s := ℓ_s) (v_plain := v_plain)
       (A := A) (τ := τ) (pre := pre) (suf := suf)
       hlook hnotInBor hnotInAbs hplain hty hupd hnoBorMut hA hnotImp hregs hprojs hnoImpStatic
@@ -1743,7 +1746,7 @@ theorem symEvalStmtGen_postReorg_lower {E : Effect} {R : Type} {prog : LLBCSharp
     rcases hmem with ⟨⟨r', Ω₁⟩, hmem₁, hEq⟩
     cases hEq
     obtain ⟨Ω₀', h, hmem₀, her, hns, hshr⟩ := hback r' Ω₁ hmem₁
-    have hre := reorgGen_subst_itree_comp (E := E) (R := R) hval h her hns hshr (fun _ => ITree.panic)
+    have hre := reorgGen_subst_itree_comp (E := E) (R := R) hval h her hns hshr (fun _ => ITree.ub)
     exact ⟨substGState tps θ Ω₀', _, _, List.mem_map.mpr ⟨(r', Ω₀'), hmem₀, rfl⟩, hre⟩
 
 /-! ## Section 3: `envTypesPreserved`, `substSym`, `ErasedAbsEmptyVals`, and Single-Step Lowering -/
@@ -2156,8 +2159,16 @@ theorem symEvalStmtGen_panic_lower {E : Effect} {R : Type} {prog : LLBCSharp.Pro
     {fnEnv : LLBCSharp.FnEnv E} (tps : List TyParamDecl) (θ : TySubst)
     (Ω : GState) (k : LLBCSharp.ContITree E R) :
     LLBCSharp.SymEvalStmtITree prog fnEnv (substGState tps θ Ω)
-      (substGStmtSym θ .panic) [(.panic, substGState tps θ Ω)] [k] (fun _ => ITree.panic) :=
+      (substGStmtSym θ .panic) [(.panic, substGState tps θ Ω)] [k] k :=
   LLBCSharp.SymEvalStmtITree.panic (substGState tps θ Ω) k
+
+/-- Lower `SymEvalStmtGen.abort`. -/
+theorem symEvalStmtGen_abort_lower {E : Effect} {R : Type} {prog : LLBCSharp.Prog}
+    {fnEnv : LLBCSharp.FnEnv E} (tps : List TyParamDecl) (θ : TySubst)
+    (Ω : GState) :
+    LLBCSharp.SymEvalStmtITree prog fnEnv (R := R) (substGState tps θ Ω)
+      (substGStmtSym θ .abort) [] [] (fun _ => ITree.abort) :=
+  LLBCSharp.SymEvalStmtITree.abort (substGState tps θ Ω)
 
 /-- Lower `SymEvalStmtGen.brk`. -/
 theorem symEvalStmtGen_brk_lower {E : Effect} {R : Type} {prog : LLBCSharp.Prog}
@@ -2390,7 +2401,7 @@ theorem symEvalStmtGen_callSymbolic_lower {E : Effect} {R : Type} {prog : LLBCSh
     (hflat_tvar : ∀ tp ∈ tps, SubstInstSig.flatTvarShapeOk false (LLBCSharp.toSymbolicTy (θ tp.id)) = true)
     (htvar_ns : ∀ tp ∈ tps, (LLBCSharp.toSymbolicTy (θ tp.id)).noNestedMutInSum = true)
     {Ω₀ Ω_n Ω_abs Ω' : GState} {dest : GPlace} {fnName : LLBC.FunName}
-    {args : List GOperand} {sig : GFunSig} {tyInst : TyVar → GTy}
+    {args : List GOperand} {onUnwind : GStmt} {sig : GFunSig} {tyInst : TyVar → GTy}
     {regMap : LLBC.RegionVar → LLBC.RegionVar}
     {argVals : List GVal} {newAbs : List GRegionAbs} {v_out v_p : GVal} {u : LLBCSharp.Unnamed}
     {fd : LLBCSharp.FunDecl}
@@ -2439,7 +2450,7 @@ theorem symEvalStmtGen_callSymbolic_lower {E : Effect} {R : Type} {prog : LLBCSh
     let keepIds := (newAbs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId
     let newAbs_c := newAbs.filterMap (substGRegionAbs? tps θ keepIds)
     LLBCSharp.SymEvalStmtITree prog fnEnv (substGState tps θ Ω₀)
-      (substGStmtSym θ (.call dest fnName args))
+      (substGStmtSym θ (.call dest fnName args onUnwind))
       [(.unit, substGState tps θ (Ω'.setIdent (.unnamed u) v_p))] [k]
       (LLBCSharp.applyCallSymbolicITree fnEnv (substGState tps θ Ω₀) (substGPlaceSym θ dest)
         fnName (args.map (substGOperandSym θ)) fd newAbs_c (substGVal θ v_out) (substGVal θ v_p) u k) ∧
@@ -2527,8 +2538,9 @@ theorem symEvalStmtGen_callSymbolic_lower {E : Effect} {R : Type} {prog : LLBCSh
   have hover_c' : (substGVal θ v_p).canOverwriteInAssign = true := hover_c
   have hupd_c' : (substGState tps θ Ω_abs).update hc (substGVal θ v_out) =
       some (substGState tps θ Ω') := hupd_c
-  have hcall_eq : substGStmtSym θ (.call dest fnName args) =
-      LLBCSharp.Stmt.call (substGPlaceSym θ dest) fnName (args.map (substGOperandSym θ)) := by
+  have hcall_eq : substGStmtSym θ (.call dest fnName args onUnwind) =
+      LLBCSharp.Stmt.call (substGPlaceSym θ dest) fnName (args.map (substGOperandSym θ))
+        (substGStmtSym θ onUnwind) := by
     simp [substGStmtSym, substGStmt, LLBCSharp.toSymbolicStmt, Function.comp_def]
   refine ⟨?_, her_post⟩
   rw [hcall_eq, substGState_setIdent]

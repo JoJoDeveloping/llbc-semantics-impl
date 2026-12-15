@@ -114,7 +114,7 @@ private theorem pureCaller_adequate_of_wp
       ⊢@{IProp LLBC.Iris.LLBCS}
         ITree.Iris.wp MagicSpecs.empty ⊤
           (mainSem (fun nm => if nm == callee.decl.name then some f_sem_callee else none) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
     let lp := pureCallerLinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -125,7 +125,7 @@ private theorem pureCaller_adequate_of_wp
   have hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem := by
     intro fd hfd
-    simp only [lp, pureCallerLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [lp, pureCallerLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv, hne.symm], ?_⟩
@@ -176,7 +176,7 @@ private theorem pureCallerDag_adequate_of_wp
       ⊢@{IProp LLBC.Iris.LLBCS}
         ITree.Iris.wp MagicSpecs.empty ⊤
           (mainSem (fun nm => if nm == callee.decl.name then some f_sem_callee else none) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
     let lp := pureCallerLinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -187,7 +187,7 @@ private theorem pureCallerDag_adequate_of_wp
   have hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem := by
     intro fd hfd
-    simp only [lp, pureCallerLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [lp, pureCallerLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, pureCallerLinkedProg, LinkedProgNested.fnEnv, hne.symm], ?_⟩
@@ -223,7 +223,8 @@ theorem mainIdInt_adequate (f_sem_id : FnSem EmptyE)
       (mainIdIntLinkedProg f_sem_id).fnEnv idIntSafeDecl.toSymbolicFunDecl f_sem_id)
     (hwp_id : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_id [.lit (.int v)]) (fun r => iprop(⌜r.1 = .lit (.int v)⌝))) :
+        wpPure ⊤ (f_sem_id [.lit (.int v)])
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int v)) (fun _ => False)⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_int" [])
       (initPLProgRtState (mainIdIntLinkedProg f_sem_id).toPLProg)
@@ -239,12 +240,13 @@ theorem mainIdInt_adequate (f_sem_id : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .lit (.int 42)⌝)))
+    (Φ₁ := fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 42)) (fun _ => False)⌝)))
   · iintro %res %hres
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres
-    subst hres
-    step_wp_itree
+    rcases res with ⟨rv, bs⟩ | pbs
+    · dsimp only at hres
+      subst hres
+      step_wp_itree
+    · cases hres
   · iapply (hwp_id 42)
 
 def mainIdMutIntLinkedProg (f_sem_id : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -256,10 +258,11 @@ theorem mainIdMutInt_adequate (f_sem_id : FnSem EmptyE)
       (mainIdMutIntLinkedProg f_sem_id).fnEnv idMutIntSafeDecl.toSymbolicFunDecl f_sem_id)
     (hwp_id : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_id [.lit (.int v)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_id [.lit (.int v)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .lit (.int v)⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
-            (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun outs => iprop(⌜outs = [.lit (.int z)]⌝)))))) :
+            (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun outs => iprop(⌜outs = [.lit (.int z)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_mut_int" [])
       (initPLProgRtState (mainIdMutIntLinkedProg f_sem_id).toPLProg)
@@ -275,21 +278,24 @@ theorem mainIdMutInt_adequate (f_sem_id : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .lit (.int 10)⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .lit (.int 10)⌝ ∗
       ∃ back, ⌜r.2 = [back]⌝ ∗
-        (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun outs => iprop(⌜outs = [.lit (.int z)]⌝))))))
-  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hback $$ %(42 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 42)]⌝))) $$ [] Hback
-    iintro %outs %houts
-    subst houts
-    step_wp_itree
+        (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun outs => iprop(⌜outs = [.lit (.int z)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hback $$ %(42 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 42)]⌝))) $$ [] Hback
+      iintro %outs %houts
+      subst houts
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_id 10)
 
 def mainSwapIntLinkedProg (f_sem_swap : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -301,11 +307,12 @@ theorem mainSwapInt_adequate (f_sem_swap : FnSem EmptyE)
       (mainSwapIntLinkedProg f_sem_swap).fnEnv swapIntSafeDecl.toSymbolicFunDecl f_sem_swap)
     (hwp_swap : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_swap [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_swap [.lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int vy)) (.lit (.int vx))⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
             (∀ (wx : Int) (wy : Int), wpPure ⊤ (back [.lit (.int wx), .lit (.int wy)])
-              (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_int" [])
       (initPLProgRtState (mainSwapIntLinkedProg f_sem_swap).toPLProg)
@@ -321,22 +328,25 @@ theorem mainSwapInt_adequate (f_sem_swap : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
       ∃ back, ⌜r.2 = [back]⌝ ∗
         (∀ (wx : Int) (wy : Int), wpPure ⊤ (back [.lit (.int wx), .lit (.int wy)])
-          (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝))))))
-  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hback $$ %(100 : Int) %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 100)]⌝))) $$ [] Hback
-    iintro %outs %houts
-    subst houts
-    step_wp_itree
+          (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hback $$ %(100 : Int) %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 100)]⌝))) $$ [] Hback
+      iintro %outs %houts
+      subst houts
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_swap 10 20)
 
 def mainSwapMutIntLinkedProg (f_sem_swap : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -348,7 +358,7 @@ theorem mainSwapMutInt_adequate (f_sem_swap : FnSem EmptyE)
       (mainSwapMutIntLinkedProg f_sem_swap).fnEnv swapMutIntSafeDecl.toSymbolicFunDecl f_sem_swap)
     (hwp_swap : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_swap [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_swap [.lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int vy)) (.lit (.int vx))⌝ ∗
           ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
             (∀ (u₀ : Int) (u₁ : Int), wpPure ⊤ (b₀ [.lit (.int u₀), .lit (.int u₁)])
@@ -356,7 +366,8 @@ theorem mainSwapMutInt_adequate (f_sem_swap : FnSem EmptyE)
             (∀ (p₀ : Int) (p₁ : Int) (c₀ : Int) (c₁ : Int), wpPure ⊤ (b_pipe [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀), .lit (.int c₁)])
               (fun outs => iprop(⌜outs = [.lit (.int p₁), .lit (.int p₀)]⌝))) ∗
             (∀ (wx : Int) (wy : Int), wpPure ⊤ (b_main [.lit (.int wx), .lit (.int wy)])
-              (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_mut_int" [])
       (initPLProgRtState (mainSwapMutIntLinkedProg f_sem_swap).toPLProg)
@@ -372,41 +383,44 @@ theorem mainSwapMutInt_adequate (f_sem_swap : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
       ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
         (∀ (u₀ : Int) (u₁ : Int), wpPure ⊤ (b₀ [.lit (.int u₀), .lit (.int u₁)])
           (fun outs => iprop(⌜outs = [.lit (.int u₁), .lit (.int u₀), .lit (.int u₀), .lit (.int u₁)]⌝))) ∗
         (∀ (p₀ : Int) (p₁ : Int) (c₀ : Int) (c₁ : Int), wpPure ⊤ (b_pipe [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀), .lit (.int c₁)])
           (fun outs => iprop(⌜outs = [.lit (.int p₁), .lit (.int p₀)]⌝))) ∗
         (∀ (wx : Int) (wy : Int), wpPure ⊤ (b_main [.lit (.int wx), .lit (.int wy)])
-          (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝))))))
-  · iintro %res ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₀ $$ %(100 : Int) %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 100), .lit (.int 100), .lit (.int 200)]⌝)))
-      $$ [Hb_pipe Hb_main] Hb₀
-    iintro %outs₀ %houts₀
-    subst houts₀
-    step_wp_itree
-    wp_bind
-    ispecialize Hb_pipe $$ %(200 : Int) %(100 : Int) %(100 : Int) %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [Hb_main] Hb_pipe
-    iintro %outs₁ %houts₁
-    subst houts₁
-    step_wp_itree
-    wp_bind
-    ispecialize Hb_main $$ %(100 : Int) %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 100)]⌝))) $$ [] Hb_main
-    iintro %outs₂ %houts₂
-    subst houts₂
-    step_wp_itree
+          (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₀ $$ %(100 : Int) %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 100), .lit (.int 100), .lit (.int 200)]⌝)))
+        $$ [Hb_pipe Hb_main] Hb₀
+      iintro %outs₀ %houts₀
+      subst houts₀
+      step_wp_itree
+      wp_bind
+      ispecialize Hb_pipe $$ %(200 : Int) %(100 : Int) %(100 : Int) %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [Hb_main] Hb_pipe
+      iintro %outs₁ %houts₁
+      subst houts₁
+      step_wp_itree
+      wp_bind
+      ispecialize Hb_main $$ %(100 : Int) %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 100)]⌝))) $$ [] Hb_main
+      iintro %outs₂ %houts₂
+      subst houts₂
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_swap 10 20)
 
 def mainChooseIntLinkedProg (f_sem_choose : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -418,11 +432,12 @@ theorem mainChooseInt_adequate (f_sem_choose : FnSem EmptyE)
       (mainChooseIntLinkedProg f_sem_choose).fnEnv chooseIntSafeDecl.toSymbolicFunDecl f_sem_choose)
     (hwp_choose : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx : Int) (vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_choose [.lit (.bool true), .lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_choose [.lit (.bool true), .lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .lit (.int vx)⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
             (∀ w : Int, wpPure ⊤ (back [.lit (.int w)])
-              (fun outs => iprop(⌜outs = [.lit (.int w), .lit (.int vy)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.lit (.int w), .lit (.int vy)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_int" [])
       (initPLProgRtState (mainChooseIntLinkedProg f_sem_choose).toPLProg)
@@ -438,22 +453,25 @@ theorem mainChooseInt_adequate (f_sem_choose : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .lit (.int 10)⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .lit (.int 10)⌝ ∗
       ∃ back, ⌜r.2 = [back]⌝ ∗
         (∀ w : Int, wpPure ⊤ (back [.lit (.int w)])
-          (fun outs => iprop(⌜outs = [.lit (.int w), .lit (.int 20)]⌝))))))
-  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hback $$ %(99 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 99), .lit (.int 20)]⌝))) $$ [] Hback
-    iintro %outs %houts
-    subst houts
-    step_wp_itree
+          (fun outs => iprop(⌜outs = [.lit (.int w), .lit (.int 20)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hback $$ %(99 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 99), .lit (.int 20)]⌝))) $$ [] Hback
+      iintro %outs %houts
+      subst houts
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_choose 10 20)
 
 def mainFMut2IntLinkedProg (f_sem_fmut2 : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -465,11 +483,12 @@ theorem mainFMut2Int_adequate (f_sem_fmut2 : FnSem EmptyE)
       (mainFMut2IntLinkedProg f_sem_fmut2).fnEnv fMut2IntSafeDecl.toSymbolicFunDecl f_sem_fmut2)
     (hwp_fmut2 : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx : Int) (vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_fmut2 [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_fmut2 [.lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int vx)) (.lit (.int vy))⌝ ∗
           ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
             (∀ wx : Int, wpPure ⊤ (b₀ [.lit (.int wx)]) (fun outs => iprop(⌜outs = [.lit (.int wx)]⌝))) ∗
-            (∀ wy : Int, wpPure ⊤ (b₁ [.lit (.int wy)]) (fun outs => iprop(⌜outs = [.lit (.int wy)]⌝)))))) :
+            (∀ wy : Int, wpPure ⊤ (b₁ [.lit (.int wy)]) (fun outs => iprop(⌜outs = [.lit (.int wy)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2_int" [])
       (initPLProgRtState (mainFMut2IntLinkedProg f_sem_fmut2).toPLProg)
@@ -485,29 +504,32 @@ theorem mainFMut2Int_adequate (f_sem_fmut2 : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
       ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
         (∀ wx : Int, wpPure ⊤ (b₀ [.lit (.int wx)]) (fun outs => iprop(⌜outs = [.lit (.int wx)]⌝))) ∗
-        (∀ wy : Int, wpPure ⊤ (b₁ [.lit (.int wy)]) (fun outs => iprop(⌜outs = [.lit (.int wy)]⌝))))))
-  · iintro %res ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₁ $$ %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200)]⌝))) $$ [Hb₀] Hb₁
-    iintro %outs₁ %houts₁
-    subst houts₁
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₀ $$ %(100 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100)]⌝))) $$ [] Hb₀
-    iintro %outs₀ %houts₀
-    subst houts₀
-    step_wp_itree
+        (∀ wy : Int, wpPure ⊤ (b₁ [.lit (.int wy)]) (fun outs => iprop(⌜outs = [.lit (.int wy)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₁ $$ %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200)]⌝))) $$ [Hb₀] Hb₁
+      iintro %outs₁ %houts₁
+      subst houts₁
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₀ $$ %(100 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100)]⌝))) $$ [] Hb₀
+      iintro %outs₀ %houts₀
+      subst houts₀
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_fmut2 10 20)
 
 def mainChooseMutIntLinkedProg (f_sem_choose : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -519,7 +541,7 @@ theorem mainChooseMutInt_adequate (f_sem_choose : FnSem EmptyE)
       (mainChooseMutIntLinkedProg f_sem_choose).fnEnv chooseMutIntSafeDecl.toSymbolicFunDecl f_sem_choose)
     (hwp_choose : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx : Int) (vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_choose [.lit (.bool false), .lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_choose [.lit (.bool false), .lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .lit (.int vy)⌝ ∗
           ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
             (∀ w : Int, wpPure ⊤ (b₀ [.lit (.int w)])
@@ -528,7 +550,8 @@ theorem mainChooseMutInt_adequate (f_sem_choose : FnSem EmptyE)
               (b_pipe [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀)])
               (fun outs => iprop(⌜outs = [.lit (.int p₁), .lit (.int p₀)]⌝))) ∗
             (∀ (wx : Int) (wy : Int), wpPure ⊤ (b_main [.lit (.int wx), .lit (.int wy)])
-              (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_mut_int" [])
       (initPLProgRtState (mainChooseMutIntLinkedProg f_sem_choose).toPLProg)
@@ -544,7 +567,7 @@ theorem mainChooseMutInt_adequate (f_sem_choose : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .lit (.int 20)⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .lit (.int 20)⌝ ∗
       ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
         (∀ w : Int, wpPure ⊤ (b₀ [.lit (.int w)])
           (fun outs => iprop(⌜outs = [.lit (.int 10), .lit (.int w), .lit (.int w)]⌝))) ∗
@@ -552,34 +575,37 @@ theorem mainChooseMutInt_adequate (f_sem_choose : FnSem EmptyE)
           (b_pipe [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀)])
           (fun outs => iprop(⌜outs = [.lit (.int p₁), .lit (.int p₀)]⌝))) ∗
         (∀ (wx : Int) (wy : Int), wpPure ⊤ (b_main [.lit (.int wx), .lit (.int wy)])
-          (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝))))))
-  · iintro %res ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₀ $$ %(99 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 10), .lit (.int 99), .lit (.int 99)]⌝)))
-      $$ [Hb_pipe Hb_main] Hb₀
-    iintro %outs₀ %houts₀
-    subst houts₀
-    step_wp_itree
-    wp_bind
-    ispecialize Hb_pipe $$ %(10 : Int) %(99 : Int) %(99 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 99), .lit (.int 10)]⌝))) $$ [Hb_main] Hb_pipe
-    iintro %outs₁ %houts₁
-    subst houts₁
-    step_wp_itree
-    wp_bind
-    ispecialize Hb_main $$ %(99 : Int) %(10 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 10), .lit (.int 99)]⌝))) $$ [] Hb_main
-    iintro %outs₂ %houts₂
-    subst houts₂
-    step_wp_itree
+          (fun outs => iprop(⌜outs = [.lit (.int wy), .lit (.int wx)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₀ $$ %(99 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 10), .lit (.int 99), .lit (.int 99)]⌝)))
+        $$ [Hb_pipe Hb_main] Hb₀
+      iintro %outs₀ %houts₀
+      subst houts₀
+      step_wp_itree
+      wp_bind
+      ispecialize Hb_pipe $$ %(10 : Int) %(99 : Int) %(99 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 99), .lit (.int 10)]⌝))) $$ [Hb_main] Hb_pipe
+      iintro %outs₁ %houts₁
+      subst houts₁
+      step_wp_itree
+      wp_bind
+      ispecialize Hb_main $$ %(99 : Int) %(10 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 10), .lit (.int 99)]⌝))) $$ [] Hb_main
+      iintro %outs₂ %houts₂
+      subst houts₂
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_choose 10 20)
 
 def mainFMut2MutIntLinkedProg (f_sem_fmut2 : FnSem EmptyE) : LinkedProgNested EmptyE :=
@@ -591,7 +617,7 @@ theorem mainFMut2MutInt_adequate (f_sem_fmut2 : FnSem EmptyE)
       (mainFMut2MutIntLinkedProg f_sem_fmut2).fnEnv fMut2MutIntSafeDecl.toSymbolicFunDecl f_sem_fmut2)
     (hwp_fmut2 : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx : Int) (vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_fmut2 [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_fmut2 [.lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int vx)) (.lit (.int vy))⌝ ∗
           ∃ b₀ b₁ b_pipe b_main, ⌜r.2 = [b₀, b₁, b_pipe, b_main]⌝ ∗
             (∀ wx : Int, wpPure ⊤ (b₀ [.lit (.int wx)])
@@ -602,7 +628,8 @@ theorem mainFMut2MutInt_adequate (f_sem_fmut2 : FnSem EmptyE)
               (b_pipe [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀), .lit (.int c₁)])
               (fun outs => iprop(⌜outs = [.lit (.int p₀), .lit (.int p₁)]⌝))) ∗
             (∀ (wx : Int) (wy : Int), wpPure ⊤ (b_main [.lit (.int wx), .lit (.int wy)])
-              (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2_mut_int" [])
       (initPLProgRtState (mainFMut2MutIntLinkedProg f_sem_fmut2).toPLProg)
@@ -618,7 +645,7 @@ theorem mainFMut2MutInt_adequate (f_sem_fmut2 : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
       ∃ b₀ b₁ b_pipe b_main, ⌜r.2 = [b₀, b₁, b_pipe, b_main]⌝ ∗
         (∀ wx : Int, wpPure ⊤ (b₀ [.lit (.int wx)])
           (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wx)]⌝))) ∗
@@ -628,46 +655,49 @@ theorem mainFMut2MutInt_adequate (f_sem_fmut2 : FnSem EmptyE)
           (b_pipe [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀), .lit (.int c₁)])
           (fun outs => iprop(⌜outs = [.lit (.int p₀), .lit (.int p₁)]⌝))) ∗
         (∀ (wx : Int) (wy : Int), wpPure ⊤ (b_main [.lit (.int wx), .lit (.int wy)])
-          (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝))))))
-  · iintro %res ⟨%hres, %b₀, %b₁, %b_pipe, %b_main, %hbacks, Hb₀, Hb₁, Hb_pipe, Hb_main⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₀ $$ %(100 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 100)]⌝))) $$ [Hb₁ Hb_pipe Hb_main] Hb₀
-    iintro %outs₀ %houts₀
-    subst houts₀
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₁ $$ %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 200)]⌝))) $$ [Hb_pipe Hb_main] Hb₁
-    iintro %outs₁ %houts₁
-    subst houts₁
-    step_wp_itree
-    wp_bind
-    gen_wp_cont
-    ispecialize Hb_pipe $$ %(100 : Int) %(200 : Int) %(100 : Int) %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [Hb_main] Hb_pipe
-    iintro %outs_p %houts_p
-    subst hk_wp
-    dsimp only
-    subst houts_p
-    step_wp_itree
-    wp_bind
-    gen_wp_cont
-    ispecialize Hb_main $$ %(100 : Int) %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [] Hb_main
-    iintro %outs_m %houts_m
-    subst hk_wp
-    dsimp only
-    subst houts_m
-    step_wp_itree
+          (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %b₀, %b₁, %b_pipe, %b_main, %hbacks, Hb₀, Hb₁, Hb_pipe, Hb_main⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₀ $$ %(100 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 100)]⌝))) $$ [Hb₁ Hb_pipe Hb_main] Hb₀
+      iintro %outs₀ %houts₀
+      subst houts₀
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₁ $$ %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200), .lit (.int 200)]⌝))) $$ [Hb_pipe Hb_main] Hb₁
+      iintro %outs₁ %houts₁
+      subst houts₁
+      step_wp_itree
+      wp_bind
+      gen_wp_cont
+      ispecialize Hb_pipe $$ %(100 : Int) %(200 : Int) %(100 : Int) %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [Hb_main] Hb_pipe
+      iintro %outs_p %houts_p
+      subst hk_wp
+      dsimp only
+      subst houts_p
+      step_wp_itree
+      wp_bind
+      gen_wp_cont
+      ispecialize Hb_main $$ %(100 : Int) %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [] Hb_main
+      iintro %outs_m %houts_m
+      subst hk_wp
+      dsimp only
+      subst houts_m
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_fmut2 10 20)
 
 /-! ## Section 3: `Cell<Int>` Callers (4) -/
@@ -740,7 +770,7 @@ private theorem cellCaller_adequate_of_wp
       ⊢@{IProp MgCellS}
         ITree.Iris.wp MSpec ⊤
           (mainSem (cellBaseEnv callee.decl.name f_sem_callee) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv := cellBaseEnv callee.decl.name f_sem_callee
     let lp := cellCallerLinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -817,7 +847,7 @@ theorem mainIdCell_adequate (f_sem_id : FnSem SpecE)
       ⊢@{IProp MgCellS}
         ITree.Iris.wp MSpecs ⊤
           (f_sem_id [.adt "Cell" (.nat cid)])
-          (fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .adt "Cell" (.nat cid)) (fun _ => False)⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_cell" [])
       (initPLProgRtState (mainIdCellLinkedProg f_sem_id).toPLProg)
@@ -838,16 +868,17 @@ theorem mainIdCell_adequate (f_sem_id : FnSem SpecE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid)⌝))) $$ [Hmod]
+    (Φ₁ := fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .adt "Cell" (.nat cid)) (fun _ => False)⌝))) $$ [Hmod]
   · iintro %res %hres
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres
-    subst hres
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellIntoInner_int_fSem hin cid 42 "cell_into_inner") $$ Hmod
-    step_wp_itree
+    rcases res with ⟨rv, bs⟩ | pbs
+    · dsimp only at hres
+      subst hres
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellIntoInner_int_fSem hin cid 42 "cell_into_inner") $$ Hmod
+      step_wp_itree
+    · cases hres
   · iapply (hwp_id MSpec cid)
 
 noncomputable def mainSwapCellLinkedProg (f_sem_swap : FnSem SpecE) : LinkedProgNested SpecE :=
@@ -861,12 +892,13 @@ theorem mainSwapCell_adequate (f_sem_swap : FnSem SpecE)
       (cid₁ : Nat) (cid₂ : Nat),
       ⊢@{IProp MgCellS}
         ITree.Iris.wp MSpecs ⊤
-          (f_sem_swap [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => iprop(
+          (f_sem_swap [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.adt "Cell" (.nat cid₂)) (.adt "Cell" (.nat cid₁))⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
             (∀ (w₁ : Nat) (w₂ : Nat), ITree.Iris.wp MSpecs ⊤
               (back [.adt "Cell" (.nat w₁), .adt "Cell" (.nat w₂)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂), .adt "Cell" (.nat w₁)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂), .adt "Cell" (.nat w₁)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_cell" [])
       (initPLProgRtState (mainSwapCellLinkedProg f_sem_swap).toPLProg)
@@ -892,34 +924,37 @@ theorem mainSwapCell_adequate (f_sem_swap : FnSem SpecE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₂)) (.adt "Cell" (.nat cid₁))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₂)) (.adt "Cell" (.nat cid₁))⌝ ∗
       ∃ back, ⌜r.2 = [back]⌝ ∗
         (∀ (w₁ : Nat) (w₂ : Nat), ITree.Iris.wp MSpec ⊤
           (back [.adt "Cell" (.nat w₁), .adt "Cell" (.nat w₂)])
-          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂), .adt "Cell" (.nat w₁)]⌝))))))
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂), .adt "Cell" (.nat w₁)]⌝)))))
+      (fun _ => iprop(False))))
     $$ [Hmod₁ Hmod₂]
-  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellSet_int_fSem hin rfl cid₂ 99 "cell_set") $$ Hmod₂
-    iintro Hmod₂'
-    step_wp_itree
-    wp_bind
-    ispecialize Hback $$ %cid₂ %cid₁
-    iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
-      $$ [Hmod₁ Hmod₂'] Hback
-    iintro %outs %houts
-    subst houts
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellIntoInner_int_fSem hin cid₂ 99 "cell_into_inner") $$ Hmod₂'
-    step_wp_itree
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellSet_int_fSem hin rfl cid₂ 99 "cell_set") $$ Hmod₂
+      iintro Hmod₂'
+      step_wp_itree
+      wp_bind
+      ispecialize Hback $$ %cid₂ %cid₁
+      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
+        $$ [Hmod₁ Hmod₂'] Hback
+      iintro %outs %houts
+      subst houts
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellIntoInner_int_fSem hin cid₂ 99 "cell_into_inner") $$ Hmod₂'
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_swap MSpec cid₁ cid₂)
 
 noncomputable def mainChooseCellLinkedProg (f_sem_choose : FnSem SpecE) : LinkedProgNested SpecE :=
@@ -933,12 +968,13 @@ theorem mainChooseCell_adequate (f_sem_choose : FnSem SpecE)
       (cid₁ : Nat) (cid₂ : Nat),
       ⊢@{IProp MgCellS}
         ITree.Iris.wp MSpecs ⊤
-          (f_sem_choose [.lit (.bool true), .adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => iprop(
+          (f_sem_choose [.lit (.bool true), .adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .adt "Cell" (.nat cid₁)⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
             (∀ w : Nat, ITree.Iris.wp MSpecs ⊤
               (back [.adt "Cell" (.nat w)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w), .adt "Cell" (.nat cid₂)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w), .adt "Cell" (.nat cid₂)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_cell" [])
       (initPLProgRtState (mainChooseCellLinkedProg f_sem_choose).toPLProg)
@@ -964,34 +1000,37 @@ theorem mainChooseCell_adequate (f_sem_choose : FnSem SpecE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid₁)⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .adt "Cell" (.nat cid₁)⌝ ∗
       ∃ back, ⌜r.2 = [back]⌝ ∗
         (∀ w : Nat, ITree.Iris.wp MSpec ⊤
           (back [.adt "Cell" (.nat w)])
-          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w), .adt "Cell" (.nat cid₂)]⌝))))))
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w), .adt "Cell" (.nat cid₂)]⌝)))))
+      (fun _ => iprop(False))))
     $$ [Hmod₁ Hmod₂]
-  · iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellSet_int_fSem hin rfl cid₁ 77 "cell_set") $$ Hmod₁
-    iintro Hmod₁'
-    step_wp_itree
-    wp_bind
-    ispecialize Hback $$ %cid₁
-    iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
-      $$ [Hmod₂ Hmod₁'] Hback
-    iintro %outs %houts
-    subst houts
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellIntoInner_int_fSem hin cid₁ 77 "cell_into_inner") $$ Hmod₁'
-    step_wp_itree
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellSet_int_fSem hin rfl cid₁ 77 "cell_set") $$ Hmod₁
+      iintro Hmod₁'
+      step_wp_itree
+      wp_bind
+      ispecialize Hback $$ %cid₁
+      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]⌝)))
+        $$ [Hmod₂ Hmod₁'] Hback
+      iintro %outs %houts
+      subst houts
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellIntoInner_int_fSem hin cid₁ 77 "cell_into_inner") $$ Hmod₁'
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_choose MSpec cid₁ cid₂)
 
 noncomputable def mainFMut2CellLinkedProg (f_sem_fmut2 : FnSem SpecE) : LinkedProgNested SpecE :=
@@ -1005,7 +1044,7 @@ theorem mainFMut2Cell_adequate (f_sem_fmut2 : FnSem SpecE)
       (cid₁ : Nat) (cid₂ : Nat),
       ⊢@{IProp MgCellS}
         ITree.Iris.wp MSpecs ⊤
-          (f_sem_fmut2 [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => iprop(
+          (f_sem_fmut2 [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.adt "Cell" (.nat cid₁)) (.adt "Cell" (.nat cid₂))⌝ ∗
           ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
             (∀ w₁ : Nat, ITree.Iris.wp MSpecs ⊤
@@ -1013,7 +1052,8 @@ theorem mainFMut2Cell_adequate (f_sem_fmut2 : FnSem SpecE)
               (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₁)]⌝))) ∗
             (∀ w₂ : Nat, ITree.Iris.wp MSpecs ⊤
               (b₁ [.adt "Cell" (.nat w₂)])
-              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2_cell" [])
       (initPLProgRtState (mainFMut2CellLinkedProg f_sem_fmut2).toPLProg)
@@ -1039,45 +1079,48 @@ theorem mainFMut2Cell_adequate (f_sem_fmut2 : FnSem SpecE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₁)) (.adt "Cell" (.nat cid₂))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.adt "Cell" (.nat cid₁)) (.adt "Cell" (.nat cid₂))⌝ ∗
       ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
         (∀ w₁ : Nat, ITree.Iris.wp MSpec ⊤
           (b₀ [.adt "Cell" (.nat w₁)])
           (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₁)]⌝))) ∗
         (∀ w₂ : Nat, ITree.Iris.wp MSpec ⊤
           (b₁ [.adt "Cell" (.nat w₂)])
-          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂)]⌝))))))
+          (fun outs => iprop(⌜outs = [.adt "Cell" (.nat w₂)]⌝)))))
+      (fun _ => iprop(False))))
     $$ [Hmod₁ Hmod₂]
-  · iintro %res ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellSet_int_fSem hin rfl cid₁ 55 "cell_set") $$ Hmod₁
-    iintro Hmod₁'
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₁ $$ %cid₂
-    iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₂)]⌝)))
-      $$ [Hmod₁' Hmod₂ Hb₀] Hb₁
-    iintro %outs₁ %houts₁
-    subst houts₁
-    step_wp_itree
-    wp_step_later
-    wp_bind
-    iapply (wp_cellIntoInner_int_fSem hin cid₂ 20 "cell_into_inner") $$ Hmod₂
-    step_wp_itree
-    wp_bind
-    ispecialize Hb₀ $$ %cid₁
-    iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁)]⌝)))
-      $$ [Hmod₁'] Hb₀
-    iintro %outs₀ %houts₀
-    subst houts₀
-    step_wp_itree
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellSet_int_fSem hin rfl cid₁ 55 "cell_set") $$ Hmod₁
+      iintro Hmod₁'
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₁ $$ %cid₂
+      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₂)]⌝)))
+        $$ [Hmod₁' Hmod₂ Hb₀] Hb₁
+      iintro %outs₁ %houts₁
+      subst houts₁
+      step_wp_itree
+      wp_step_later
+      wp_bind
+      iapply (wp_cellIntoInner_int_fSem hin cid₂ 20 "cell_into_inner") $$ Hmod₂
+      step_wp_itree
+      wp_bind
+      ispecialize Hb₀ $$ %cid₁
+      iapply (wpWith_wand (MSpecs := MSpec) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.adt "Cell" (.nat cid₁)]⌝)))
+        $$ [Hmod₁'] Hb₀
+      iintro %outs₀ %houts₀
+      subst houts₀
+      step_wp_itree
+    · iexfalso; iexact Hres
   · iapply (hwp_fmut2 MSpec cid₁ cid₂)
 
 end LeanDev.LLBC.GenericSafeAdequacyPure

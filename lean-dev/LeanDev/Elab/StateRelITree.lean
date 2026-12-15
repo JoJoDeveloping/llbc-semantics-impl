@@ -13,7 +13,7 @@ def translateValCoreITree {E : Effect}
   | .lit l => some (fun _ => .ret (.lit (evalLitData l)))
   | .rawPtr bi off _ => some (fun _ => .ret (.rawPtr bi off))
   | .sym σ _ | .symB σ _ =>
-    some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+    some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
   | .pair v₀ v₁ =>
     match translateValCoreITree chase v₀, translateValCoreITree chase v₁ with
     | some f₀, some f₁ =>
@@ -154,13 +154,13 @@ def toAbsITree? {E : Effect} {R : Type} (regions : List RegionVar) :
     else none
   | nextId, m_u, .left w _ =>
     toAbsITree? regions nextId
-      (fun ρ => (m_u ρ).bind fun | .inl dv' => .ret dv' | _ => ITree.panic) w
+      (fun ρ => (m_u ρ).bind fun | .inl dv' => .ret dv' | _ => ITree.ub) w
   | nextId, m_u, .right w _ =>
     toAbsITree? regions nextId
-      (fun ρ => (m_u ρ).bind fun | .inr dv' => .ret dv' | _ => ITree.panic) w
+      (fun ρ => (m_u ρ).bind fun | .inr dv' => .ret dv' | _ => ITree.ub) w
   | nextId, m_u, .pair v_l v_r =>
-    let m_l := fun ρ => (m_u ρ).bind fun | .pair dv_l _ => .ret dv_l | _ => ITree.panic
-    let m_r := fun ρ => (m_u ρ).bind fun | .pair _ dv_r => .ret dv_r | _ => ITree.panic
+    let m_l := fun ρ => (m_u ρ).bind fun | .pair dv_l _ => .ret dv_l | _ => ITree.ub
+    let m_r := fun ρ => (m_u ρ).bind fun | .pair _ dv_r => .ret dv_r | _ => ITree.ub
     match toAbsITree? regions nextId m_l v_l with
     | some (As_l, nextId₁, K_l) =>
       match toAbsITree? regions nextId₁ m_r v_r with
@@ -367,7 +367,7 @@ private theorem toAbs_mutBorrow_mutLoan {E : Effect} {R : Type} {Ω₁ : State} 
       (Ω₁.pushAbs { absId := absId, regions := regions,
                      vals := [.borrowMut ℓ_outer (.ignored τ), .loanMut ℓ_inner τ] })
       k (synthesizeToAbsMutBorrowITree
-          (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
+          (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub)
           (.loanMut ℓ_inner τ) [{ absId := absId + 1, regions := [], vals := [.loanMut ℓ_inner τ] }] absId k) := by
   have ht := StateRelITree.toAbs (State.set_self Ω₁ (.unnamed u) (.borrowMut ℓ_outer (.loanMut ℓ_inner τ)))
     (ToAbsITree.mutBorrow absId regions rfl (.mutLoan (absId + 1) [] ℓ_inner τ) (by simp) rfl rfl hnoStaticReg (k := k))
@@ -380,7 +380,7 @@ private theorem congr_reborrowAbsContITree {E : Effect} {R : Type} (u : Unnamed)
     reborrowAbsContITree u ℓ_loan τ absId f_v k ρ =
     (ITree.bind (f_v ρ) fun dv =>
       synthesizeToAbsMutBorrowITree
-        (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
+        (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub)
         (.loanMut ℓ_loan τ) [{ absId := absId + 1, regions := [], vals := [.loanMut ℓ_loan τ] }]
         absId k (ρ.setVar (.anon u) dv)) := by
   symm
@@ -465,7 +465,7 @@ theorem StateRelITree.le_fresh_mutLoan_abs {E : Effect} {R : Type}
   have h2 : StateRelITree (Ω₁.set (.unnamed u) (.borrowMut ℓ_new v))
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored τ)] })
       k (synthesizeToAbsMutBorrowITree
-          (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
+          (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub)
           v [] absId k) := by
     have ht := StateRelITree.toAbs (State.set_self Ω₁ (.unnamed u) (.borrowMut ℓ_new v))
       (ToAbsITree.mutBorrow absId regions hnoBorBot (.empty hnoLoanBor) (by simp) hsize hvty hnoStaticReg (k := k))
@@ -1229,7 +1229,7 @@ private theorem noDupMut_of_applyMultiCancel
       exact ⟨⟨hrv₀, hrv₁⟩, ⟨hrp₀, hrp₁⟩⟩
 
 private def anonReaderITree {E : Effect} (u : Unnamed) : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal :=
-  fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+  fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
 
 private def runStateRelStepPart1ITree? {E : Effect} {R : Type} (Ω : State) :
     StateRelStep → Option (State × ContITreeT E R)

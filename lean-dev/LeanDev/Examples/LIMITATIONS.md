@@ -98,17 +98,41 @@ semantically, classifying each by whether it is a limitation of:
     `'static ↦ 'a` call coercion, `freezeStatic`, polymorphic `T: 'static` at
     `&'static Int` / `&'static mut Int` via `Generic/SubstStatic.lean`, and
     detached `spawn_detached` capturing `'static` references via
-    `SpawnStaticSound.lean` — verified in `StaticLifetimes.lean`). All closed
-    adequacy entry points in
-    [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
-    verify with `[propext, Classical.choice, Quot.sound]`, zero `sorry`, and
-    zero `LLBC/*` TCB edits. Residual structural guards, generic boundaries, and
-    `'static` scope boundaries are tracked in §3.2, §3.3, and §5.
+    `static_spawn_detached_adequate` — verified in `StaticLifetimes.lean`).
+    Residual structural guards, generic boundaries, and `'static` scope
+    boundaries are tracked in §3.2, §3.3, and §5.
 -   **4.1 — Multi-variable / multi-borrow loop accumulators and multi-region
     backward functions in HLLC** (**Theory (`HLLC` translation, historical)**):
     Single-`x_acc` `.loop` in historical `HLLC/Semantics.lean` & hardcoded
     continuations in `LLBCSharp/HLLC/Basic/Semantics.lean` (superseded by ITree
     semantics).
+-   **6.1 — `panic=unwind` stack unwinding, call `onUnwind` cleanup edges,
+    `abort`, and `catch_unwind`** (**Theory, Elaborator, Generic Lowering, &
+    Flagship Case Studies Complete; Scope Boundaries Explicit**): 3-outcome
+    failure separation (`PL.Iris.Effect.{panic, abort, ret, brk, cont}` with UB
+    as operational stuckness in `PL.Iris`, and
+    `ITree.BaseE.{unwind, abort, ub}`, `ITree.catchUnwind`,
+    `FailPost.{onUnwind, onAbort}` / `wpWithAbort`), Rust-MIR-style
+    `Stmt.call ... (onUnwind : Stmt := .panic)` + `Stmt.abort` (and polymorphic
+    `GStmt.call ... onUnwind` + `GStmt.abort`), topology-preserving panic exit
+    (`FinalSym{,Nested,Dag,Gen}Panic`, `InstSig{,Dag}Panic`, `GInstSigPanic`),
+    3-tier `FnLean` ABI synthesized by `#compile_llbc_prog` / `#compile_llbc`,
+    `abortExtern` + Regime A/B `catchUnwind{,FlatRet}Extern` + polymorphic
+    `gCatchUnwind{,2,Mut}Sig`, **15** new closed `.NotStuck` adequacy theorems
+    (`cs1`–`cs8` in
+    [`PanicUnwindCore.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindCore.lean),
+    [`PanicUnwindRAII.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindRAII.lean),
+    and
+    [`PanicUnwindGeneric.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindGeneric.lean),
+    re-exported by
+    [`PanicUnwind.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwind.lean)),
+    plus executable and declarative §6.1.9 borrow-checker rejection theorems in
+    [`PanicUnwindReject.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindReject.lean).
+    All **162** closed adequacy entry points in
+    [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
+    verify under `[propext, Classical.choice, Quot.sound]` with zero `sorry`.
+    Intentional scope and `PL.Iris` operational-modeling boundaries are tracked
+    in §6.2.
 
 --------------------------------------------------------------------------------
 
@@ -428,7 +452,7 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
         `splitProjBorrows`)**: positional region-mask splitting (`projPosMask`,
         `maskCoverEq`, `isProjMaskSplit`), option-returning `mergeGB` /
         `splitGB` give-back combinators (turning shape/tag mismatch into
-        `ITree.panic` discharged by the user's WP proof),
+        `ITree.ub` discharged by the user's WP proof),
         `StateRelITree.{splitProjLoans,splitProjBorrows}` guarded by
         `(hflat : τ.flatMut = Bool.true)`, companion Iris soundness
         (`OwnValSplitProj`, `StateRelSoundSplitProj`) wired into
@@ -556,16 +580,17 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
         (`static_box_leak_mut_adequate`, `static_mutex_freeze_adequate`,
         `static_spawn_detached_adequate`, `static_poly_id_pair_swap_adequate`).
         See §5 for the full `'static` scope inventory.
--   **Adequacy status**: All **147** closed adequacy entry points in
+-   **Adequacy status**: All **162** closed adequacy entry points in
     [`Examples.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples.lean)
-    (**146** borrow-checked compiled `LLBC` programs — `63` Stage 1a + `27`
+    (**161** borrow-checked compiled `LLBC` programs — `63` Stage 1a + `27`
     Stage 1b/2a/2b + `50` Stage 3 / Stage 3b / Stage 4 generic adequacy + `2`
     Stage 3b-2 borrow-generalized `mem::swap` adequacy + `4` first-class
-    `'static` lifetime adequacy — plus **1** direct `PL`-level Iris adequacy
-    client `MutexBorrowAdequacy.mutex_borrow_swap_adequate`) are closed
+    `'static` lifetime adequacy + `15` `panic=unwind` / `catch_unwind` / `abort`
+    flagship adequacy — plus **1** direct `PL`-level Iris adequacy client
+    `MutexBorrowAdequacy.mutex_borrow_swap_adequate`) are closed
     `_root_.Iris.ProgramLogic.adequate .NotStuck` theorems with strictly
-    standard axioms (`[propext, Classical.choice, Quot.sound]`), zero `sorry`s,
-    and zero `LLBC/*` TCB edits.
+    standard axioms (`[propext, Classical.choice, Quot.sound]`) and zero
+    `sorry`s.
 
 ### 3.2 Known Core / Nested / DAG Guard Inventory
 
@@ -621,8 +646,8 @@ tracked below:
     `.refMut r1 (.refMut r2 T)`), `hnr : τ.noRawPtrRegions = true`, `hnotValSym`
     (`splitProjLoans` fires only once `.symB σ` has left all values), and
     `hfreshGlobal`/`hlocalFresh`; `mergeGB`/`splitGB` return `Option` (`none` →
-    `ITree.panic` discharged by user WP); `noNestedMutInSumDag` still guards
-    nested `&mut` under a `.sum` on DAG callees. Lives in
+    `ITree.ub` discharged by user WP); `noNestedMutInSumDag` still guards nested
+    `&mut` under a `.sum` on DAG callees. Lives in
     [`RefinementITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/RefinementITree.lean)
     and
     [`StateRelSoundSplitProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StateRelSoundSplitProj.lean).
@@ -964,8 +989,8 @@ ITree semantics in
 First-class `'static` lifetimes are represented by the reserved sentinel region
 `staticRegion : LLBC.RegionVar := 0xFFFFFFFF`
 ([`Basic/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Syntax.lean))
-and verified end-to-end with zero `LLBC/*`, `PL/*`, `ITree/*`, or
-`Translation/*` TCB edits:
+and verified end-to-end without `'static`-specific `LLBC/*`, `PL/*`, `ITree/*`,
+or `Translation/*` TCB extensions:
 
 -   **Zero-backward-closure ABI (`FunDecl.hasNonStaticMutSignature`)**:
     Functions whose signatures mention only `'static` borrows (`regions = []`,
@@ -1070,3 +1095,193 @@ and verified end-to-end with zero `LLBC/*`, `PL/*`, `ITree/*`, or
         region-polymorphic thread spawning) in
         [`SpawnSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnSound.lean)
         remains scoped to borrow-free `τ_Env` / `τ_Ret`.
+
+--------------------------------------------------------------------------------
+
+## 6. `panic=unwind` Stack Unwinding, Call Unwind Edges, `abort`, & `catch_unwind`
+
+### 6.1 Supported & Verified `panic=unwind` Fragment
+
+The `panic=unwind` extension
+([`PLAN_PANIC_UNWIND.md`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/PLAN_PANIC_UNWIND.md))
+distinguishes catchable stack unwinding from non-catchable process abort and
+undefined behavior end-to-end across `PL`, `LLBC`, `ITree`, `LLBCSharp`, `Elab`,
+`Generic`, and `Examples`:
+
+-   **Three-outcome failure model & `ITree.catchUnwind`**:
+    -   `PL.Iris.Effect` (`panic | abort | ret | brk | cont` in
+        [`PL/Iris/Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/PL/Iris/Syntax.lean),
+        with Undefined Behavior modeled as operational stuckness — irreducible
+        expressions with `toVal = none`) and `ITree.BaseE`
+        (`unwind | abort | ub` in
+        [`ITree/Effect.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/ITree/Effect.lean))
+        separate catchable unwinding (`.eff .panic` / `ITree.unwind`),
+        non-catchable abort (`.eff .abort` / `ITree.abort`), and stuck UB
+        (`PL.Iris` stuckness / `ITree.ub`).
+    -   `ITree.catchUnwind`
+        ([`ITree/ITree.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/ITree/ITree.lean))
+        intercepts `BaseE.unwind` (`.inr ()`) while passing `BaseE.abort`,
+        `BaseE.ub`, and user effects `E` through untouched; `wpWithFail` /
+        `wpWithAbort` (`FailPost` in
+        [`ITree/Iris/WeakestPre.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/ITree/Iris/WeakestPre.lean))
+        soundly track independent `onUnwind` and `onAbort` postconditions while
+        `ITree.ub` requires `False`.
+-   **Rust-MIR-style call `onUnwind` cleanup edges & `Stmt.abort`**:
+    -   `LLBC.Stmt.call`, `PL.Stmt.call`, `LLBCSharp.Stmt.call`, and
+        `Generic.GStmt.call` carry an explicit `(onUnwind : *Stmt := .panic)`
+        cleanup continuation (lowering via `PL.Iris.Expr.onUnwind` /
+        `EctxItem.onUnwind`), alongside `Stmt.abort` / `GStmt.abort`
+        (`UnwindTerminate(InCleanup)` / `std::process::abort`).
+    -   Unwind edges execute arbitrary real `LLBC` code — RAII guard drop calls
+        (`MutexGuard::drop`, `RefMut::drop`), `Vec<Int>` pop/free loops, caller
+        `&mut` mutations, and nested `onUnwind := .abort` double-panic guards —
+        verified in `cs5a`, `cs5b`, `cs6c`, `cs8a`, and `cs8b`.
+-   **Topology-preserving `.panic` exit & 3-tier `FnLean` ABI**:
+    -   `FinalSym{,Nested,Dag}Panic`, `InstSig{,Dag}Panic`, `FinalSymGenPanic`,
+        and `GInstSigPanic` preserve the function's full parameter region-DAG
+        topology `(paramTys, retTy)` while omitting `ProjOutput` on `retTy`
+        (`A_out = ∅`), returning panic-edge backward closures `FnPanicData E`
+        (`FnOutcome E := FnRetData E ⊕ FnPanicData E`) proved sound in
+        [`StmtSoundProj.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundProj.lean),
+        [`StmtSoundNestedCallPanic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundNestedCallPanic.lean),
+        [`StmtSoundDagCallPanic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/StmtSoundDagCallPanic.lean),
+        [`FnSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/FnSound.lean),
+        [`FnSoundNestedPanic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/FnSoundNestedPanic.lean),
+        [`FnSoundDagPanic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/IrisWP/FnSoundDagPanic.lean),
+        [`SubstPanicCore.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstPanicCore.lean),
+        [`SubstPanicFanout.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstPanicFanout.lean),
+        and
+        [`SubstTopExpandCallPanic.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Generic/SubstTopExpandCallPanic.lean).
+    -   `#compile_llbc_prog` and `#compile_llbc`
+        ([`CompileLLBC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Elab/CompileLLBC.lean))
+        keep clean Tier-1/Tier-2 `EraseReturn*` signatures for all non-mutable
+        and non-unwinding functions while emitting Tier-3
+        `EraseReturn* ⊕ ErasePanicReturn*` (`FnLeanPanic*`) only when a function
+        both has `hasNonStaticMutSignature = true` and may unwind.
+-   **Higher-order `catch_unwind` & `abort` externs and flagship case studies**:
+    -   [`Examples/Lib/PanicUnwind.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/PanicUnwind.lean)
+        and
+        [`Examples/Lib/PanicUnwindFlatRet.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/PanicUnwindFlatRet.lean)
+        provide `abortExtern`, Regime A `catchUnwindExtern` (arbitrary Stage 1a
+        / 1b-nested / 2b-DAG / `'static` `τ_Env` with `!τ_R.hasMutBorrows`),
+        Regime B `catchUnwindFlatRetExtern` (Stage 1a flat mutable-borrow
+        `Result<τ_R, ()>`), and polymorphic `gCatchUnwind{,2,Mut}Sig` (plus
+        library `gAbortSig` / `gAbortUnitSig` signatures alongside generic
+        `GStmt.abort`).
+    -   [`PanicUnwindCore.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindCore.lean),
+        [`PanicUnwindRAII.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindRAII.lean),
+        and
+        [`PanicUnwindGeneric.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindGeneric.lean)
+        (aggregated in
+        [`PanicUnwind.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwind.lean))
+        verify **15** closed `.NotStuck` `PL` adequacy theorems across
+        `cs1`–`cs8` (including `.eff .abort` adequacy for `cs7` and `cs8b` plus
+        negative `cs7_wp_no_abort_false`), while
+        [`PanicUnwindReject.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindReject.lean)
+        (with companions `PanicUnwindReject{Base,Reorg,Rel}.lean`) verifies both
+        executable (`by decide`) and declarative (`¬ BorrowChecksSem*`) semantic
+        borrow-checker rejection theorems for §6.1.9.
+
+### 6.2 Intentional `panic=unwind` Scope & Modeling Boundaries
+
+1.  **Stage 1b/2b nested mutable borrows inside `catch_unwind`'s return type
+    `τ_R` (`PLAN_PANIC_UNWIND.md` §1.2 & §5.3, Open)**:
+    -   Regime A (`catchUnwindExtern`) supports arbitrary Stage 1b nested, Stage
+        2b region-DAG (`outlives`), and `'static` borrows in the callback
+        environment `τ_Env` (`cs2`, `cs3`, `cs5a` static) when
+        `!τ_R.hasMutBorrows && !τ_R.containsRegion staticRegion &&
+        τ_R.noRefInRef && τ_R.flatMut && τ_R.noRawPtrRegions`, and Regime B
+        (`catchUnwindFlatRetExtern`) supports Stage 1a flat mutable-borrow
+        returns `Result<τ_R, ()>` (`cs4`, `Result<&'0 mut Int, ()>`).
+    -   Returning a Stage 1b/2b *nested* mutable borrow inside `Result<τ_R, ()>`
+        (e.g., `τ_R = &'1 mut &'0 mut Int`, where
+        `(.sum τ_R .unit).flatMut = false`) or a `'static` borrow inside
+        `Result<τ_R, ()>` (forbidden by `Ty.staticShapeOk` in `.sum`, §5.2 #1)
+        remains out of scope, gated on the general non-flat `&mut`-in-`.sum`
+        boundary (§2.1, §3.2).
+2.  **Unit panic payload (`PLAN_PANIC_UNWIND.md` §1.1 & §5.3, By Design)**:
+    -   `PL.Iris.Effect.panic` and `ITree.BaseE.unwind` model control-flow stack
+        unwinding without a dynamic `Box<dyn Any + Send>` payload value, so
+        `catch_unwind` returns `.sum τ_R .unit` (`Result<τ_R, ()>`).
+3.  **3-state RAII guards (`MutexGuard`, `RefMut`, unpoisoned) vs. 2-state
+    callback combinators (`PLAN_PANIC_UNWIND.md` §1.1 & §5.4, By Design)**:
+    -   3-state guard-based `Mutex::lock() -> MutexGuard<'0, T>`
+        ([`MutexGuardSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/MutexGuardSound.lean))
+        and `RefCell::borrow_mut() -> RefMut<'0, T>`
+        ([`RefMutSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/RefMutSound.lean))
+        support real `guard_drop` / `refcell3DropMut` calls on `onUnwind` edges
+        (unlocking the `Mutex` without poisoning — matching `parking_lot::Mutex`
+        / non-poisoning lock semantics — and restoring the `RefCell` borrow flag
+        `-1 → 0`, `cs5a` & `cs5b(i)`), as well as `ManuallyDrop`-style guard
+        leaks (fresh guards leak directly at `.panic` exits via `ToAbs.symB`,
+        while guards already borrowed via `refmut_deref_mut` are absorbed via an
+        explicit safe `manually_drop_refmut` call using `ToAbs.symB` prior to
+        panicking, `cs5b(ii)`) and catchable `RefCell` double-borrow panics
+        (`cs5b(ii)`).
+    -   By contrast, the 2-state callback combinators `mutexWithLockExtern`
+        ([`AtomicMutex.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/AtomicMutex.lean),
+        [`MutexScope.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/MutexScope.lean))
+        and `refcellWithBorrow{,Mut}ExternOf`
+        ([`RefCellSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/RefCellSound.lean))
+        have no leaked state and execute `onUnwind := .abort` if their callback
+        panics.
+4.  **Cross-thread child panic & abort propagation (`PLAN_PANIC_UNWIND.md` §1.2
+    & §5.4, Deferred)**:
+    -   `catch_unwind` catches panics within the current thread. If a child
+        thread spawned via `spawn_joinable` or `thread::scope` panics
+        (`tag = -1`), `joinExtern` and `scope2Extern`
+        ([`SpawnSound.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnSound.lean))
+        terminate via `PL.Stmt.abort` / `ITree.abort` rather than catching the
+        panic across thread boundaries, while `spawn_detached` absorbs a child's
+        own unwinding at the child thread root (`wp_threadRoot_panic`), and
+        `spawnDetachedContSpec` / `spawnJoinableContSpec`
+        ([`SpawnSpecs.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Lib/SpawnSpecs.lean))
+        statically forbid child `abort` (`wpWith` with `Φ_abort = False`).
+5.  **Generic `&'0 mut T` (`noBorrows = false`) direct forwarding into
+    `gCatchUnwindMutSig` (§3.3 #3 `projPartitionOkGen`)**:
+    -   As with `gMemSwapSig` (§3.3 #3), forwarding a reborrowed input `.symB`
+        under `&'0 mut T` with `noBorrows = false` directly into
+        `gCatchUnwindMutSig` (`fn catch_unwind_mut<'0, T, R>(&'0 mut T)`) is
+        blocked by `projPartitionOkGen` in `Generic/BorrowCheck.lean`. Open
+        type-parameter environments `gCatchUnwindSig` / `gCatchUnwind2Sig` at
+        `Env = &'0 mut Int` and `(&'0 mut Int, &'1 mut Int)` (`cs6a`, `cs6b`),
+        `gCatchUnwindMutSig` + generic `GStmt.call ... onUnwind` at
+        `T: NoBorrows` (`cs6c`), polymorphic callers holding a Stage 1b/2b
+        nested `ctx: &'0 mut U` parameter across `gCatchUnwindMutSig(r)`
+        (`run_guarded_nested_mut` taking `(r: &'1 mut T, ctx: &'0 mut U)` at
+        `T = Int, U = (&'2 mut Int, &'3 mut Int)` via `SubstTopFanoutCall`,
+        preserving `ctx` across the call while `r` crosses `catch_unwind_mut`,
+        `cs6d`), and direct concrete Stage 1b/2b nested/DAG `catch_unwind`
+        environments (`cs2`, `cs3`) all verify end-to-end.
+6.  **`PL.Iris` operational-modeling boundaries (`PLAN_PANIC_UNWIND.md`
+    §2.2(2)–(3), By Design)**:
+    -   *Frame retention on `.eff .panic` / `.eff .abort`*: In
+        [`PL/Iris/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/PL/Iris/Semantics.lean),
+        `callWrapPanicS` and `callWrapAbortS` intentionally keep `σ' = σ`
+        without calling `popCallFrame` (`deallocBlock`), so borrow-checked safe
+        functions that leak stack-backed Iris invariants (`UnsafeCell`,
+        `RefCell`, `Mutex`, `ToAbs.symB`) do not falsely fail `deallocBlock`'s
+        `allIdle` check upon unwinding. Safe `LLBC` code clears all locals to
+        `.bot` via `FinalSym*Panic` and cannot form dangling stack pointers,
+        whereas `PL.Iris` does not detect stack-use-after-unwind UB for
+        hand-written `unsafe` `PL` externs that escape a raw pointer to their
+        own stack frame before panicking.
+    -   *Thread-local terminal `.val (.eff .abort)`*: `threadRootAbortS` models
+        `.val (.eff .abort)` as an uncatchable thread-local terminal Iris value
+        in `iris-lean`'s `ProgramLogic.adequate` (which checks the return
+        predicate `φ` on thread `0` and `NotStuck` across the thread pool)
+        rather than a machine-wide thread-pool halt flag; at the `LLBC`
+        specification layer, `spawnDetachedContSpec` and `spawnJoinableContSpec`
+        statically require `Φ_abort = False` on spawned threads.
+7.  **Dead `onUnwind` blocks on statically non-unwinding calls
+    (`PLAN_PANIC_UNWIND.md` §4.2 & §5.1, By Design)**:
+    -   When `calleeMay = false` (a safe callee whose body has no `.panic` exit,
+        or an extern declared non-unwinding via `externMayUnwind f = false` /
+        `sig.noUnwind = true`), `SymEvalStmtITree` and `evalStmtITree?` take the
+        1-branch call rule and do not symbolically evaluate any dead syntactic
+        `onUnwind` block attached to that call. This is sound because 1-branch
+        `applyCallSymbolicITree` maps an unexpected `.inr _` panic outcome to
+        `ITree.ub` (`wpWithFail` obligation `False`), while calls with
+        `calleeMay = true` symbolically check both normal and `onUnwind` edges
+        (see `badUnwindEdgeUseMovedG_exec_rejects` in
+        [`PanicUnwindReject.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/PanicUnwindReject.lean)).

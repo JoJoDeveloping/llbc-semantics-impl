@@ -2193,7 +2193,7 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
           let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
           ITree.ITree.ret (mergedOutVals ++ childVals₀))) := by
       dsimp only [mergeParentChildBackCore, inVals₁, inTable, remapCons]; rw [hct'_A]; rfl
-    irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [hwp_unfold, LeanDev.ITree.Iris.wpWith_bind_eq]; iintro Hwp
+    irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [hwp_unfold, LeanDev.ITree.Iris.wpWithFail_bind_eq]; iintro Hwp
     icases (extraInsEval_append ctx' A.absId (extraIn₀.filter fun p => p.1 != A₁.absId) extraIn₁ ([] ++ inTable)).mp $$ HexIn with
       ⟨HexIn0_ext, HexIn1⟩
     icases (extraShrEval_append (extraShrIn₀.filter fun p => p.1 != A₁.absId) extraShrIn₁).mp $$ HexShrIn with
@@ -2376,7 +2376,7 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
         rw [lookupSlotDataVal_zip_map hnd_allIn₁ hmem_slot]
         simp only [remapCons, beq_self_eq_true, ↓reduceIte, het_eq]
     irevert HexIn1; rw [hexIn1_eq]; iintro HexIn1
-    imod Hfun₁ $$ %inVals₁ %ns_lm1 %Φ_panic %(fun allOuts₁ => ITree.Iris.wpMWith M Φ_panic
+    imod Hfun₁ $$ %inVals₁ %ns_lm1 %Φ_panic %(fun allOuts₁ => ITree.Iris.wpMWithFail M Φ_panic
         (let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
          let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
          let outTable₁ := A₁.allOutSlotData.zip outVals₁
@@ -2771,8 +2771,8 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
       · have hf_eq : (extraShrIn₀.filter fun p => !(p.1 == A₁.absId)) =
             extraShrIn₀.filter fun p => p.1 != A₁.absId := rfl
         rw [hf_eq]; iexact HexShrIn0_ext
-    irevert Hwp₁; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_bind_eq]; iintro Hwp₁
-    imod Hfun₀ $$ %inVals₀ %ns₀ %Φ_panic %(fun allOuts₀ => ITree.Iris.wpMWith M Φ_panic
+    irevert Hwp₁; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]; iintro Hwp₁
+    imod Hfun₀ $$ %inVals₀ %ns₀ %Φ_panic %(fun allOuts₀ => ITree.Iris.wpMWithFail M Φ_panic
         (let outTable := A₀.allOutSlotData.zip (allOuts₀.take A₀.allOutSlotData.length) ++ outTable₁
          ITree.ITree.ret ((A.allOutSlotData.map (lookupSlotDataVal outTable)) ++
            allOuts₀.drop A₀.allOutSlotData.length)) Ψ)
@@ -2797,7 +2797,7 @@ theorem OwnAbsEntryNested.mergeParentChildWaits {γt : LLBC.ThreadId} {M : CoPse
       rw [List.take_left' (by simp [List.length_map])]
     have hdrop_allA : allOuts_A.drop A.allOutSlotData.length = childVals₀ := by
       rw [List.drop_left' (by simp [List.length_map])]
-    irevert Hwp₀; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro Hwp₀
+    irevert Hwp₀; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro Hwp₀
     imod Hwp₀ with HΨ
     imodintro
     iexists allOuts_A, mergeLoans ls_o0 ls_o1

@@ -111,10 +111,14 @@ def Stmt.toStr (indent : String := "") : Stmt → String
   | .output p => s!"{indent}output {p}"
   | .ret => s!"{indent}return"
   | .panic => s!"{indent}panic"
+  | .abort => s!"{indent}abort"
   | .loop s => s!"{indent}loop \{\n{s.toStr (indent ++ "  ")}\n{indent}}"
   | .brk i => s!"{indent}break {i}"
   | .cont i => s!"{indent}continue {i}"
-  | .call dest fnName args => s!"{indent}{dest} := {fnName}({String.intercalate ", " (args.map toString)})"
+  | .call dest fnName args onUnwind =>
+    let base := s!"{indent}{dest} := {fnName}({String.intercalate ", " (args.map toString)})"
+    if onUnwind == .panic then base
+    else s!"{base} [unwind ->\n{onUnwind.toStr (indent ++ "  ")}\n{indent}]"
 
 instance : ToString Stmt where
   toString s := s.toStr ""

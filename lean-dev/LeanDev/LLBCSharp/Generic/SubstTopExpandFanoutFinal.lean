@@ -2756,6 +2756,13 @@ def finalMainImpIdsEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
   match hfin with
   | .mk (mainImpIds := mids) .. => mids
 
+def finalPanicMainImpIdsEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj} {Ω₀ Ω' Ω₁_p : GState}
+    (hfin : FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p) : List LLBCSharp.AbsId :=
+  match hfin with
+  | .mk (mainImpIds := mids) .. => mids
+
 theorem substGStateExpandFanout_initSymState_ef (loanOf : PathLoanFn) (symOf : PathSymFn)
     (gfd : GFunDecl) (θ : TySubst)
     (paramVals : List GVal) (A_in : List GRegionAbs) (A_c : List LLBCSharp.RegionAbs)
@@ -3888,6 +3895,68 @@ theorem finalSymGen_subst_flat_expand_fanout (loanOf : PathLoanFn) (symOf : Path
         (projOutputGen_adtOnly_ef hret₀) (initExternGenList_adtOnly_ef hext)])
     hnest_self.1 hout_c
     (fanoutAbsId_not_mem_flatExpandFanoutAbsIds hstaticDisj)
+    (toSymbolicFunDecl_regions_not_containsStatic_ef hnd_id hval hnone himp_complete hnoStaticReg)
+    (substGTySym_staticShapeOk_multi hval hretShape)
+
+theorem finalSymGenPanic_subst_flat_expand_fanout (loanOf : PathLoanFn) (symOf : PathSymFn)
+    (gfd : GFunDecl) (θ : TySubst)
+    {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {Ω₀ Ω' Ω₁_p : GState}
+    (hfin : FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p)
+    (hlenAbs : absIds.length = gfd.regions.length)
+    (hnodupRegs : (gfd.regions ++ gfd.implicitRegions.map Prod.snd).Nodup)
+    (hext : InitExternGenList gfd.tyParams (GState.mk [] [] 0 0 0) (gfd.params.map Prod.snd) A_ext P_ext M_ext)
+    (hval : ValidTySubstMulti gfd.tyParams gfd.regions θ)
+    (hnd_id : (gfd.tyParams.map TyParamDecl.id).Nodup)
+    (hnone : ∀ tp ∈ gfd.tyParams, tp.noBorrows = true → tp.implicitRegion = none)
+    (himp_complete : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false → tp.implicitRegion.isSome = true)
+    (hparamTvars : ∀ p ∈ gfd.params, tvarInEF gfd.tyParams p.2 = true)
+    (hretTvars : tvarInEF gfd.tyParams gfd.retTy = true)
+    (hparamExp : ∀ p ∈ gfd.params, explicitRegsInEF gfd.regions p.2 = true)
+    (hretExp : explicitRegsInEF gfd.regions gfd.retTy = true)
+    (hparamNoMut : ∀ p ∈ gfd.params, noMutAroundBorrowsEF gfd.tyParams θ p.2 = true)
+    (hretNoMut : noMutAroundBorrowsEF gfd.tyParams θ gfd.retTy = true)
+    (hparamAdt : ∀ p ∈ gfd.params, adtTyArgsNoBorrowsEF gfd.tyParams p.2 = true)
+    (hretAdt : adtTyArgsNoBorrowsEF gfd.tyParams gfd.retTy = true)
+    (hout : gfd.outlives = [])
+    (htpOut : ∀ tp ∈ gfd.tyParams, tp.noBorrows = false →
+      (LLBCSharp.toSymbolicTy (θ tp.id)).hasBorrows = true → tp.outlivesRegions = []) :
+    LLBCSharp.FinalSymPanic (substGFunDecl θ gfd).toSymbolicFunDecl
+      (flatExpandFanoutAbsIds gfd θ absIds (finalPanicMainImpIdsEF hfin))
+      (lowerFlatAbsMapExpandFanout loanOf symOf gfd.tyParams gfd.regions θ A_ext M_ext)
+      (substGStateExpandFanout loanOf symOf gfd.tyParams θ Ω₀)
+      (substGStateExpandFanout loanOf symOf gfd.tyParams θ Ω')
+      (substGStateExpandFanout loanOf symOf gfd.tyParams θ Ω₁_p) := by
+  rcases hfin with ⟨_hlenPipe, hlenImp, hnodupAll, _hpipe₀, _hlinksOrder,
+    houter_links, hA_sig, hΩ₁, _hrel, hnoStaticReg, _hnoImpStatic, hretShape⟩
+  rename_i pipeIds mainImpIds impLinks A_sig
+  have hnoOuter : ∀ r, gfd.outerRegionsOfImplicit r = [] → impLinks r = [] :=
+    fun r hr => houter_links r (.inr hr)
+  change LLBCSharp.FinalSymPanic _ (flatExpandFanoutAbsIds gfd θ absIds mainImpIds) _ _ _ _
+  have himp_uniq : ∀ tp ∈ gfd.tyParams, ∀ tp' ∈ gfd.tyParams, tp'.id ≠ tp.id →
+      tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion :=
+    imp_uniq_of_nodup_regs_ef hnd_id hnone (List.nodup_append.mp hnodupRegs).2.1
+  have hadtA : AdtOnlyProjsInA_ef A_ext :=
+    adtOnlyProjsInA_of_initExternGenList_ef hext
+  have hA_sig_c := buildGenAbsList_subst_flat_expand_fanout loanOf symOf gfd θ
+    hlenAbs hlenImp hnodupAll hnodupRegs hval hnd_id hnone himp_complete himp_uniq
+    hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hparamAdt hretAdt
+    (P_pipe := P_ext) (M_imp := M_ext) hadtA hnoOuter
+  dsimp only at hA_sig_c
+  rw [← hA_sig] at hA_sig_c
+  have hΩ_eq := substGStateExpandFanout_finalSymState_ef loanOf symOf gfd θ (.bot gfd.retTy) A_sig _ hA_sig_c
+  rw [← hΩ₁] at hΩ_eq
+  have hbot_eq : substGValExpandPath loanOf symOf θ (.bot gfd.retTy) =
+      .bot (substGFunDecl θ gfd).toSymbolicFunDecl.retTy := by
+    dsimp only [substGValExpandPath]
+    rw [toSymbolicFunDecl_substGFunDecl_retTy_ef]
+  rw [hΩ_eq, hbot_eq]
+  have hnest_self := nestedInnerRegions_substGFunDecl_eq_nil_ef gfd θ
+    hval hparamTvars hretTvars hparamNoMut hretNoMut hparamAdt hretAdt
+  have hout_c := outlives_substGFunDecl_eq_nil_ef gfd θ hval hout htpOut
+  exact LLBCSharp.FinalSymPanic.mk rfl hnest_self.1 hout_c
     (toSymbolicFunDecl_regions_not_containsStatic_ef hnd_id hval hnone himp_complete hnoStaticReg)
     (substGTySym_staticShapeOk_multi hval hretShape)
 

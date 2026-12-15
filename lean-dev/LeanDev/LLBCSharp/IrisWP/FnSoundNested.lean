@@ -31,7 +31,7 @@ open LeanDev.LLBCSharp
 section Stage1bContracts
 
 /-- Body-level Stage 1a/1b/2b function precondition matching `StmtSoundNested.funSpecPreNested`
-    without the outer `▷` on the semantic `wpMWith` (stripped by `lwp_call_invoke`). -/
+    without the outer `▷` on the semantic `wpMWithFail` (stripped by `lwp_call_invoke`). -/
 def funSpecPreBodyNested {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {prog : Prog} (fnEnv : FnEnv Eff)
@@ -62,7 +62,7 @@ def funSpecPreBodyNested {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : 
     ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
       ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) ∗
     rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-    LeanDev.ITree.Iris.wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree)
+    LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (f_sem i.arg_hvs) i.Ψ_itree)
 
 /-- Stage 1b postcondition over `SymEvalStmtITree` branches `(S, K)`, threading existential
     `ctx' : NestedResCtx GF` alongside `NestedReorgBaseWF` and `OwnStateNestedBaseFrameAt`. -/
@@ -72,14 +72,14 @@ def BranchNestedPost {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc
     (qTargets : FracMap) (L_ext : LLBCSharp.Loan → Option LLBC.Loan) (S_ext : ShrCtx)
     (S_sym_ext : SymCtx)
     (S : List (Outcome × LLBCSharp.State)) (K : List (ContITree Eff R))
-    (Φ_panic : IProp GF) (Ψ : R → IProp GF) (w : PL.Iris.RtVal) : IProp GF :=
-  iprop((⌜w = .eff .panic⌝ ∗ Φ_panic) ∨
+    (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : R → IProp GF) (w : PL.Iris.RtVal) : IProp GF :=
+  iprop((⌜w = .eff .abort⌝ ∗ Φ_fail.onAbort) ∨
     ∃ (i : Nat) (hi : i < S.length) (hk : i < K.length)
       (ρ' : SemEnv Eff) (ctx' : NestedResCtx GF),
-      ⌜w = outcomeToRtVal (S[i]'hi).1 ∧ (S[i]'hi).1 ≠ .panic ∧
+      ⌜w = outcomeToRtVal (S[i]'hi).1 ∧
         NestedReorgBaseWF (S[i]'hi).2 ρ'⌝ ∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx' (S[i]'hi).2 ρ' S_sym_ext ∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic ((K[i]'hk) ρ') Ψ)
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail ((K[i]'hk) ρ') Ψ)
 
 /-- Stage 1b symbolic statement goal over `ProgFnSpecsNested`, `NestedReorgBaseWF`, and
     `OwnStateNestedBaseFrameAt`. -/
@@ -93,12 +93,12 @@ def StmtNestedGoal {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckness} {E 
     (Ω : LLBCSharp.State) (s : Stmt) (S : List (Outcome × LLBCSharp.State))
     (K : List (ContITree Eff R)) (e : ContITree Eff R) : IProp GF :=
   iprop(□ ProgFnSpecsNested γt st E prog fnEnv -∗
-    ∀ (ρ : SemEnv Eff) (Φ_panic : IProp GF) (Ψ : R → IProp GF),
+    ∀ (ρ : SemEnv Eff) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : R → IProp GF),
       ⌜NestedReorgBaseWF Ω ρ⌝ -∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (e ρ) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (e ρ) Ψ -∗
       LLBC.Iris.LWP γt (LLBC.Iris.toRuntimeStmt env (ofSymbolicStmt s)) st E
-        (fun w => BranchNestedPost γt E bMap qTargets L_ext S_ext S_sym_ext S K Φ_panic Ψ w))
+        (fun w => BranchNestedPost γt E bMap qTargets L_ext S_ext S_sym_ext S K Φ_fail Ψ w))
 
 /-- Soundness contract for all `StateRelITree` steps over `OwnStateNestedBaseFrameAt` and
     `NestedReorgBaseWF`, returning existential `(ρ', ctx')`. -/
@@ -110,13 +110,13 @@ def StateRelNestedBaseSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris
     {ctx : NestedResCtx GF}
     (_hsub : ↑LLBC.Iris.syncN ⊆ E)
     {Ω_l Ω_r : LLBCSharp.State} {k_r k_l : ContITree Eff R} {ρ : SemEnv Eff}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF},
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF},
     StateRelITree Ω_l Ω_r k_r k_l → NestedReorgBaseWF Ω_l ρ →
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (k_l ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k_l ρ) Φ -∗
       LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx', ⌜NestedReorgBaseWF Ω_r ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx' Ω_r ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic (k_r ρ') Φ)
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k_r ρ') Φ)
 
 /-- Soundness contract for `SymEvalStmtITree` over `OwnStateNestedBaseFrameAt` and
     `NestedReorgBaseWF`. -/
@@ -2185,9 +2185,9 @@ theorem initAbsEntry_own_ns {hlc : HasLC} {GF : BundledGFunctors}
       · iapply (absProjShrOutputs_emp_of_noProjBorrows (γt := γt) (S_sym := S_sym) fun σ τ R hm => by
           rw [hb.out_projs_eq r] at hm; obtain ⟨_, _, h⟩ := List.mem_map.mp hm; cases h)
         ipureintro; trivial
-  · iintro %loanHVs %Φ_panic %Ψ %ls_in ⟨%hlen_lvs, %hnd_in, %hcov_in⟩ Hwp Hmut Hpmut _ Hshr _ _ Hpsi
+  · iintro %loanHVs %Φ_fail %Ψ %ls_in ⟨%hlen_lvs, %hnd_in, %hcov_in⟩ Hwp Hmut Hpmut _ Hshr _ _ Hpsi
     irevert Hwp
-    simp only [LeanDev.ITree.Iris.wpMWith, LeanDev.ITree.Iris.wpWith_ret]
+    simp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail_ret]
     iintro Hwp; imod Hwp with HΨ; imodintro
     iexists loanHVs, (shrs_r.map InitShrLeaf.ℓ_ext)
     isplitl []; · ipureintro; exact ⟨hlen_lvs.trans hnum_eq, hcov_ext⟩
@@ -2581,7 +2581,7 @@ theorem initSym_mk_entry_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hi_fd : i.fd = toSymbolicFunDecl fd)
     (hfind_sem : fnEnv i.fnName = some f_sem)
     {absIds : List AbsId} {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val}
-    {Ω₀ : State} {e_body : ContITree Eff (FnRetData Eff)}
+    {Ω₀ : State} {e_body : ContITree Eff (FnOutcome Eff)}
     (hinit : InitSym (toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀)
     (hnested : (toSymbolicFunDecl fd).nestedInnerRegions = [])
     (hregs : ∀ p ∈ (toSymbolicFunDecl fd).params, ∀ ρ ∈ p.2.nonStaticRegions, ρ ∈ (toSymbolicFunDecl fd).regions)
@@ -2627,7 +2627,7 @@ theorem initSym_mk_entry_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
             (shrExtFullFold paramShrs.flatten)
             (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten)
             ({} : NestedResCtx GF) Ω₀ ρ₀ (initExtSymCtx symBs) ∗
-          LeanDev.ITree.Iris.wpMWith E i.Φ_panic (e_body ρ₀) i.Ψ_itree) := by
+          LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (e_body ρ₀) i.Ψ_itree) := by
   let fd_sym := toSymbolicFunDecl fd
   let bMap := entryBMap fd_sym paramBlocks localBlocks' retBlock
   obtain ⟨_, _, hnd_pl⟩ := InitSym.nodup_plCompileFunDecl hinit

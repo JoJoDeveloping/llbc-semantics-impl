@@ -143,9 +143,16 @@ private theorem symEvalStmtGen_panic_lower_expandFanout {E : Effect} {R : Type}
     (loanOf : PathLoanFn) (symOf : PathSymFn)
     (tps : List TyParamDecl) (θ : TySubst) (Ω : GState) (k : LLBCSharp.ContITree E R) :
     LLBCSharp.SymEvalStmtITree prog fnEnv (substGStateExpandFanout loanOf symOf tps θ Ω)
-      (substGStmtSym θ .panic) [(.panic, substGStateExpandFanout loanOf symOf tps θ Ω)] [k]
-      (fun _ => ITree.panic) :=
+      (substGStmtSym θ .panic) [(.panic, substGStateExpandFanout loanOf symOf tps θ Ω)] [k] k :=
   LLBCSharp.SymEvalStmtITree.panic (substGStateExpandFanout loanOf symOf tps θ Ω) k
+
+private theorem symEvalStmtGen_abort_lower_expandFanout {E : Effect} {R : Type}
+    {prog : LLBCSharp.Prog} {fnEnv : LLBCSharp.FnEnv E}
+    (loanOf : PathLoanFn) (symOf : PathSymFn)
+    (tps : List TyParamDecl) (θ : TySubst) (Ω : GState) :
+    LLBCSharp.SymEvalStmtITree prog fnEnv (R := R) (substGStateExpandFanout loanOf symOf tps θ Ω)
+      (substGStmtSym θ .abort) [] [] (fun _ => ITree.abort) :=
+  LLBCSharp.SymEvalStmtITree.abort (substGStateExpandFanout loanOf symOf tps θ Ω)
 
 private theorem symEvalStmtGen_brk_lower_expandFanout {E : Effect} {R : Type}
     {prog : LLBCSharp.Prog} {fnEnv : LLBCSharp.FnEnv E}
@@ -362,7 +369,7 @@ noncomputable def synthSymEvalStmtGenITreeExpandFanout {E : Effect} {R : Type}
   | _, _, _, .reorg hreorg heval, ks =>
     lowerReorgGenContExpandFanout loanOf symOf θ hreorg
       (synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ heval ks)
-  | _, _, _, .skip _, ks => ks.headD (fun _ => ITree.panic)
+  | _, _, _, .skip _, ks => ks.headD (fun _ => ITree.ub)
   | _, _, _, .seq heval₀ hcont, ks =>
     let K₀ :=
       synthSymEvalContGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ hcont ks
@@ -388,29 +395,31 @@ noncomputable def synthSymEvalStmtGenITreeExpandFanout {E : Effect} {R : Type}
     synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ heval ks
   | _, _, _, .matchSumRight _ _ heval, ks =>
     synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ heval ks
-  | _, _, _, .output _ _, ks => ks.headD (fun _ => ITree.panic)
+  | _, _, _, .output _ _, ks => ks.headD (fun _ => ITree.ub)
   | Ω, _, _, .assign (p := p) (rv := rv) (v := v) (v_p := v_p) (u := u) _ _ _, ks =>
     LLBCSharp.applyAssignITree (substGStateExpandFanout loanOf symOf tps θ Ω)
       (substGPlaceSym θ p) (substGRvalSym θ rv)
       (substGValExpandPath loanOf symOf θ v)
       (substGValExpandPath loanOf symOf θ v_p) u
-      (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .ret _, ks => ks.headD (fun _ => ITree.panic)
-  | _, _, _, .panic _, _ => fun _ => ITree.panic
-  | _, _, _, .brk _ _, ks => ks.headD (fun _ => ITree.panic)
-  | _, _, _, .cont _ _, ks => ks.headD (fun _ => ITree.panic)
-  | _, _, _, .callSymbolic .., _ => fun _ => ITree.panic
+      (ks.headD (fun _ => ITree.ub))
+  | _, _, _, .ret _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .panic _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .abort _, _ => fun _ => ITree.abort
+  | _, _, _, .brk _ _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .cont _ _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .callSymbolic .., _ => fun _ => ITree.ub
+  | _, _, _, .callSymbolicWithPanic .., _ => fun _ => ITree.ub
   | _, _, _, .postReorg (S₀ := S₀) heval hreorg _, ks =>
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranchEF reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      lowerReorgGenContExpandFanout loanOf symOf θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      lowerReorgGenContExpandFanout loanOf symOf θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ heval K₀
   | _, _, _, .join (S₀ := S₀) heval hjoin _, ks =>
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranchEF relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      synthStateRelGenITreeExpandFanout loanOf symOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      synthStateRelGenITreeExpandFanout loanOf symOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ heval K₀
-  | _, _, _, .postSplitPendingAndClear .., _ => fun _ => ITree.panic
+  | _, _, _, .postSplitPendingAndClear .., _ => fun _ => ITree.ub
 
 noncomputable def synthSymEvalContGenITreeExpandFanout {E : Effect} {R : Type}
     {tps : List TyParamDecl} {gprog : GProg} {gexterns : List GFunSig}
@@ -430,7 +439,7 @@ noncomputable def synthSymEvalContGenITreeExpandFanout {E : Effect} {R : Type}
         (ks.drop S₁.length)
     k_unit :: K₀_rest
   | _, _, _, .consOther _ hrest, ks =>
-    let k := ks.headD (fun _ => ITree.panic)
+    let k := ks.headD (fun _ => ITree.ub)
     let K₀_rest :=
       synthSymEvalContGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ hrest
         (ks.drop 1)
@@ -479,8 +488,9 @@ def symEvalStmtGen_validExpandFanout {tps : List TyParamDecl} {gprog : GProg}
   | _, _, _, .assign hrv _ _ =>
     hrv.MoveTyEqFanout ∧ hrv.symFreshFromSymOf symOf ∧
     hrv.loanFreshFromLoanOf loanOf ∧ hrv.exactTyForExpandPath θ
-  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .brk _ _ | _, _, _, .cont _ _ => True
-  | _, _, _, .callSymbolic .. => False
+  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .abort _
+  | _, _, _, .brk _ _ | _, _, _, .cont _ _ => True
+  | _, _, _, .callSymbolic .. | _, _, _, .callSymbolicWithPanic .. => False
   | _, _, _, .postReorg (S₀ := S₀) (S := S) heval hreorg hback =>
     symEvalStmtGen_validExpandFanout loanOf symOf reorgHint relHint fnRegs θ heval ∧
     (∀ (i : Nat) (hi : i < S₀.length),
@@ -570,9 +580,11 @@ theorem symEvalStmtGen_inv_expandFanout {tps : List TyParamDecl}
       uniqueAbsAt_assign_fanout huniq hrv hupd⟩
   | _, _, _, .ret _, hinv, _, p, hp => by rw [List.mem_singleton] at hp; subst hp; exact hinv
   | _, _, _, .panic _, hinv, _, p, hp => by rw [List.mem_singleton] at hp; subst hp; exact hinv
+  | _, _, _, .abort _, _, _, _, hp => by cases hp
   | _, _, _, .brk _ _, hinv, _, p, hp => by rw [List.mem_singleton] at hp; subst hp; exact hinv
   | _, _, _, .cont _ _, hinv, _, p, hp => by rw [List.mem_singleton] at hp; subst hp; exact hinv
-  | _, _, _, .callSymbolic .., _, hvalid, _, _ => False.elim hvalid
+  | _, _, _, .callSymbolic .., _, hvalid, _, _
+  | _, _, _, .callSymbolicWithPanic .., _, hvalid, _, _ => False.elim hvalid
   | _, _, _, .postReorg heval _ hback, hinv, hvalid, q, hq => by
     let w := pickReorgBackEF reorgHint (hback q hq)
     have hinv_p := symEvalStmtGen_inv_expandFanout loanOf symOf reorgHint relHint θ
@@ -642,9 +654,9 @@ theorem symEvalStmtGen_substExpandFanout {E : Effect} {R : Type}
     exact symEvalStmtGen_reorg_lower_expandFanout loanOf symOf hval hreorg her huniq
       hvalid.1 hvalid.2.1 heval_c
   | Ω, _, _, .skip _, ks, hlen, _, _, _ => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_skip_lower_expandFanout loanOf symOf tps θ Ω
-      (ks.headD (fun _ => ITree.panic))
+      (ks.headD (fun _ => ITree.ub))
   | _, _, _, .seq heval₀ hcont, ks, hlen, her, huniq, hvalid => by
     have hinv_s₀ := symEvalStmtGen_inv_expandFanout loanOf symOf reorgHint relHint θ
       heval₀ ⟨her, huniq⟩ hvalid.1
@@ -700,34 +712,39 @@ theorem symEvalStmtGen_substExpandFanout {E : Effect} {R : Type}
       (symEvalStmtGen_substExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ
         hval himp_uniq heval ks hlen her huniq hvalid)
   | _, _, _, .output hread hcopy, ks, hlen, her, huniq, hvalid => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_output_lower_expandFanout loanOf symOf hval her huniq hread hcopy hvalid
-      (ks.headD (fun _ => ITree.panic))
+      (ks.headD (fun _ => ITree.ub))
   | _, _, _, .assign hrv hupd hfresh, ks, hlen, her, huniq, hvalid => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_assign_lower_expandFanout loanOf symOf hval her huniq hrv hupd hfresh
-      hvalid.1 hvalid.2.1 hvalid.2.2.1 hvalid.2.2.2 (ks.headD (fun _ => ITree.panic))
+      hvalid.1 hvalid.2.1 hvalid.2.2.1 hvalid.2.2.2 (ks.headD (fun _ => ITree.ub))
   | Ω, _, _, .ret _, ks, hlen, _, _, _ => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_ret_lower_expandFanout loanOf symOf tps θ Ω
-      (ks.headD (fun _ => ITree.panic))
+      (ks.headD (fun _ => ITree.ub))
   | Ω, _, _, .panic _, ks, hlen, _, _, _ => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_panic_lower_expandFanout loanOf symOf tps θ Ω
-      (ks.headD (fun _ => ITree.panic))
+      (ks.headD (fun _ => ITree.ub))
+  | Ω, _, _, .abort _, ks, hlen, _, _, _ => by
+    cases ks with
+    | nil => exact symEvalStmtGen_abort_lower_expandFanout loanOf symOf tps θ Ω
+    | cons _ _ => simp at hlen
   | _, _, _, .brk Ω i, ks, hlen, _, _, _ => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_brk_lower_expandFanout loanOf symOf tps θ Ω i
-      (ks.headD (fun _ => ITree.panic))
+      (ks.headD (fun _ => ITree.ub))
   | _, _, _, .cont Ω i, ks, hlen, _, _, _ => by
-    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_deriv ks (fun _ => ITree.ub) hlen]
     exact symEvalStmtGen_cont_lower_expandFanout loanOf symOf tps θ Ω i
-      (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .callSymbolic .., _, _, _, _, hvalid => False.elim hvalid
+      (ks.headD (fun _ => ITree.ub))
+  | _, _, _, .callSymbolic .., _, _, _, _, hvalid
+  | _, _, _, .callSymbolicWithPanic .., _, _, _, _, hvalid => False.elim hvalid
   | _, _, _, .postReorg (S₀ := S₀) (S := S) heval hreorg hback, ks, hlen, her, huniq, hvalid => by
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranchEF reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      lowerReorgGenContExpandFanout loanOf symOf θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      lowerReorgGenContExpandFanout loanOf symOf θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     have hlen₀ : K₀.length = S₀.length := by simp [K₀]
     have heval_c := symEvalStmtGen_substExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ
       hval himp_uniq heval K₀ hlen₀ her huniq hvalid.1
@@ -741,7 +758,7 @@ theorem symEvalStmtGen_substExpandFanout {E : Effect} {R : Type}
       have hv_i := hvalid.2.1 i hi₀
       have hre := reorgGen_subst_itree_expandFanout loanOf symOf hval w.2.2 hv_i.1 hv_i.2
         hinv_i.1 hinv_i.2 (ks[w.1.1]'(by omega))
-      have hget_ks : ks.getD w.1.1 (fun _ => ITree.panic) = ks[w.1.1]'(by omega) := by
+      have hget_ks : ks.getD w.1.1 (fun _ => ITree.ub) = ks[w.1.1]'(by omega) := by
         rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : w.1.1 < ks.length)]; rfl
       have hget_K₀ : K₀[i]'(by omega) =
           lowerReorgGenContExpandFanout loanOf symOf θ w.2.2 (ks[w.1.1]'(by omega)) := by
@@ -761,13 +778,13 @@ theorem symEvalStmtGen_substExpandFanout {E : Effect} {R : Type}
         heval ⟨her, huniq⟩ hvalid.1 w.1 w.2.1.down
       have hv_q := hvalid.2.2 (r', Ω₁) hq_mem
       have hre := reorgGen_subst_itree_expandFanout (E := E) (R := R) loanOf symOf hval w.2.2.2
-        hv_q.1 hv_q.2 hinv_p.1 hinv_p.2 (fun _ => ITree.panic)
+        hv_q.1 hv_q.2 hinv_p.1 hinv_p.2 (fun _ => ITree.ub)
       exact ⟨substGStateExpandFanout loanOf symOf tps θ w.1.2, _, _,
         List.mem_map.mpr ⟨(r', w.1.2), hp_mem, rfl⟩, hre⟩
   | _, _, _, .join (S₀ := S₀) (S := S) heval hjoin hback, ks, hlen, her, huniq, hvalid => by
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranchEF relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      synthStateRelGenITreeExpandFanout loanOf symOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      synthStateRelGenITreeExpandFanout loanOf symOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     have hlen₀ : K₀.length = S₀.length := by simp [K₀]
     have heval_c := symEvalStmtGen_substExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ
       hval himp_uniq heval K₀ hlen₀ her huniq hvalid.1
@@ -781,7 +798,7 @@ theorem symEvalStmtGen_substExpandFanout {E : Effect} {R : Type}
       have hv_i := hvalid.2.1 i hi₀
       have hsr := stateRelGen_subst_expandFanout loanOf symOf hval himp_uniq
         w.2.2 hv_i hinv_i.1 hinv_i.2 (ks[w.1.1]'(by omega))
-      have hget_ks : ks.getD w.1.1 (fun _ => ITree.panic) = ks[w.1.1]'(by omega) := by
+      have hget_ks : ks.getD w.1.1 (fun _ => ITree.ub) = ks[w.1.1]'(by omega) := by
         rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : w.1.1 < ks.length)]; rfl
       have hget_K₀ : K₀[i]'(by omega) =
           synthStateRelGenITreeExpandFanout loanOf symOf tps θ w.2.2 (ks[w.1.1]'(by omega)) := by
@@ -801,7 +818,7 @@ theorem symEvalStmtGen_substExpandFanout {E : Effect} {R : Type}
         heval ⟨her, huniq⟩ hvalid.1 w.1 w.2.1.down
       have hv_q := hvalid.2.2 (r', Ω₁) hq_mem
       have hsr := stateRelGen_subst_expandFanout loanOf symOf hval himp_uniq
-        w.2.2.2 hv_q hinv_p.1 hinv_p.2 (fun _ => (ITree.panic : ITree (BaseE ⊕ₑ E) R))
+        w.2.2.2 hv_q hinv_p.1 hinv_p.2 (fun _ => (ITree.ub : ITree (BaseE ⊕ₑ E) R))
       exact ⟨substGStateExpandFanout loanOf symOf tps θ w.1.2, _, _,
         List.mem_map.mpr ⟨(r', w.1.2), hp_mem, rfl⟩, hsr⟩
   | _, _, _, .postSplitPendingAndClear .., _, _, _, _, hvalid => False.elim hvalid
@@ -903,8 +920,11 @@ def GenDeriv.hevalOfEF {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl
 
 theorem GenDeriv.hexitOfEF {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
     (d : GenDeriv gprog gexterns gfd) :
-    ∀ p ∈ d.SOfEF, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF p.2 Ω₁) :=
+    ∀ p ∈ d.SOfEF,
+      (∃ Ω₁_p, p.1 = .panic ∧
+        Nonempty (FinalSymGenPanic gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧
+        Nonempty (FinalSymGen gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF p.2 Ω₁)) :=
   match d with
   | .mk (hexit := hexit) .. => hexit
 
@@ -1016,7 +1036,7 @@ theorem FunDeclFlatSubstWFExpandFanout.regionsStaticWF {gfd : GFunDecl} {θ : Ty
     hparamShape hlocalShape hretShape hbodyShape
 
 /-- Exit-branch concrete validity conditions for flat `GenDeriv` lowering under
-    path-indexed `expandRefMut = true` fan-out. -/
+    path-indexed `expandRefMut = true` fan-out (covering both `.ret` and `.panic` exits). -/
 def GenDerivFlatExitValidExpandFanout {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
     {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
@@ -1025,16 +1045,24 @@ def GenDerivFlatExitValidExpandFanout {gfd : GFunDecl} {absIds : List LLBCSharp.
     (finalHint : FinalHintEF gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) : Prop :=
-  ∀ p, ∀ (hp : p ∈ S) (hret : p.1 = .ret),
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧
+        Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧
+        Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)))
+    (finalPanicHint : FinalPanicHintEF gfd absIds A_ext P_ext M_ext Ω₀ := fun _ => none) : Prop :=
+  (∀ p, ∀ (hp : p ∈ S) (hret : p.1 = .ret),
     let w := pickFinalRetEF finalHint hexit hp hret
     finalMainImpIdsEF w.2 = initMainImpIdsEF hinit ∧
     (finalSymRelOfEF w.2).validTopExpandFanout loanOf symOf gfd.tyParams gfd.regions θ ∧
     (∀ σ pt, p.2.FreshLoan (loanOf σ pt)) ∧
     (∀ σ pt, p.2.FreshSym (symOf σ pt)) ∧
     (∀ σ pt, w.1.FreshLoan (loanOf σ pt)) ∧
-    (∀ σ pt, w.1.FreshSym (symOf σ pt))
+    (∀ σ pt, w.1.FreshSym (symOf σ pt))) ∧
+  (∀ p, ∀ (hp : p ∈ S) (hpan : p.1 = .panic),
+    let w := pickFinalPanicEF finalPanicHint hexit hp hpan
+    finalPanicMainImpIdsEF w.2 = initMainImpIdsEF hinit ∧
+    (finalPanicSymRelOfEF w.2).validTopExpandFanout loanOf symOf gfd.tyParams gfd.regions θ)
 
 noncomputable def synthExitContsFlatExpandFanout {E : Effect} {gfd : GFunDecl}
     {absIds : List LLBCSharp.AbsId}
@@ -1045,9 +1073,13 @@ noncomputable def synthExitContsFlatExpandFanout {E : Effect} {gfd : GFunDecl}
     (finalHint : FinalHintEF gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) :
-    List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧
+        Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧
+        Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)))
+    (finalPanicHint : FinalPanicHintEF gfd absIds A_ext P_ext M_ext Ω₀ := fun _ => none) :
+    List (LLBCSharp.ContITree E (LLBCSharp.FnOutcome E)) :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := flatExpandFanoutAbsIds gfd θ absIds (initMainImpIdsEF hinit)
   S.attach.map fun ⟨p, hp⟩ =>
@@ -1056,7 +1088,11 @@ noncomputable def synthExitContsFlatExpandFanout {E : Effect} {gfd : GFunDecl}
       let w := pickFinalRetEF finalHint hexit hp h
       synthStateRelGenITreeExpandFanout loanOf symOf gfd.tyParams θ (finalSymRelOfEF w.2)
         (LLBCSharp.finalContITree fd absIds_c)
-    | _ => fun _ => ITree.panic
+    | .panic =>
+      let w := pickFinalPanicEF finalPanicHint hexit hp h
+      synthStateRelGenITreeExpandFanout loanOf symOf gfd.tyParams θ (finalPanicSymRelOfEF w.2)
+        (LLBCSharp.finalContPanicITree fd absIds_c)
+    | _ => fun _ => ITree.ub
 
 noncomputable def synthGenFnSemFlatExpandFanout {E : Effect} {gprog : GProg}
     {gexterns : List GFunSig} {gfd : GFunDecl}
@@ -1064,12 +1100,14 @@ noncomputable def synthGenFnSemFlatExpandFanout {E : Effect} {gprog : GProg}
     (reorgHint : ReorgHintEF gfd.tyParams) (relHint : RelHintEF gfd.tyParams)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
     (d : GenDeriv gprog gexterns gfd)
-    (finalHint : FinalHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF) :
+    (finalHint : FinalHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF)
+    (finalPanicHint : FinalPanicHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF :=
+      fun _ => none) :
     LLBCSharp.FnSem E :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let Ω₀_c := substGStateExpandFanout loanOf symOf gfd.tyParams θ d.Ω₀OfEF
   let K_exit :=
-    synthExitContsFlatExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF
+    synthExitContsFlatExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF finalPanicHint
   let e_body :=
     synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d.hevalOfEF K_exit
   LLBCSharp.initSymWrapITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
@@ -1085,12 +1123,13 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
     (hwf : FunDeclFlatSubstWFExpandFanout gfd θ)
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF)
+    {finalPanicHint : FinalPanicHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF}
     (hfreshLoan₀ : ∀ σ p, d.Ω₀OfEF.FreshLoan (loanOf σ p))
     (hfreshSym₀ : ∀ σ p, d.Ω₀OfEF.FreshSym (symOf σ p))
     (hvalid : symEvalStmtGen_validExpandFanout loanOf symOf reorgHint relHint gfd.regions θ d.hevalOfEF)
-    (hexit_v : GenDerivFlatExitValidExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF) :
+    (hexit_v : GenDerivFlatExitValidExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF finalPanicHint) :
     LLBCSharp.BorrowChecksSem prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
-      (synthGenFnSemFlatExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d finalHint) := by
+      (synthGenFnSemFlatExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d finalHint finalPanicHint) := by
   have hstaticWF := hwf.regionsStaticWF
   obtain ⟨hval, hnd_id, himp_complete, himp_none, _himp_fn, himp_uniq, hflatTvar,
     hparamTvars, hretTvars, hparamExp, hretExp, hparamNoMut, hretNoMut,
@@ -1099,7 +1138,7 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
   rcases d with ⟨hinit, heval, hexit⟩
   dsimp only [GenDeriv.absIdsOfEF, GenDeriv.A_extOfEF, GenDeriv.P_extOfEF, GenDeriv.M_extOfEF,
     GenDeriv.paramValsOfEF, GenDeriv.Ω₀OfEF, GenDeriv.SOfEF, GenDeriv.hinitOfEF,
-    GenDeriv.hevalOfEF, GenDeriv.hexitOfEF] at finalHint hfreshLoan₀ hfreshSym₀ hvalid hexit_v ⊢
+    GenDeriv.hevalOfEF, GenDeriv.hexitOfEF] at finalHint finalPanicHint hfreshLoan₀ hfreshSym₀ hvalid hexit_v ⊢
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   have hinit_extract := hinit
   cases hinit_extract with
@@ -1110,8 +1149,8 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
   let paramVals_c := paramVals.map (substGValExpandPath loanOf symOf θ)
   let Ω₀_c := substGStateExpandFanout loanOf symOf gfd.tyParams θ Ω₀
   let S_c := S.map fun p => (p.1, substGStateExpandFanout loanOf symOf gfd.tyParams θ p.2)
-  let K_c : List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
-    synthExitContsFlatExpandFanout loanOf symOf finalHint θ hinit hexit
+  let K_c : List (LLBCSharp.ContITree E (LLBCSharp.FnOutcome E)) :=
+    synthExitContsFlatExpandFanout loanOf symOf finalHint θ hinit hexit finalPanicHint
   let e_body := synthSymEvalStmtGenITreeExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ heval K_c
   have hlenK : K_c.length = S.length := by simp [K_c, synthExitContsFlatExpandFanout]
   have hlen_c : S_c.length = K_c.length := by simp [S_c, hlenK]
@@ -1136,9 +1175,25 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
     have hS_get : S_c[i]'hi =
         ((S[i]'hi_S).1, substGStateExpandFanout loanOf symOf gfd.tyParams θ (S[i]'hi_S).2) := by
       simp [S_c]
-    rcases hexit (S[i]'hi_S) (List.getElem_mem hi_S) with hpan | ⟨_, hret, _⟩
+    rcases hexit (S[i]'hi_S) (List.getElem_mem hi_S) with ⟨_, hpan, _⟩ | ⟨_, hret, _⟩
     · left
-      refine ⟨substGStateExpandFanout loanOf symOf gfd.tyParams θ (S[i]'hi_S).2, ?_, ?_⟩
+      let w := pickFinalPanicEF finalPanicHint hexit (List.getElem_mem hi_S) hpan
+      have hv_ex := hexit_v.2 (S[i]'hi_S) (List.getElem_mem hi_S) hpan
+      have hfin_p_c := finalSymGenPanic_subst_flat_expand_fanout loanOf symOf gfd θ
+        w.2 hlenAbs hnodupRegs hext hval hnd_id himp_none himp_complete
+        hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hparamAdt hretAdt
+        hout htpOut
+      have habs_eq :
+          flatExpandFanoutAbsIds gfd θ absIds (finalPanicMainImpIdsEF w.2) = absIds_c :=
+        congrArg (flatExpandFanoutAbsIds gfd θ absIds) hv_ex.1
+      rw [habs_eq] at hfin_p_c
+      have hinv_exit := symEvalStmtGen_inv_expandFanout loanOf symOf reorgHint relHint θ
+        heval ⟨her₀, huniq₀⟩ hvalid (S[i]'hi_S) (List.getElem_mem hi_S)
+      have hsr := stateRelGen_subst_expandFanout loanOf symOf hval himp_uniq
+        (finalPanicSymRelOfEF w.2) hv_ex.2 hinv_exit.1 hinv_exit.2
+        (LLBCSharp.finalContPanicITree (E := E) fd absIds_c)
+      refine ⟨substGStateExpandFanout loanOf symOf gfd.tyParams θ (S[i]'hi_S).2,
+        substGStateExpandFanout loanOf symOf gfd.tyParams θ w.1, ?_, hfin_p_c, ?_⟩
       · rw [hS_get, hpan]
       · have hk0 : K_c[i]'(by omega) = (S.attach.map fun ⟨p, hp⟩ =>
             match h : p.1 with
@@ -1146,12 +1201,20 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
               let w := pickFinalRetEF finalHint hexit hp h
               synthStateRelGenITreeExpandFanout loanOf symOf gfd.tyParams θ (finalSymRelOfEF w.2)
                 (LLBCSharp.finalContITree fd absIds_c)
-            | _ => fun _ => ITree.panic)[i]'(by simp [hi_S]) := rfl
+            | .panic =>
+              let w := pickFinalPanicEF finalPanicHint hexit hp h
+              synthStateRelGenITreeExpandFanout loanOf symOf gfd.tyParams θ (finalPanicSymRelOfEF w.2)
+                (LLBCSharp.finalContPanicITree fd absIds_c)
+            | _ => fun _ => ITree.ub)[i]'(by simp [hi_S]) := rfl
         rw [hk0, List.getElem_map, List.getElem_attach]
-        simp [hpan]
+        dsimp only
+        split
+        · next hret_eq => cases hpan.symm.trans hret_eq
+        · exact hsr
+        · next _ hne => exact absurd hpan hne
     · right
       let w := pickFinalRetEF finalHint hexit (List.getElem_mem hi_S) hret
-      have hv_ex := hexit_v (S[i]'hi_S) (List.getElem_mem hi_S) hret
+      have hv_ex := hexit_v.1 (S[i]'hi_S) (List.getElem_mem hi_S) hret
       have hfin_c := finalSymGen_subst_flat_expand_fanout loanOf symOf gfd θ
         w.2 hlenAbs hnodupRegs hext hval hnd_id himp_none himp_complete hflatTvar
         hparamTvars hretTvars hparamExp hretExp hparamNoMut hretNoMut hparamAdt hretAdt
@@ -1175,12 +1238,17 @@ theorem borrowChecksSem_of_genDeriv_flat_expand_fanout_with {E : Effect}
               let w := pickFinalRetEF finalHint hexit hp h
               synthStateRelGenITreeExpandFanout loanOf symOf gfd.tyParams θ (finalSymRelOfEF w.2)
                 (LLBCSharp.finalContITree fd absIds_c)
-            | _ => fun _ => ITree.panic)[i]'(by simp [hi_S]) := rfl
+            | .panic =>
+              let w := pickFinalPanicEF finalPanicHint hexit hp h
+              synthStateRelGenITreeExpandFanout loanOf symOf gfd.tyParams θ (finalPanicSymRelOfEF w.2)
+                (LLBCSharp.finalContPanicITree fd absIds_c)
+            | _ => fun _ => ITree.ub)[i]'(by simp [hi_S]) := rfl
         rw [hk0, List.getElem_map, List.getElem_attach]
         dsimp only
         split
         · exact hsr
-        · next hne => exact absurd hret hne
+        · next hpan_eq => cases hret.symm.trans hpan_eq
+        · next hne _ => exact absurd hret hne
 
 theorem borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with {E : Effect}
     {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
@@ -1191,12 +1259,13 @@ theorem borrowChecksSafeNested_of_genDeriv_flat_expand_fanout_with {E : Effect}
     (hwf : FunDeclFlatSubstWFExpandFanout gfd θ)
     (d : GenDeriv gprog gexterns gfd)
     (finalHint : FinalHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF)
+    {finalPanicHint : FinalPanicHintEF gfd d.absIdsOfEF d.A_extOfEF d.P_extOfEF d.M_extOfEF d.Ω₀OfEF}
     (hfreshLoan₀ : ∀ σ p, d.Ω₀OfEF.FreshLoan (loanOf σ p))
     (hfreshSym₀ : ∀ σ p, d.Ω₀OfEF.FreshSym (symOf σ p))
     (hvalid : symEvalStmtGen_validExpandFanout loanOf symOf reorgHint relHint gfd.regions θ d.hevalOfEF)
-    (hexit_v : GenDerivFlatExitValidExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF) :
+    (hexit_v : GenDerivFlatExitValidExpandFanout loanOf symOf finalHint θ d.hinitOfEF d.hexitOfEF finalPanicHint) :
     BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
-      (synthGenFnSemFlatExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d finalHint) :=
+      (synthGenFnSemFlatExpandFanout loanOf symOf reorgHint relHint prog fnEnv θ d finalHint finalPanicHint) :=
   borrowChecksSafeNested_of_flat_compiled
     (borrowChecksSem_of_genDeriv_flat_expand_fanout_with loanOf symOf reorgHint relHint
       prog fnEnv θ hinjLoan hinjSym hwf d finalHint hfreshLoan₀ hfreshSym₀ hvalid hexit_v)

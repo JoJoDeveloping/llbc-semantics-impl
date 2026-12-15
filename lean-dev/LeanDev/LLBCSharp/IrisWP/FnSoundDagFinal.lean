@@ -1,4 +1,5 @@
 import LeanDev.LLBCSharp.IrisWP.FnSoundDagTop
+import LeanDev.LLBCSharp.IrisWP.FnSoundDagPanic
 import LeanDev.LLBCSharp.IrisWP.FnSoundNestedRetHelpers
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
 
@@ -728,9 +729,9 @@ private theorem concreteAbsInterpDagPipeG_mono_pureShr {hlc : HasLC} {GF : Bundl
     · ipureintro; exact hpure ht
     ihave Hl2 := Hl1 $$ Hpin_shr Hchild_shr
     iexact Hl2
-  · iintro %pipeIns %Φ_panic %Ψ %hlen Hwp Hpend Hchild Hchild_shr
+  · iintro %pipeIns %Φ_fail %Ψ %hlen Hwp Hpend Hchild Hchild_shr
     ihave Hr := BI.and_elim_r $$ H
-    ihave Hr1 := Hr $$ %pipeIns %Φ_panic %Ψ []
+    ihave Hr1 := Hr $$ %pipeIns %Φ_fail %Ψ []
     · ipureintro; exact hlen
     ihave Hr2 := Hr1 $$ Hwp Hpend Hchild Hchild_shr
     iexact Hr2
@@ -771,9 +772,9 @@ private theorem concreteAbsInterpDagMainG_mono_pureShr {hlc : HasLC} {GF : Bundl
     · ipureintro; exact hpure ht
     ihave Hl2 := Hl1 $$ Hraw Hps Hrem Houtl
     iexact Hl2
-  · iintro %mainIns %nestedIns %Φ_panic %Ψ %hlen Hwp Hmut Hpmut Hrem Hrem_shr Houtl_in Houtl_shr Hraw Hps
+  · iintro %mainIns %nestedIns %Φ_fail %Ψ %hlen Hwp Hmut Hpmut Hrem Hrem_shr Houtl_in Houtl_shr Hraw Hps
     ihave Hr := BI.and_elim_r $$ H
-    ihave Hr1 := Hr $$ %mainIns %nestedIns %Φ_panic %Ψ []
+    ihave Hr1 := Hr $$ %mainIns %nestedIns %Φ_fail %Ψ []
     · ipureintro; exact hlen
     ihave Hr2 := Hr1 $$ Hwp Hmut Hpmut Hrem Hrem_shr Houtl_in Houtl_shr Hraw Hps
     iexact Hr2
@@ -814,7 +815,7 @@ private theorem concreteAbsInterpDagMainG_unitBack_of_noMut {hlc : HasLC} {GF : 
     · ipureintro; exact hpure
     ihave Hl2 := Hl1 $$ Hraw Hps Hrem Houtl
     iexact Hl2
-  · iintro %mainIns %nestedIns %Φ_panic %Ψ %hlen Hwp Hmut _ _ _ _ Houtl_shr Hraw Hps
+  · iintro %mainIns %nestedIns %Φ_fail %Ψ %hlen Hwp Hmut _ _ _ _ Houtl_shr Hraw Hps
     have hmain_len0 : mainIns.length = 0 := by simpa [hin_sum] using hlen
     have hmain_nil : mainIns = [] := List.eq_nil_of_length_eq_zero hmain_len0
     subst hmain_nil
@@ -830,8 +831,8 @@ private theorem concreteAbsInterpDagMainG_unitBack_of_noMut {hlc : HasLC} {GF : 
       · simp only [Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
       imod Hl2 with ⟨Hraw', Hps', Hnest_shr, Houtl_shr'⟩
       irevert Hwp
-      dsimp only [unitBackITreeNested, LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [unitBackITreeNested, LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro HΨ_upd
       imod HΨ_upd with HΨ
       imodintro
@@ -2634,7 +2635,7 @@ theorem finalSymDag_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
       mkStaticOutAbs staticId_i (A_out_params staticRegion).1)
     (hΩ₀ : Ω₀ = fd.toSymbolicFunDecl.initSymState paramVals A_in)
     (hfinal : FinalSymDag fd.toSymbolicFunDecl absIds A_ext Ω₀ Ω' Ω₁)
-    {k_ret : ContITree Eff (FnRetData Eff)}
+    {k_ret : ContITree Eff (FnOutcome Eff)}
     (hsrel : StateRelITree Ω' Ω₁
       (finalContDagITree fd.toSymbolicFunDecl ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁) k_ret)
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)}
@@ -2665,7 +2666,7 @@ theorem finalSymDag_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
       OwnStateNestedBaseFrameAt γt E (entryBMap fd.toSymbolicFunDecl paramBlocks localBlocks' retBlock)
         (shrExtFullFold paramShrs.flatten) (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten)
         ctx Ω' ρ' (initExtSymCtxDag symBs) -∗
-      LeanDev.ITree.Iris.wpMWith E i.Φ_panic (k_ret ρ') i.Ψ_itree -∗
+      LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (k_ret ρ') i.Ψ_itree -∗
       LLBC.Iris.LWP γt
         (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.decl.retTy.sizeof
           (PL.Iris.Expr.val (PL.Iris.RtVal.eff PL.Iris.Effect.ret)))
@@ -2887,11 +2888,11 @@ theorem finalSymDag_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
         · iexact Hpool
       have hlook_orig : lookupBacksITree ρ₁ ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) = some backs := by
         rwa [hmap_ids_eq]
-      have hwp_eq := wpWith_finalContDagITree (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff))
-        E i.Φ_panic fd_sym ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) (fd_sym.finalSymState v_out A_sig) ρ₁
+      have hwp_eq := wpWithFail_finalContDagITree (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff))
+        E i.Φ_fail fd_sym ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) (fd_sym.finalSymState v_out A_sig) ρ₁
         hret_cond (backs := backs) (by rw [hm]; exact hlook_orig) i.Ψ_itree
       irevert Hwp₁
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
       rw [hwp_eq]
       iintro HΨ
       let backs_adapt := adaptFinalBacksDag fd_sym (fd_sym.finalSymState v_out A_sig)
@@ -2974,8 +2975,8 @@ theorem finalSymDag_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
           [Habs_main Hpool] with ⟨%resBor, %remAbs, %outerChildEdge, %outlEdge, %hbor_dup, Hconcs⟩
       · isplitl [Habs_main]; · iexact Habs_main
         · iexact Hpool
-      have hwp_eq := wpWith_finalContDagITree (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff))
-        E i.Φ_panic fd_sym ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) (fd_sym.finalSymState v_out A_sig) ρ₁
+      have hwp_eq := wpWithFail_finalContDagITree (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff))
+        E i.Φ_fail fd_sym ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) (fd_sym.finalSymState v_out A_sig) ρ₁
         hret_cond (backs := []) (by simp [hmf]) i.Ψ_itree
       have hnorm_nil : normalizeFinalBacksDag fd_sym
           (adaptFinalBacksDag fd_sym (fd_sym.finalSymState v_out A_sig)
@@ -2997,7 +2998,7 @@ theorem finalSymDag_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
         rw [ha]; dsimp only [normalizeFinalBacksDag]
         split <;> simp
       irevert Hwp₁
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
       rw [hwp_eq, hnorm_nil]
       iintro HΨ
       iexists v_ret_llbc, hv_ret, [], shrRets, resBor, (retResLoanPullback ctx₁ L muts_ret),
@@ -3213,27 +3214,33 @@ theorem fn_body_sound_sym_dag_gen {hlc : HasLC} {γt : LLBC.ThreadId}
         (entryBMap fd_sym paramBlocks localBlocks' retBlock)
         (shrExtFullFold paramShrs.flatten)
         (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) (initExtSymCtxDag symBs)
-        S K i.Φ_panic i.Ψ_itree))
+        S K i.Φ_fail i.Ψ_itree))
     · intro w
       dsimp only [PL.Iris.EctxItem.fillItem, BranchPostNested]
       iintro Hbr
-      icases Hbr with (⟨%hw, Hpanic⟩ | ⟨%idx, %hi, %hk, %ρ', %ctx', %⟨hw_eq, hnot_panic, hrwf', hctx'⟩, Hfr, Hwp⟩)
+      icases Hbr with (⟨%hw, Habort⟩ | ⟨%idx, %hi, %hk, %ρ', %ctx', %⟨hw_eq, hrwf', hctx'⟩, Hfr, Hwp⟩)
       · subst hw
-        iapply LLBC.Iris.lwp_callWrap_panic
+        iapply LLBC.Iris.lwp_callWrap_abort
         iintro !>
         dsimp only [funSpecPostNested]
         imodintro
-        iexact Hpanic
-      · rcases hexit idx hi with ⟨Ω', hs_eq, _⟩ | ⟨Ω', Ω₁, hs_eq, hfinal, hsrel⟩
-        · exfalso
-          have hp : (S[idx]'hi).1 = .panic := by rw [hs_eq]
-          exact hnot_panic hp
-        · have hw_ret : w = .eff .ret := by rw [hw_eq, hs_eq]; rfl
-          subst hw_ret
-          have hk_sub : (K[idx]'hk) ρ' = (K[idx]'(hlen_SK ▸ hi)) ρ' := rfl
+        iexact Habort
+      · have hk_sub : (K[idx]'hk) ρ' = (K[idx]'(hlen_SK ▸ hi)) ρ' := rfl
+        irevert Hwp; rw [hk_sub]; iintro Hwp
+        rcases hexit idx hi with ⟨Ω', Ω₁_p, hs_eq, hfinal_p, hsrel⟩ | ⟨Ω', Ω₁, hs_eq, hfinal, hsrel⟩
+        · have hw_p : w = .eff .panic := by rw [hw_eq, hs_eq]; rfl
+          subst hw_p
           have hs_snd : (S[idx]'hi).2 = Ω' := congrArg Prod.snd hs_eq
           irevert Hfr; rw [hs_snd]; iintro Hfr
-          irevert Hwp; rw [hk_sub]; iintro Hwp
+          have hrwf'' : NestedReorgBaseWF Ω' ρ' := hs_snd ▸ hrwf'
+          iapply (finalSymDagPanic_exit_to_funSpecPostNested hooks.stateRel hctx_univ hi_fd hnot1b
+            hlen_llbcs hlen_hvs htm_f hnodupVars hnodupReg hwf_reg hwsDag hdag hlenAbs hlenPipe_i
+            hext hA_in hΩ₀ hfinal_p hsrel hb hmut_pl_nodup
+            hpmut_ext hpshr_ext hsub hrwf'' hctx' hpure) $$ Hfr Hwp
+        · have hw_ret : w = .eff .ret := by rw [hw_eq, hs_eq]; rfl
+          subst hw_ret
+          have hs_snd : (S[idx]'hi).2 = Ω' := congrArg Prod.snd hs_eq
+          irevert Hfr; rw [hs_snd]; iintro Hfr
           have hrwf'' : NestedReorgBaseWF Ω' ρ' := hs_snd ▸ hrwf'
           iapply (finalSymDag_exit_to_funSpecPostNested hooks.stateRel hctx_univ hi_fd hnot1b
             hlen_llbcs hlen_hvs htm_f hnodupVars hnodupReg hwf_reg hwsDag hdag hlenAbs hlenPipe_i
@@ -3244,7 +3251,7 @@ theorem fn_body_sound_sym_dag_gen {hlc : HasLC} {γt : LLBC.ThreadId}
       (S_sym_ext := initExtSymCtxDag symBs)
       hsub hregs_prog henv_bmap hooks heval
     dsimp only [StmtGoalNested] at Hstmt
-    iapply Hstmt $$ [] %ρ₀ %ctx₀ %i.Φ_panic %i.Ψ_itree %⟨hrwf₀, hctx₀⟩ Hframe₀ Hwp₀
+    iapply Hstmt $$ [] %ρ₀ %ctx₀ %i.Φ_fail %i.Ψ_itree %⟨hrwf₀, hctx₀⟩ Hframe₀ Hwp₀
     · iexact Hspecs
 
 /-- Top-level Stage 2b soundness for general DAG functions (`BorrowChecksSemDag`),

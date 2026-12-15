@@ -31,123 +31,6 @@ section DagITreeRules
 
 open LeanDev.ITree LeanDev.ITree.Iris
 
-theorem applyCallSymbolicDagITree_eq_none {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
-    (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
-    (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R)
-    (ρ : SemEnv E) (dv_p : DataVal) {argDvs : List DataVal}
-    (hp : v_p.isBot = Bool.false → translatePlaceITree Ω dest ρ = ITree.ret dv_p)
-    (hargs : EvalArgsListITree Ω args ρ = ITree.ret argDvs)
-    (hfn : fnEnv fnName = none) :
-    applyCallSymbolicDagITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ = ITree.ub := by
-  dsimp only [applyCallSymbolicDagITree]
-  cases hbot : v_p.isBot
-  · simp only [Bool.false_eq_true, ↓reduceIte, hp hbot, ITree.bind_ret,
-      EvalArgsListITree_setVar_anon, hargs, hfn]
-  · simp only [↓reduceIte, hargs, ITree.bind_ret, hfn]
-
-theorem applyCallSymbolicDagITree_eq {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
-    (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
-    (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R)
-    (ρ : SemEnv E) (dv_p : DataVal) {argDvs : List DataVal} {fnSem : FnSem E}
-    (hp : v_p.isBot = Bool.false → translatePlaceITree Ω dest ρ = ITree.ret dv_p)
-    (hargs : EvalArgsListITree Ω args ρ = ITree.ret argDvs)
-    (hfn : fnEnv fnName = some fnSem) :
-    let ρ_anon := if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p
-    applyCallSymbolicDagITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ =
-      ITree.later (ITree.bind (fnSem argDvs) fun (dv_ret, backs) =>
-        let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-          bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-            (fun ρ_sym =>
-              ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-            ρ_backs
-        if fd.hasNonStaticMutSignature then
-          match bindCallBacksDagFor fd As backs ρ_anon with
-          | some ρ_backs => runCont ρ_backs
-          | none => ITree.panic
-        else
-          runCont (bindDefaultCallBacks As ρ_anon)) := by
-  dsimp only [applyCallSymbolicDagITree]
-  cases hbot : v_p.isBot
-  · simp only [Bool.false_eq_true, ↓reduceIte, hp hbot, ITree.bind_ret,
-      EvalArgsListITree_setVar_anon, hargs, hfn]
-    exact ITree.bind_later _ _
-  · simp only [↓reduceIte, hargs, ITree.bind_ret, hfn]
-    exact ITree.bind_later _ _
-
-theorem wpWith_applyCallSymbolicDagITree_none {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
-    (fnEnv : FnEnv E) (Ω : State) (dest : Place) (fnName : FunName) (args : List Operand)
-    (fd : FunDecl) (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R)
-    (ρ : SemEnv E) (dv_p : DataVal) {argDvs : List DataVal}
-    (hp : v_p.isBot = Bool.false → translatePlaceITree Ω dest ρ = ITree.ret dv_p)
-    (hargs : EvalArgsListITree Ω args ρ = ITree.ret argDvs)
-    (hfn : fnEnv fnName = none) (Φ : R → IProp GF) :
-    wpWith MSpecs M Φ_panic
-        (applyCallSymbolicDagITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ) Φ =
-      iprop(|={M}=> False) := by
-  rw [applyCallSymbolicDagITree_eq_none fnEnv Ω dest fnName args fd As v_out v_p u k ρ dv_p hp hargs hfn,
-    wpWith_ub]
-
-theorem wpWith_applyCallSymbolicDagITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
-    (fnEnv : FnEnv E) (Ω : State) (dest : Place) (fnName : FunName) (args : List Operand)
-    (fd : FunDecl) (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R)
-    (ρ : SemEnv E) (dv_p : DataVal) {argDvs : List DataVal} {fnSem : FnSem E}
-    (hp : v_p.isBot = Bool.false → translatePlaceITree Ω dest ρ = ITree.ret dv_p)
-    (hargs : EvalArgsListITree Ω args ρ = ITree.ret argDvs)
-    (hfn : fnEnv fnName = some fnSem) (Φ : R → IProp GF) :
-    let ρ_anon := if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p
-    wpWith MSpecs M Φ_panic
-        (applyCallSymbolicDagITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ) Φ =
-      iprop(|={M}=> ▷ wpWith MSpecs M Φ_panic (fnSem argDvs) (fun (dv_ret, backs) =>
-        let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-          bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-            (fun ρ_sym =>
-              ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-            ρ_backs
-        wpWith MSpecs M Φ_panic
-          (if fd.hasNonStaticMutSignature then
-            match bindCallBacksDagFor fd As backs ρ_anon with
-            | some ρ_backs => runCont ρ_backs
-            | none => ITree.panic
-          else
-            runCont (bindDefaultCallBacks As ρ_anon)) Φ)) := by
-  rw [applyCallSymbolicDagITree_eq fnEnv Ω dest fnName args fd As v_out v_p u k ρ dv_p hp hargs hfn,
-    wpWith_later, wpWith_bind_eq]
-
-theorem getVar_bindCallBacksDagAux {E : Effect} {fd : FunDecl} :
-    ∀ {rs : List RegionVar} {As : List RegionAbs} {bs : List (BackClosure E)}
-      {ρ ρ' : SemEnv E},
-      bindCallBacksDagAux fd rs As bs ρ = some ρ' →
-      ∀ key, ρ'.getVar key = ρ.getVar key
-  | [], [], [], _, _, h, key => by cases h; rfl
-  | r :: rs, As, bs, ρ, ρ', h, key => by
-    dsimp only [bindCallBacksDagAux] at h
-    split at h
-    · cases As with
-      | nil => cases h
-      | cons A_pipe As1 =>
-        cases As1 with
-        | nil => cases h
-        | cons A_main As' =>
-          cases bs with
-          | nil => cases h
-          | cons b_pipe bs1 =>
-            cases bs1 with
-            | nil => cases h
-            | cons b_main bs' =>
-              simpa [SemEnv.getVar, SemEnv.setBack] using getVar_bindCallBacksDagAux h key
-    · cases As with
-      | nil => cases h
-      | cons A As' =>
-        cases bs with
-        | nil => cases h
-        | cons b bs' =>
-          simpa [SemEnv.getVar, SemEnv.setBack] using getVar_bindCallBacksDagAux h key
-  | [], _ :: _, _, _, _, h, _ | [], [], _ :: _, _, _, h, _ => by cases h
-
 theorem getBack_bindCallBacksDagAux_not_mem {E : Effect} {fd : FunDecl} :
     ∀ {rs : List RegionVar} {As : List RegionAbs} {bs : List (BackClosure E)}
       {ρ ρ' : SemEnv E} {aid : AbsId},
@@ -2572,7 +2455,7 @@ theorem concreteAbsInterpDagMainG_mutRun_prep
     (hmap_shrs : shrs_r.map (fun x => (L' x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) = tok_shrs)
     (hS_shrs_f : ∀ x ∈ shrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
     {mainIns : List DataVal} {nestedIns : List (LLBC.Val × ShrList)}
-    {Φ_panic : IProp GF} {Ψ : List DataVal → IProp GF} {ls_in : List Loan}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : List DataVal → IProp GF} {ls_in : List Loan}
     (hlen_ins : mainIns.length = (A.allInSlotData ctx'.edgeChildTys).length)
     (hnd_in : ls_in.Nodup)
     (hcov_in : ∀ ℓ, ((shrFoldNested shrs_r) ℓ).isSome = Bool.true → ℓ ∈ ls_in) :
@@ -2582,10 +2465,10 @@ theorem concreteAbsInterpDagMainG_mutRun_prep
     let b_wrapped := if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main
     let postWrap : List DataVal → IProp GF := fun outVals =>
       if srcTys == tgtTys then Ψ outVals
-      else LeanDev.ITree.Iris.wpMWith E Φ_panic
+      else LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (_root_.LeanDev.ITree.ITree.ret (E := _root_.LeanDev.ITree.BaseE ⊕ₑ Eff)
           (flattenDataValsToTys srcTys tgtTys outVals)) Ψ
-    LeanDev.ITree.Iris.wpMWith E Φ_panic (b_wrapped mainIns) Ψ ∗
+    LeanDev.ITree.Iris.wpMWithFail E Φ_fail (b_wrapped mainIns) Ψ ∗
       absMutLoanInputsNested γt L' (regionAbsLoanMutTys A) (mainIns.take A.numLoansMut) nestedIns ∗
       absProjMutInputs γt S_sym' A.projs ((mainIns.drop A.numLoansMut).take A.projLoansData.length) ∗
       absChildOutInputs ctx' A.absId A.waitsOn (mainIns.drop (A.numInSlots + A.pendingProjLoansData.length)) ∗
@@ -2593,7 +2476,7 @@ theorem concreteAbsInterpDagMainG_mutRun_prep
       shrTokBag γt L' S' (shrFoldNested shrs_r) ls_in ∗
       absProjShrInputs γt S_sym' A.projs ⊢
       ⌜mainIns.length = loansIn.length + projMutIn.length + nRem + (outlInEdges.map Prod.snd).sum⌝ ∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (b_main mainIns) postWrap ∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (b_main mainIns) postWrap ∗
       absMutLoanInputsNested γt id loansIn (mainIns.take loansIn.length) nestedIns ∗
       concreteProjMut γt r projMutIn ((mainIns.drop loansIn.length).take projMutIn.length) ∗
       (if isInner then remAbs r ((mainIns.drop (loansIn.length + projMutIn.length)).take nRem) else iprop(emp)) ∗
@@ -2655,14 +2538,14 @@ theorem concreteAbsInterpDagMainG_mutRun_prep
     iframe H1 H2
   ihave Htok_in := hret_tok $$ [Hqraw Hsym_ret]
   · iframe Hqraw Hsym_ret
-  have hwp_split : LeanDev.ITree.Iris.wpMWith E Φ_panic (b_wrapped mainIns) Ψ ⊢
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (b_main mainIns) postWrap := by
+  have hwp_split : LeanDev.ITree.Iris.wpMWithFail E Φ_fail (b_wrapped mainIns) Ψ ⊢
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (b_main mainIns) postWrap := by
     dsimp only [b_wrapped, postWrap]
     by_cases heq : (srcTys == tgtTys) = Bool.true
     · simp only [heq, ↓reduceIte]; exact .rfl
     · simp only [heq, Bool.false_eq_true, ↓reduceIte]
-      dsimp only [wrapNestedMainBack, LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+      dsimp only [wrapNestedMainBack, LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
   ihave Hwp' := hwp_split $$ Hwp
   isplitl []; · ipureintro; exact hlen_ins'
   iframe Hwp' Hmut Hpmut_c Hrem_c HremShr_c HoutlIn_c HoutlShr_c Htok_in Hcp_in
@@ -2778,7 +2661,7 @@ theorem concreteAbsInterpDagMainG_mutRun_post
     (hmap_inShrs : inShrs_r.map (fun x => (L' x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) = tok_inShrs)
     (hS_in_f : ∀ x ∈ inShrs_r, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
     {mainIns outVals : List DataVal} {nestedIns : List (LLBC.Val × ShrList)}
-    {Φ_panic : IProp GF} {Ψ : List DataVal → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : List DataVal → IProp GF}
     (hlen_out : outVals.length = borrowsOut.length + projMutOut.length +
       (nestOutTargets.map Prod.snd).sum + (outlOutTargets.map Prod.snd).sum) :
     let srcTys := srcSlotTys ++ A.childOutTys
@@ -2786,7 +2669,7 @@ theorem concreteAbsInterpDagMainG_mutRun_post
     let mainOuts := flattenDataValsToTys srcTys tgtTys outVals
     let postWrap : List DataVal → IProp GF := fun ov =>
       if srcTys == tgtTys then Ψ ov
-      else LeanDev.ITree.Iris.wpMWith E Φ_panic
+      else LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (_root_.LeanDev.ITree.ITree.ret (E := _root_.LeanDev.ITree.BaseE ⊕ₑ Eff)
           (flattenDataValsToTys srcTys tgtTys ov)) Ψ
     postWrap outVals ∗
@@ -2850,8 +2733,8 @@ theorem concreteAbsInterpDagMainG_mutRun_post
               List.length_append, List.length_map, List.length_map]
           omega)
       rw [hself]; iintro H; imodintro; iexact H
-    · simp only [heq, Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]; iintro H; iexact H
+    · simp only [heq, Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro H; iexact H
   iintro ⟨HΨ_w, ⟨%hmo_tk, %hmo_dp, %hlen_mo⟩, Hbm_out, Hpm_out, Hres_c,
     Hnest_out, Houtl_out, HnestShr_out, HoutlShr_out, Hshr_out, Hcp_out⟩
   ihave HΨ_m := hΨ_ent $$ HΨ_w
@@ -2955,7 +2838,7 @@ theorem concreteAbsInterpDagMainG_to_ownAbsEntry
               absChildOutShrOutputs ctx' A.absId (ctx'.consumers A.absId) ∗
               extraShrEval []))
     (hmut_branch : ∀ (mainIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF) (ls_in : List Loan),
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF) (ls_in : List Loan),
       mainIns.length = (A.allInSlotData ctx'.edgeChildTys).length →
       ls_in.Nodup →
       (∀ ℓ, ((shrFoldNested shrs_r) ℓ).isSome = Bool.true → ℓ ∈ ls_in) →
@@ -2963,10 +2846,10 @@ theorem concreteAbsInterpDagMainG_to_ownAbsEntry
       let tgtTys := A.allOutSlotData.map Prod.snd ++ A.childOutTys
       let b_wrapped := if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main
       (∀ (mainIns' : List DataVal) (nestedIns' : List (LLBC.Val × ShrList))
-          (Φ_panic' : IProp GF) (Ψ' : List DataVal → IProp GF),
+          (Φ_fail' : LeanDev.ITree.Iris.FailPost GF) (Ψ' : List DataVal → IProp GF),
         ⌜mainIns'.length = loansIn.length + projMutIn.length + (if isInner then remPipeLen else 0) +
             (outlInEdges.map Prod.snd).sum⌝ -∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic' (b_main mainIns') Ψ' -∗
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail' (b_main mainIns') Ψ' -∗
         absMutLoanInputsNested γt id loansIn (mainIns'.take loansIn.length) nestedIns' -∗
         concreteProjMut γt r projMutIn ((mainIns'.drop loansIn.length).take projMutIn.length) -∗
         (if isInner then remAbs r ((mainIns'.drop (loansIn.length + projMutIn.length)).take (if isInner then remPipeLen else 0)) else iprop(emp)) -∗
@@ -2991,7 +2874,7 @@ theorem concreteAbsInterpDagMainG_to_ownAbsEntry
             ([∗list] p ∈ outlOutTargets, outlEdgeShr r p.1) ∗
             rawShrTokBag γt tok_args ∗
             concreteProjShr γt r projShrOut) ∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic (b_wrapped mainIns) Ψ ∗
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail (b_wrapped mainIns) Ψ ∗
         absMutLoanInputsNested γt L' (regionAbsLoanMutTys A) (mainIns.take A.numLoansMut) nestedIns ∗
         absProjMutInputs γt S_sym' A.projs ((mainIns.drop A.numLoansMut).take A.projLoansData.length) ∗
         absChildOutInputs ctx' A.absId A.waitsOn (mainIns.drop (A.numInSlots + A.pendingProjLoansData.length)) ∗
@@ -3047,9 +2930,9 @@ theorem concreteAbsInterpDagMainG_to_ownAbsEntry
     imod Hps1 $$ %hp %ls_in %hcov Hshr Hraw Hpsi Hpend Hch Hext with Hret
     imodintro; iexact Hret
   · icases BI.and_elim_r $$ Hconc with Hfun_conc
-    iintro %mainIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnd, %hcov⟩
+    iintro %mainIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hlen, %hnd, %hcov⟩
       Hwp Hmut Hpmut _ Hch Hch_shr _ _ _ _ Hshr _ _ Hpsi
-    iapply (hmut_branch mainIns nestedIns Φ_panic Ψ ls_in hlen hnd hcov)
+    iapply (hmut_branch mainIns nestedIns Φ_fail Ψ ls_in hlen hnd hcov)
     iframe Hfun_conc Hwp Hmut Hpmut Hch Hch_shr Hshr Hpsi
 
 theorem funSpecPostNested_dag_to_ownAbsList

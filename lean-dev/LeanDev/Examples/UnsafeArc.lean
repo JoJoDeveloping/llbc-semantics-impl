@@ -3,8 +3,8 @@ import LeanDev.Examples.Lib.Cell
 import LeanDev.Examples.Lib.AtomicMutex
 import LeanDev.Examples.Lib.MutexScope
 import LeanDev.Examples.Lib.SpawnSound
-import Iris.Instances.Lib.GhostVar
 import LeanDev.UnsafeAutomationProj
+import Iris.Instances.Lib.GhostVar
 
 /-!
 # End-to-End Concurrent `Arc<T>` Client Suite (`UnsafeArc`)
@@ -372,7 +372,10 @@ theorem wp_arc_spawn_joinable (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.Thread
     ⊢@{IProp GF}
       (∀ γt_child : LLBC.ThreadId,
         ▷ wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt_child) ⊤ (Φ_child none)
-            (cb_sem [hv_env]) (fun (r_hv, _) => Φ_child (some r_hv))) -∗
+            (cb_sem [hv_env])
+            (fun
+              | .inl (r_hv, _) => Φ_child (some r_hv)
+              | .inr _ => Φ_child none)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (SpecE.call "spawn" "joinable" [.adt cbName .unit, hv_env, encodeTy τ_R]
           (.data (.adt "JoinHandle" .nat)))
@@ -391,9 +394,17 @@ theorem wp_arc_spawn_joinable (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.Thread
   dsimp only [spawnJoinableContSpec]
   imodintro
   iexists Φ_child
-  iframe Hchild
-  iintro %jid Htok
-  imodintro; iexact Htok
+  isplitl [Hchild]
+  · iintro %γt_child
+    ihave Hc := Hchild $$ %γt_child
+    inext
+    iapply (wpWith_wand (Φ₁ := _)) $$ [] Hc
+    iintro %x Hx
+    cases x with
+    | inl p => rcases p with ⟨_, _⟩; iexact Hx
+    | inr _ => iexact Hx
+  · iintro %jid Htok
+    imodintro; iexact Htok
 
 theorem wp_arc_join (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (jid : Nat) (τ : LLBC.Ty) (Φ_child : Option LLBC.DataVal → IProp GF) :
@@ -548,6 +559,34 @@ private theorem bind_cast_itree' {E : LeanDev.ITree.Effect} {α β γ : Type}
     ITree.bind (cast h t) k = ITree.bind t (fun x => k (cast he x)) := by
   cases he; rfl
 
+private theorem noUnwind_cast_itree' {E : LeanDev.ITree.Effect} {α β : Type}
+    (h : ITree (BaseE ⊕ₑ E) α = ITree (BaseE ⊕ₑ E) β) (he : α = β)
+    {t : ITree (BaseE ⊕ₑ E) α} (ht : LLBCSharp.ITree.NoUnwind t) :
+    LLBCSharp.ITree.NoUnwind (cast h t) := by
+  cases he; exact ht
+
+private theorem noUnwind_specE_call (domain op : String) (args : List LLBC.DataVal)
+    (ret : SpecRetShape) (extra : Option (_root_.Iris.Qp × LLBC.Val) := none) :
+    LLBCSharp.ITree.NoUnwind (SpecE.call domain op args ret extra) := by
+  dsimp only [SpecE.call, ITree.trigger, LeanDev.ITree.Subeffect.map]
+  exact LLBCSharp.noUnwindWith_vis_inr (E := SpecE) (P := fun _ => True)
+    ({ domain, op, args, extra, ret } : SpecCall)
+    (fun _ => LLBCSharp.noUnwindWith_ret (P := fun _ => True) trivial)
+
+private theorem wp_eq_wpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : LeanDev.ITree.Effect.{0}} {R : Type}
+    (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (t : ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF) :
+    LeanDev.ITree.Iris.wp MSpecs M t Φ =
+      LeanDev.ITree.Iris.wpWith MSpecs M iprop(False) t Φ := rfl
+
+private theorem wpWithAbort_false_eq_wpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : LeanDev.ITree.Effect.{0}} {R : Type}
+    (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (t : ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF) :
+    LeanDev.ITree.Iris.wpWithAbort MSpecs M Φ_panic iprop(False) t Φ =
+      LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic t Φ := rfl
+
 theorem wp_arc_new_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (τ : LLBC.Ty) (name : String) (hv : LLBC.DataVal)
     (x : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy τ))
@@ -558,7 +597,7 @@ theorem wp_arc_new_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         ((arcNewExternOf τ name).fSem [hv])
         (fun res => iprop(∃ p : Nat × Nat,
-          ⌜res = (.adt "Arc" (.prod (.nat p.1) (.nat p.2)), [])⌝ ∗ ArcCtx τ p.1 hv)) := by
+          ⌜res = .inl (.adt "Arc" (.prod (.nat p.1) (.nat p.2)), [])⌝ ∗ ArcCtx τ p.1 hv)) := by
   have h1 : (LLBCSharp.Ty.adt (arcSpec τ)).hasMutBorrows = Bool.false :=
     LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by
       simp [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows,
@@ -572,25 +611,29 @@ theorem wp_arc_new_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
       LLBCSharp.Ty.hasMutBorrows, Bool.or_false, h1', h2]
   have hno_ns_mut : (arcNewSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false :=
     UnsafeAutomation.hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut
+  have hno_uw : LLBCSharp.ITree.NoUnwind (arcNewFnOf τ name x) :=
+    noUnwind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm
+      (noUnwind_specE_call _ _ _ _ _)
   have hf :
       (arcNewExternOf τ name).fSem [hv] =
         ITree.bind (arcNewCore τ x) fun p =>
-          .ret (LLBCSharp.wrapReturnData (arcNewSigOf τ name).toSymbolicStub
-            (cast (eraseReturn_noRegions (E := SpecE) rfl).symm p)) := by
+          .ret (.inl (LLBCSharp.wrapReturnData (arcNewSigOf τ name).toSymbolicStub
+            (cast (eraseReturn_noRegions (E := SpecE) rfl).symm p))) := by
     dsimp only [arcNewExternOf, ExternFun.ofFnLean]
     rw [← hx]
-    erw [LLBCSharp.wrapFnToSem_toDataTuple (arcNewSigOf τ name).toSymbolicStub (arcNewFnOf τ name) x]
+    erw [LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind (arcNewSigOf τ name).toSymbolicStub
+      (arcNewFnOf τ name) hno_ns_mut x hno_uw]
     dsimp only [arcNewFnOf]
     erw [bind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm]
     rfl
   rw [hf]
   iapply wpWith_bind
-  iapply (wpWith_arc_new (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) τ x
+  iapply (wpWith_arc_new (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) (M := ⊤) (Φ_panic := iprop(False)) τ x
     (fun p => iprop(wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
-      (.ret (LLBCSharp.wrapReturnData (arcNewSigOf τ name).toSymbolicStub
-        (cast (eraseReturn_noRegions (E := SpecE) rfl).symm p)))
-      (fun res => iprop(∃ p : Nat × Nat,
-        ⌜res = (.adt "Arc" (.prod (.nat p.1) (.nat p.2)), [])⌝ ∗ ArcCtx τ p.1 hv))))
+      (.ret (.inl (LLBCSharp.wrapReturnData (arcNewSigOf τ name).toSymbolicStub
+        (cast (eraseReturn_noRegions (E := SpecE) rfl).symm p))))
+      (fun res : LLBCSharp.FnOutcome SpecE => iprop(∃ p : Nat × Nat,
+        ⌜res = .inl (.adt "Arc" (.prod (.nat p.1) (.nat p.2)), [])⌝ ∗ ArcCtx τ p.1 hv))))
     (hx ▸ hval))
   iintro %p #Hctx
   imodintro
@@ -613,7 +656,7 @@ theorem wp_arc_clone_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         ((arcCloneExternOf τ name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))])
         (fun res => iprop(∃ p' : Nat × Nat,
-          ⌜res = (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2)), []) ∧ p'.1 = p.1⌝ ∗ ArcCtx τ p'.1 hv)) := by
+          ⌜res = .inl (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2)), []) ∧ p'.1 = p.1⌝ ∗ ArcCtx τ p'.1 hv)) := by
   iintro #Hctx
   have h1 : (LLBCSharp.Ty.adt (arcSpec τ)).hasMutBorrows = Bool.false :=
     LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by
@@ -631,23 +674,28 @@ theorem wp_arc_clone_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId
     rw [LLBCSharp.EraseReturn, hno_ns_mut]
     simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, arcSpec, LLBCSharp.eraseTy,
       LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
+  have hno_uw : LLBCSharp.ITree.NoUnwind (arcCloneFnOf τ name p) := by
+    dsimp only [arcCloneFnOf]
+    rw [dite_eq_left_of_eq_true (eq_true hno_mut)]
+    exact noUnwind_cast_itree' _ hret_eq (noUnwind_specE_call _ _ _ _ _)
   have hf :
       (arcCloneExternOf τ name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))] =
         ITree.bind (arcCloneCore τ p) fun p' =>
-          .ret (LLBCSharp.wrapReturnData (arcCloneSigOf τ name).toSymbolicStub
-            (cast hret_eq p')) := by
+          .ret (.inl (LLBCSharp.wrapReturnData (arcCloneSigOf τ name).toSymbolicStub
+            (cast hret_eq p'))) := by
     dsimp only [arcCloneExternOf, ExternFun.ofFnLean]
-    erw [LLBCSharp.wrapFnToSem_toDataTuple (arcCloneSigOf τ name).toSymbolicStub (arcCloneFnOf τ name) p]
+    erw [LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind (arcCloneSigOf τ name).toSymbolicStub
+      (arcCloneFnOf τ name) hno_ns_mut p hno_uw]
     dsimp only [arcCloneFnOf]
     rw [dite_eq_left_of_eq_true (eq_true hno_mut)]
     erw [bind_cast_itree' _ hret_eq]
   rw [hf]
   iapply wpWith_bind
-  iapply (wpWith_arc_clone (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) τ p hv hval
+  iapply (wpWith_arc_clone (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) (M := ⊤) (Φ_panic := iprop(False)) τ p hv hval
     (fun p' => iprop(wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
-      (.ret (LLBCSharp.wrapReturnData (arcCloneSigOf τ name).toSymbolicStub (cast hret_eq p')))
-      (fun res => iprop(∃ p' : Nat × Nat,
-        ⌜res = (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2)), []) ∧ p'.1 = p.1⌝ ∗ ArcCtx τ p'.1 hv)))))
+      (.ret (.inl (LLBCSharp.wrapReturnData (arcCloneSigOf τ name).toSymbolicStub (cast hret_eq p'))))
+      (fun res : LLBCSharp.FnOutcome SpecE => iprop(∃ p' : Nat × Nat,
+        ⌜res = .inl (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2)), []) ∧ p'.1 = p.1⌝ ∗ ArcCtx τ p'.1 hv)))))
     $$ Hctx
   iintro %p' %hp' #Hctx'
   imodintro
@@ -670,7 +718,7 @@ theorem wp_arc_deref_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId
     ArcCtx τ p.1 hv -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         ((arcDerefExternOf τ hnb name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))])
-        (fun res => iprop(⌜res = (hv, [])⌝)) := by
+        (fun res => iprop(⌜res = .inl (hv, [])⌝)) := by
   iintro #Hctx
   have h1 : (LLBCSharp.Ty.adt (arcSpec τ)).hasMutBorrows = Bool.false :=
     LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by
@@ -690,21 +738,26 @@ theorem wp_arc_deref_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId
         LLBCSharp.EraseReturn SpecE (arcDerefSigOf τ name).toSymbolicStub := by
     rw [LLBCSharp.EraseReturn, hno_ns_mut]
     simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
+  have hno_uw : LLBCSharp.ITree.NoUnwind (arcDerefFnOf τ hnb name p) :=
+    noUnwind_cast_itree' _ hret_eq
+      (LLBCSharp.noUnwindWith_bind (noUnwind_specE_call _ _ _ _ _)
+        (fun _ _ => LLBCSharp.noUnwindWith_ret trivial))
   have hf :
       (arcDerefExternOf τ hnb name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))] =
         ITree.bind (arcDerefCore τ p) fun x =>
-          .ret (LLBCSharp.wrapReturnData (arcDerefSigOf τ name).toSymbolicStub
-            (cast hret_eq x)) := by
+          .ret (.inl (LLBCSharp.wrapReturnData (arcDerefSigOf τ name).toSymbolicStub
+            (cast hret_eq x))) := by
     dsimp only [arcDerefExternOf, ExternFun.ofFnLean]
-    erw [LLBCSharp.wrapFnToSem_toDataTuple (arcDerefSigOf τ name).toSymbolicStub (arcDerefFnOf τ hnb name) p]
+    erw [LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind (arcDerefSigOf τ name).toSymbolicStub
+      (arcDerefFnOf τ hnb name) hno_ns_mut p hno_uw]
     dsimp only [arcDerefFnOf]
     erw [bind_cast_itree' _ hret_eq]
   rw [hf]
   iapply wpWith_bind
-  iapply (wpWith_arc_deref (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) τ p hv hval
+  iapply (wpWith_arc_deref (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) (M := ⊤) (Φ_panic := iprop(False)) τ p hv hval
     (fun x => iprop(wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
-      (.ret (LLBCSharp.wrapReturnData (arcDerefSigOf τ name).toSymbolicStub (cast hret_eq x)))
-      (fun res => iprop(⌜res = (hv, [])⌝)))))
+      (.ret (.inl (LLBCSharp.wrapReturnData (arcDerefSigOf τ name).toSymbolicStub (cast hret_eq x))))
+      (fun res : LLBCSharp.FnOutcome SpecE => iprop(⌜res = .inl (hv, [])⌝)))))
     $$ Hctx
   iintro %x %hx
   imodintro
@@ -715,7 +768,7 @@ theorem wp_arc_deref_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId
   rw [dite_eq_right (fun hbad => by simp [hno_ns_mut] at hbad)]
   erw [cast_cast_eq']
   rw [toDataValD_eraseTyToData] at hx
-  exact Prod.ext hx rfl
+  exact congrArg Sum.inl (Prod.ext hx rfl)
 
 theorem wp_arc_drop_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (τ : LLBC.Ty) (name : String) (p : Nat × Nat) (hv : LLBC.DataVal)
@@ -724,7 +777,7 @@ theorem wp_arc_drop_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     ArcCtx τ p.1 hv -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         ((arcDropExternOf τ name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))])
-        (fun res => iprop(⌜res = (.lit .unit, [])⌝)) := by
+        (fun res => iprop(⌜res = .inl (.lit .unit, [])⌝)) := by
   iintro #Hctx
   have h1 : (LLBCSharp.Ty.adt (arcSpec τ)).hasMutBorrows = Bool.false :=
     LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by
@@ -737,23 +790,27 @@ theorem wp_arc_drop_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
       LLBCSharp.Ty.hasMutBorrows, Bool.or_false, h1']
   have hno_ns_mut : (arcDropSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false :=
     UnsafeAutomation.hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut
+  have hno_uw : LLBCSharp.ITree.NoUnwind (arcDropFnOf τ name p) :=
+    noUnwind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm
+      (noUnwind_specE_call _ _ _ _ _)
   have hf :
       (arcDropExternOf τ name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))] =
         ITree.bind (arcDropCore τ p) fun u =>
-          .ret (LLBCSharp.wrapReturnData (arcDropSigOf τ name).toSymbolicStub
-            (cast (eraseReturn_noRegions (E := SpecE) rfl).symm u)) := by
+          .ret (.inl (LLBCSharp.wrapReturnData (arcDropSigOf τ name).toSymbolicStub
+            (cast (eraseReturn_noRegions (E := SpecE) rfl).symm u))) := by
     dsimp only [arcDropExternOf, ExternFun.ofFnLean]
-    erw [LLBCSharp.wrapFnToSem_toDataTuple (arcDropSigOf τ name).toSymbolicStub (arcDropFnOf τ name) p]
+    erw [LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind (arcDropSigOf τ name).toSymbolicStub
+      (arcDropFnOf τ name) hno_ns_mut p hno_uw]
     dsimp only [arcDropFnOf]
     erw [bind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm]
     rfl
   rw [hf]
   iapply wpWith_bind
-  iapply (wpWith_arc_drop (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) τ p hv hval
+  iapply (wpWith_arc_drop (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) (M := ⊤) (Φ_panic := iprop(False)) τ p hv hval
     (fun u => iprop(wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
-      (.ret (LLBCSharp.wrapReturnData (arcDropSigOf τ name).toSymbolicStub
-        (cast (eraseReturn_noRegions (E := SpecE) rfl).symm u)))
-      (fun res => iprop(⌜res = (.lit .unit, [])⌝)))))
+      (.ret (.inl (LLBCSharp.wrapReturnData (arcDropSigOf τ name).toSymbolicStub
+        (cast (eraseReturn_noRegions (E := SpecE) rfl).symm u))))
+      (fun res : LLBCSharp.FnOutcome SpecE => iprop(⌜res = .inl (.lit .unit, [])⌝)))))
     $$ Hctx
   imodintro
   rw [wpWith_ret]
@@ -771,8 +828,8 @@ theorem wp_arc_try_unwrap_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.Thr
     ArcCtx τ p.1 hv -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         ((arcTryUnwrapExternOf τ name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))])
-        (fun res => iprop(⌜res = (.inl hv, [])⌝ ∨
-          ∃ p' : Nat × Nat, ⌜res = (.inr (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2))), []) ∧ p'.1 = p.1⌝ ∗
+        (fun res => iprop(⌜res = .inl (.inl hv, [])⌝ ∨
+          ∃ p' : Nat × Nat, ⌜res = .inl (.inr (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2))), []) ∧ p'.1 = p.1⌝ ∗
             ArcCtx τ p'.1 hv)) := by
   iintro #Hctx
   have h1 : (LLBCSharp.Ty.adt (arcSpec τ)).hasMutBorrows = Bool.false :=
@@ -788,25 +845,29 @@ theorem wp_arc_try_unwrap_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.Thr
       LLBCSharp.Ty.hasMutBorrows, Bool.or_false, h1', h2]
   have hno_ns_mut : (arcTryUnwrapSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false :=
     UnsafeAutomation.hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut
+  have hno_uw : LLBCSharp.ITree.NoUnwind (arcTryUnwrapFnOf τ name p) :=
+    noUnwind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm
+      (LLBCSharp.noUnwindWith_bind (noUnwind_specE_call _ _ _ _ _)
+        (fun z _ => by cases z <;> exact LLBCSharp.noUnwindWith_ret trivial))
   have hf :
       (arcTryUnwrapExternOf τ name).fSem [.adt "Arc" (.prod (.nat p.1) (.nat p.2))] =
         ITree.bind (arcTryUnwrapCore τ p) fun r =>
-          .ret (LLBCSharp.wrapReturnData (arcTryUnwrapSigOf τ name).toSymbolicStub
-            (cast (eraseReturn_noRegions (E := SpecE) rfl).symm r)) := by
+          .ret (.inl (LLBCSharp.wrapReturnData (arcTryUnwrapSigOf τ name).toSymbolicStub
+            (cast (eraseReturn_noRegions (E := SpecE) rfl).symm r))) := by
     dsimp only [arcTryUnwrapExternOf, ExternFun.ofFnLean]
-    erw [LLBCSharp.wrapFnToSem_toDataTuple (arcTryUnwrapSigOf τ name).toSymbolicStub
-      (arcTryUnwrapFnOf τ name) p]
+    erw [LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind (arcTryUnwrapSigOf τ name).toSymbolicStub
+      (arcTryUnwrapFnOf τ name) hno_ns_mut p hno_uw]
     dsimp only [arcTryUnwrapFnOf]
     erw [bind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm]
     rfl
   rw [hf]
   iapply wpWith_bind
-  iapply (wpWith_arc_try_unwrap (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) τ p hv hval
+  iapply (wpWith_arc_try_unwrap (GF := GF) (arcMagicSpecsIn_arcDemo fnEnv γt) (M := ⊤) (Φ_panic := iprop(False)) τ p hv hval
     (fun r => iprop(wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
-      (.ret (LLBCSharp.wrapReturnData (arcTryUnwrapSigOf τ name).toSymbolicStub
-        (cast (eraseReturn_noRegions (E := SpecE) rfl).symm r)))
-      (fun res => iprop(⌜res = (.inl hv, [])⌝ ∨
-        ∃ p' : Nat × Nat, ⌜res = (.inr (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2))), []) ∧ p'.1 = p.1⌝ ∗
+      (.ret (.inl (LLBCSharp.wrapReturnData (arcTryUnwrapSigOf τ name).toSymbolicStub
+        (cast (eraseReturn_noRegions (E := SpecE) rfl).symm r))))
+      (fun res : LLBCSharp.FnOutcome SpecE => iprop(⌜res = .inl (.inl hv, [])⌝ ∨
+        ∃ p' : Nat × Nat, ⌜res = .inl (.inr (.adt "Arc" (.prod (.nat p'.1) (.nat p'.2))), []) ∧ p'.1 = p.1⌝ ∗
           ArcCtx τ p'.1 hv)))))
     $$ Hctx
   · iintro %x %hx
@@ -817,6 +878,7 @@ theorem wp_arc_try_unwrap_extern (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.Thr
     dsimp only [LLBCSharp.wrapReturnData]
     rw [dite_eq_right (fun hbad => by simp [hno_ns_mut] at hbad)]
     erw [cast_cast_eq']
+    apply congrArg Sum.inl
     change (LLBCSharp.toDataVal (.sum (LLBCSharp.toSymbolicTy τ) (.adt (arcSpec τ))) (.inl x), []) =
       (.inl hv, [])
     dsimp only [LLBCSharp.toDataVal]
@@ -844,7 +906,7 @@ local macro "llbc_conv_simp" : conv =>
   `(conv|
     simp [LeanDev.ITree.bind_ret, LeanDev.ITree.bind_later, LeanDev.ITree.bind_vis,
       LeanDev.ITree.bind_ret_right, LeanDev.ITree.bind_assoc,
-      LLBCSharp.applyAssignITree, LLBCSharp.applyCallSymbolicITree,
+      LLBCSharp.applyAssignITree, LLBCSharp.applyCallSymbolicITree, LLBCSharp.runCallOkBranch,
       LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
       LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
       LLBCSharp.readPlace?, LLBCSharp.resolvePlace?, LLBCSharp.stripSharedLoans,
@@ -868,7 +930,7 @@ local macro "llbc_conv_simp" : conv =>
       Bool.false_or, Bool.or_false, Bool.true_or, Bool.or_true, Nat.reduceBEq,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
       _root_.and_self, decide_eq_true_eq,
-      LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
+      LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree, LLBCSharp.runCallOkBranch,
       LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
       LLBCSharp.initSymWrapITree, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
       LLBCSharp.FunDecl.nestedInnerRegions,
@@ -1313,8 +1375,7 @@ private theorem wp_amj_bump {hlc : HasLC} {GF : BundledGFunctors}
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexWithLockBumpAmExtern.fSem [.adt "Mutex" (.nat mid), .lit (.int delta)])
         (fun res => iprop(
-          ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
-          ⌜res.2 = []⌝ ∗
+          ⌜∃ n : Int, res = .inl (.lit (.int n), [])⌝ ∗
           CancelableInvariant.own γ_u q_u ∗
           (γ_mine ↪VAR{.own (1 : Qp).half} delta))) := by
   intro γ_mine
@@ -1347,7 +1408,7 @@ private theorem wp_amj_bump {hlc : HasLC} {GF : BundledGFunctors}
       LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpLockedDecl)
         bump_locked [LLBC.toDataValD .int r_old, .lit (.int delta)] =
       ITree.bind (bump_locked (r_old, delta)) fun r =>
-        .ret (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]]) := rfl
+        .ret (.inl (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]])) := rfl
   erw [hcb_eq]
   wp_apply (wp_bump_locked _ r_old delta)
   iintro %res ⟨%hres1, Hk_cb⟩
@@ -1401,7 +1462,6 @@ private theorem wp_amj_bump {hlc : HasLC} {GF : BundledGFunctors}
     itree_steps
     imodintro
     isplit; · ipureintro; exact ⟨r_old + delta, rfl⟩
-    isplit; · ipureintro; rfl
     iframe Ho_u Hmine'
 
 private theorem wp_amj_read_130 {hlc : HasLC} {GF : BundledGFunctors}
@@ -1415,7 +1475,7 @@ private theorem wp_amj_read_130 {hlc : HasLC} {GF : BundledGFunctors}
       (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexWithLockBumpAmExtern.fSem [.adt "Mutex" (.nat mid), .lit (.int 0)])
-        (fun res => iprop(⌜res.1 = .lit (.int 130)⌝ ∗ ⌜res.2 = []⌝)) := by
+        (fun res => iprop(⌜res = .inl (.lit (.int 130), [])⌝)) := by
   iintro #Hcinv Ho_u Hc1_r Hc2_r
   dsimp only [mutexWithLockBumpAmExtern, mutexWithLockExtern, mutexWithLockSem, LLBC.eraseTyDataLLBC]
   let R : LLBC.DataVal → IProp GF := fun hv =>
@@ -1453,7 +1513,7 @@ private theorem wp_amj_read_130 {hlc : HasLC} {GF : BundledGFunctors}
       LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpLockedDecl)
         bump_locked [LLBC.toDataValD .int 130, .lit (.int 0)] =
       ITree.bind (bump_locked (130, 0)) fun r =>
-        .ret (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]]) := rfl
+        .ret (.inl (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]])) := rfl
   erw [hcb_eq]
   wp_apply (wp_bump_locked _ 130 0)
   iintro %res ⟨%hres1, Hk_cb⟩
@@ -1490,8 +1550,6 @@ private theorem wp_amj_read_130 {hlc : HasLC} {GF : BundledGFunctors}
     · ipureintro; trivial
   · iintro %_ _
     itree_steps
-    imodintro
-    ipureintro; exact ⟨rfl, rfl⟩
 
 private theorem mutexNewIntExtern_sig :
     mutexNewIntExtern.sig = mutexNewSig .int "mutex_new" := rfl
@@ -1532,6 +1590,23 @@ private theorem wpWith_if_neg {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen h
     wpWith M Co Φ e Ψ ⊢ wpWith M Co Φ (if c then t else e) Ψ := by
   simp [hc]
 
+private theorem wpWith_if_cont_true' {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {b : Bool} {t e : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} (hb : b = Bool.true) :
+    wpWith M Co Φ (t ρ) Ψ ⊢ wpWith M Co Φ ((if b then t else e) ρ) Ψ := by
+  rw [hb]; simp only [↓reduceIte]; iintro H; iexact H
+
+private theorem wpWith_if_cont_false' {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {b : Bool} {t e : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} (hb : b = Bool.false) :
+    wpWith M Co Φ (e ρ) Ψ ⊢ wpWith M Co Φ ((if b then t else e) ρ) Ψ := by
+  rw [hb]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro H; iexact H
+
+private theorem postReorgPanicBranchITree_ret_snd {E : LeanDev.ITree.Effect} {R : Type}
+    (fixedAbs : List LLBCSharp.AbsId) (Ω : LLBCSharp.State) :
+    (LLBCSharp.postReorgPanicBranchITree (E := E) (R := R) fixedAbs .ret Ω).2 = fun k => k :=
+  rfl
+
 private theorem wpWith_bind_abs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF}
     {A B : Type _} {Ψ : B → IProp GF}
@@ -1553,9 +1628,9 @@ private theorem wpWith_bindValSymsVal_abs {hlc : HasLC} {GF : BundledGFunctors} 
 
 private theorem wpWith_applyAssign_abs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF}
-    {Ψ : (LLBC.DataVal × List (LLBCSharp.BackClosure SpecE)) → IProp GF}
+    {R : Type _} {Ψ : R → IProp GF}
     {ρ lhs rv v bot n cont ρ_sym} :
-    (∀ k : LLBCSharp.SemEnv SpecE → ITree (BaseE ⊕ₑ SpecE) (LLBC.DataVal × List (LLBCSharp.BackClosure SpecE)),
+    (∀ k : LLBCSharp.SemEnv SpecE → ITree (BaseE ⊕ₑ SpecE) R,
       ⌜k = cont⌝ -∗
       wpWith M Co Φ (LLBCSharp.applyAssignITree ρ lhs rv v bot n k ρ_sym) Ψ) ⊢
       wpWith M Co Φ (LLBCSharp.applyAssignITree ρ lhs rv v bot n cont ρ_sym) Ψ := by
@@ -1563,9 +1638,9 @@ private theorem wpWith_applyAssign_abs {hlc : HasLC} {GF : BundledGFunctors} [In
 
 private theorem wpWith_applyCall_abs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF}
-    {Ψ : (LLBC.DataVal × List (LLBCSharp.BackClosure SpecE)) → IProp GF}
+    {R : Type _} {Ψ : R → IProp GF}
     {fnEnv : LLBCSharp.FnEnv SpecE} {ρ lhs fn args sig abs sym bot n cont ρ_sym} :
-    (∀ k : LLBCSharp.SemEnv SpecE → ITree (BaseE ⊕ₑ SpecE) (LLBC.DataVal × List (LLBCSharp.BackClosure SpecE)),
+    (∀ k : LLBCSharp.SemEnv SpecE → ITree (BaseE ⊕ₑ SpecE) R,
       ⌜k = cont⌝ -∗
       wpWith M Co Φ (LLBCSharp.applyCallSymbolicITree fnEnv ρ lhs fn args sig abs sym bot n k ρ_sym) Ψ) ⊢
       wpWith M Co Φ (LLBCSharp.applyCallSymbolicITree fnEnv ρ lhs fn args sig abs sym bot n cont ρ_sym) Ψ := by
@@ -1597,7 +1672,7 @@ local macro "amj_prep_conv" : conv =>
        LLBCSharp.mkStaticOutAbs, LLBCSharp.FunDecl.outParamAbs, LLBCSharp.FunDecl.extAbs, LLBCSharp.projOutputListAbs,
        LLBCSharp.FunDecl.extSymCount, LLBCSharp.initExternSymCountList, LLBCSharp.Ty.initExternSymCount,
        LLBCSharp.FunDecl.paramTys, LLBCSharp.Ty.isSymProjHead, LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
-       LLBCSharp.initSymWrapITree, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
+       LLBCSharp.initSymWrapITree, LLBCSharp.runCallOkBranch, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
        LLBCSharp.bindCallBacksNestedAux, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
        LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
        LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
@@ -1745,7 +1820,10 @@ elab "amj_guard_match" : tactic => withMainContext do
   let tgt ← instantiateMVars (← getMainTarget)
   let some t := amjExtractWpTerm? tgt | failure
   let some c := t.getAppFn.constName? | failure
-  unless c.toString.endsWith "casesOn" || (c.toString.splitOn "match_").length > 1 do
+  let s := c.toString
+  if c == ``Option.casesOn || (s.splitOn "unfoldCallSymbolicBody").length > 1 then
+    failure
+  unless s.endsWith "casesOn" || (s.splitOn "match_").length > 1 do
     failure
 
 open Lean Elab Tactic in
@@ -1755,11 +1833,407 @@ elab "amj_progress " tac:tactic : tactic => do
   let tgt1 ← instantiateMVars (← getMainTarget)
   if tgt0 == tgt1 then
     failure
+
+private partial def amjHasWpOrAbort (e : Lean.Expr) : Bool :=
+  let e := e.consumeMData
+  if e.isAppOf ``LeanDev.ITree.Iris.wp || e.isAppOf ``LeanDev.ITree.Iris.wpWithAbort then true
+  else if e.isAppOf ``LeanDev.ITree.Iris.wpWith then false
+  else if e.isApp then amjHasWpOrAbort e.appArg!
+  else false
+
+open Lean Elab Tactic in
+elab "amj_guard_is_wp" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  unless amjHasWpOrAbort tgt do failure
+
+private def extractHeadPostReorg? (t : Lean.Expr) : Option (Lean.Expr × Lean.Expr) :=
+  let t := t.consumeMData
+  let args := t.getAppArgs
+  let fn := t.getAppFn.consumeMData
+  let checkPr (pr k ρ : Lean.Expr) : Option (Lean.Expr × Lean.Expr) :=
+    let pr := pr.consumeMData
+    if pr.isAppOf ``LLBCSharp.postReorgPanicBranchITree &&
+        pr.getAppArgs.any (fun a => a.consumeMData.isConstOf ``LLBCSharp.Outcome.ret) then
+      some (k, ρ)
+    else none
+  if args.size == 2 && fn.isProj && fn.projIdx! == 1 then
+    checkPr fn.projExpr! args[0]! args[1]!
+  else if args.size == 5 && fn.isConstOf ``Prod.snd then
+    checkPr args[2]! args[3]! args[4]!
+  else none
+
+open Lean Elab Tactic in
+elab "amj_guard_post_reorg" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let some t := amjExtractWpTerm? tgt | failure
+  unless (extractHeadPostReorg? t).isSome do failure
+
+open Lean Meta Elab Tactic in
+elab "amj_reduce_post_reorg" : conv => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let some (k, ρ) := extractHeadPostReorg? lhs | failure
+  Conv.changeLhs (mkApp k ρ)
+
+open Lean Meta Elab Tactic in
+elab "amj_reduce_opt_match" : conv => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let args := lhs.getAppArgs
+  if args.size ≥ 3 then
+    let scrut := args[args.size - 3]!
+    let scrut' ← whnf scrut
+    if scrut'.isAppOfArity ``Option.some 2 then
+      let rawVal := scrut'.appArg!.consumeMData
+      let val :=
+        if rawVal.isProj && rawVal.projIdx! == 1 &&
+            rawVal.projExpr!.consumeMData.isAppOfArity ``Prod.mk 4 then
+          rawVal.projExpr!.consumeMData.appArg!
+        else if rawVal.isAppOfArity ``Prod.snd 3 &&
+            rawVal.appArg!.consumeMData.isAppOfArity ``Prod.mk 4 then
+          rawVal.appArg!.consumeMData.appArg!
+        else rawVal
+      let rhs := (args[args.size - 1]!).beta #[val]
+      if ← isDefEq lhs rhs then
+        Conv.changeLhs rhs
+        return
+  failure
 end AmjHeadGuards
+
+private theorem wpWith_if_bool_true {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {b : Bool} {t e : ITree (BaseE ⊕ₑ SpecE) R} (hb : b = Bool.true) :
+    wpWith M Co Φ t Ψ ⊢ wpWith M Co Φ (if b then t else e) Ψ := by
+  rw [hb]; simp only [↓reduceIte]; iintro H; iexact H
+
+private theorem wpWith_if_bool_false {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {b : Bool} {t e : ITree (BaseE ⊕ₑ SpecE) R} (hb : b = Bool.false) :
+    wpWith M Co Φ e Ψ ⊢ wpWith M Co Φ (if b then t else e) Ψ := by
+  rw [hb]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro H; iexact H
+
+private theorem wpWith_if_cont_true {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {b : Bool} {t e : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} (hb : b = Bool.true) :
+    wpWith M Co Φ (t ρ) Ψ ⊢ wpWith M Co Φ ((if b then t else e) ρ) Ψ := by
+  rw [hb]; simp only [↓reduceIte]; iintro H; iexact H
+
+private theorem wpWith_if_cont_false {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {b : Bool} {t e : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} (hb : b = Bool.false) :
+    wpWith M Co Φ (e ρ) Ψ ⊢ wpWith M Co Φ ((if b then t else e) ρ) Ψ := by
+  rw [hb]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro H; iexact H
+
+private theorem wpWith_endShrLoan_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
+    {Ω : LLBCSharp.State} {h : LLBCSharp.Hole} {k : LLBCSharp.ContITree SpecE R}
+    {ρ : LLBCSharp.SemEnv SpecE} :
+    wpWith M Co Φ (k ρ) Ψ ⊢ wpWith M Co Φ (LLBCSharp.applyReorgEndShrLoanITree Ω h k ρ) Ψ := by
+  unfold LLBCSharp.applyReorgEndShrLoanITree; iintro H; iexact H
+
+@[reducible] private def unfoldEndAbsBody {E : Effect} {R : Type}
+    (A : LLBCSharp.RegionAbs) (links : List LLBCSharp.ProjReleaseLink)
+    (pairs : List (LLBCSharp.Unnamed × LLBCSharp.SymId × LLBCSharp.Ty))
+    (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+  match ρ.getBack A.absId with
+  | some backA =>
+    ITree.bind (backA []) fun outVals =>
+      let ρ₁ := LLBCSharp.bindEndAbsPairs outVals pairs 0 ρ
+      match LLBCSharp.applyProjLinksITree (A.outSlotData.zip outVals) links ρ₁ with
+      | some ρ₂ => k ρ₂
+      | none => ITree.ub
+  | none => ITree.ub
+
+private theorem wpWith_endAbs_abs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type} {Ψ : R → IProp GF}
+    {A : LLBCSharp.RegionAbs} {links : List LLBCSharp.ProjReleaseLink}
+    {pairs : List (LLBCSharp.Unnamed × LLBCSharp.SymId × LLBCSharp.Ty)}
+    {k_shr : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} :
+    (∀ k : LLBCSharp.ContITree SpecE R, ⌜k = k_shr⌝ -∗
+      wpWith M Co Φ (unfoldEndAbsBody A links pairs k ρ) Ψ) ⊢
+      wpWith M Co Φ (LLBCSharp.applyReorgEndAbsITree A links pairs k_shr ρ) Ψ := by
+  have heq : LLBCSharp.applyReorgEndAbsITree A links pairs k_shr ρ =
+      unfoldEndAbsBody A links pairs k_shr ρ := by
+    unfold LLBCSharp.applyReorgEndAbsITree unfoldEndAbsBody
+    cases ρ.getBack A.absId with
+    | none => rfl
+    | some backA => congr 1
+  rw [heq]; iintro H; iapply H; ipureintro; rfl
+
+private theorem getVar_bindDefaultCallBacks {E : Effect} (As : List LLBCSharp.RegionAbs)
+    (ρ : LLBCSharp.SemEnv E) (k : LLBCSharp.VarKey) :
+    (LLBCSharp.bindDefaultCallBacks As ρ).getVar k = ρ.getVar k := by
+  induction As generalizing ρ with
+  | nil => rfl
+  | cons A As ih =>
+    simp only [LLBCSharp.bindDefaultCallBacks, ih, LLBCSharp.SemEnv.getVar_setBack]
+
+private theorem wpWith_endAbs_ret_nil {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type} {Ψ : R → IProp GF}
+    {A : LLBCSharp.RegionAbs} {k_shr : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} :
+    iprop(⌜ρ.getBack A.absId = some (fun _ => ITree.ret [])⌝ ∗ wpWith M Co Φ (k_shr ρ) Ψ) ⊢
+      wpWith M Co Φ (LLBCSharp.applyReorgEndAbsITree A [] [] k_shr ρ) Ψ := by
+  iintro ⟨%hback, Hwp⟩
+  have heq : LLBCSharp.applyReorgEndAbsITree A [] [] k_shr ρ = k_shr ρ := by
+    unfold LLBCSharp.applyReorgEndAbsITree
+    rw [hback]; dsimp only
+    rw [LeanDev.ITree.bind_ret]
+    rfl
+  rw [heq]; iexact Hwp
+
+private theorem wpWith_bindValSymsVal_sym {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type} {Ψ : R → IProp GF}
+    {σ : LLBCSharp.SymId} {τ : LLBCSharp.Ty} {dv : LLBC.DataVal}
+    {k : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} :
+    wpWith M Co Φ (k (ρ.setVar (.sym σ) dv)) Ψ ⊢
+      wpWith M Co Φ (LLBCSharp.bindValSymsValITree (.sym σ τ) dv k ρ) Ψ :=
+  BI.entails_refl
+
+@[reducible] private def unfoldCallSymbolicBody {E : Effect} {R : Type}
+    (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
+    (dest : LLBCSharp.Place) (fnName : LLBCSharp.FunName)
+    (args : List LLBCSharp.Operand) (fd : LLBCSharp.FunDecl)
+    (As : List LLBCSharp.RegionAbs) (v_out v_p : LLBCSharp.Val) (u : LLBCSharp.Unnamed)
+    (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+  if v_p.isBot then
+    ITree.bind (LLBCSharp.EvalArgsListITree Ω args ρ) fun argVals =>
+      match fnEnv fnName with
+      | none => ITree.ub
+      | some fnSem =>
+        ITree.bind (ITree.later (fnSem argVals)) fun
+          | .inl (dv_ret, backs) =>
+            let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+              LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+                (fun ρ_sym =>
+                  ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+                    fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+                ρ_backs
+            if fd.hasNonStaticMutSignature then
+              match LLBCSharp.bindCallBacksFor fd As backs ρ with
+              | some ρ_backs => runCont ρ_backs
+              | none => ITree.ub
+            else
+              runCont (LLBCSharp.bindDefaultCallBacks As ρ)
+          | .inr _ => ITree.ub
+  else
+    ITree.bind (LLBCSharp.translatePlaceITree Ω dest ρ) fun dv_p =>
+      let ρ₀ := ρ.setVar (.anon u) dv_p
+      ITree.bind (LLBCSharp.EvalArgsListITree Ω args ρ₀) fun argVals =>
+        match fnEnv fnName with
+        | none => ITree.ub
+        | some fnSem =>
+          ITree.bind (ITree.later (fnSem argVals)) fun
+            | .inl (dv_ret, backs) =>
+              let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+                LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+                  (fun ρ_sym =>
+                    ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+                      fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+                  ρ_backs
+              if fd.hasNonStaticMutSignature then
+                match LLBCSharp.bindCallBacksFor fd As backs ρ₀ with
+                | some ρ_backs => runCont ρ_backs
+                | none => ITree.ub
+              else
+                runCont (LLBCSharp.bindDefaultCallBacks As ρ₀)
+            | .inr _ => ITree.ub
+
+private theorem applyCallSymbolicITree_unfold_app2 {E : Effect} {R : Type}
+    (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
+    (dest : LLBCSharp.Place) (fnName : LLBCSharp.FunName)
+    (args : List LLBCSharp.Operand) (fd : LLBCSharp.FunDecl)
+    (As : List LLBCSharp.RegionAbs) (v_out v_p : LLBCSharp.Val) (u : LLBCSharp.Unnamed)
+    (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
+    LLBCSharp.applyCallSymbolicITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ =
+      unfoldCallSymbolicBody fnEnv Ω dest fnName args fd As v_out v_p u k ρ := by
+  unfold LLBCSharp.applyCallSymbolicITree unfoldCallSymbolicBody; cases v_p.isBot <;> rfl
+
+private theorem wpWith_callSymbolic_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type} {Ψ : R → IProp GF}
+    {fnEnv : LLBCSharp.FnEnv SpecE} {Ω : LLBCSharp.State}
+    {dest : LLBCSharp.Place} {fnName : LLBCSharp.FunName}
+    {args : List LLBCSharp.Operand} {fd : LLBCSharp.FunDecl}
+    {As : List LLBCSharp.RegionAbs} {v_out v_p : LLBCSharp.Val} {u : LLBCSharp.Unnamed}
+    {k : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} :
+    wpWith M Co Φ (unfoldCallSymbolicBody fnEnv Ω dest fnName args fd As v_out v_p u k ρ) Ψ ⊢
+      wpWith M Co Φ (LLBCSharp.applyCallSymbolicITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ) Ψ := by
+  rw [applyCallSymbolicITree_unfold_app2]
+
+private theorem wpWith_bind_ret_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {A B : Type _}
+    {x : A} {k : A → ITree (BaseE ⊕ₑ SpecE) B} {Ψ : B → IProp GF} :
+    wpWith M Co Φ (k x) Ψ ⊢ wpWith M Co Φ (ITree.bind (.ret x) k) Ψ := by
+  rw [LeanDev.ITree.bind_ret]
+
+private theorem wpWith_bind_pure_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {A B : Type _}
+    {x : A} {k : A → ITree (BaseE ⊕ₑ SpecE) B} {Ψ : B → IProp GF} :
+    wpWith M Co Φ (k x) Ψ ⊢ wpWith M Co Φ (ITree.bind (pure x) k) Ψ :=
+  wpWith_bind_ret_wp
+
+open Lean Meta Elab Tactic in
+elab "aa_expose_head" : conv => do
+  let lhs ← Conv.getLhs
+  let stopSet : List Name :=
+    [``LeanDev.ITree.ITree.bind, ``LeanDev.ITree.ITree.ret, ``Pure.pure, ``ite,
+     ``LLBCSharp.applyCallSymbolicITree, ``LLBCSharp.applyAssignITree,
+     ``LLBCSharp.applyReorgEndAbsITree, ``LLBCSharp.applyReorgEndShrLoanITree,
+     ``LLBCSharp.bindValSymsValITree, ``LLBCSharp.finalContITree]
+  let isStop (e : Expr) : Bool :=
+    if e.isLet || (e.isApp && e.appFn!.consumeMData.isLambda) then true
+    else if let some nm := e.getAppFn.constName? then
+      let s := nm.toString
+      stopSet.contains nm ||
+        ((s.endsWith "casesOn" || (s.splitOn "match_").length > 1) && !(s.startsWith "Option."))
+    else false
+  if isStop lhs then failure
+  let mut cur := lhs
+  for _ in [:40] do
+    if isStop cur then break
+    let cur' ← whnfCore cur
+    if cur' != cur then
+      cur := cur'
+      if isStop cur then break
+    let some next ← unfoldDefinition? cur | break
+    cur := next
+  if cur == lhs then failure
+  Conv.changeLhs cur
+
+open Lean Meta Elab Tactic in
+elab "fast_whnf_to_ret" : conv => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let isStop (e : Expr) : Bool :=
+    let e := e.consumeMData
+    e.isAppOf ``LeanDev.ITree.ITree.ret ||
+      e.isAppOf ``Pure.pure ||
+      e.isAppOf ``LeanDev.ITree.ITree.bind ||
+      e.isAppOf ``Bind.bind
+  let mut cur := lhs
+  for _ in [:40] do
+    if isStop cur then break
+    let cur' ← whnfCore cur
+    if cur' != cur then
+      cur := cur'
+      if isStop cur then break
+    let some next ← unfoldDefinition? cur | break
+    cur := next
+  if isStop cur then
+    Conv.changeLhs cur
+  else
+    failure
+
+open Lean Elab Tactic in
+elab "aa_guard_bind_not_later" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let some t := amjExtractWpTerm? tgt | failure
+  let fn := t.getAppFn.constName?
+  unless fn == some ``LeanDev.ITree.ITree.bind || fn == some ``Bind.bind do failure
+  if t.getAppArgs.any (fun a => a.consumeMData.isAppOf ``LeanDev.ITree.ITree.later) then
+    failure
+
+private theorem val_bot_isBot (τ : LLBCSharp.Ty) : (LLBCSharp.Val.bot τ).isBot = Bool.true := rfl
+
+private theorem ite_bool_true {α : Sort _} {b : Bool} {t e : α} (hb : b = Bool.true) :
+    (if b = Bool.true then t else e) = t := by
+  rw [hb]; rfl
+
+private theorem ite_bool_false {α : Sort _} {b : Bool} {t e : α} (hb : b = Bool.false) :
+    (if b = Bool.true then t else e) = e := by
+  rw [hb]; rfl
+
+private partial def aaHasWp (e : Lean.Expr) : Bool :=
+  let e := e.consumeMData
+  if e.isAppOf ``LeanDev.ITree.Iris.wp || e.isAppOf ``LeanDev.ITree.Iris.wpWithAbort then true
+  else if e.isAppOf ``LeanDev.ITree.Iris.wpWith then false
+  else if e.isApp then aaHasWp e.appArg!
+  else false
+
+open Lean Elab Tactic in
+elab "aa_guard_is_wp" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  unless aaHasWp tgt do failure
+
+open Lean Elab Tactic in
+elab "aa_guard_ite_cont" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let some t := amjExtractWpTerm? tgt | failure
+  unless t.getAppFn.constName? == some ``ite && t.getAppNumArgs == 6 do failure
+
+open Lean Elab Tactic in
+elab "aa_guard_ite_tree" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let some t := amjExtractWpTerm? tgt | failure
+  unless t.getAppFn.constName? == some ``ite && t.getAppNumArgs == 5 do failure
+
+open Lean Meta Elab Tactic in
+elab "amj_reduce_ite" : conv => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  if lhs.isAppOfArity ``ite 6 then
+    let args := lhs.getAppArgs
+    let c := args[1]!
+    if c.isAppOfArity ``Eq 3 && (c.getAppArgs[2]!).isConstOf ``Bool.true then
+      let b ← whnf (c.getAppArgs[1]!)
+      if b.isConstOf ``Bool.true then
+        Conv.changeLhs (mkApp args[3]! args[5]!)
+      else if b.isConstOf ``Bool.false then
+        Conv.changeLhs (mkApp args[4]! args[5]!)
+      else failure
+    else failure
+  else if lhs.isAppOfArity ``ite 5 then
+    let args := lhs.getAppArgs
+    let c := args[1]!
+    if c.isAppOfArity ``Eq 3 && (c.getAppArgs[2]!).isConstOf ``Bool.true then
+      let b ← whnf (c.getAppArgs[1]!)
+      if b.isConstOf ``Bool.true then
+        Conv.changeLhs args[3]!
+      else if b.isConstOf ``Bool.false then
+        Conv.changeLhs args[4]!
+      else failure
+    else failure
+  else failure
+
+open Lean Meta Elab Tactic in
+elab "mc_reduce_ite" : conv => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  if lhs.isAppOfArity ``ite 6 then
+    let args := lhs.getAppArgs
+    let c := args[1]!
+    if c.isAppOfArity ``Eq 3 && (c.getAppArgs[2]!).isConstOf ``Bool.true then
+      let b ← whnf (c.getAppArgs[1]!)
+      if b.isConstOf ``Bool.true then
+        Conv.changeLhs (mkApp args[3]! args[5]!)
+        return
+      else if b.isConstOf ``Bool.false then
+        Conv.changeLhs (mkApp args[4]! args[5]!)
+        return
+    let inst' ← whnf args[2]!
+    if inst'.isAppOfArity ``Decidable.isTrue 2 then
+      Conv.changeLhs (mkApp args[3]! args[5]!)
+    else if inst'.isAppOfArity ``Decidable.isFalse 2 then
+      Conv.changeLhs (mkApp args[4]! args[5]!)
+    else failure
+  else if lhs.isAppOfArity ``ite 5 then
+    let args := lhs.getAppArgs
+    let c := args[1]!
+    if c.isAppOfArity ``Eq 3 && (c.getAppArgs[2]!).isConstOf ``Bool.true then
+      let b ← whnf (c.getAppArgs[1]!)
+      if b.isConstOf ``Bool.true then
+        Conv.changeLhs args[3]!
+        return
+      else if b.isConstOf ``Bool.false then
+        Conv.changeLhs args[4]!
+        return
+    let inst' ← whnf args[2]!
+    if inst'.isAppOfArity ``Decidable.isTrue 2 then
+      Conv.changeLhs args[3]!
+    else if inst'.isAppOfArity ``Decidable.isFalse 2 then
+      Conv.changeLhs args[4]!
+    else failure
+  else failure
 
 local macro "amj_step_conv" : conv =>
   `(conv|
-    ((try dsimp only [AMJ_ENV, AMJ_R, AMJ_RM, AMJ_BUMP, AMJ_DU, AMJ_RET_W,
+    ((try dsimp only [amjWorkerDecl, amjUnwrapReadInrDecl, amjUnwrapReadDecl,
+       amjBumpJoinUnwrapDecl, amjMainDecl,
+       AMJ_ENV, AMJ_R, AMJ_RM, AMJ_BUMP, AMJ_DU, AMJ_RET_W,
        amjUnwrapArg, amjJhArg, amjM0, amjA, amjR0, amjAcl, amjJh, amjR1, amjRm1, amjB1, amjJu, amjUnw,
        amjMin, amjArem, amjR2, amjRm2, amjDu2, amjRet, arcMutexIntTy,
        List.range', List.zip, List.map, List.flatMap]);
@@ -1803,8 +2277,10 @@ local macro "amj_dsimp_wp" : tactic =>
 local macro "amj_advance" : tactic =>
   `(tactic|
     (repeat (first
+       | (amj_guard_is_wp; (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith]))
+       | (amj_guard_post_reorg; amj_progress (first | (conv => arg 2; arg 4; amj_reduce_post_reorg) | (conv => arg 1; arg 4; amj_reduce_post_reorg)))
        | (amj_guard_beta_let; amj_progress amj_dsimp_wp)
-       | (amj_guard_head ITree.bind;
+       | (aa_guard_bind_not_later;
           (first
             | rw [LeanDev.ITree.bind_ret]
             | rw [ITree_bind_pure]
@@ -1812,24 +2288,35 @@ local macro "amj_advance" : tactic =>
                amj_step_wp_lhs_conv;
                (first | rw [LeanDev.ITree.bind_ret] | rw [ITree_bind_pure]);
                (try amj_dsimp_wp); (try simp only [hk_adv]); (try clear hk_adv k_adv))))
-       | (amj_guard_head Bind.bind;
-          iapply wpWith_bind_abs; iintro %k_adv %hk_adv;
-          amj_step_wp_lhs_conv;
-          (first | rw [LeanDev.ITree.bind_ret] | rw [ITree_bind_pure]);
-          (try amj_dsimp_wp); (try simp only [hk_adv]); (try clear hk_adv k_adv))
        | (amj_guard_head LLBCSharp.bindValSymsValITree;
-          iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
-          amj_step_wp_conv; (try simp only [hk_adv]); (try clear hk_adv k_adv))
+          (first
+            | iapply wpWith_bindValSymsVal_sym
+            | (iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
+               amj_step_wp_conv; (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyAssignITree;
           iapply wpWith_applyAssign_abs; iintro %k_adv %hk_adv;
           amj_step_wp_conv; (try simp only [hk_adv]); (try clear hk_adv k_adv))
-       | (amj_guard_head ite; (first | iapply (wpWith_if_pos (by decide)) | iapply (wpWith_if_neg (by decide))))
+       | (amj_guard_head ite;
+          amj_progress
+            (first
+              | (conv => arg 2; arg 4; mc_reduce_ite)
+              | (conv => arg 1; arg 4; mc_reduce_ite)))
+       | (aa_guard_ite_tree; (first | iapply (wpWith_if_pos (by decide)) | iapply (wpWith_if_neg (by decide))))
        | (amj_guard_head ITree.ret; iapply wpWith_ret_wp)
        | (amj_guard_head Pure.pure; iapply wpWith_pure_wp)
        | (amj_guard_head LLBCSharp.translatePlaceITree; amj_progress amj_step_wp_conv)
        | (amj_guard_head LLBCSharp.translatePlaceUpdateITree; amj_progress amj_step_wp_conv)
-       | (amj_guard_head LLBCSharp.applyReorgEndAbsITree; amj_progress amj_step_wp_conv)
-       | (amj_guard_head LLBCSharp.applyReorgEndShrLoanITree; amj_progress amj_step_wp_conv)
+       | (amj_guard_head LLBCSharp.applyReorgEndShrLoanITree; iapply wpWith_endShrLoan_wp)
+       | (amj_guard_head LLBCSharp.applyReorgEndAbsITree;
+          amj_progress
+            (first
+              | (iapply wpWith_endAbs_ret_nil; isplitl []; next => ipureintro; rfl)
+              | (iapply wpWith_endAbs_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; dsimp only [unfoldEndAbsBody]; amj_step_conv)
+                        | (conv => arg 1; arg 4; dsimp only [unfoldEndAbsBody]; amj_step_conv));
+                 (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+                             | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyReorgEndMutITree; amj_progress amj_step_wp_conv)
        | (amj_guard_head LLBCSharp.lookupBacksITree; amj_progress amj_step_wp_conv)
        | (amj_guard_head LLBCSharp.normalizeFinalBacks; amj_progress amj_step_wp_conv)
@@ -1857,61 +2344,47 @@ private theorem wp_amj_worker {hlc : HasLC} {GF : BundledGFunctors}
       (γ_c1 ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amjWorkerSem [.adt "Arc" (.prod (.nat arcid) (.nat cid))])
-        (fun res => iprop(⌜res = (.unit, [])⌝ ∗
+        (fun res => iprop(⌜res = .inl (.unit, [])⌝ ∗
           CancelableInvariant.own γ_u (1 : Qp).half ∗
           (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))) := by
   iintro #Harc #Hcinv Ho_u Hc1
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  try iapply wpWith_hold_applyAssign
   conv => arg 2; arg 4; amj_conv_simp
-  try dsimp only [holdITree]
-  try iapply wpWith_hold_applyCall
-  itree_steps
-  conv => arg 2; arg 4; amj_conv_simp
-  try dsimp only [holdITree]
+  amj_advance
   try rw [show amjExternFnEnv "arc_deref_am" = some arcDerefAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_d %hres
   subst hres
   dsimp only
   itree_steps
-  conv => arg 2; arg 4; amj_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amj_step_conv
-  try dsimp only [holdITree]
+  amj_advance
   try rw [show amjExternFnEnv "mutex_with_lock_bump" = some mutexWithLockBumpAmExtern.fSem from rfl]
   itree_steps
   wp_bind
   have hbump := wp_amj_bump (hlc := hlc) (GF := GF) fnEnv γt mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half true 7
   simp only [↓reduceIte] at hbump
   wp_apply hbump $$ Hcinv Ho_u Hc1
-  iintro %res ⟨%_, %_, Ho_u, Hc1'⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res ⟨⟨%n_b, %hres_b⟩, Ho_u, Hc1'⟩
+  subst hres_b
   itree_steps
-  conv => arg 2; arg 4; amj_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amj_step_conv
-  try dsimp only [holdITree]
+  amj_advance
   try rw [show amjExternFnEnv "arc_drop_am" = some arcDropAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_dr %h_dr
   subst h_dr
   try dsimp only
   itree_steps
-  try (conv => arg 2; arg 4; amj_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amj_step_conv)
-  try dsimp only [holdITree]
+  amj_advance
   try itree_steps
   try imodintro
-  isplit; · ipureintro; trivial
+  isplit; · ipureintro; (first | rfl | trivial)
   iframe Ho_u Hc1'
 
 private theorem wp_amj_unwrap_read_inr {hlc : HasLC} {GF : BundledGFunctors}
@@ -1927,60 +2400,44 @@ private theorem wp_amj_unwrap_read_inr {hlc : HasLC} {GF : BundledGFunctors}
       (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amjUnwrapReadInrSem [.adt "Arc" (.prod (.nat p_rem.1) (.nat p_rem.2))])
-        (fun r => iprop(⌜r.1 = .lit (.int 130)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 130), [])⌝)) := by
   intro P_m L_m
   iintro #Harc_rem #Hcinv_m Ho_u_full Hc1' Hc2'
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  try iapply wpWith_hold_applyAssign
   conv => arg 2; arg 4; amj_conv_simp
-  try dsimp only [holdITree]
-  try iapply wpWith_hold_applyCall
-  itree_steps
-  conv => arg 2; arg 4; amj_conv_simp
-  try dsimp only [holdITree]
+  amj_advance
   try rw [show amjExternFnEnv "arc_deref_am" = some arcDerefAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
       p_rem (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc_rem
   iintro %r_d2 %hr_d2
   subst hr_d2
   dsimp only
   itree_steps
-  conv => arg 2; arg 4; amj_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amj_step_conv
-  try dsimp only [holdITree]
+  amj_advance
   try rw [show amjExternFnEnv "mutex_with_lock_bump" = some mutexWithLockBumpAmExtern.fSem from rfl]
   itree_steps
   wp_bind
   wp_apply (wp_amj_read_130 fnEnv γt mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp)) $$ Hcinv_m Ho_u_full Hc1' Hc2'
-  iintro %res_r ⟨%hr1, %hr2⟩
-  rcases res_r with ⟨rr_v, rr_bs⟩
-  dsimp only at hr1 hr2
-  subst hr1; subst hr2
+  iintro %res_r %hres_r
+  subst hres_r
   itree_steps
-  conv => arg 2; arg 4; amj_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amj_step_conv
-  try dsimp only [holdITree]
+  amj_advance
   try rw [show amjExternFnEnv "arc_drop_am" = some arcDropAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
       p_rem (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc_rem
   iintro %r_dr2 %h_dr2
   subst h_dr2
   try dsimp only
   itree_steps
-  try (conv => arg 2; arg 4; amj_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amj_step_conv)
-  try dsimp only [holdITree]
+  amj_advance
   try itree_steps
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 private theorem wp_amj_unwrap_read {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -1995,33 +2452,27 @@ private theorem wp_amj_unwrap_read {hlc : HasLC} {GF : BundledGFunctors}
       (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amjUnwrapReadSem [.adt "Arc" (.prod (.nat arcid) (.nat cid))])
-        (fun r => iprop(⌜r.1 = .lit (.int 130)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 130), [])⌝)) := by
   intro P_m L_m
   iintro #Harc #Hcinv_m Ho_u_full Hc1' Hc2'
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; amj_conv_simp
+  amj_advance
   try rw [show (LLBCSharp.buildFnEnv [("amj_unwrap_read_inr", amjUnwrapReadInrSem)] amjExternFnEnv)
       "arc_try_unwrap_am" = some arcTryUnwrapAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_try_unwrap_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_try_unwrap_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_try_unwrap_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_try_unwrap_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_unw (%h_unw_l | ⟨%p_rem, ⟨%h_unw_r, %hp_rem⟩, #Harc_rem⟩)
   · subst h_unw_l
-    try dsimp only
-    try imodintro
-    try unfold LeanDev.ITree.Iris.wp
-    try (conv => arg 2; arg 4; amj_prep_conv)
-    try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-    try (conv => arg 2; arg 4; amj_step_conv)
-    try dsimp only [holdITree]
     itree_steps
+    amj_advance
     try rw [show (LLBCSharp.buildFnEnv [("amj_unwrap_read_inr", amjUnwrapReadInrSem)] amjExternFnEnv)
         "mutex_into_inner" = some mutexIntoInnerIntExtern.fSem from rfl]
-    try dsimp only [mutexIntoInnerIntExtern, mutexIntoInnerExtern]
+    try dsimp only [mutexIntoInnerIntExtern, mutexNewExtern, mutexIntoInnerExtern, mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
     itree_steps
-    try dsimp only [mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
     wp_bind
     wp_apply (wp_arc_mutex_into_inner_scope fnEnv γt mid γ_u P_m L_m .int) $$ Hcinv_m Ho_u_full
     iintro %fin HP_fin
@@ -2036,42 +2487,26 @@ private theorem wp_amj_unwrap_read {hlc : HasLC} {GF : BundledGFunctors}
     injection heq_fin with hfin_lit
     injection hfin_lit with hfin_eq
     subst hfin_eq
+    itree_steps
+    amj_advance
     try itree_steps
     try imodintro
-    try unfold LeanDev.ITree.Iris.wp
-    try (conv => arg 2; amj_prep_conv; amj_step_conv)
-    repeat (first | rw [LeanDev.ITree.bind_ret] | rw [ITree_bind_pure] | rw [ITree_pure_eq_ret])
-    try (conv => arg 2; amj_prep_conv; amj_step_conv)
-    try dsimp only [LLBC.toDataValD]
-    try itree_steps
-    try imodintro
-    ipureintro; simp
+    try (ipureintro; (first | rfl | simp))
   · subst h_unw_r
-    try dsimp only
-    try itree_steps
-    try imodintro
-    try unfold LeanDev.ITree.Iris.wp
-    try (conv => arg 2; arg 4; amj_prep_conv)
-    try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-    try (conv => arg 2; arg 4; amj_step_conv)
-    try dsimp only [holdITree]
+    itree_steps
+    amj_advance
     try rw [show (LLBCSharp.buildFnEnv [("amj_unwrap_read_inr", amjUnwrapReadInrSem)] amjExternFnEnv)
         "amj_unwrap_read_inr" = some amjUnwrapReadInrSem from rfl]
+    try dsimp only
+    (try wp_step_later); wp_bind; (try wp_step_later)
+    wp_apply_wand (wp_amj_unwrap_read_inr fnEnv γt p_rem mid γ_u γ_c1 γ_c2 γ_sum) $$ Harc_rem Hcinv_m Ho_u_full Hc1' Hc2'
+    iintro %res_r %hres_r
+    subst hres_r
     itree_steps
-    wp_bind
-    wp_apply (wp_amj_unwrap_read_inr fnEnv γt p_rem mid γ_u γ_c1 γ_c2 γ_sum) $$ Harc_rem Hcinv_m Ho_u_full Hc1' Hc2'
-    iintro %res_r ⟨%hr1, %hr2⟩
-    rcases res_r with ⟨rr_v, rr_bs⟩
-    dsimp only at hr1 hr2
-    subst hr1; subst hr2
-    try imodintro
-    try unfold LeanDev.ITree.Iris.wp
-    try (conv => arg 2; arg 4; amj_prep_conv; amj_step_conv)
-    try rw [ITree_pure_eq_ret]
-    try dsimp only [LLBC.toDataValD]
+    amj_advance
     try itree_steps
     try imodintro
-    ipureintro; simp
+    try (ipureintro; (first | rfl | simp))
 
 private theorem wp_amj_bump_join_unwrap {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -2092,18 +2527,18 @@ private theorem wp_amj_bump_join_unwrap {hlc : HasLC} {GF : BundledGFunctors}
             (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amjBumpJoinUnwrapSem [.adt "Arc" (.prod (.nat arcid) (.nat cid)), .adt "JoinHandle" (.nat jid)])
-        (fun r => iprop(⌜r.1 = .lit (.int 130)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 130), [])⌝)) := by
   intro P_m L_m
   iintro #Harc #Hcinv_m Ho_u_m Hc2_r Htok_join Hjoin_elim
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; amj_conv_simp
   amj_advance
   try rw [show (LLBCSharp.buildFnEnv [("amj_unwrap_read", amjUnwrapReadSem)] amjExternFnEnv)
       "arc_deref_am" = some arcDerefAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_d1 %hr_d1
   subst hr_d1
@@ -2117,8 +2552,8 @@ private theorem wp_amj_bump_join_unwrap {hlc : HasLC} {GF : BundledGFunctors}
   have hbump2 := wp_amj_bump (hlc := hlc) (GF := GF) fnEnv γt mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half false 23
   simp only [Bool.false_eq_true, ↓reduceIte] at hbump2
   wp_apply hbump2 $$ Hcinv_m Ho_u_m Hc2_r
-  iintro %res_b ⟨%_, %_, Ho_u_m', Hc2'⟩
-  rcases res_b with ⟨rb_v, rb_bs⟩
+  iintro %res_b ⟨⟨%n_b, %hres_b⟩, Ho_u_m', Hc2'⟩
+  subst hres_b
   itree_steps
   amj_advance
   try rw [show (LLBCSharp.buildFnEnv [("amj_unwrap_read", amjUnwrapReadSem)] amjExternFnEnv)
@@ -2141,18 +2576,17 @@ private theorem wp_amj_bump_join_unwrap {hlc : HasLC} {GF : BundledGFunctors}
   amj_advance
   try rw [show (LLBCSharp.buildFnEnv [("amj_unwrap_read", amjUnwrapReadSem)] amjExternFnEnv)
       "amj_unwrap_read" = some amjUnwrapReadSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_amj_unwrap_read fnEnv γt arcid cid mid γ_u γ_c1 γ_c2 γ_sum) $$
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_amj_unwrap_read fnEnv γt arcid cid mid γ_u γ_c1 γ_c2 γ_sum) $$
     Harc Hcinv_m Ho_u_full Hc1' Hc2'
-  iintro %res_u ⟨%hru1, %hru2⟩
-  rcases res_u with ⟨ru_v, ru_bs⟩
-  dsimp only at hru1 hru2
-  subst hru1; subst hru2
+  iintro %res_u %hres_u
+  subst hres_u
   itree_steps
   amj_advance
+  try itree_steps
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -2160,17 +2594,20 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
     (hworker : fnEnv "amj_worker" = some amjWorkerSem) :
     ⊢@{IProp GF}
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
-        (amjMainSem []) (fun r => iprop(⌜r.1 = .lit (.int 130)⌝)) := by
+        (amjMainSem [])
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 130)) (fun _ => False)⌝)) := by
   istart
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   -- 1. mutex_new(100)
   conv => arg 2; arg 4; amj_conv_simp
-  try rw [show amjExternFnEnv "mutex_new" = some mutexNewIntExtern.fSem from rfl]
-  try dsimp only [mutexNewIntExtern, mutexNewExtern]
+  amj_advance
+  try rw [show (LLBCSharp.buildFnEnv [("amj_bump_join_unwrap", amjBumpJoinUnwrapSem)] amjExternFnEnv)
+      "mutex_new" = some mutexNewIntExtern.fSem from rfl]
+  try dsimp only [mutexNewIntExtern, mutexNewExtern, mutexNewSem, LLBC.eraseTyDataLLBC]
   itree_steps
-  try dsimp only [mutexNewSem, LLBC.eraseTyDataLLBC]
   wp_bind
+  try rw [wpWithAbort_false_eq_wpWith]
   erw [MagicSpecs.wpWith_specE_call]
   conv => arg 2; arg 1; dsimp only [arcDemoMSpecs]
   wp_apply (MagicSpecs.ofDomainsFix_base arcDemoBase (arcSpawnExtra fnEnv) γt)
@@ -2185,6 +2622,7 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
   imodintro
   itree_steps
   -- 2. Allocate γ_c1, γ_c2, γ_sum and CancelableInvariant at userScopeN .@ mid
+  try rw [wpWithAbort_false_eq_wpWith]
   iapply LeanDev.ITree.Iris.fupd_wpWith
   imod (_root_.Iris.ghost_var_alloc (GF := GF) (0 : Int)) with ⟨%γ_c1, Hc1⟩
   imod (_root_.Iris.ghost_var_alloc (GF := GF) (0 : Int)) with ⟨%γ_c2, Hc2⟩
@@ -2203,10 +2641,11 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
   imodintro
   -- 3. arc_new_am(mid)
   amj_advance
-  try rw [show amjExternFnEnv "arc_new_am" = some arcNewAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_new_extern fnEnv γt (.adt (mutexSpec .int)) "arc_new_am"
+  try rw [show (LLBCSharp.buildFnEnv [("amj_bump_join_unwrap", amjBumpJoinUnwrapSem)] amjExternFnEnv)
+      "arc_new_am" = some arcNewAmExtern.fSem from rfl]
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_new_extern fnEnv γt (.adt (mutexSpec .int)) "arc_new_am"
       (.adt "Mutex" (.nat mid)) mid rfl rfl (.adt rfl (.nat mid)))
   iintro %r_nw ⟨%p0, %hr_nw, #Harc⟩
   subst hr_nw
@@ -2214,10 +2653,11 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
   itree_steps
   -- 4. arc_clone_am(p0)
   amj_advance
-  try rw [show amjExternFnEnv "arc_clone_am" = some arcCloneAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_clone_extern fnEnv γt (.adt (mutexSpec .int)) "arc_clone_am"
+  try rw [show (LLBCSharp.buildFnEnv [("amj_bump_join_unwrap", amjBumpJoinUnwrapSem)] amjExternFnEnv)
+      "arc_clone_am" = some arcCloneAmExtern.fSem from rfl]
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_clone_extern fnEnv γt (.adt (mutexSpec .int)) "arc_clone_am"
       p0 (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_cl ⟨%p_cl, ⟨%hr_cl, %hp_cl⟩, #Harc_cl⟩
   subst hr_cl
@@ -2238,7 +2678,7 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
       .unit Φ_child hworker) $$ [Ho_u_w Hc1_r]
   · iintro %γt_child !>
     iapply (LeanDev.ITree.Iris.wpWith_wand
-      (Φ₁ := fun res => iprop(⌜res = (.unit, [])⌝ ∗
+      (Φ₁ := fun res => iprop(⌜res = .inl (.unit, [])⌝ ∗
         CancelableInvariant.own γ_u (1 : Qp).half ∗
         (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int))))) $$ [] [Hcinv_m Ho_u_w Hc1_r]
     · iintro %res ⟨%hres, Ho_u_w', Hc1'⟩
@@ -2251,9 +2691,9 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
   amj_advance
   try rw [show (LLBCSharp.buildFnEnv [("amj_bump_join_unwrap", amjBumpJoinUnwrapSem)] amjExternFnEnv)
       "amj_bump_join_unwrap" = some amjBumpJoinUnwrapSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_amj_bump_join_unwrap fnEnv γt p0.1 p0.2 mid jid γ_u γ_c1 γ_c2 γ_sum Φ_child) $$
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_amj_bump_join_unwrap fnEnv γt p0.1 p0.2 mid jid γ_u γ_c1 γ_c2 γ_sum Φ_child) $$
     Harc Hcinv_m Ho_u_m Hc2_r Htok_join []
   · iintro %opt_r HΦ_c
     rcases opt_r with _ | ⟨r_j⟩
@@ -2263,14 +2703,13 @@ theorem wp_amj_main {hlc : HasLC} {GF : BundledGFunctors}
     icases HΦ_c with ⟨Ho_u_w', Hc1'⟩
     iexists r_j; isplit; · ipureintro; rfl
     iframe Ho_u_w' Hc1'
-  iintro %res_u ⟨%hru1, %hru2⟩
-  rcases res_u with ⟨ru_v, ru_bs⟩
-  dsimp only at hru1 hru2
-  subst hru1; subst hru2
+  iintro %res_u %hres_u
+  subst hres_u
   itree_steps
   amj_advance
+  try itree_steps
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 private theorem amj_externs_sound {GF : BundledGFunctors}
     [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] [instAD : ArcDemoGpreS GF]
@@ -2306,12 +2745,12 @@ private theorem amj_externs_sound {GF : BundledGFunctors}
   · exact arcDeref_externFnBodySound (.adt (mutexSpec .int)) (by decide) rfl hadt_arc harc_ms
   · exact arcDrop_externFnBodySound (.adt (mutexSpec .int)) rfl hadt_arc harc_ms
   · exact arcTryUnwrap_externFnBodySound (.adt (mutexSpec .int)) (by decide) rfl hadt_arc harc_ms
-  · exact spawnJoinable_sound (arcDemoMSpecs amjLinkedProg.fnEnv)
-      (cbName := "amj_worker") (cb_locals := wfd.locals)
+  · exact spawnJoinable_sound (GF := GF) (arcDemoMSpecs (GF := GF) amjLinkedProg.fnEnv)
+      (cbName := "amj_worker") (cb_sig := amjWorkerDecl.sig) (cb_locals := wfd.locals)
       (cb_retVar := wfd.retVar) (cb_body := wfd.body)
       rfl (by decide) rfl rfl (by decide) (by decide) (by decide) (by decide) hadt_jh
       (hasSpawnMagicSpecs_arcDemo amjLinkedProg.fnEnv)
-  · exact join_sound (arcDemoMSpecs amjLinkedProg.fnEnv) rfl (by decide) hadt_jh
+  · exact join_sound (GF := GF) (arcDemoMSpecs (GF := GF) amjLinkedProg.fnEnv) rfl (by decide) hadt_jh
       (hasJoinMagicSpecs_arcDemo amjLinkedProg.fnEnv)
 
 theorem arc_mutex_joinable_adequate :
@@ -2601,7 +3040,7 @@ local macro "amd_prep_conv" : conv =>
        LLBCSharp.mkStaticOutAbs, LLBCSharp.FunDecl.outParamAbs, LLBCSharp.FunDecl.extAbs, LLBCSharp.projOutputListAbs,
        LLBCSharp.FunDecl.extSymCount, LLBCSharp.initExternSymCountList, LLBCSharp.Ty.initExternSymCount,
        LLBCSharp.FunDecl.paramTys, LLBCSharp.Ty.isSymProjHead, LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
-       LLBCSharp.initSymWrapITree, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
+       LLBCSharp.initSymWrapITree, LLBCSharp.runCallOkBranch, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
        LLBCSharp.bindCallBacksNestedAux, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
        LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
        LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
@@ -2636,7 +3075,8 @@ local macro "amd_prep_conv" : conv =>
 
 local macro "amd_step_conv" : conv =>
   `(conv|
-    ((try dsimp only [amdEnv, amdR, amdRm, amdBump, amdDu, amdRetU,
+    ((try dsimp only [amdWorkerDecl, amdMainBumpDropDecl, amdMainDecl,
+       amdEnv, amdR, amdRm, amdBump, amdDu, amdRetU,
        amdM0, amdA, amdR0, amdAcl, amdSd, arcMutexIntTy,
        List.range', List.zip, List.map, List.flatMap]);
      (try simp only [amdMain_params, amdMain_regions, amdMain_retVar, amdMain_retTy, amdMain_hasMut,
@@ -2660,6 +3100,70 @@ local macro "amd_step_conv" : conv =>
 local macro "amd_conv_simp" : conv =>
   `(conv| amd_step_conv)
 
+local macro "amd_step_wp_conv" : tactic =>
+  `(tactic| (first | (conv => arg 2; arg 4; amd_step_conv) | (conv => arg 1; arg 4; amd_step_conv)))
+
+local macro "amd_step_wp_lhs_conv" : tactic =>
+  `(tactic| (first | (conv => arg 2; arg 4; arg 1; amd_step_conv) | (conv => arg 1; arg 4; arg 1; amd_step_conv)))
+
+local macro "amd_dsimp_wp" : tactic =>
+  `(tactic|
+    (first
+      | (conv => arg 2; arg 4; dsimp +zetaDelta only)
+      | (conv => arg 1; arg 4; dsimp +zetaDelta only)))
+
+local macro "amd_advance" : tactic =>
+  `(tactic|
+    (repeat (first
+       | (amj_guard_is_wp; (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith]))
+       | (amj_guard_post_reorg; amj_progress (first | (conv => arg 2; arg 4; amj_reduce_post_reorg) | (conv => arg 1; arg 4; amj_reduce_post_reorg)))
+       | (amj_guard_beta_let; amj_progress amd_dsimp_wp)
+       | (aa_guard_bind_not_later;
+          (first
+            | rw [LeanDev.ITree.bind_ret]
+            | rw [ITree_bind_pure]
+            | (iapply wpWith_bind_abs; iintro %k_adv %hk_adv;
+               amd_step_wp_lhs_conv;
+               (first | rw [LeanDev.ITree.bind_ret] | rw [ITree_bind_pure]);
+               (try amd_dsimp_wp); (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+       | (amj_guard_head LLBCSharp.bindValSymsValITree;
+          (first
+            | iapply wpWith_bindValSymsVal_sym
+            | (iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
+               amd_step_wp_conv; (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+       | (amj_guard_head LLBCSharp.applyAssignITree;
+          iapply wpWith_applyAssign_abs; iintro %k_adv %hk_adv;
+          amd_step_wp_conv; (try simp only [hk_adv]); (try clear hk_adv k_adv))
+       | (amj_guard_head ite;
+          amj_progress
+            (first
+              | (conv => arg 2; arg 4; mc_reduce_ite)
+              | (conv => arg 1; arg 4; mc_reduce_ite)))
+       | (aa_guard_ite_tree; (first | iapply (wpWith_if_pos (by decide)) | iapply (wpWith_if_neg (by decide))))
+       | (amj_guard_head ITree.ret; iapply wpWith_ret_wp)
+       | (amj_guard_head Pure.pure; iapply wpWith_pure_wp)
+       | (amj_guard_head LLBCSharp.translatePlaceITree; amj_progress amd_step_wp_conv)
+       | (amj_guard_head LLBCSharp.translatePlaceUpdateITree; amj_progress amd_step_wp_conv)
+       | (amj_guard_head LLBCSharp.applyReorgEndShrLoanITree; iapply wpWith_endShrLoan_wp)
+       | (amj_guard_head LLBCSharp.applyReorgEndAbsITree;
+          amj_progress
+            (first
+              | (iapply wpWith_endAbs_ret_nil; isplitl []; next => ipureintro; rfl)
+              | (iapply wpWith_endAbs_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; dsimp only [unfoldEndAbsBody]; amd_step_conv)
+                        | (conv => arg 1; arg 4; dsimp only [unfoldEndAbsBody]; amd_step_conv));
+                 (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+                             | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+       | (amj_guard_head LLBCSharp.applyReorgEndMutITree; amj_progress amd_step_wp_conv)
+       | (amj_guard_head LLBCSharp.lookupBacksITree; amj_progress amd_step_wp_conv)
+       | (amj_guard_head LLBCSharp.normalizeFinalBacks; amj_progress amd_step_wp_conv)
+       | (amj_guard_head LLBCSharp.finalContITree; amj_progress amd_step_wp_conv)
+       | (amj_guard_match; amj_progress amd_step_wp_conv))
+     (try (amj_guard_head LLBCSharp.applyCallSymbolicITree;
+           iapply wpWith_applyCall_abs; iintro %k_adv %hk_adv;
+           amd_step_wp_conv; (try simp only [hk_adv]); (try clear hk_adv k_adv)))))
+
 private theorem wp_amd_bump {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
@@ -2669,7 +3173,7 @@ private theorem wp_amd_bump {hlc : HasLC} {GF : BundledGFunctors}
       CancelableInvariant.own γ_u q_u -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexWithLockBumpAmExtern.fSem [.adt "Mutex" (.nat mid), .lit (.int delta)])
-        (fun res => iprop(∃ v_out : Int, ⌜res = (.lit (.int v_out), [])⌝ ∗
+        (fun res => iprop(∃ v_out : Int, ⌜res = .inl (.lit (.int v_out), [])⌝ ∗
           CancelableInvariant.own γ_u q_u)) := by
   iintro #Hcinv Ho_u
   have hwf :
@@ -2683,12 +3187,12 @@ private theorem wp_amd_bump {hlc : HasLC} {GF : BundledGFunctors}
                   (SpecE.call "mutex" "release"
                     [.adt "Mutex" (.nat mid), .lit (.int v')]
                     (.data .unit))
-                  fun _ => .ret (.lit (.int r.1), []) := by
+                  fun _ => .ret (.inl (.lit (.int r.1), [])) := by
     dsimp only [mutexWithLockBumpAmExtern, mutexWithLockExtern, ExternFun.ofFnLean,
       LLBCSharp.wrapFnToSem, mutexWithLockSig, LLBC.FunSig.toSymbolicStub]
     rfl
   rw [hwf]
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   wp_apply (wp_arc_mutex_acquire_scope fnEnv γt mid γ_u q_u
       (amdMutexPred (GF := GF)) iprop(True) (amdMutexPred (GF := GF))
@@ -2732,30 +3236,22 @@ private theorem wp_amd_worker {hlc : HasLC} {GF : BundledGFunctors}
       CancelableInvariant.own γ_u (1 : Qp).half -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amdWorkerSem [.adt "Arc" (.prod (.nat arcid) (.nat cid))])
-        (fun res => iprop(⌜res = (.unit, [])⌝)) := by
+        (fun res => iprop(⌜res = .inl (.unit, [])⌝)) := by
   iintro #Harc #Hcinv Ho_u
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  try iapply wpWith_hold_applyAssign
   conv => arg 2; arg 4; amd_conv_simp
-  try dsimp only [holdITree]
-  try iapply wpWith_hold_applyCall
-  itree_steps
-  conv => arg 2; arg 4; amd_conv_simp
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show amdExternFnEnv "arc_deref_am" = some arcDerefAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_d %hres
   subst hres
   dsimp only
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show amdExternFnEnv "mutex_with_lock_bump" = some mutexWithLockBumpAmExtern.fSem from rfl]
   itree_steps
   wp_bind
@@ -2763,29 +3259,20 @@ private theorem wp_amd_worker {hlc : HasLC} {GF : BundledGFunctors}
   iintro %res ⟨%v_out, %hres_eq, Ho_u⟩
   subst hres_eq
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show amdExternFnEnv "arc_drop_am" = some arcDropAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_dr %h_dr
   subst h_dr
   try dsimp only
   itree_steps
-  try (conv => arg 2; arg 4; amd_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amd_step_conv)
-  try dsimp only [holdITree]
+  amd_advance
   try itree_steps
-  try (conv => arg 2; arg 4; amd_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amd_step_conv)
-  try dsimp only [holdITree]
-  try itree_steps
+  try imodintro
+  try (ipureintro; simp)
   try itrivial
 
 private theorem wp_amd_main_bump_drop {hlc : HasLC} {GF : BundledGFunctors}
@@ -2798,30 +3285,22 @@ private theorem wp_amd_main_bump_drop {hlc : HasLC} {GF : BundledGFunctors}
       CancelableInvariant.own γ_u (1 : Qp).half -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amdMainBumpDropSem [.adt "Arc" (.prod (.nat arcid) (.nat cid))])
-        (fun res => iprop(⌜res = (.unit, [])⌝)) := by
+        (fun res => iprop(⌜res = .inl (.unit, [])⌝)) := by
   iintro #Harc #Hcinv Ho_u
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  try iapply wpWith_hold_applyAssign
   conv => arg 2; arg 4; amd_conv_simp
-  try dsimp only [holdITree]
-  try iapply wpWith_hold_applyCall
-  itree_steps
-  conv => arg 2; arg 4; amd_conv_simp
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show amdExternFnEnv "arc_deref_am" = some arcDerefAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt (.adt (mutexSpec .int)) rfl "arc_deref_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_d %hres
   subst hres
   dsimp only
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show amdExternFnEnv "mutex_with_lock_bump" = some mutexWithLockBumpAmExtern.fSem from rfl]
   itree_steps
   wp_bind
@@ -2829,29 +3308,20 @@ private theorem wp_amd_main_bump_drop {hlc : HasLC} {GF : BundledGFunctors}
   iintro %res ⟨%v_out, %hres_eq, Ho_u⟩
   subst hres_eq
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show amdExternFnEnv "arc_drop_am" = some arcDropAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt (.adt (mutexSpec .int)) "arc_drop_am"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_dr %h_dr
   subst h_dr
   try dsimp only
   itree_steps
-  try (conv => arg 2; arg 4; amd_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amd_step_conv)
-  try dsimp only [holdITree]
+  amd_advance
   try itree_steps
-  try (conv => arg 2; arg 4; amd_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amd_step_conv)
-  try dsimp only [holdITree]
-  try itree_steps
+  try imodintro
+  try (ipureintro; simp)
   try itrivial
 
 private theorem wpWith_mono_panic {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
@@ -2877,9 +3347,12 @@ private theorem wpWith_mono_panic {hlc : HasLC} {GF : BundledGFunctors} [InvGS_g
     subst ht'; cases i with
     | inl b =>
       cases b with
-      | panic =>
+      | unwind =>
         dsimp only [LeanDev.ITree.Iris.wpPre]; erw [LeanDev.ITree.unfold_vis]
-        irevert Ht; erw [LeanDev.ITree.Iris.wpWith_vis_panic]; iintro Ht; iapply hp; iexact Ht
+        irevert Ht; erw [LeanDev.ITree.Iris.wpWith_vis_unwind]; iintro Ht; iapply hp; iexact Ht
+      | abort =>
+        dsimp only [LeanDev.ITree.Iris.wpPre]; erw [LeanDev.ITree.unfold_vis]
+        irevert Ht; erw [LeanDev.ITree.Iris.wpWith_vis_abort]; iintro Ht; iexact Ht
       | ub =>
         dsimp only [LeanDev.ITree.Iris.wpPre]; erw [LeanDev.ITree.unfold_vis]
         irevert Ht; erw [LeanDev.ITree.Iris.wpWith_vis_ub]; iintro Ht; iexact Ht
@@ -2894,19 +3367,18 @@ private theorem wp_amd_main {hlc : HasLC} {GF : BundledGFunctors}
     (hcb_sem : fnEnv "amd_worker" = some amdWorkerSem) :
     ⊢@{IProp GF} wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (amdMainSem [])
-        (fun r => iprop(⌜r.1 = .lit .unit⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit .unit) (fun _ => False)⌝)) := by
   istart
-  unfold LeanDev.ITree.Iris.wp
-  conv => arg 2; arg 4; amd_conv_simp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; amd_conv_simp
-  itree_steps
+  amd_advance
   try rw [show (LLBCSharp.buildFnEnv [("amd_main_bump_drop", amdMainBumpDropSem)] amdExternFnEnv)
       "mutex_new" = some mutexNewIntExtern.fSem from rfl]
-  try dsimp only [mutexNewIntExtern, mutexNewExtern]
+  try dsimp only [mutexNewIntExtern, mutexNewExtern, mutexNewSem, LLBC.eraseTyDataLLBC]
   itree_steps
-  try dsimp only [mutexNewSem, LLBC.eraseTyDataLLBC]
   wp_bind
+  try rw [wpWithAbort_false_eq_wpWith]
   erw [MagicSpecs.wpWith_specE_call]
   conv => arg 2; arg 1; dsimp only [arcDemoMSpecs]
   iapply (MagicSpecs.ofDomainsFix_base arcDemoBase (arcSpawnExtra fnEnv) γt)
@@ -2923,6 +3395,7 @@ private theorem wp_amd_main {hlc : HasLC} {GF : BundledGFunctors}
   iintro %mid Hmod
   imodintro
   itree_steps
+  try rw [wpWithAbort_false_eq_wpWith]
   iapply LeanDev.ITree.Iris.fupd_wpWith
   imod (CancelableInvariant.alloc_cofinite [] ⊤ (userScopeN .@ mid)) with ⟨%γ_u, _, Ho_u_full, Halloc⟩
   imod Halloc $$ %(scopeMutexBody mid (amdMutexPred (GF := GF)) iprop(True)) [Hmod] with #Hcinv_m
@@ -2930,49 +3403,36 @@ private theorem wp_amd_main {hlc : HasLC} {GF : BundledGFunctors}
     iunfold amdMutexPred; iexists 10; ipureintro; rfl
   isplit_half Ho_u_full with Ho_u_w Ho_u_m
   imodintro
-  itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show (LLBCSharp.buildFnEnv [("amd_main_bump_drop", amdMainBumpDropSem)] amdExternFnEnv)
       "arc_new_am" = some arcNewAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_new_extern fnEnv γt (.adt (mutexSpec .int)) "arc_new_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_new_extern fnEnv γt (.adt (mutexSpec .int)) "arc_new_am"
       (.adt "Mutex" (.nat mid)) mid rfl rfl (.adt rfl (.nat mid)))
   iintro %r_nw ⟨%p, %hp_ret, #Harc⟩
   subst hp_ret
   dsimp only
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
-  try iapply wpWith_hold_applyCall
-  itree_steps
-  conv => arg 2; arg 4; amd_conv_simp
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show (LLBCSharp.buildFnEnv [("amd_main_bump_drop", amdMainBumpDropSem)] amdExternFnEnv)
       "arc_clone_am" = some arcCloneAmExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_clone_extern fnEnv γt (.adt (mutexSpec .int)) "arc_clone_am"
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_clone_extern fnEnv γt (.adt (mutexSpec .int)) "arc_clone_am"
       p (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_cl ⟨%p_cl, ⟨%hp_cl, %hp_cl1⟩, #Harc_cl⟩
   subst hp_cl
   dsimp only
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show (LLBCSharp.buildFnEnv [("amd_main_bump_drop", amdMainBumpDropSem)] amdExternFnEnv)
       "spawn_detached_amd_worker" = some spawnAmdWorkerExtern.fSem from rfl]
   dsimp only [spawnAmdWorkerExtern, spawnDetachedExtern, ExternFun.ofFnLean, LLBCSharp.wrapFnToSem,
     spawnDetachedSem, spawnDetachedSig, LLBC.FunSig.toSymbolicStub, LLBC.eraseTyDataLLBC]
   itree_steps
   wp_bind
+  try rw [wpWithAbort_false_eq_wpWith]
   erw [MagicSpecs.wpWith_specE_call]
   conv => arg 2; arg 1; dsimp only [arcDemoMSpecs]
   iapply (MagicSpecs.ofDomainsFix_extra arcDemoBase (arcSpawnExtra fnEnv) γt)
@@ -2986,33 +3446,27 @@ private theorem wp_amd_main {hlc : HasLC} {GF : BundledGFunctors}
   isplitl [Ho_u_w]
   · iintro %γt_child
     inext
-    iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res = (.unit, [])⌝)) (Φ_panic := iprop(True)))
+    iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res = .inl (.unit, [])⌝)) (Φ_panic := iprop(True)))
     · iintro %_ -; ipureintro; trivial
     · iapply (wpWith_mono_panic _ _ iprop(False) iprop(True) (by iintro H; iexfalso; iexact H))
       erw [show MagicSpecs.ofDomainsFix arcDemoBase (arcSpawnExtra fnEnv) γt_child =
         arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt_child from rfl]
       iapply (wp_amd_worker (GF := GF) fnEnv γt_child p_cl.1 p_cl.2 mid γ_u) $$ Harc_cl Hcinv_m Ho_u_w
   itree_steps
-  conv => arg 2; arg 4; amd_prep_conv
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  conv => arg 2; arg 4; amd_step_conv
-  try dsimp only [holdITree]
+  amd_advance
   try rw [show (LLBCSharp.buildFnEnv [("amd_main_bump_drop", amdMainBumpDropSem)] amdExternFnEnv)
       "amd_main_bump_drop" = some amdMainBumpDropSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_amd_main_bump_drop fnEnv γt p.1 p.2 mid γ_u) $$ Harc Hcinv_m Ho_u_m
+  try dsimp only
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_amd_main_bump_drop fnEnv γt p.1 p.2 mid γ_u) $$ Harc Hcinv_m Ho_u_m
   iintro %res_u %hres_u
   subst hres_u
   try dsimp only
   itree_steps
-  try (conv => arg 2; arg 4; amd_prep_conv)
-  try (first | iapply wpWith_hold_applyCall | iapply wpWith_hold_applyAssign)
-  try (conv => arg 2; arg 4; amd_step_conv)
-  try dsimp only [holdITree]
+  amd_advance
   try itree_steps
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 private theorem amd_externs_sound {GF : BundledGFunctors}
     [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] [instAD : ArcDemoGpreS GF]
@@ -3042,8 +3496,8 @@ private theorem amd_externs_sound {GF : BundledGFunctors}
   · exact arcClone_externFnBodySound (.adt (mutexSpec .int)) rfl hadt_arc harc_ms
   · exact arcDeref_externFnBodySound (.adt (mutexSpec .int)) (by decide) rfl hadt_arc harc_ms
   · exact arcDrop_externFnBodySound (.adt (mutexSpec .int)) rfl hadt_arc harc_ms
-  · exact spawnDetached_sound (arcDemoMSpecs amdLinkedProg.fnEnv)
-      (cbName := "amd_worker") (cb_locals := wfd.locals)
+  · exact spawnDetached_sound (GF := GF) (arcDemoMSpecs (GF := GF) amdLinkedProg.fnEnv)
+      (cbName := "amd_worker") (cb_sig := amdWorkerDecl.sig) (cb_locals := wfd.locals)
       (cb_retVar := wfd.retVar) (cb_body := wfd.body)
       rfl (by decide) rfl rfl (by decide) (by decide)
       (hasSpawnMagicSpecs_arcDemo amdLinkedProg.fnEnv)
@@ -3205,13 +3659,61 @@ def aaSymProg : LLBCSharp.Prog :=
   LLBCSharp.toSymbolicProg [aaCasAddDecl, aaWorkerDecl, aaMainTailDecl, aaMainDecl] ++
     aaExternFuns.map (fun ef => ef.sig.toSymbolicStub)
 
+theorem _root_.LeanDev.LLBC.MutexLib.atomicNewFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind atomicNewFn := by
+  intro x; dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, atomicNewFn]
+  exact noUnwind_specE_call _ _ _ (.data (.adt "AtomicI32" .nat))
+
+theorem _root_.LeanDev.LLBC.MutexLib.atomicLoadFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind atomicLoadFn := by
+  intro x; dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, atomicLoadFn]
+  exact noUnwind_specE_call _ _ _ (.data .int)
+
+theorem _root_.LeanDev.LLBC.MutexLib.atomicCasFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind atomicCasFn := by
+  intro x; dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, atomicCasFn]
+  exact noUnwind_specE_call _ _ _ (.data .bool)
+
+def arcDerefAaFn :
+    LLBCSharp.FnLean SpecE (arcDerefSigOf (.adt atomicI32Spec) "arc_deref_aa").toSymbolicStub :=
+  arcDerefFnOf (.adt atomicI32Spec) rfl "arc_deref_aa"
+
+theorem arcDerefAaFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind arcDerefAaFn := by
+  intro p
+  dsimp only [arcDerefAaFn, arcDerefFnOf]
+  exact noUnwind_cast_itree' _ rfl
+    (LLBCSharp.noUnwindWith_bind (noUnwind_specE_call _ _ _ _ _)
+      (fun _ _ => LLBCSharp.noUnwindWith_ret trivial))
+
+def arcDropAaFn :
+    LLBCSharp.FnLean SpecE (arcDropSigOf (.adt atomicI32Spec) "arc_drop_aa").toSymbolicStub :=
+  arcDropFnOf (.adt atomicI32Spec) "arc_drop_aa"
+
+theorem arcDropAaFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind arcDropAaFn := by
+  intro p
+  dsimp only [arcDropAaFn, arcDropFnOf]
+  exact noUnwind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm
+    (noUnwind_specE_call _ _ _ _ _)
+
 noncomputable def aaExternFnEnv : LLBCSharp.FnEnv SpecE :=
   LLBCSharp.buildFnEnv
     [ ("atomic_new", atomicNewExtern.fSem), ("atomic_load", atomicLoadExtern.fSem),
       ("atomic_cas", atomicCasExtern.fSem), ("arc_new_aa", arcNewAaExtern.fSem),
-      ("arc_clone_aa", arcCloneAaExtern.fSem), ("arc_deref_aa", arcDerefAaExtern.fSem),
-      ("arc_drop_aa", arcDropAaExtern.fSem), ("spawn_joinable_aa_worker", spawnAaWorkerExtern.fSem),
+      ("arc_clone_aa", arcCloneAaExtern.fSem),
+      ("arc_deref_aa", LLBCSharp.wrapFnToSem (arcDerefSigOf (.adt atomicI32Spec) "arc_deref_aa").toSymbolicStub arcDerefAaFn),
+      ("arc_drop_aa", LLBCSharp.wrapFnToSem (arcDropSigOf (.adt atomicI32Spec) "arc_drop_aa").toSymbolicStub arcDropAaFn),
+      ("spawn_joinable_aa_worker", spawnAaWorkerExtern.fSem),
       ("join_unit", joinUnitAaExtern.fSem) ] fun _ => none
+
+local instance : LLBCSharp.HasDeepNoUnwind
+    (LLBCSharp.eraseTy (LLBCSharp.toSymbolicVarTy aaEnv.decl).snd) :=
+  inferInstanceAs (LLBCSharp.HasDeepNoUnwind (Nat × Nat))
+
+local instance : LLBCSharp.PureDeepNoUnwind
+    (LLBCSharp.eraseTy (LLBCSharp.toSymbolicVarTy aaEnv.decl).snd) :=
+  inferInstanceAs (LLBCSharp.PureDeepNoUnwind (Nat × Nat))
 
 #compile_llbc (eff := SpecE) (externEnv := aaExternFnEnv) aaSymProg (LLBCSharp.toSymbolicFunDecl aaCasAddDecl)
 
@@ -3427,7 +3929,7 @@ private theorem wp_aa_cas_add {hlc : HasLC} {GF : BundledGFunctors}
         (fun res => iprop(⌜res = a_arc⌝ ∗
           ((if isMain then γ_m else γ_w) ↪VAR{DFrac.own (Qp.half 1)} (c_init + delta)))) := by
   iintro #Hinv #Harc Hme
-  dsimp only [aa_cas_add]
+  dsimp only [aa_cas_add, arcDerefAaFn, arcDerefFnOf, arcDerefCore]
   wp_bind
   let I : Int × Int × Int × (Nat × Nat) × Bool × Int × Int × Int × (Nat × Nat) × Bool → IProp GF :=
     fun s => iprop(inv userAtomicN (aaAtomicInv (GF := GF) aid γ_w γ_m) ∗
@@ -3460,6 +3962,8 @@ private theorem wp_aa_cas_add {hlc : HasLC} {GF : BundledGFunctors}
       iintro %x1 _
       itree_steps
       wp_bind
+      (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
+      try rw [← SpecE.call_eq_trigger]
       erw [MagicSpecs.wpWith_specE_call]
       dsimp only [arcDemoMSpecs]
       iapply (MagicSpecs.ofDomainsFix_base arcDemoBase (arcSpawnExtra fnEnv) γt)
@@ -3558,7 +4062,7 @@ private theorem wp_aa_worker {hlc : HasLC} {GF : BundledGFunctors}
         (aa_worker a_arc)
         (fun _ : PUnit => iprop(γ_w ↪VAR{DFrac.own (Qp.half 1)} (12 : Int))) := by
   iintro #Hinv #Harc Hw
-  dsimp only [aa_worker]
+  dsimp only [aa_worker, arcDropAaFn, arcDropFnOf, arcDropCore]
   itree_steps
   wp_bind
   iapply (wp_wand (Φ₁ := fun res => iprop(⌜res = a_arc⌝ ∗
@@ -3599,19 +4103,21 @@ private theorem applyCallSymbolicITree_unfold {E : Effect} {R : Type}
           match fnEnv fnName with
           | none => ITree.ub
           | some fnSem =>
-            ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
-              let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-                LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-                  (fun ρ_sym =>
-                    ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                      fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-                  ρ_backs
-              if fd.hasNonStaticMutSignature then
-                match LLBCSharp.bindCallBacksFor fd As backs ρ with
-                | some ρ_backs => runCont ρ_backs
-                | none => ITree.panic
-              else
-                runCont (LLBCSharp.bindDefaultCallBacks As ρ)
+            ITree.bind (ITree.later (fnSem argVals)) fun
+              | .inl (dv_ret, backs) =>
+                let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+                  LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+                    (fun ρ_sym =>
+                      ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+                        fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+                    ρ_backs
+                if fd.hasNonStaticMutSignature then
+                  match LLBCSharp.bindCallBacksFor fd As backs ρ with
+                  | some ρ_backs => runCont ρ_backs
+                  | none => ITree.ub
+                else
+                  runCont (LLBCSharp.bindDefaultCallBacks As ρ)
+              | .inr _ => ITree.ub
       if v_p.isBot then k_call
       else fun ρ => ITree.bind (LLBCSharp.translatePlaceITree Ω dest ρ) fun dv_p => k_call (ρ.setVar (.anon u) dv_p) := rfl
 
@@ -3627,19 +4133,21 @@ private theorem applyCallSymbolicITree_unfold_app {E : Effect} {R : Type}
           match fnEnv fnName with
           | none => ITree.ub
           | some fnSem =>
-            ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
-              let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-                LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-                  (fun ρ_sym =>
-                    ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                      fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-                  ρ_backs
-              if fd.hasNonStaticMutSignature then
-                match LLBCSharp.bindCallBacksFor fd As backs ρ₀ with
-                | some ρ_backs => runCont ρ_backs
-                | none => ITree.panic
-              else
-                runCont (LLBCSharp.bindDefaultCallBacks As ρ₀)
+            ITree.bind (ITree.later (fnSem argVals)) fun
+              | .inl (dv_ret, backs) =>
+                let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+                  LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+                    (fun ρ_sym =>
+                      ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+                        fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+                    ρ_backs
+                if fd.hasNonStaticMutSignature then
+                  match LLBCSharp.bindCallBacksFor fd As backs ρ₀ with
+                  | some ρ_backs => runCont ρ_backs
+                  | none => ITree.ub
+                else
+                  runCont (LLBCSharp.bindDefaultCallBacks As ρ₀)
+              | .inr _ => ITree.ub
       if v_p.isBot then k_call ρ
       else ITree.bind (LLBCSharp.translatePlaceITree Ω dest ρ) fun dv_p => k_call (ρ.setVar (.anon u) dv_p) := by
   unfold LLBCSharp.applyCallSymbolicITree
@@ -3660,72 +4168,88 @@ private theorem applyReorgEndAbsITree_unfold_app {E : Effect} {R : Type}
           let ρ₁ := LLBCSharp.bindEndAbsPairs outVals pairs 0 ρ
           match LLBCSharp.applyProjLinksITree (A.outSlotData.zip outVals) links ρ₁ with
           | some ρ₂ => k_shr ρ₂
-          | none => ITree.panic
-      | none => ITree.panic := rfl
+          | none => ITree.ub
+      | none => ITree.ub := rfl
+
+private theorem arcAtomicSpec_hasBorrows :
+    (arcSpec (.adt atomicI32Spec)).hasBorrows = Bool.false := rfl
+private theorem arcAtomicSpec_containsRegion (r : LLBC.RegionVar) :
+    LLBC.AdtSpec.containsRegion r (arcSpec (.adt atomicI32Spec)) = Bool.false := rfl
+private theorem atomicI32Spec_hasBorrows :
+    atomicI32Spec.hasBorrows = Bool.false := rfl
+private theorem atomicI32Spec_containsRegion (r : LLBC.RegionVar) :
+    LLBC.AdtSpec.containsRegion r atomicI32Spec = Bool.false := rfl
+private theorem atomicI32Spec_mkSym (σ : LLBCSharp.SymId) :
+    LLBCSharp.Val.mkSym σ (.adt atomicI32Spec) = .sym σ (.adt atomicI32Spec) := rfl
 
 local macro "aa_llbc_simp" : conv =>
   `(conv|
-    simp [LLBCSharp.applyAssignITree,
-      LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
-      LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
-      LLBCSharp.readPlace?, LLBCSharp.resolvePlace?, LLBCSharp.stripSharedLoans,
-      LLBCSharp.State.lookup, LLBCSharp.Val.stripLoans, LLBCSharp.State.substSymFast_eq_substSym,
-      LLBCSharp.projInputs?, LLBCSharp.projInput?, LLBCSharp.Val.activeBorrowsMutData,
-      LLBCSharp.defaultValOfDataTy, List.flatten, Function.comp,
-      LLBC.Ty.isSend, LLBC.Ty.isSync,
+    simp only [LeanDev.ITree.pure_eq_ret, LeanDev.ITree.bind_eq_bind,
+      LeanDev.ITree.bind_ret, ITree_bind_pure, LeanDev.ITree.bind_later,
+      LeanDev.ITree.bind_vis, LeanDev.ITree.bind_ret_right, LeanDev.ITree.bind_assoc,
+      Nat.succ_eq_add_one, Nat.reduceAdd, Nat.add_zero, Nat.succ.injEq, Nat.reduceEqDiff,
+      arcAtomicSpec_hasBorrows, arcAtomicSpec_containsRegion,
+      atomicI32Spec_hasBorrows, atomicI32Spec_containsRegion, atomicI32Spec_mkSym,
       LLBCSharp.Ty.containsRegion, LLBCSharp.Ty.hasBorrows, LLBCSharp.Val.ty,
-      LLBCSharp.Ty.canUnfoldShared, LLBCSharp.Ty.hasTopRef, LLBCSharp.Ty.flatMut,
-      LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
-      LLBC.Ty.hasBorrows, LLBC.Ty.hasMutBorrowsIn, LLBC.Ty.allRegions, LLBC.Ty.flatMut,
-      LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
-      LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions, LLBC.AdtSpec.regionArgs,
-      LLBC.AdtSpec.typeArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.hasBorrows,
-      LLBC.AdtSpec.flatMut,
-      LLBC.TyList.allRegions, LLBC.TyList.hasMutBorrowsIn, LLBC.TyList.hasBorrows,
-      LLBC.TyList.flatMut,
-      arcSpec, atomicI32Spec, joinHandleSpec, Nat.reduceBEq, Nat.succ_eq_add_one, Nat.reduceAdd,
-      LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
-      LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
-      LLBCSharp.initSymWrapITree, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
-      LLBCSharp.FunDecl.nestedInnerRegions,
-      LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
-      LLBCSharp.Ty.collectNestedOuterRegions,
-      LLBCSharp.bindCallBacks, LLBCSharp.bindDefaultCallBacks, LLBCSharp.lookupBacksITree,
-      LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
-      LLBCSharp.evalLitData, LLBCSharp.evalBinOpData, LLBCSharp.translateBinOpI,
-      LLBCSharp.toSymbolicRval, LLBCSharp.toSymbolicOperand, LLBCSharp.toSymbolicPlace,
-      LLBCSharp.toSymbolicField, LLBCSharp.toSymbolicLit, LLBCSharp.toSymbolicBinOp,
-      LLBCSharp.toSymbolicTy, LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy,
-      LLBCSharp.identKey,
-      LLBCSharp.FunDecl.initSymState, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
-      LLBCSharp.mkStaticOutAbs, LLBCSharp.projOutputListAbs,
-      LLBCSharp.FunDecl.extSymCount, LLBCSharp.initExternSymCountList, LLBCSharp.Ty.initExternSymCount,
-      LLBCSharp.FunDecl.paramTys, LLBCSharp.Ty.isSymProjHead,
-      LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
-      LLBCSharp.Val.isBot,
+      LLBCSharp.projInputsMap, LLBCSharp.projInputs?, LLBCSharp.projInput?, Option.getD,
+      LLBCSharp.projOutputAbs, LLBCSharp.mkStaticOutAbs, LLBCSharp.Val.mkSym,
+      LLBCSharp.Val.expandShrLoansAux_sym, LLBCSharp.Val.expandShrLoansAux_symB,
+      LLBCSharp.Val.expandShrLoansAux_lit, LLBCSharp.Val.expandShrLoansAux_bot,
+      LLBCSharp.Val.expandShrLoansAux_pair, LLBCSharp.Val.expandShrLoansAux_left,
+      LLBCSharp.Val.expandShrLoansAux_right, LLBCSharp.Val.expandShrLoansAux_mkSym,
       LLBCSharp.Val.findSharedLoan?, LLBCSharp.Val.expandShrLoansAux,
       LLBCSharp.absListLoanShrCount, LLBCSharp.valListLoanShrCount, LLBCSharp.Val.countLoanShrNodes,
-      LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
-      LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym, LLBCSharp.Val.true,
-      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
-      LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Place.rootVar,
-      LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs,
-      LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
-      LLBCSharp.holeToITreeState, LLBCSharp.holeUpdateITree,
+      LLBCSharp.applyAssignITree, LLBCSharp.finalContITree,
+      LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
+      LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
+      LLBCSharp.EvalArgsListITree, LLBCSharp.bindValSymsValITree,
+      getVar_bindDefaultCallBacks, LLBCSharp.bindCallBacks,
+      LLBCSharp.bindStaticCallBacks, LLBCSharp.lookupBacksITree,
+      LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
+      LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
       LLBCSharp.RegionAbs.inSlotData, LLBCSharp.RegionAbs.outSlotData,
-      LLBCSharp.lookupSlotDataVal, LLBCSharp.giveBackDataTy?,
-      LLBCSharp.RegionAbs.borrowMutDataTys, LLBCSharp.RegionAbs.borrowsMutData,
-      LLBCSharp.FunDecl.outParamAbs, LLBCSharp.FunDecl.extAbs,
-      LLBCSharp.Ty.mutBorrowDataTysAt,
-      LLBCSharp.projOutputAbs, LLBCSharp.projLoanCountList, LLBCSharp.Val.flattenProjInput,
-      LLBCSharp.projInputsMap, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.RegionAbs.borrowsMutData, LLBCSharp.RegionAbs.borrowMutDataTys,
+      LLBCSharp.RegionAbs.projBorrowsData, LLBCSharp.AbsProj.projBorrowsSlotData?,
+      LLBCSharp.Val.activeBorrowsMutData, LLBCSharp.defaultValOfDataTy,
+      LLBCSharp.evalLitData, LLBCSharp.evalBinOpData, LLBCSharp.translateBinOpI,
+      LLBCSharp.identKey, LLBCSharp.Place.rootVar,
+      LLBCSharp.toSymbolicRval, LLBCSharp.toSymbolicOperand,
+      LLBCSharp.toSymbolicPlace, LLBCSharp.toSymbolicField, LLBCSharp.toSymbolicLit,
+      LLBCSharp.toSymbolicBinOp, LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy,
+      LLBCSharp.toSymbolicTy, LLBCSharp.Val.isBot,
+      LLBCSharp.Val.expandShrLoans_lit, LLBCSharp.Val.expandShrLoans_rawPtr,
+      LLBCSharp.Val.expandShrLoans_left, LLBCSharp.Val.expandShrLoans_right,
+      LLBCSharp.Val.expandShrLoans_pair, LLBCSharp.Val.expandShrLoans_bot,
+      LLBCSharp.Val.expandShrLoans_loanMut, LLBCSharp.Val.expandShrLoans_borrowMut,
+      LLBCSharp.Val.expandShrLoans_loanShr, LLBCSharp.Val.expandShrLoans_borrowRes,
+      LLBCSharp.Val.expandShrLoans_sym, LLBCSharp.Val.expandShrLoans_symB,
+      LLBCSharp.Val.expandShrLoans_ignored, LLBCSharp.Val.expandShrLoans_mkSym,
+      LLBCSharp.Val.expandShrLoans_borrowShr,
+      LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
+      LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+      LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+      LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
+      LLBCSharp.applyProjLinksITree, LLBCSharp.applyReorgEndShrLoanITree,
+      LLBCSharp.translateValCoreITree, LLBCSharp.evalHoleITree,
+      LLBCSharp.holeToITreeState, LLBCSharp.holeUpdateITree,
+      LLBCSharp.synthesizeToAbsMutBorrowITree, LLBCSharp.synthesizeToAbsSharedLoanITree,
+      LLBCSharp.synthesizeToAbsSymBITree, LLBCSharp.synthesizeToAbsWithBorrowsITree,
+      LLBCSharp.synthesizeMergeAbsITree, LLBCSharp.synthesizeAbsPermITree,
+      LLBCSharp.synthesizeAbsPermProjsITree, LLBCSharp.cancelProjOutTable,
+      LLBCSharp.VarKey.prog.injEq, LLBCSharp.VarKey.sym.injEq, LLBCSharp.VarKey.anon.injEq,
       TypedVar.field, TypedVar.moved, TypedVar.copied, TypedVar.deref, TypedVar.borrowed,
       TypedVar.toPlace, TypedVar.name, TypedVar.ty, TypedVar.decl,
       Place.field, Place.moved, Place.copied, Place.deref, Place.borrowed,
-      aaEnv, aaDelta, aaRetA, aaCur, aaDes, aaOk, aaX, aaR, aaRa, aaDu, aaRetU,
-      aaAt0, aaA, aaAcl, aaJh, aaOpt, aaRes, arcAtomicTy,
-      Var.of, List.beq, List.filter, List.flatMap, List.eraseDups, List.append, List.find?, List.findSome?, Option.any,
-      List.isEmpty, List.foldl, List.foldr, List.map, List.zip, List.zipWith, List.any, bne, BEq.beq])
+      Var.of, Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,
+      Bool.false_or, Bool.or_false, Bool.true_or, Bool.or_true, Nat.reduceBEq,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
+      _root_.eq_self, _root_.and_self, beq_self_eq_true, decide_true, decide_false, decide_eq_true_eq, Function.comp,
+      List.length_cons, List.length_nil, List.range', List.nil_append, List.cons_append, List.append_nil,
+      List.beq, List.filter, List.filterMap, List.flatMap, List.flatten,
+      List.append, List.find?, List.findSome?, Option.any,
+      List.isEmpty, List.foldl, List.foldr, List.map, List.zip, List.zipWith, List.any,
+      bne, BEq.beq, ↓reduceIte])
 
 private theorem aaCasAdd_params :
     (LLBCSharp.toSymbolicFunDecl aaCasAddDecl).params =
@@ -3823,215 +4347,22 @@ local macro "aa_step_conv" : conv =>
        ITree_bind_pure]);
      (try aa_llbc_simp)))
 
-private theorem wpWith_if_bool_true {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
-    {b : Bool} {t e : ITree (BaseE ⊕ₑ SpecE) R} (hb : b = Bool.true) :
-    wpWith M Co Φ t Ψ ⊢ wpWith M Co Φ (if b then t else e) Ψ := by
-  rw [hb]; simp only [↓reduceIte]; iintro H; iexact H
-
-private theorem wpWith_if_bool_false {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
-    {b : Bool} {t e : ITree (BaseE ⊕ₑ SpecE) R} (hb : b = Bool.false) :
-    wpWith M Co Φ e Ψ ⊢ wpWith M Co Φ (if b then t else e) Ψ := by
-  rw [hb]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro H; iexact H
-
-private theorem wpWith_if_cont_true {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
-    {b : Bool} {t e : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} (hb : b = Bool.true) :
-    wpWith M Co Φ (t ρ) Ψ ⊢ wpWith M Co Φ ((if b then t else e) ρ) Ψ := by
-  rw [hb]; simp only [↓reduceIte]; iintro H; iexact H
-
-private theorem wpWith_if_cont_false {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
-    {b : Bool} {t e : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} (hb : b = Bool.false) :
-    wpWith M Co Φ (e ρ) Ψ ⊢ wpWith M Co Φ ((if b then t else e) ρ) Ψ := by
-  rw [hb]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro H; iexact H
-
-private theorem wpWith_endShrLoan_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type _} {Ψ : R → IProp GF}
-    {Ω : LLBCSharp.State} {h : LLBCSharp.Hole} {k : LLBCSharp.ContITree SpecE R}
-    {ρ : LLBCSharp.SemEnv SpecE} :
-    wpWith M Co Φ (k ρ) Ψ ⊢ wpWith M Co Φ (LLBCSharp.applyReorgEndShrLoanITree Ω h k ρ) Ψ := by
-  unfold LLBCSharp.applyReorgEndShrLoanITree; iintro H; iexact H
-
-@[reducible] private def unfoldEndAbsBody {E : Effect} {R : Type}
-    (A : LLBCSharp.RegionAbs) (links : List LLBCSharp.ProjReleaseLink)
-    (pairs : List (LLBCSharp.Unnamed × LLBCSharp.SymId × LLBCSharp.Ty))
-    (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-  match ρ.getBack A.absId with
-  | some backA =>
-    ITree.bind (backA []) fun outVals =>
-      let ρ₁ := LLBCSharp.bindEndAbsPairs outVals pairs 0 ρ
-      match LLBCSharp.applyProjLinksITree (A.outSlotData.zip outVals) links ρ₁ with
-      | some ρ₂ => k ρ₂
-      | none => ITree.panic
-  | none => ITree.panic
-
-private theorem wpWith_endAbs_abs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type} {Ψ : R → IProp GF}
-    {A : LLBCSharp.RegionAbs} {links : List LLBCSharp.ProjReleaseLink}
-    {pairs : List (LLBCSharp.Unnamed × LLBCSharp.SymId × LLBCSharp.Ty)}
-    {k_shr : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} :
-    (∀ k : LLBCSharp.ContITree SpecE R, ⌜k = k_shr⌝ -∗
-      wpWith M Co Φ (unfoldEndAbsBody A links pairs k ρ) Ψ) ⊢
-      wpWith M Co Φ (LLBCSharp.applyReorgEndAbsITree A links pairs k_shr ρ) Ψ := by
-  have heq : LLBCSharp.applyReorgEndAbsITree A links pairs k_shr ρ =
-      unfoldEndAbsBody A links pairs k_shr ρ := by
-    unfold LLBCSharp.applyReorgEndAbsITree unfoldEndAbsBody
-    cases ρ.getBack A.absId with
-    | none => rfl
-    | some backA => congr 1
-  rw [heq]; iintro H; iapply H; ipureintro; rfl
-
-@[reducible] private def unfoldCallSymbolicBody {E : Effect} {R : Type}
-    (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
-    (dest : LLBCSharp.Place) (fnName : LLBCSharp.FunName)
-    (args : List LLBCSharp.Operand) (fd : LLBCSharp.FunDecl)
-    (As : List LLBCSharp.RegionAbs) (v_out v_p : LLBCSharp.Val) (u : LLBCSharp.Unnamed)
-    (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-  if v_p.isBot then
-    ITree.bind (LLBCSharp.EvalArgsListITree Ω args ρ) fun argVals =>
-      match fnEnv fnName with
-      | none => ITree.ub
-      | some fnSem =>
-        ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
-          let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-            LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-              (fun ρ_sym =>
-                ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                  fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-              ρ_backs
-          if fd.hasNonStaticMutSignature then
-            match LLBCSharp.bindCallBacksFor fd As backs ρ with
-            | some ρ_backs => runCont ρ_backs
-            | none => ITree.panic
-          else
-            runCont (LLBCSharp.bindDefaultCallBacks As ρ)
-  else
-    ITree.bind (LLBCSharp.translatePlaceITree Ω dest ρ) fun dv_p =>
-      let ρ₀ := ρ.setVar (.anon u) dv_p
-      ITree.bind (LLBCSharp.EvalArgsListITree Ω args ρ₀) fun argVals =>
-        match fnEnv fnName with
-        | none => ITree.ub
-        | some fnSem =>
-          ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
-            let runCont (ρ_backs : LLBCSharp.SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-              LLBCSharp.bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-                (fun ρ_sym =>
-                  ITree.bind (LLBCSharp.translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                    fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-                ρ_backs
-            if fd.hasNonStaticMutSignature then
-              match LLBCSharp.bindCallBacksFor fd As backs ρ₀ with
-              | some ρ_backs => runCont ρ_backs
-              | none => ITree.panic
-            else
-              runCont (LLBCSharp.bindDefaultCallBacks As ρ₀)
-
-private theorem applyCallSymbolicITree_unfold_app2 {E : Effect} {R : Type}
-    (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
-    (dest : LLBCSharp.Place) (fnName : LLBCSharp.FunName)
-    (args : List LLBCSharp.Operand) (fd : LLBCSharp.FunDecl)
-    (As : List LLBCSharp.RegionAbs) (v_out v_p : LLBCSharp.Val) (u : LLBCSharp.Unnamed)
-    (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
-    LLBCSharp.applyCallSymbolicITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ =
-      unfoldCallSymbolicBody fnEnv Ω dest fnName args fd As v_out v_p u k ρ := by
-  unfold LLBCSharp.applyCallSymbolicITree unfoldCallSymbolicBody; cases v_p.isBot <;> rfl
-
-private theorem wpWith_callSymbolic_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {R : Type} {Ψ : R → IProp GF}
-    {fnEnv : LLBCSharp.FnEnv SpecE} {Ω : LLBCSharp.State}
-    {dest : LLBCSharp.Place} {fnName : LLBCSharp.FunName}
-    {args : List LLBCSharp.Operand} {fd : LLBCSharp.FunDecl}
-    {As : List LLBCSharp.RegionAbs} {v_out v_p : LLBCSharp.Val} {u : LLBCSharp.Unnamed}
-    {k : LLBCSharp.ContITree SpecE R} {ρ : LLBCSharp.SemEnv SpecE} :
-    wpWith M Co Φ (unfoldCallSymbolicBody fnEnv Ω dest fnName args fd As v_out v_p u k ρ) Ψ ⊢
-      wpWith M Co Φ (LLBCSharp.applyCallSymbolicITree fnEnv Ω dest fnName args fd As v_out v_p u k ρ) Ψ := by
-  rw [applyCallSymbolicITree_unfold_app2]
-
-private theorem wpWith_bind_ret_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {A B : Type _}
-    {x : A} {k : A → ITree (BaseE ⊕ₑ SpecE) B} {Ψ : B → IProp GF} :
-    wpWith M Co Φ (k x) Ψ ⊢ wpWith M Co Φ (ITree.bind (.ret x) k) Ψ := by
-  rw [LeanDev.ITree.bind_ret]
-
-private theorem wpWith_bind_pure_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {M : MagicSpecs GF SpecE} {Co : CoPset} {Φ : IProp GF} {A B : Type _}
-    {x : A} {k : A → ITree (BaseE ⊕ₑ SpecE) B} {Ψ : B → IProp GF} :
-    wpWith M Co Φ (k x) Ψ ⊢ wpWith M Co Φ (ITree.bind (pure x) k) Ψ :=
-  wpWith_bind_ret_wp
-
-open Lean Meta Elab Tactic in
-elab "aa_expose_head" : conv => do
-  let lhs ← Conv.getLhs
-  let stopSet : List Name :=
-    [``LeanDev.ITree.ITree.bind, ``LeanDev.ITree.ITree.ret, ``Pure.pure, ``ite,
-     ``LLBCSharp.applyCallSymbolicITree, ``LLBCSharp.applyAssignITree,
-     ``LLBCSharp.applyReorgEndAbsITree, ``LLBCSharp.applyReorgEndShrLoanITree,
-     ``LLBCSharp.bindValSymsValITree, ``LLBCSharp.finalContITree]
-  let isStop (e : Expr) : Bool :=
-    if e.isLet || (e.isApp && e.appFn!.consumeMData.isLambda) then true
-    else if let some nm := e.getAppFn.constName? then
-      let s := nm.toString
-      stopSet.contains nm ||
-        ((s.endsWith "casesOn" || (s.splitOn "match_").length > 1) && !(s.startsWith "Option."))
-    else false
-  if isStop lhs then failure
-  let mut cur := lhs
-  for _ in [:40] do
-    if isStop cur then break
-    let cur' ← whnfCore cur
-    if cur' != cur then
-      cur := cur'
-      if isStop cur then break
-    let some next ← unfoldDefinition? cur | break
-    cur := next
-  if cur == lhs then failure
-  Conv.changeLhs cur
-
-open Lean Elab Tactic in
-elab "aa_guard_bind_not_later" : tactic => withMainContext do
-  let tgt ← instantiateMVars (← getMainTarget)
-  let some t := amjExtractWpTerm? tgt | failure
-  unless t.getAppFn.constName? == some ``LeanDev.ITree.ITree.bind do failure
-  if t.getAppArgs.any (fun a => a.consumeMData.isAppOf ``LeanDev.ITree.ITree.later) then
-    failure
-
-private theorem val_bot_isBot (τ : LLBCSharp.Ty) : (LLBCSharp.Val.bot τ).isBot = Bool.true := rfl
-
-private theorem ite_bool_true {α : Sort _} {b : Bool} {t e : α} (hb : b = Bool.true) :
-    (if b = Bool.true then t else e) = t := by
-  rw [hb]; rfl
-
-private theorem ite_bool_false {α : Sort _} {b : Bool} {t e : α} (hb : b = Bool.false) :
-    (if b = Bool.true then t else e) = e := by
-  rw [hb]; rfl
-
-private partial def aaHasWp (e : Lean.Expr) : Bool :=
-  let e := e.consumeMData
-  if e.isAppOf ``LeanDev.ITree.Iris.wp then true
-  else if e.isAppOf ``LeanDev.ITree.Iris.wpWith then false
-  else if e.isApp then aaHasWp e.appArg!
-  else false
-
-open Lean Elab Tactic in
-elab "aa_guard_is_wp" : tactic => withMainContext do
-  let tgt ← instantiateMVars (← getMainTarget)
-  unless aaHasWp tgt do failure
-
 local macro "aa_advance" : tactic =>
   `(tactic|
     (repeat (first
-       | (aa_guard_is_wp; unfold LeanDev.ITree.Iris.wp)
+       | (aa_guard_is_wp; (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith]))
+       | (amj_guard_post_reorg; amj_progress (first | (conv => arg 2; arg 4; amj_reduce_post_reorg) | (conv => arg 1; arg 4; amj_reduce_post_reorg)))
        | (amj_guard_head LLBCSharp.applyReorgEndShrLoanITree; iapply wpWith_endShrLoan_wp)
        | (amj_guard_head LLBCSharp.applyReorgEndAbsITree;
           amj_progress
-            (iapply wpWith_endAbs_abs; iintro %k_adv %hk_adv;
-             (first | (conv => arg 2; arg 4; dsimp only [unfoldEndAbsBody]; aa_step_conv)
-                    | (conv => arg 1; arg 4; dsimp only [unfoldEndAbsBody]; aa_step_conv));
-             (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
-                         | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])));
-             (try simp only [hk_adv]); (try clear hk_adv k_adv)))
+            (first
+              | (iapply wpWith_endAbs_ret_nil; isplitl []; next => ipureintro; rfl)
+              | (iapply wpWith_endAbs_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; dsimp only [unfoldEndAbsBody]; simp only [LLBCSharp.bindDefaultCallBacks, LLBC.FunSig.toSymbolicStub_regions, LLBC.FunSig.toSymbolicStub_retTy, LLBC.FunSig.toSymbolicStub_params, spawnJoinableSig, arcCloneAaExtern_sig, arcCloneSigOf, arcNewAaExtern_sig, arcNewSigOf, LLBCSharp.mkStaticOutAbs, LLBCSharp.projOutputAbs, LLBCSharp.projInputsMap, List.range']; aa_step_conv)
+                        | (conv => arg 1; arg 4; dsimp only [unfoldEndAbsBody]; simp only [LLBCSharp.bindDefaultCallBacks, LLBC.FunSig.toSymbolicStub_regions, LLBC.FunSig.toSymbolicStub_retTy, LLBC.FunSig.toSymbolicStub_params, spawnJoinableSig, arcCloneAaExtern_sig, arcCloneSigOf, arcNewAaExtern_sig, arcNewSigOf, LLBCSharp.mkStaticOutAbs, LLBCSharp.projOutputAbs, LLBCSharp.projInputsMap, List.range']; aa_step_conv));
+                 (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+                             | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyCallSymbolicITree;
           iapply wpWith_callSymbolic_wp;
           (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only))))
@@ -4042,27 +4373,40 @@ local macro "aa_advance" : tactic =>
               | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])))
        | (aa_guard_bind_not_later;
           amj_progress
-            (first
-              | iapply wpWith_bind_ret_wp
-              | iapply wpWith_bind_pure_wp
-              | (iapply wpWith_bind_abs; iintro %k_adv %hk_adv;
-                 (first | (conv => arg 2; arg 4; arg 1; aa_step_conv) | (conv => arg 1; arg 4; arg 1; aa_step_conv));
-                 (first | iapply wpWith_bind_ret_wp | iapply wpWith_bind_pure_wp);
-                 (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)));
-                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+            (iapply wpWith_bind_abs; iintro %k_adv %hk_adv;
+             (first
+               | ((first
+                     | (conv => arg 2; arg 4; arg 1; fast_whnf_to_ret; (try dsimp only [LLBCSharp.evalLitData, LLBCSharp.toSymbolicLit, Ergonomics.i, Ergonomics.u, Ergonomics.b]))
+                     | (conv => arg 1; arg 4; arg 1; fast_whnf_to_ret; (try dsimp only [LLBCSharp.evalLitData, LLBCSharp.toSymbolicLit, Ergonomics.i, Ergonomics.u, Ergonomics.b])));
+                  (first
+                    | ((first | iapply wpWith_bind_ret_wp | iapply wpWith_bind_pure_wp);
+                       (try simp only [hk_adv]); (try clear hk_adv k_adv);
+                       (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only))))
+                    | (rw [LeanDev.ITree.bind_assoc];
+                       (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+               | ((first | (conv => arg 2; arg 4; arg 1; aa_step_conv) | (conv => arg 1; arg 4; arg 1; aa_step_conv));
+                  (first | iapply wpWith_bind_ret_wp | iapply wpWith_bind_pure_wp);
+                  (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)));
+                  (try simp only [hk_adv]); (try clear hk_adv k_adv)))))
        | (amj_guard_head LLBCSharp.bindValSymsValITree;
           amj_progress
-            (iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
-             (first | (conv => arg 2; arg 4; aa_step_conv) | (conv => arg 1; arg 4; aa_step_conv));
-             (try simp only [hk_adv]); (try clear hk_adv k_adv)))
+            (first
+              | iapply wpWith_bindValSymsVal_sym
+              | (iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; aa_step_conv) | (conv => arg 1; arg 4; aa_step_conv));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyAssignITree;
           amj_progress
             (iapply wpWith_applyAssign_abs; iintro %k_adv %hk_adv;
              (first | (conv => arg 2; arg 4; aa_step_conv) | (conv => arg 1; arg 4; aa_step_conv));
              (try simp only [hk_adv]); (try clear hk_adv k_adv)))
        | (amj_guard_head ite;
+          amj_progress
+            (first
+              | (conv => arg 2; arg 4; mc_reduce_ite)
+              | (conv => arg 1; arg 4; mc_reduce_ite)))
+       | (aa_guard_ite_tree;
           (first
-            | iapply (wpWith_if_cont_true (val_bot_isBot _))
             | iapply (wpWith_if_bool_true (val_bot_isBot _))
             | iapply (wpWith_if_bool_false aaCasAdd_hasMut)
             | iapply (wpWith_if_bool_false aaWorker_hasMut)
@@ -4094,12 +4438,12 @@ private theorem wp_aa_cas_add_step {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (p0 : Nat × Nat) (aid : Nat) (γ_w γ_m : GName)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     inv userAtomicN (aaAtomicInv (GF := GF) aid γ_w γ_m) -∗
       ArcCtx (.adt atomicI32Spec) p0.1 (.adt "AtomicI32" (.nat aid)) -∗
       (γ_m ↪VAR{DFrac.own (Qp.half 1)} (0 : Int)) -∗
       ((γ_m ↪VAR{DFrac.own (Qp.half 1)} ((0 : Int) + 20)) -∗
-        Φ (.adt "Arc" (.prod (.nat p0.1) (.nat p0.2)), [])) -∗
+        Φ (.inl (.adt "Arc" (.prod (.nat p0.1) (.nat p0.2)), []))) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl aaCasAddDecl) aa_cas_add
           [.adt "Arc" (.prod (.nat p0.1) (.nat p0.2)), .lit (.int 20)]) Φ := by
@@ -4107,8 +4451,12 @@ private theorem wp_aa_cas_add_step {hlc : HasLC} {GF : BundledGFunctors}
   have hwrap_cas :
       LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl aaCasAddDecl) aa_cas_add
         [.adt "Arc" (.prod (.nat p0.1) (.nat p0.2)), .lit (.int 20)] =
-      ITree.bind (aa_cas_add (p0, 20)) fun r =>
-        .ret (.adt "Arc" (.prod (.nat r.1) (.nat r.2)), []) := rfl
+      ITree.bind (aa_cas_add (p0, (20 : Int))) fun r =>
+        .ret (.inl (.adt "Arc" (.prod (.nat r.1) (.nat r.2)), [])) :=
+    LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind
+      (LLBCSharp.toSymbolicFunDecl aaCasAddDecl) aa_cas_add rfl
+      ((p0, (20 : Int)) : LLBCSharp.EraseTuple ((LLBCSharp.toSymbolicFunDecl aaCasAddDecl).params.map Prod.snd))
+      (aa_cas_add_noUnwind ((p0, (20 : Int)) : LLBCSharp.EraseTuple ((LLBCSharp.toSymbolicFunDecl aaCasAddDecl).params.map Prod.snd)))
   rw [hwrap_cas]
   wp_bind
   have hcas := wp_aa_cas_add (GF := GF) fnEnv γt p0 aid γ_w γ_m true 0 20
@@ -4124,7 +4472,7 @@ private theorem wp_aa_join_step {hlc : HasLC} {GF : BundledGFunctors}
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (jid : Nat) (γ_w : GName)
     (Φ_child : Option LLBC.DataVal → IProp GF)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     joinToken jid .unit Φ_child -∗
       (∀ opt_r : Option (LLBCSharp.eraseDataTy (LLBC.eraseTyDataLLBC .unit)),
         Φ_child (opt_r.map (LLBC.toDataValD (LLBC.eraseTyDataLLBC .unit))) -∗
@@ -4132,7 +4480,7 @@ private theorem wp_aa_join_step {hlc : HasLC} {GF : BundledGFunctors}
             (γ_w ↪VAR{DFrac.own (Qp.half 1)} (12 : Int)))) -∗
       (∀ r_j : LLBCSharp.eraseDataTy (LLBC.eraseTyDataLLBC .unit),
         (γ_w ↪VAR{DFrac.own (Qp.half 1)} (12 : Int)) -∗
-          Φ (LLBC.toDataValD (LLBC.eraseTyDataLLBC .unit) r_j, [])) -∗
+          Φ (.inl (LLBC.toDataValD (LLBC.eraseTyDataLLBC .unit) r_j, []))) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (joinUnitAaExtern.fSem [.adt "JoinHandle" (.nat jid)]) Φ := by
   iintro Htok Hjoin_elim Hcont
@@ -4150,17 +4498,23 @@ private theorem wp_aa_atomic_load_step {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (aid : Nat) (γ_w γ_m : GName)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     inv userAtomicN (aaAtomicInv (GF := GF) aid γ_w γ_m) -∗
       (γ_w ↪VAR{DFrac.own (Qp.half 1)} (12 : Int)) -∗
       (γ_m ↪VAR{DFrac.own (Qp.half 1)} ((0 : Int) + 20)) -∗
-      Φ (.lit (.int 42), []) -∗
+      Φ (.inl (.lit (.int 42), [])) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (atomicLoadExtern.fSem [.adt "AtomicI32" (.nat aid)]) Φ := by
   iintro #Hinv Hw' Hm' Hcont
-  rw [show atomicLoadExtern.fSem [.adt "AtomicI32" (.nat aid)] =
-      ITree.bind (SpecE.call "atomic" "load" [.adt "AtomicI32" (.nat aid)] (.data .int))
-        fun r => .ret (.lit (.int r), []) from rfl]
+  have hload_sem :
+      atomicLoadExtern.fSem [.adt "AtomicI32" (.nat aid)] =
+        ITree.bind (SpecE.call "atomic" "load" [.adt "AtomicI32" (.nat aid)] (.data .int))
+          fun r => .ret (.inl (.lit (.int r), [])) :=
+    LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind
+      atomicLoadSig.toSymbolicStub atomicLoadFn rfl
+      (aid : LLBCSharp.EraseTuple (atomicLoadSig.toSymbolicStub.params.map Prod.snd))
+      (atomicLoadFn_noUnwind (aid : LLBCSharp.EraseTuple (atomicLoadSig.toSymbolicStub.params.map Prod.snd)))
+  rw [hload_sem]
   wp_bind
   have hload_ex := wp_aa_atomic_load_exact (GF := GF) fnEnv γt aid γ_w γ_m
   rw [show (20 : Int) = (0 : Int) + 20 from rfl] at hload_ex
@@ -4174,13 +4528,13 @@ private theorem wp_aa_arc_deref_step {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (p0 : Nat × Nat) (aid : Nat)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ArcCtx (.adt atomicI32Spec) p0.1 (.adt "AtomicI32" (.nat aid)) -∗
-      Φ (.adt "AtomicI32" (.nat aid), []) -∗
+      Φ (.inl (.adt "AtomicI32" (.nat aid), [])) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (arcDerefAaExtern.fSem [.adt "Arc" (.prod (.nat p0.1) (.nat p0.2))]) Φ := by
   iintro #Harc Hcont
-  wp_apply (wp_arc_deref_extern fnEnv γt (.adt atomicI32Spec) rfl "arc_deref_aa"
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt (.adt atomicI32Spec) rfl "arc_deref_aa"
       p0 (.adt "AtomicI32" (.nat aid)) (.adt rfl (.nat aid))) $$ Harc
   iintro %r_d %hr_d; subst hr_d; iexact Hcont
 
@@ -4188,13 +4542,13 @@ private theorem wp_aa_arc_drop_step {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
     (p0 : Nat × Nat) (aid : Nat)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ArcCtx (.adt atomicI32Spec) p0.1 (.adt "AtomicI32" (.nat aid)) -∗
-      Φ (.lit .unit, []) -∗
+      Φ (.inl (.lit .unit, [])) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (arcDropAaExtern.fSem [.adt "Arc" (.prod (.nat p0.1) (.nat p0.2))]) Φ := by
   iintro #Harc Hcont
-  wp_apply (wp_arc_drop_extern fnEnv γt (.adt atomicI32Spec) "arc_drop_aa"
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt (.adt atomicI32Spec) "arc_drop_aa"
       p0 (.adt "AtomicI32" (.nat aid)) (.adt rfl (.nat aid)) rfl) $$ Harc
   iintro %res_dr %hres_dr; subst hres_dr; iexact Hcont
 
@@ -4213,92 +4567,94 @@ private theorem wp_aa_main_tail {hlc : HasLC} {GF : BundledGFunctors}
             (γ_w ↪VAR{DFrac.own (Qp.half 1)} (12 : Int)))) -∗
       LeanDev.ITree.Iris.wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (aaMainTailSem [.adt "Arc" (.prod (.nat p0.1) (.nat p0.2)), .adt "JoinHandle" (.nat jid)])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 42), [])⌝)) := by
   iintro #Hinv #Harc Hm Htok Hjoin_elim
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   aa_advance
-  try rw [show aaFnEnv1 "aa_cas_add" =
-      some (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl aaCasAddDecl) aa_cas_add) from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_1 %hk_1
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (wp_aa_cas_add_step fnEnv γt p0 aid γ_w γ_m) $$ Hinv Harc Hm [Htok Hjoin_elim]
   iintro Hm'
   try dsimp only
   rw [hk_1]; clear hk_1 k_1
   aa_advance
-  try rw [show aaFnEnv1 "join_unit" = some joinUnitAaExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_2 %hk_2
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (wp_aa_join_step fnEnv γt jid γ_w Φ_child) $$ Htok Hjoin_elim [Hm']
   iintro %r_j Hw'
   try dsimp only
   rw [hk_2]; clear hk_2 k_2
   aa_advance
-  try rw [show aaFnEnv1 "arc_deref_aa" = some arcDerefAaExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_3 %hk_3
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+  try rw [show LLBCSharp.wrapFnToSem (arcDerefSigOf (.adt atomicI32Spec) "arc_deref_aa").toSymbolicStub arcDerefAaFn =
+      arcDerefAaExtern.fSem from rfl]
   iapply (wp_aa_arc_deref_step fnEnv γt p0 aid) $$ Harc [Hm' Hw']
   try dsimp only
   rw [hk_3]; clear hk_3 k_3
   aa_advance
-  try rw [show aaFnEnv1 "atomic_load" = some atomicLoadExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_4 %hk_4
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (wp_aa_atomic_load_step fnEnv γt aid γ_w γ_m) $$ Hinv Hw' Hm' []
   try dsimp only
   rw [hk_4]; clear hk_4 k_4
   aa_advance
-  try rw [show aaFnEnv1 "arc_drop_aa" = some arcDropAaExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_5 %hk_5
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+  try rw [show LLBCSharp.wrapFnToSem (arcDropSigOf (.adt atomicI32Spec) "arc_drop_aa").toSymbolicStub arcDropAaFn =
+      arcDropAaExtern.fSem from rfl]
   iapply (wp_aa_arc_drop_step fnEnv γt p0 aid) $$ Harc []
   try dsimp only
   rw [hk_5]; clear hk_5 k_5
   aa_advance
   try erw [ite_self]
   try rw [ITree_pure_eq_ret]
-  rw [LeanDev.ITree.Iris.wpWith_ret]
-  imodintro
-  ipureintro; simp
+  try itree_steps
+  try imodintro
+  try (ipureintro; (first | rfl | simp))
 
 private theorem wp_aa_atomic_new_step {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     (∀ (aid : Nat) (γ_w γ_m : GName),
       inv userAtomicN (aaAtomicInv (GF := GF) aid γ_w γ_m) -∗
         (γ_w ↪VAR{DFrac.own (Qp.half 1)} (0 : Int)) -∗
         (γ_m ↪VAR{DFrac.own (Qp.half 1)} (0 : Int)) -∗
-        Φ (.adt "AtomicI32" (.nat aid), [])) -∗
+        Φ (.inl (.adt "AtomicI32" (.nat aid), []))) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (atomicNewExtern.fSem [.lit (.int 10)]) Φ := by
   iintro Hcont
   have hnew :
       atomicNewExtern.fSem [.lit (.int 10)] =
         ITree.bind (SpecE.call "atomic" "new" [.lit (.int 10)] (.data (.adt "AtomicI32" .nat)))
-          fun aid => .ret (.adt "AtomicI32" (.nat aid), []) := rfl
+          fun aid => .ret (.inl (.adt "AtomicI32" (.nat aid), [])) :=
+    LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind
+      atomicNewSig.toSymbolicStub atomicNewFn rfl
+      ((10 : Int) : LLBCSharp.EraseTuple (atomicNewSig.toSymbolicStub.params.map Prod.snd))
+      (atomicNewFn_noUnwind ((10 : Int) : LLBCSharp.EraseTuple (atomicNewSig.toSymbolicStub.params.map Prod.snd)))
   rw [hnew]
   wp_bind
   erw [MagicSpecs.wpWith_specE_call]
   conv => arg 2; arg 1; dsimp only [arcDemoMSpecs]
   wp_apply (MagicSpecs.ofDomainsFix_base arcDemoBase (arcSpawnExtra fnEnv) γt)
   dsimp only [arcDemoBase, atomicMagicSpecs, atomicLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-  simp only [show ¬ (("atomic" : String) = "cell") by decide, true_or, ↓reduceIte]
+  simp only [show ¬ (("atomic" : String) = "cell") by decide, _root_.true_or, ↓reduceIte]
   erw [show atomicLifeHoare ⟨"atomic", "new", [.lit (.int 10)], none, .data (.adt "AtomicI32" .nat)⟩ =
       { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (aid : Nat) => atomicModel aid 10 } from rfl]
   imodintro; iexists (); isplit; · ipureintro; trivial
@@ -4324,11 +4680,11 @@ private theorem wp_aa_spawn_worker_step {hlc : HasLC} {GF : BundledGFunctors}
     (hΦ_child : Φ_child = fun opt => match opt with
       | none => iprop(False)
       | some _ => iprop(γ_w ↪VAR{.own (1 : Qp).half} (12 : Int)))
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     inv userAtomicN (aaAtomicInv (GF := GF) aid γ_w γ_m) -∗
       ArcCtx (.adt atomicI32Spec) p_cl.1 (.adt "AtomicI32" (.nat aid)) -∗
       (γ_w ↪VAR{DFrac.own (Qp.half 1)} (0 : Int)) -∗
-      (∀ jid : Nat, joinToken jid .unit Φ_child -∗ Φ (.adt "JoinHandle" (.nat jid), [])) -∗
+      (∀ jid : Nat, joinToken jid .unit Φ_child -∗ Φ (.inl (.adt "JoinHandle" (.nat jid), []))) -∗
       wpWith (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ iprop(False)
         (spawnAaWorkerExtern.fSem [.adt "Arc" (.prod (.nat p_cl.1) (.nat p_cl.2))]) Φ := by
   iintro #Hinv #Harc_cl Hw_own Hcont
@@ -4345,7 +4701,11 @@ private theorem wp_aa_spawn_worker_step {hlc : HasLC} {GF : BundledGFunctors}
     have hwrap_eq :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl aaWorkerDecl)
           aa_worker [.adt "Arc" (.prod (.nat p_cl.1) (.nat p_cl.2))] =
-        ITree.bind (aa_worker p_cl) fun _ => .ret (.unit, []) := rfl
+        ITree.bind (aa_worker p_cl) fun _ => .ret (.inl (.unit, [])) :=
+      LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind
+        (LLBCSharp.toSymbolicFunDecl aaWorkerDecl) aa_worker rfl
+        (p_cl : LLBCSharp.EraseTuple ((LLBCSharp.toSymbolicFunDecl aaWorkerDecl).params.map Prod.snd))
+        (aa_worker_noUnwind (p_cl : LLBCSharp.EraseTuple ((LLBCSharp.toSymbolicFunDecl aaWorkerDecl).params.map Prod.snd)))
     rw [hwrap_eq]
     wp_bind
     iapply (LeanDev.ITree.Iris.wpWith_wand
@@ -4364,54 +4724,49 @@ private theorem wp_aa_main {hlc : HasLC} {GF : BundledGFunctors}
     (hworker : fnEnv "aa_worker" = some (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl aaWorkerDecl) aa_worker)) :
     ⊢@{IProp GF}
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
-        (aaMainSem []) (fun r => iprop(⌜r.1 = .lit (.int 42)⌝)) := by
+        (aaMainSem [])
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 42)) (fun _ => False)⌝)) := by
   istart
-  unfold LeanDev.ITree.Iris.wp
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  conv => arg 2; arg 4; aa_step_conv
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   aa_advance
-  try rw [show aaFnEnv2 "atomic_new" = some atomicNewExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_1 %hk_1
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (wp_aa_atomic_new_step fnEnv γt) $$ []
   iintro %aid %γ_w %γ_m #Hinv Hw_own Hm_own
   try dsimp only
   rw [hk_1]; clear hk_1 k_1
   aa_advance
-  try rw [show aaFnEnv2 "arc_new_aa" = some arcNewAaExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_2 %hk_2
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  wp_apply (wp_arc_new_extern fnEnv γt (.adt atomicI32Spec) "arc_new_aa"
+  wp_apply_wand (wp_arc_new_extern fnEnv γt (.adt atomicI32Spec) "arc_new_aa"
       (.adt "AtomicI32" (.nat aid)) aid rfl rfl (.adt rfl (.nat aid)))
   iintro %r_nw ⟨%p0, %hr_nw, #Harc⟩
   subst hr_nw
   try dsimp only
   rw [hk_2]; clear hk_2 k_2
   aa_advance
-  try rw [show aaFnEnv2 "arc_clone_aa" = some arcCloneAaExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_3 %hk_3
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  wp_apply (wp_arc_clone_extern fnEnv γt (.adt atomicI32Spec) "arc_clone_aa"
+  wp_apply_wand (wp_arc_clone_extern fnEnv γt (.adt atomicI32Spec) "arc_clone_aa"
       p0 (.adt "AtomicI32" (.nat aid)) (.adt rfl (.nat aid))) $$ Harc
   iintro %r_cl ⟨%p_cl, ⟨%hr_cl, %hp_cl⟩, #Harc_cl⟩
   subst hr_cl
   try dsimp only
   rw [hk_3]; clear hk_3 k_3
   aa_advance
-  try rw [show aaFnEnv2 "spawn_joinable_aa_worker" = some spawnAaWorkerExtern.fSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_4 %hk_4
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   let Φ_child : Option LLBC.DataVal → IProp GF := fun opt =>
     match opt with
@@ -4423,13 +4778,12 @@ private theorem wp_aa_main {hlc : HasLC} {GF : BundledGFunctors}
   try dsimp only
   rw [hk_4]; clear hk_4 k_4
   aa_advance
-  try rw [show aaFnEnv2 "aa_main_tail" = some aaMainTailSem from rfl]
-  try dsimp only
-  try rw [LeanDev.ITree.bind_later]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_5 %hk_5
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  wp_apply (wp_aa_main_tail fnEnv γt p0 aid jid γ_w γ_m Φ_child) $$ Hinv Harc Hm_own Htok_join []
+  wp_apply_wand (wp_aa_main_tail fnEnv γt p0 aid jid γ_w γ_m Φ_child) $$ Hinv Harc Hm_own Htok_join []
   · iintro %opt_r HΦ_c
     rcases opt_r with _ | ⟨r_j⟩
     · irevert HΦ_c; dsimp only [Option.map, Φ_child]; iintro HΦ_c
@@ -4437,18 +4791,16 @@ private theorem wp_aa_main {hlc : HasLC} {GF : BundledGFunctors}
     irevert HΦ_c; dsimp only [Option.map, Φ_child]; iintro HΦ_c
     iexists r_j; isplit; · ipureintro; rfl
     iexact HΦ_c
-  iintro %res_u ⟨%hru1, %hru2⟩
-  rcases res_u with ⟨ru_v, ru_bs⟩
-  dsimp only at hru1 hru2
-  subst hru1; subst hru2
+  iintro %res_u %hres_u
+  subst hres_u
   try dsimp only
   rw [hk_5]; clear hk_5 k_5
   aa_advance
   try erw [ite_self]
   try rw [ITree_pure_eq_ret]
-  rw [LeanDev.ITree.Iris.wpWith_ret]
-  imodintro
-  ipureintro; simp
+  try itree_steps
+  try imodintro
+  try (ipureintro; (first | rfl | simp))
 
 private theorem aa_externs_sound {GF : BundledGFunctors}
     [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] [instAD : ArcDemoGpreS GF]
@@ -4482,12 +4834,12 @@ private theorem aa_externs_sound {GF : BundledGFunctors}
   · exact arcClone_externFnBodySound (.adt atomicI32Spec) rfl hadt_arc harc_ms
   · exact arcDeref_externFnBodySound (.adt atomicI32Spec) (by decide) rfl hadt_arc harc_ms
   · exact arcDrop_externFnBodySound (.adt atomicI32Spec) rfl hadt_arc harc_ms
-  · exact spawnJoinable_sound (arcDemoMSpecs aaLinkedProg.fnEnv)
-      (cbName := "aa_worker") (cb_locals := wfd.locals)
+  · exact spawnJoinable_sound (GF := GF) (arcDemoMSpecs (GF := GF) aaLinkedProg.fnEnv)
+      (cbName := "aa_worker") (cb_sig := aaWorkerDecl.sig) (cb_locals := wfd.locals)
       (cb_retVar := wfd.retVar) (cb_body := wfd.body)
       rfl (by decide) rfl rfl (by decide) (by decide) (by decide) (by decide) hadt_jh
       (hasSpawnMagicSpecs_arcDemo aaLinkedProg.fnEnv)
-  · exact join_sound (arcDemoMSpecs aaLinkedProg.fnEnv) rfl (by decide) hadt_jh
+  · exact join_sound (GF := GF) (arcDemoMSpecs (GF := GF) aaLinkedProg.fnEnv) rfl (by decide) hadt_jh
       (hasJoinMagicSpecs_arcDemo aaLinkedProg.fnEnv)
 
 /-- Demo 3 end-to-end Iris `.NotStuck` adequacy theorem:
@@ -4680,9 +5032,34 @@ def mcSymProg : LLBCSharp.Prog :=
       mcUnwrapReadDecl, mcMainTailDecl, mcMainDecl] ++
     mcExternSigs.map (fun s => s.toSymbolicStub)
 
+def cellGetIntFn :
+    LLBCSharp.FnLean SpecE (cellGetSigOf .int "cell_get").toSymbolicStub :=
+  cellGetFnOf .int rfl "cell_get"
+
+theorem cellGetIntFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind cellGetIntFn := by
+  intro cid
+  dsimp only [cellGetIntFn, cellGetFnOf]
+  exact noUnwind_cast_itree' _ rfl
+    (LLBCSharp.noUnwindWith_bind (noUnwind_specE_call _ _ _ _ _)
+      (fun _ _ => LLBCSharp.noUnwindWith_ret trivial))
+
+def cellReplaceIntFn :
+    LLBCSharp.FnLean SpecE (cellReplaceSigOf .int "cell_replace").toSymbolicStub :=
+  cellReplaceFnOf .int rfl "cell_replace"
+
+theorem cellReplaceIntFn_noUnwind :
+    LLBCSharp.HasDeepNoUnwind.deepNoUnwind cellReplaceIntFn := by
+  intro args
+  dsimp only [cellReplaceIntFn, cellReplaceFnOf]
+  exact noUnwind_cast_itree' _ rfl
+    (LLBCSharp.noUnwindWith_bind (noUnwind_specE_call _ _ _ _ _)
+      (fun _ _ => LLBCSharp.noUnwindWith_ret trivial))
+
 noncomputable def mcCellFnEnv : LLBCSharp.FnEnv SpecE :=
   LLBCSharp.buildFnEnv
-    [("cell_get", cellGetIntExtern.fSem), ("cell_replace", cellReplaceIntExtern.fSem)]
+    [ ("cell_get", LLBCSharp.wrapFnToSem (cellGetSigOf .int "cell_get").toSymbolicStub cellGetIntFn),
+      ("cell_replace", LLBCSharp.wrapFnToSem (cellReplaceSigOf .int "cell_replace").toSymbolicStub cellReplaceIntFn) ]
     fun _ => none
 
 #compile_llbc (eff := SpecE) (externEnv := mcCellFnEnv) mcSymProg (LLBCSharp.toSymbolicFunDecl mcReplaceLockedDecl)
@@ -4908,10 +5285,20 @@ private theorem cellNewInt_fSem_eq (v : Int) :
       ITree.bind (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
         { domain := "cell", op := "new", args := [.lit (.int v)],
           extra := some (1, .bot .int), ret := .data (.adt "Cell" .nat) })
-        fun cid => .ret (.adt "Cell" (.nat cid), []) := by
-  dsimp only [cellNewIntExtern, cellNewExternOf, ExternFun.ofFnLean, LLBCSharp.wrapFnToSem,
-    cellNewFnOf, cellNewCore]
-  rfl
+        fun cid => .ret (.inl (.adt "Cell" (.nat cid), [])) := by
+  let v' : LLBCSharp.EraseTuple ((cellNewSigOf .int "cell_new").toSymbolicStub.params.map Prod.snd) := v
+  have hno : LLBCSharp.ITree.NoUnwind (cellNewFnOf .int "cell_new" v') :=
+    noUnwind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm
+      (noUnwind_specE_call _ _ _ _ _)
+  have hw :
+      cellNewIntExtern.fSem [.lit (.int v)] =
+        ITree.bind (cellNewFnOf .int "cell_new" v') fun res =>
+          .ret (.inl (LLBCSharp.wrapReturnData (cellNewSigOf .int "cell_new").toSymbolicStub res)) :=
+    LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind
+      (cellNewSigOf .int "cell_new").toSymbolicStub (cellNewFnOf .int "cell_new") rfl v' hno
+  rw [hw]
+  dsimp only [cellNewFnOf, cellNewCore, SpecE.call]
+  erw [bind_cast_itree' _ rfl]
 
 private theorem wp_cell_new_int_extern {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -4919,7 +5306,7 @@ private theorem wp_cell_new_int_extern {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (cellNewIntExtern.fSem [.lit (.int v)])
-        (fun res => iprop(∃ cid : Nat, ⌜res = (.adt "Cell" (.nat cid), [])⌝ ∗
+        (fun res => iprop(∃ cid : Nat, ⌜res = .inl (.adt "Cell" (.nat cid), [])⌝ ∗
           cellModel cid (.lit (.int v)))) := by
   rw [cellNewInt_fSem_eq]
   wp_bind
@@ -4936,20 +5323,27 @@ private theorem wp_cell_into_inner_int_extern {hlc : HasLC} {GF : BundledGFuncto
     cellModel cid (.lit (.int v)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (cellIntoInnerIntExtern.fSem [.adt "Cell" (.nat cid)])
-        (fun res => iprop(⌜res = (.lit (.int v), [])⌝)) := by
+        (fun res => iprop(⌜res = .inl (.lit (.int v), [])⌝)) := by
   iintro Hcell
+  let cid' : LLBCSharp.EraseTuple ((cellIntoInnerSigOf .int "cell_into_inner").toSymbolicStub.params.map Prod.snd) := cid
+  have hno : LLBCSharp.ITree.NoUnwind (cellIntoInnerFnOf .int "cell_into_inner" cid') :=
+    noUnwind_cast_itree' _ (eraseReturn_noRegions (E := SpecE) rfl).symm
+      (LLBCSharp.noUnwindWith_bind (noUnwind_specE_call _ _ _ _ _)
+        (fun _ _ => LLBCSharp.noUnwindWith_ret trivial))
   have hf :
       cellIntoInnerIntExtern.fSem [.adt "Cell" (.nat cid)] =
-        ITree.bind (cellIntoInnerFnOf .int "cell_into_inner" cid) fun r =>
-          .ret (LLBCSharp.wrapReturnData (cellIntoInnerSigOf .int "cell_into_inner").toSymbolicStub r) := rfl
+        ITree.bind (cellIntoInnerFnOf .int "cell_into_inner" cid') fun r =>
+          .ret (.inl (LLBCSharp.wrapReturnData (cellIntoInnerSigOf .int "cell_into_inner").toSymbolicStub r)) :=
+    LLBCSharp.wrapFnToSem_toDataTuple_tier1_noUnwind
+      (cellIntoInnerSigOf .int "cell_into_inner").toSymbolicStub
+      (cellIntoInnerFnOf .int "cell_into_inner") rfl cid' hno
   rw [hf]
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   dsimp only [cellIntoInnerFnOf]
   have hret_eq :
       LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy .int) =
-        LLBCSharp.EraseReturn (E := SpecE) (cellIntoInnerSigOf .int "cell_into_inner").toSymbolicStub := by
-    rw [LLBCSharp.EraseReturn]; rfl
+        LLBCSharp.EraseReturn (E := SpecE) (cellIntoInnerSigOf .int "cell_into_inner").toSymbolicStub := rfl
   erw [wpWith_cast_ret _ hret_eq]
   dsimp only [cellIntoInnerCore, SpecE.call, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTyData]
   wp_bind
@@ -4972,7 +5366,8 @@ private theorem wp_mc_replace_locked {hlc : HasLC} {GF : BundledGFunctors}
           wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ (res.2 ())
             (fun r_b => iprop(⌜r_b = cid⌝ ∗ cellModel cid (.lit (.int v_new)))))) := by
   iintro Hcell
-  dsimp only [mc_replace_locked, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTyData]
+  dsimp only [mc_replace_locked, cellReplaceIntFn, cellReplaceFnOf, cellReplaceCore,
+    LLBCSharp.toSymbolicTy, LLBCSharp.eraseTyData]
   itree_steps
   wp_bind
   wp_apply (wp_cell_replace_trigger (cellMagicSpecsIn_arcDemo fnEnv γt) .int .int cid v_old v_new) $$ Hcell
@@ -4998,7 +5393,8 @@ private theorem wp_mc_read_locked {hlc : HasLC} {GF : BundledGFunctors}
           wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤ (res.2 ())
             (fun r_b => iprop(⌜r_b = cid⌝ ∗ cellModel cid (.lit (.int v_cur)))))) := by
   iintro Hcell
-  dsimp only [mc_read_locked, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTyData]
+  dsimp only [mc_read_locked, cellGetIntFn, cellGetFnOf, cellGetCore,
+    LLBCSharp.toSymbolicTy, LLBCSharp.eraseTyData]
   itree_steps
   wp_bind
   wp_apply (wp_cell_get_trigger (cellMagicSpecsIn_arcDemo fnEnv γt) .int .int cid v_cur) $$ Hcell
@@ -5033,7 +5429,7 @@ private theorem wp_mc_replace_mut {hlc : HasLC} {GF : BundledGFunctors}
       (γ_w ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexWithLockMcReplaceExtern.fSem [.adt "Mutex" (.nat mid), .lit (.int 42)])
-        (fun res => iprop(⌜∃ old : Int, res = (.lit (.int old), [])⌝ ∗
+        (fun res => iprop(⌜∃ old : Int, res = .inl (.lit (.int old), [])⌝ ∗
           CancelableInvariant.own γ_u q_u ∗
           (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)))) := by
   iintro #Hcinv Ho_u Hw
@@ -5064,7 +5460,7 @@ private theorem wp_mc_replace_mut {hlc : HasLC} {GF : BundledGFunctors}
       LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mcReplaceLockedDecl)
         mc_replace_locked [LLBC.toDataValD (.adt "Cell" .nat) cid, .lit (.int 42)] =
       ITree.bind (mc_replace_locked (cid, 42)) fun r =>
-        .ret (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun c => .ret [.adt "Cell" (.nat c)]]) := rfl
+        .ret (.inl (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun c => .ret [.adt "Cell" (.nat c)]])) := rfl
   erw [hcb_eq]
   wp_apply (wp_mc_replace_locked fnEnv γt cid v 42) $$ Hcell
   iintro %res ⟨%hres1, Hk_cb⟩
@@ -5109,7 +5505,7 @@ private theorem wp_mc_read_mut {hlc : HasLC} {GF : BundledGFunctors}
       (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexWithLockMcReadExtern.fSem [.adt "Mutex" (.nat mid), .lit .unit])
-        (fun res => iprop(⌜res = (.lit (.int 42), [])⌝ ∗
+        (fun res => iprop(⌜res = .inl (.lit (.int 42), [])⌝ ∗
           CancelableInvariant.own γ_u q_u ∗
           (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)))) := by
   iintro #Hcinv Ho_u Hw
@@ -5144,7 +5540,7 @@ private theorem wp_mc_read_mut {hlc : HasLC} {GF : BundledGFunctors}
       LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mcReadLockedDecl)
         mc_read_locked [LLBC.toDataValD (.adt "Cell" .nat) cid, .lit .unit] =
       ITree.bind (mc_read_locked (cid, ())) fun r =>
-        .ret (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun c => .ret [.adt "Cell" (.nat c)]]) := rfl
+        .ret (.inl (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun c => .ret [.adt "Cell" (.nat c)]])) := rfl
   erw [hcb_eq]
   wp_apply (wp_mc_read_locked fnEnv γt cid 42) $$ Hcell
   iintro %res ⟨%hres1, Hk_cb⟩
@@ -5223,8 +5619,10 @@ local macro "mc_step_conv" : conv =>
 local macro "mc_advance" : tactic =>
   `(tactic|
     (repeat (first
+       | (amj_guard_is_wp; (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith]))
+       | (amj_guard_post_reorg; amj_progress (first | (conv => arg 2; arg 4; amj_reduce_post_reorg) | (conv => arg 1; arg 4; amj_reduce_post_reorg)))
        | (amj_guard_beta_let; amj_progress (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)))
-       | (amj_guard_head ITree.bind;
+       | (aa_guard_bind_not_later;
           (first
             | rw [LeanDev.ITree.bind_ret]
             | rw [ITree_bind_pure]
@@ -5234,18 +5632,45 @@ local macro "mc_advance" : tactic =>
                (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)));
                (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.bindValSymsValITree;
-          iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
-          (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv));
-          (try simp only [hk_adv]); (try clear hk_adv k_adv))
+          (first
+            | iapply wpWith_bindValSymsVal_sym
+            | (iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
+               (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv));
+               (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyAssignITree;
           iapply wpWith_applyAssign_abs; iintro %k_adv %hk_adv;
           (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv));
           (try simp only [hk_adv]); (try clear hk_adv k_adv))
-       | (amj_guard_head ite; (first | iapply (wpWith_if_pos (by decide)) | iapply (wpWith_if_neg (by decide))))
+       | (amj_guard_head ite;
+          amj_progress
+            (first
+              | (conv => arg 2; arg 4; mc_reduce_ite)
+              | (conv => arg 1; arg 4; mc_reduce_ite)))
+       | (aa_guard_ite_tree; (first | iapply (wpWith_if_pos (by decide)) | iapply (wpWith_if_neg (by decide))))
        | (amj_guard_head ITree.ret; iapply wpWith_ret_wp)
        | (amj_guard_head Pure.pure; iapply wpWith_pure_wp)
-       | (amj_guard_match; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
-       | amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))))
+       | (amj_guard_head LLBCSharp.translatePlaceITree; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
+       | (amj_guard_head LLBCSharp.translatePlaceUpdateITree; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
+       | (amj_guard_head LLBCSharp.applyReorgEndShrLoanITree; iapply wpWith_endShrLoan_wp)
+       | (amj_guard_head LLBCSharp.applyReorgEndAbsITree;
+          amj_progress
+            (first
+              | (iapply wpWith_endAbs_ret_nil; isplitl []; next => ipureintro; rfl)
+              | (iapply wpWith_endAbs_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; dsimp only [unfoldEndAbsBody]; mc_step_conv)
+                        | (conv => arg 1; arg 4; dsimp only [unfoldEndAbsBody]; mc_step_conv));
+                 (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+                             | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+       | (amj_guard_head LLBCSharp.applyReorgEndMutITree; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
+       | (amj_guard_head LLBCSharp.lookupBacksITree; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
+       | (amj_guard_head LLBCSharp.normalizeFinalBacks; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
+       | (amj_guard_head LLBCSharp.finalContITree; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv)))
+       | (amj_guard_match; amj_progress (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv))))
+     (try (amj_guard_head LLBCSharp.applyCallSymbolicITree;
+           iapply wpWith_applyCall_abs; iintro %k_adv %hk_adv;
+           (first | (conv => arg 2; arg 4; mc_step_conv) | (conv => arg 1; arg 4; mc_step_conv));
+           (try simp only [hk_adv]); (try clear hk_adv k_adv)))))
 
 private theorem wp_mc_worker {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -5258,24 +5683,23 @@ private theorem wp_mc_worker {hlc : HasLC} {GF : BundledGFunctors}
       (γ_w ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mcWorkerSem [.adt "Arc" (.prod (.nat arcid) (.nat cid))])
-        (fun res => iprop(⌜res = (.unit, [])⌝ ∗
+        (fun res => iprop(⌜res = .inl (.unit, [])⌝ ∗
           CancelableInvariant.own γ_u (1 : Qp).half ∗
           (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)))) := by
   iintro #Harc #Hcinv Ho_u Hw
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; mc_step_conv
   mc_advance
-  try rw [show mcExternFnEnv "arc_deref_amc" = some arcDerefAmcExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt mutexCellIntTy (by decide) "arc_deref_amc"
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt mutexCellIntTy (by decide) "arc_deref_amc"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_d %hr_d
   subst hr_d
   itree_steps
   mc_advance
-  try rw [show mcExternFnEnv "mutex_with_lock_mc_replace" = some mutexWithLockMcReplaceExtern.fSem from rfl]
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   itree_steps
   wp_bind
   wp_apply (wp_mc_replace_mut fnEnv γt mid γ_u γ_w (1 : Qp).half) $$ Hcinv Ho_u Hw
@@ -5283,15 +5707,15 @@ private theorem wp_mc_worker {hlc : HasLC} {GF : BundledGFunctors}
   subst hres_m
   itree_steps
   mc_advance
-  try rw [show mcExternFnEnv "arc_drop_amc" = some arcDropAmcExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_drop_extern fnEnv γt mutexCellIntTy "arc_drop_amc"
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt mutexCellIntTy "arc_drop_amc"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_dr %hr_dr
   subst hr_dr
   itree_steps
   mc_advance
+  try itree_steps
   try imodintro
   isplit; · ipureintro; (first | rfl | trivial)
   iframe Ho_u' Hw'
@@ -5307,22 +5731,21 @@ private theorem wp_mc_unwrap_read_inr {hlc : HasLC} {GF : BundledGFunctors}
       (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mcUnwrapReadInrSem [.adt "Arc" (.prod (.nat p_rem.1) (.nat p_rem.2))])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 42), [])⌝)) := by
   iintro #Harc #Hcinv Ho_u Hw
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; mc_step_conv
   mc_advance
-  try rw [show mcExternFnEnv "arc_deref_amc" = some arcDerefAmcExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_deref_extern fnEnv γt mutexCellIntTy (by decide) "arc_deref_amc"
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_deref_extern fnEnv γt mutexCellIntTy (by decide) "arc_deref_amc"
       p_rem (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_d %hr_d
   subst hr_d
   itree_steps
   mc_advance
-  try rw [show mcExternFnEnv "mutex_with_lock_mc_read" = some mutexWithLockMcReadExtern.fSem from rfl]
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   itree_steps
   wp_bind
   wp_apply (wp_mc_read_mut fnEnv γt mid γ_u γ_w (1 : Qp)) $$ Hcinv Ho_u Hw
@@ -5330,17 +5753,17 @@ private theorem wp_mc_unwrap_read_inr {hlc : HasLC} {GF : BundledGFunctors}
   subst hres_m
   itree_steps
   mc_advance
-  try rw [show mcExternFnEnv "arc_drop_amc" = some arcDropAmcExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_drop_extern fnEnv γt mutexCellIntTy "arc_drop_amc"
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_drop_extern fnEnv γt mutexCellIntTy "arc_drop_amc"
       p_rem (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_dr %hr_dr
   subst hr_dr
   itree_steps
   mc_advance
+  try itree_steps
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 private theorem wp_mc_unwrap_read {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -5353,24 +5776,21 @@ private theorem wp_mc_unwrap_read {hlc : HasLC} {GF : BundledGFunctors}
       (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mcUnwrapReadSem [.adt "Arc" (.prod (.nat arcid) (.nat cid))])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 42), [])⌝)) := by
   iintro #Harc #Hcinv_m Ho_u_full Hw
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; mc_step_conv
   mc_advance
-  try rw [show (LLBCSharp.buildFnEnv [("mc_unwrap_read_inr", mcUnwrapReadInrSem)] mcExternFnEnv)
-      "arc_try_unwrap_amc" = some arcTryUnwrapAmcExtern.fSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_arc_try_unwrap_extern fnEnv γt mutexCellIntTy (by decide) "arc_try_unwrap_amc"
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_arc_try_unwrap_extern fnEnv γt mutexCellIntTy (by decide) "arc_try_unwrap_amc"
       (arcid, cid) (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_unw (%h_unw_l | ⟨%p_rem, ⟨%h_unw_r, %_⟩, #Harc_rem⟩)
   · subst h_unw_l
     itree_steps
     mc_advance
-    try rw [show (LLBCSharp.buildFnEnv [("mc_unwrap_read_inr", mcUnwrapReadInrSem)] mcExternFnEnv)
-        "mutex_into_inner_cell" = some mutexIntoInnerCellExtern.fSem from rfl]
+    (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
     dsimp only [mutexIntoInnerCellExtern, mutexIntoInnerExtern, mutexIntoInnerSem,
       LLBC.eraseTyDataLLBC, cellSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model]
     itree_steps
@@ -5389,33 +5809,29 @@ private theorem wp_mc_unwrap_read {hlc : HasLC} {GF : BundledGFunctors}
     subst fin
     itree_steps
     mc_advance
-    try rw [show (LLBCSharp.buildFnEnv [("mc_unwrap_read_inr", mcUnwrapReadInrSem)] mcExternFnEnv)
-        "cell_into_inner" = some cellIntoInnerIntExtern.fSem from rfl]
-    itree_steps
-    wp_bind
-    wp_apply (wp_cell_into_inner_int_extern fnEnv γt cid_f 42) $$ Hcell_f
+    (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+    (try wp_step_later); wp_bind; (try wp_step_later)
+    wp_apply_wand (wp_cell_into_inner_int_extern fnEnv γt cid_f 42) $$ Hcell_f
     iintro %r_c %hr_c
     subst hr_c
     itree_steps
     mc_advance
+    try itree_steps
     try imodintro
-    ipureintro; simp
+    try (ipureintro; (first | rfl | simp))
   · subst h_unw_r
     itree_steps
     mc_advance
-    try rw [show (LLBCSharp.buildFnEnv [("mc_unwrap_read_inr", mcUnwrapReadInrSem)] mcExternFnEnv)
-        "mc_unwrap_read_inr" = some mcUnwrapReadInrSem from rfl]
-    itree_steps
-    wp_bind
-    wp_apply (wp_mc_unwrap_read_inr fnEnv γt p_rem mid γ_u γ_w) $$ Harc_rem Hcinv_m Ho_u_full Hw
-    iintro %res_r ⟨%hr1, %hr2⟩
-    rcases res_r with ⟨rr_v, rr_bs⟩
-    dsimp only at hr1 hr2
-    subst hr1; subst hr2
+    (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+    (try wp_step_later); wp_bind; (try wp_step_later)
+    wp_apply_wand (wp_mc_unwrap_read_inr fnEnv γt p_rem mid γ_u γ_w) $$ Harc_rem Hcinv_m Ho_u_full Hw
+    iintro %res_r %hres_r
+    subst hres_r
     itree_steps
     mc_advance
+    try itree_steps
     try imodintro
-    ipureintro; simp
+    try (ipureintro; (first | rfl | simp))
 
 private theorem wp_mc_main_tail {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
@@ -5432,16 +5848,15 @@ private theorem wp_mc_main_tail {hlc : HasLC} {GF : BundledGFunctors}
           iprop(∃ r_j : LLBCSharp.eraseDataTy (LLBC.eraseTyDataLLBC .unit), ⌜opt_r = some r_j⌝ ∗
             CancelableInvariant.own γ_u (1 : Qp).half ∗
             (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)))) -∗
-      wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
+      LeanDev.ITree.Iris.wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mcMainTailSem [.adt "Arc" (.prod (.nat arcid) (.nat cid)), .adt "JoinHandle" (.nat jid)])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 42), [])⌝)) := by
   iintro #Harc #Hcinv_m Ho_u_m Htok Hjoin_elim
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; mc_step_conv
   mc_advance
-  try rw [show (LLBCSharp.buildFnEnv [("mc_unwrap_read", mcUnwrapReadSem)] mcExternFnEnv)
-      "join_unit_mc" = some joinUnitMcExtern.fSem from rfl]
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   dsimp only [joinUnitMcExtern, joinExtern, joinSem]
   itree_steps
   wp_bind
@@ -5458,68 +5873,39 @@ private theorem wp_mc_main_tail {hlc : HasLC} {GF : BundledGFunctors}
     iframe Ho_u_w' Ho_u_m
   itree_steps
   mc_advance
-  try rw [show (LLBCSharp.buildFnEnv [("mc_unwrap_read", mcUnwrapReadSem)] mcExternFnEnv)
-      "mc_unwrap_read" = some mcUnwrapReadSem from rfl]
-  itree_steps
-  wp_bind
-  wp_apply (wp_mc_unwrap_read fnEnv γt arcid cid mid γ_u γ_w) $$ Harc Hcinv_m Ho_u_full Hw'
-  iintro %res_u ⟨%hru1, %hru2⟩
-  rcases res_u with ⟨ru_v, ru_bs⟩
-  dsimp only at hru1 hru2
-  subst hru1; subst hru2
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
+  (try wp_step_later); wp_bind; (try wp_step_later)
+  wp_apply_wand (wp_mc_unwrap_read fnEnv γt arcid cid mid γ_u γ_w) $$ Harc Hcinv_m Ho_u_full Hw'
+  iintro %res_u %hres_u
+  subst hres_u
   itree_steps
   mc_advance
+  try itree_steps
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 local macro "mc_main_llbc_simp" : conv =>
   `(conv|
-    simp [LeanDev.ITree.bind_ret, LeanDev.ITree.bind_later, LeanDev.ITree.bind_vis,
-      LeanDev.ITree.bind_ret_right, LeanDev.ITree.bind_assoc,
-      LLBCSharp.applyAssignITree,
-      LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
+    simp only [LeanDev.ITree.pure_eq_ret, LeanDev.ITree.bind_eq_bind,
+      LeanDev.ITree.bind_ret, ITree_bind_pure, LeanDev.ITree.bind_later,
+      LeanDev.ITree.bind_vis, LeanDev.ITree.bind_ret_right, LeanDev.ITree.bind_assoc,
+      Nat.succ_eq_add_one, Nat.reduceAdd, Nat.succ.injEq,
+      LLBCSharp.applyAssignITree, LLBCSharp.finalContITree,
+      LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
       LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
-      LLBCSharp.readPlace?, LLBCSharp.resolvePlace?, LLBCSharp.stripSharedLoans,
-      LLBCSharp.State.lookup, LLBCSharp.Val.stripLoans, LLBCSharp.State.substSymFast_eq_substSym,
-      LLBCSharp.projInputs?, LLBCSharp.projInput?, LLBCSharp.Val.activeBorrowsMutData,
-      LLBCSharp.defaultValOfDataTy, List.flatten, Function.comp,
-      LLBC.Ty.isSend, LLBC.Ty.isSync,
-      LLBCSharp.Val.sizeof, LLBCSharp.Ty.sizeof, LLBCSharp.Ty.projTy,
-      LLBCSharp.Ty.containsRegion, LLBCSharp.Ty.hasBorrows, LLBCSharp.Val.ty,
-      LLBCSharp.Ty.canUnfoldShared, LLBCSharp.Ty.hasTopRef, LLBCSharp.Ty.flatMut,
-      LLBCSharp.Ty.noRefInRef, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.Val.hasNoBorrows,
-      LLBC.Ty.hasBorrows, LLBC.Ty.hasMutBorrowsIn, LLBC.Ty.allRegions, LLBC.Ty.flatMut,
-      LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
-      LLBC.AdtSpec.hasMutBorrowsIn, LLBC.AdtSpec.allRegions, LLBC.AdtSpec.regionArgs,
-      LLBC.AdtSpec.typeArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.hasBorrows,
-      LLBC.AdtSpec.flatMut,
-      LLBC.TyList.allRegions, LLBC.TyList.hasMutBorrowsIn, LLBC.TyList.hasBorrows,
-      LLBC.TyList.flatMut,
-      arcSpec, mutexSpec, atomicI32Spec, joinHandleSpec, cellSpec,
-      Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,
-      Bool.false_or, Bool.or_false, Bool.true_or, Bool.or_true, Nat.reduceBEq,
-      Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
-      _root_.and_self, decide_eq_true_eq,
-      LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
-      LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
-      LLBCSharp.initSymWrapITree, LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
-      LLBCSharp.FunDecl.nestedInnerRegions,
-      LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
-      LLBCSharp.Ty.collectNestedOuterRegions,
-      LLBCSharp.bindCallBacks, LLBCSharp.bindDefaultCallBacks, LLBCSharp.lookupBacksITree,
+      LLBCSharp.EvalArgsListITree, LLBCSharp.bindValSymsValITree,
+      getVar_bindDefaultCallBacks, LLBCSharp.bindCallBacks,
+      LLBCSharp.bindStaticCallBacks, LLBCSharp.lookupBacksITree,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
-      LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,
-      LLBCSharp.translateUnOpI, LLBCSharp.translateBinOpI,
-      LLBCSharp.toSymbolicRval, LLBCSharp.toSymbolicOperand, LLBCSharp.toSymbolicPlace,
-      LLBCSharp.toSymbolicField, LLBCSharp.toSymbolicLit,
-      LLBCSharp.toSymbolicUnOp, LLBCSharp.toSymbolicBinOp,
-      LLBCSharp.toSymbolicTy, LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy,
-      LLBCSharp.identKey,
-      LLBCSharp.FunDecl.initSymState_abs, LLBCSharp.FunDecl.initAbs, LLBCSharp.FunDecl.extLoanCount,
-      LLBCSharp.mkStaticOutAbs, LLBCSharp.projOutputListAbs,
-      LLBCSharp.FunDecl.extSymCount, LLBCSharp.initExternSymCountList, LLBCSharp.Ty.initExternSymCount,
-      LLBCSharp.FunDecl.paramTys, LLBCSharp.Ty.isSymProjHead,
-      LLBCSharp.Ty.projLoanCount, LLBCSharp.Ty.projSymCount,
+      LLBCSharp.RegionAbs.isStatic, LLBCSharp.staticRegion,
+      LLBCSharp.RegionAbs.inSlotData, LLBCSharp.RegionAbs.outSlotData,
+      LLBCSharp.RegionAbs.borrowsMutData, LLBCSharp.RegionAbs.borrowMutDataTys,
+      LLBCSharp.RegionAbs.projBorrowsData, LLBCSharp.AbsProj.projBorrowsSlotData?,
+      LLBCSharp.Val.activeBorrowsMutData, LLBCSharp.defaultValOfDataTy,
+      LLBCSharp.evalLitData, LLBCSharp.identKey, LLBCSharp.Place.rootVar,
+      LLBCSharp.toSymbolicRval, LLBCSharp.toSymbolicOperand,
+      LLBCSharp.toSymbolicPlace, LLBCSharp.toSymbolicField, LLBCSharp.toSymbolicLit,
+      LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy, LLBCSharp.toSymbolicTy,
       LLBCSharp.Val.isBot,
       LLBCSharp.Val.expandShrLoans_lit, LLBCSharp.Val.expandShrLoans_rawPtr,
       LLBCSharp.Val.expandShrLoans_left, LLBCSharp.Val.expandShrLoans_right,
@@ -5529,90 +5915,104 @@ local macro "mc_main_llbc_simp" : conv =>
       LLBCSharp.Val.expandShrLoans_sym, LLBCSharp.Val.expandShrLoans_symB,
       LLBCSharp.Val.expandShrLoans_ignored, LLBCSharp.Val.expandShrLoans_mkSym,
       LLBCSharp.Val.expandShrLoans_borrowShr,
-      LLBCSharp.withStateIf, LLBCSharp.projStateIfNeeded, LLBCSharp.Ty.hasUnfoldableRef,
-      LLBCSharp.Val.substSym, LLBCSharp.RegionAbs.substSym, LLBCSharp.Val.true,
       LLBCSharp.SemEnv.getVar_setVar, LLBCSharp.SemEnv.getVar_setBack,
       LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar,
       LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
-      LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.FunDecl.hasProjSig,
-      LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Ty.hasProjTy, LLBCSharp.Place.rootVar,
+      LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
       LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
-      LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
+      LLBCSharp.applyProjLinksITree, LLBCSharp.applyReorgEndShrLoanITree,
+      LLBCSharp.translateValCoreITree, LLBCSharp.evalHoleITree,
       LLBCSharp.holeToITreeState, LLBCSharp.holeUpdateITree,
       LLBCSharp.synthesizeToAbsMutBorrowITree, LLBCSharp.synthesizeToAbsSharedLoanITree,
       LLBCSharp.synthesizeToAbsSymBITree, LLBCSharp.synthesizeToAbsWithBorrowsITree,
       LLBCSharp.synthesizeMergeAbsITree, LLBCSharp.synthesizeAbsPermITree,
       LLBCSharp.synthesizeAbsPermProjsITree, LLBCSharp.cancelProjOutTable,
-      LLBCSharp.RegionAbs.inSlotData, LLBCSharp.RegionAbs.outSlotData,
-      LLBCSharp.lookupSlotDataVal, LLBCSharp.giveBackDataTy?, LLBCSharp.projMaskMatch,
-      LLBCSharp.RegionAbs.borrowMutDataTys,
-      LLBCSharp.RegionAbs.borrowsMutData,
-      LLBCSharp.FunDecl.outParamAbs, LLBCSharp.FunDecl.extAbs,
-      LLBCSharp.Ty.mutBorrowDataTysAt,
-      LLBCSharp.projOutputAbs, LLBCSharp.projLoanCountList, LLBCSharp.Val.flattenProjInput,
-      LLBCSharp.projInputsMap,
       LLBCSharp.VarKey.prog.injEq, LLBCSharp.VarKey.sym.injEq, LLBCSharp.VarKey.anon.injEq,
-      LLBC.FunSig.toSymbolicStub,
       TypedVar.field, TypedVar.moved, TypedVar.copied, TypedVar.deref, TypedVar.borrowed,
       TypedVar.toPlace, TypedVar.name, TypedVar.ty, TypedVar.decl,
       Place.field, Place.moved, Place.copied, Place.deref, Place.borrowed,
-      Var.of, List.beq, List.filter, List.flatMap, List.eraseDups, List.append, List.find?, List.findSome?, Option.any,
-      List.isEmpty, List.foldl, List.foldr, List.map, List.zip, List.zipWith, List.any, bne, BEq.beq, ↓reduceIte])
+      Var.of, Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,
+      Bool.false_or, Bool.or_false, Bool.true_or, Bool.or_true, Nat.reduceBEq,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
+      _root_.eq_self, _root_.and_self, decide_eq_true_eq, Function.comp,
+      List.beq, List.filter, List.filterMap, List.flatMap, List.flatten,
+      List.append, List.find?, List.findSome?, Option.any,
+      List.isEmpty, List.foldl, List.foldr, List.map, List.zip, List.zipWith, List.any,
+      bne, BEq.beq, ↓reduceIte])
 
 local macro "mc_main_conv" : conv =>
   `(conv|
     ((try dsimp only [mcMainDecl,
        mcVal, mcEnvI, mcEnvU, mcRc, mcOld, mcRetI,
        mcEnv, mcR, mcRm, mcDu, mcRetU, mcA, mcAcl, mcJh, mcUnw, mcMin, mcCin, mcArem,
-       mcC0, mcM0, mcJu, cellIntTy, mutexCellIntTy, arcMutexCellIntTy,
+       mcC0, mcM0, mcJu, Ergonomics.i,
        List.range', List.zip, List.map, List.flatMap, List.foldl, List.foldr]);
-     (try simp only [Var.of, TypedVar.name,
-       cellNewIntExtern_sig, cellGetIntExtern_sig, cellReplaceIntExtern_sig, cellIntoInnerIntExtern_sig,
-       mutexNewCellExtern_sig, mutexIntoInnerCellExtern_sig,
-       mutexWithLockMcReplaceExtern_sig, mutexWithLockMcReadExtern_sig,
-       arcNewAmcExtern_sig, arcCloneAmcExtern_sig, arcDerefAmcExtern_sig,
-       arcDropAmcExtern_sig, arcTryUnwrapAmcExtern_sig, spawnMcWorkerExtern_sig, joinUnitMcExtern_sig,
-       cellNewSigOf, cellGetSigOf, cellReplaceSigOf, cellIntoInnerSigOf,
-       mutexNewSig, mutexIntoInnerSig, mutexWithLockSig,
-       arcNewSigOf, arcCloneSigOf, arcDerefSigOf, arcDropSigOf, arcTryUnwrapSigOf,
-       spawnJoinableSig, joinSig, cellSpec,
-       LLBC.AdtSpec.name, LLBC.AdtSpec.model,
-       LLBC.AdtSpec.sizeof, LLBC.AdtSpec.flags, LLBC.AdtFlags.isSend, LLBC.AdtFlags.isSync,
-       LLBC.Ty.isSend, LLBC.Ty.isSync,
-       Bool.true_and, Bool.and_true, _root_.and_self, decide_eq_true_eq,
-       ITree_bind_pure]);
-     (try mc_main_llbc_simp)))
+     (try mc_main_llbc_simp);
+     (try dsimp only)))
 
 local macro "mc_main_advance" : tactic =>
   `(tactic|
     (repeat (first
+       | (aa_guard_is_wp; (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith]))
+       | (amj_guard_post_reorg; amj_progress (first | (conv => arg 2; arg 4; amj_reduce_post_reorg) | (conv => arg 1; arg 4; amj_reduce_post_reorg)))
+       | (amj_guard_head LLBCSharp.applyReorgEndShrLoanITree; iapply wpWith_endShrLoan_wp)
+       | (amj_guard_head LLBCSharp.applyReorgEndAbsITree;
+          amj_progress
+            (first
+              | (iapply wpWith_endAbs_ret_nil; isplitl []; next => ipureintro; rfl)
+              | (iapply wpWith_endAbs_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; dsimp only [unfoldEndAbsBody]; simp only [LLBCSharp.bindDefaultCallBacks, LLBC.FunSig.toSymbolicStub_regions, LLBC.FunSig.toSymbolicStub_retTy, LLBC.FunSig.toSymbolicStub_params, spawnJoinableSig, arcCloneAmcExtern_sig, arcCloneSigOf, arcNewAmcExtern_sig, arcNewSigOf, LLBCSharp.mkStaticOutAbs, LLBCSharp.projOutputAbs, LLBCSharp.projInputsMap, List.range']; mc_main_conv)
+                        | (conv => arg 1; arg 4; dsimp only [unfoldEndAbsBody]; simp only [LLBCSharp.bindDefaultCallBacks, LLBC.FunSig.toSymbolicStub_regions, LLBC.FunSig.toSymbolicStub_retTy, LLBC.FunSig.toSymbolicStub_params, spawnJoinableSig, arcCloneAmcExtern_sig, arcCloneSigOf, arcNewAmcExtern_sig, arcNewSigOf, LLBCSharp.mkStaticOutAbs, LLBCSharp.projOutputAbs, LLBCSharp.projInputsMap, List.range']; mc_main_conv));
+                 (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+                             | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyCallSymbolicITree;
-          first
-          | rw [applyCallSymbolicITree_unfold]
-          | erw [applyCallSymbolicITree_unfold])
-       | (amj_guard_beta_let; amj_progress (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)))
-       | (amj_guard_head ITree.bind;
-          (first
-            | rw [LeanDev.ITree.bind_ret]
-            | rw [ITree_bind_pure]
-            | (iapply wpWith_bind_abs; iintro %k_adv %hk_adv;
-               (first | (conv => arg 2; arg 4; arg 1; mc_main_conv) | (conv => arg 1; arg 4; arg 1; mc_main_conv));
-               (first | rw [LeanDev.ITree.bind_ret] | rw [ITree_bind_pure]);
-               (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)));
-               (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+          iapply wpWith_callSymbolic_wp;
+          (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only))))
+       | (amj_guard_beta_let; amj_progress (first | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs]) | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])))
+       | (aa_guard_bind_not_later;
+          amj_progress
+            (iapply wpWith_bind_abs; iintro %k_adv %hk_adv;
+             (first
+               | ((first | (conv => arg 2; arg 4; arg 1; fast_whnf_to_ret) | (conv => arg 1; arg 4; arg 1; fast_whnf_to_ret));
+                  (first
+                    | ((first | iapply wpWith_bind_ret_wp | iapply wpWith_bind_pure_wp);
+                       (try simp only [hk_adv]); (try clear hk_adv k_adv);
+                       (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only))))
+                    | (rw [LeanDev.ITree.bind_assoc];
+                       (try simp only [hk_adv]); (try clear hk_adv k_adv))))
+               | ((first | (conv => arg 2; arg 4; arg 1; mc_main_conv) | (conv => arg 1; arg 4; arg 1; mc_main_conv));
+                  (first | iapply wpWith_bind_ret_wp | iapply wpWith_bind_pure_wp);
+                  (try simp only [hk_adv]); (try clear hk_adv k_adv);
+                  (try (first | (conv => arg 2; arg 4; dsimp +zetaDelta only) | (conv => arg 1; arg 4; dsimp +zetaDelta only)))))))
        | (amj_guard_head LLBCSharp.bindValSymsValITree;
-          iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
-          (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv));
-          (try simp only [hk_adv]); (try clear hk_adv k_adv))
+          amj_progress
+            (first
+              | iapply wpWith_bindValSymsVal_sym
+              | (iapply wpWith_bindValSymsVal_abs; iintro %k_adv %hk_adv;
+                 (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv));
+                 (try simp only [hk_adv]); (try clear hk_adv k_adv))))
        | (amj_guard_head LLBCSharp.applyAssignITree;
-          iapply wpWith_applyAssign_abs; iintro %k_adv %hk_adv;
-          (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv));
-          (try simp only [hk_adv]); (try clear hk_adv k_adv))
-       | (amj_guard_head ite; (first | iapply (wpWith_if_pos (by decide)) | iapply (wpWith_if_neg (by decide))))
+          amj_progress
+            (iapply wpWith_applyAssign_abs; iintro %k_adv %hk_adv;
+             (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv));
+             (try simp only [hk_adv]); (try clear hk_adv k_adv)))
+       | (amj_guard_head ite;
+          amj_progress
+            (first
+              | (conv => arg 2; arg 4; mc_reduce_ite)
+              | (conv => arg 1; arg 4; mc_reduce_ite)))
        | (amj_guard_head ITree.ret; iapply wpWith_ret_wp)
        | (amj_guard_head Pure.pure; iapply wpWith_pure_wp)
-       | (amj_guard_match; amj_progress (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv)))
-       | amj_progress (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv)))))
+       | (amj_guard_match;
+          amj_progress
+            (first
+              | (conv => arg 2; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+              | (conv => arg 1; arg 4; dsimp +zetaDelta only [LLBCSharp.applyProjLinksITree, LLBCSharp.bindEndAbsPairs])
+              | (conv => arg 2; arg 4; arg 2; mc_main_conv)
+              | (conv => arg 1; arg 4; arg 2; mc_main_conv)))
+       | (amj_guard_head LLBCSharp.finalContITree; amj_progress (first | (conv => arg 2; arg 4; mc_main_conv) | (conv => arg 1; arg 4; mc_main_conv)))
+       | amj_progress (first | (conv => arg 2; arg 4; aa_expose_head) | (conv => arg 1; arg 4; aa_expose_head)))))
 
 private theorem mcMainFnEnv_cell_new :
     (LLBCSharp.buildFnEnv [("mc_main_tail", mcMainTailSem)] mcExternFnEnv) "cell_new" =
@@ -5645,7 +6045,7 @@ private theorem mcMainTail_hasMut_false :
 private theorem wp_mc_mutex_new_cell_step {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [ArcDemoGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId) (cid : Nat)
-    (Φ : LLBCSharp.FnRetData SpecE → IProp GF) :
+    (Φ : LLBCSharp.FnOutcome SpecE → IProp GF) :
     cellModel cid (.lit (.int 10)) -∗
       (∀ (mid : Nat) (γ_u γ_w : GName),
         □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u
@@ -5653,13 +6053,14 @@ private theorem wp_mc_mutex_new_cell_step {hlc : HasLC} {GF : BundledGFunctors}
           CancelableInvariant.own γ_u (1 : Qp).half -∗
           CancelableInvariant.own γ_u (1 : Qp).half -∗
           (γ_w ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
-          Φ (.adt "Mutex" (.nat mid), [])) -∗
+          Φ (.inl (.adt "Mutex" (.nat mid), []))) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexNewCellExtern.fSem [.adt "Cell" (.nat cid)]) Φ := by
   iintro Hcell Hcont
   dsimp only [mutexNewCellExtern, mutexNewExtern, mutexNewSem, LLBC.eraseTyDataLLBC]
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   wp_bind
+  try rw [wpWithAbort_false_eq_wpWith]
   erw [MagicSpecs.wpWith_specE_call]
   conv => arg 2; arg 1; dsimp only [arcDemoMSpecs]
   wp_apply (MagicSpecs.ofDomainsFix_base arcDemoBase (arcSpawnExtra fnEnv) γt)
@@ -5701,12 +6102,12 @@ private theorem wp_mc_spawn_worker_step {hlc : HasLC} {GF : BundledGFunctors}
       (γ_w ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (spawnMcWorkerExtern.fSem [.adt "Arc" (.prod (.nat p_cl.1) (.nat p_cl.2))])
-        (fun res => iprop(∃ jid : Nat, ⌜res = (.adt "JoinHandle" (.nat jid), [])⌝ ∗
+        (fun res => iprop(∃ jid : Nat, ⌜res = .inl (.adt "JoinHandle" (.nat jid), [])⌝ ∗
           joinToken jid .unit Φ_child)) := by
   iintro #Harc_cl #Hcinv_m Ho_u_w Hw_own
   dsimp only [spawnMcWorkerExtern, spawnJoinableExtern, spawnJoinableSem]
   subst hΦ_child
-  unfold LeanDev.ITree.Iris.wp
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   wp_bind
   wp_apply (wp_arc_spawn_joinable fnEnv γt "mc_worker" mcWorkerSem
       (.adt "Arc" (.prod (.nat p_cl.1) (.nat p_cl.2))) .unit
@@ -5716,7 +6117,7 @@ private theorem wp_mc_spawn_worker_step {hlc : HasLC} {GF : BundledGFunctors}
       hworker) $$ [Ho_u_w Hw_own]
   · iintro %γt_child !>
     iapply (LeanDev.ITree.Iris.wpWith_wand
-      (Φ₁ := fun res => iprop(⌜res = (.unit, [])⌝ ∗
+      (Φ₁ := fun res => iprop(⌜res = .inl (.unit, [])⌝ ∗
         CancelableInvariant.own γ_u (1 : Qp).half ∗
         (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int))))) $$ [] [Ho_u_w Hw_own]
     · iintro %res ⟨%hres, Ho_u_w', Hw'⟩
@@ -5742,10 +6143,10 @@ private theorem wp_mc_main_tail_step {hlc : HasLC} {GF : BundledGFunctors}
       joinToken jid .unit Φ_child -∗
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mcMainTailSem [.adt "Arc" (.prod (.nat p0.1) (.nat p0.2)), .adt "JoinHandle" (.nat jid)])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝ ∗ ⌜r.2 = []⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 42), [])⌝)) := by
   iintro #Harc #Hcinv_m Ho_u_m Htok_join
   subst hΦ_child
-  wp_apply (wp_mc_main_tail fnEnv γt p0.1 p0.2 mid jid γ_u γ_w
+  iapply (wp_mc_main_tail fnEnv γt p0.1 p0.2 mid jid γ_u γ_w
       (fun opt => match opt with
         | none => iprop(False)
         | some _ => iprop(CancelableInvariant.own γ_u (1 : Qp).half ∗ (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int))))) $$
@@ -5765,88 +6166,88 @@ private theorem wp_mc_main {hlc : HasLC} {GF : BundledGFunctors}
     (hworker : fnEnv "mc_worker" = some mcWorkerSem) :
     ⊢@{IProp GF}
       wp (arcDemoMSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
-        (mcMainSem []) (fun r => iprop(⌜r.1 = .lit (.int 42)⌝)) := by
+        (mcMainSem [])
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 42)) (fun _ => False)⌝)) := by
   istart
-  unfold LeanDev.ITree.Iris.wp
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  conv => arg 2; arg 4; mc_main_conv
+  (first | rw [wp_eq_wpWith] | rw [wpWithAbort_false_eq_wpWith])
   mc_main_advance
-  try rw [mcMainFnEnv_cell_new]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_c0 %hk_c0
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   wp_bind
-  wp_apply (wp_cell_new_int_extern fnEnv γt 10)
+  wp_apply_wand (wp_cell_new_int_extern fnEnv γt 10)
   iintro %r_c0 ⟨%cid, %hcid_eq, Hcell⟩
   subst hcid_eq
-  dsimp only
+  try dsimp only
   rw [hk_c0]; clear hk_c0 k_c0
   mc_main_advance
-  try rw [mcMainFnEnv_mutex_new_cell]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_m0 %hk_m0
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   wp_bind
-  wp_apply (wp_mc_mutex_new_cell_step fnEnv γt cid) $$ Hcell []
+  iapply (wp_mc_mutex_new_cell_step fnEnv γt cid) $$ Hcell []
   iintro %mid %γ_u %γ_w #Hcinv_m Ho_u_w Ho_u_m Hw_own
   rw [hk_m0]; clear hk_m0 k_m0
   mc_main_advance
-  try rw [mcMainFnEnv_arc_new_amc]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_nw %hk_nw
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   wp_bind
-  wp_apply (wp_arc_new_extern fnEnv γt mutexCellIntTy "arc_new_amc"
+  wp_apply_wand (wp_arc_new_extern fnEnv γt mutexCellIntTy "arc_new_amc"
       (.adt "Mutex" (.nat mid)) mid rfl rfl (.adt rfl (.nat mid)))
   iintro %r_nw ⟨%p0, %hr_nw, #Harc⟩
   subst hr_nw
-  dsimp only
+  try dsimp only
   rw [hk_nw]; clear hk_nw k_nw
   mc_main_advance
-  try rw [mcMainFnEnv_arc_clone_amc]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_cl %hk_cl
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   wp_bind
-  wp_apply (wp_arc_clone_extern fnEnv γt mutexCellIntTy "arc_clone_amc"
+  wp_apply_wand (wp_arc_clone_extern fnEnv γt mutexCellIntTy "arc_clone_amc"
       p0 (.adt "Mutex" (.nat mid)) (.adt rfl (.nat mid))) $$ Harc
   iintro %r_cl ⟨%p_cl, ⟨%hr_cl, %hp_cl⟩, #Harc_cl⟩
   subst hr_cl
-  dsimp only
+  try dsimp only
   rw [hk_cl]; clear hk_cl k_cl
   mc_main_advance
-  try rw [mcMainFnEnv_spawn_mc_worker]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_sp %hk_sp
+  (try rw [LeanDev.ITree.bind_later])
+  (try (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
   wp_bind
   let Φ_child : Option LLBC.DataVal → IProp GF := fun opt =>
     match opt with
     | none => iprop(False)
     | some _ => iprop(CancelableInvariant.own γ_u (1 : Qp).half ∗ (γ_w ↪VAR{.own (1 : Qp).half} (1 : Int)))
-  wp_apply (wp_mc_spawn_worker_step fnEnv γt p_cl mid γ_u γ_w hworker Φ_child rfl) $$
+  wp_apply_wand (wp_mc_spawn_worker_step fnEnv γt p_cl mid γ_u γ_w hworker Φ_child rfl) $$
     Harc_cl Hcinv_m Ho_u_w Hw_own
   iintro %r_sp ⟨%jid, %hr_sp, Htok_join⟩
   subst hr_sp
-  dsimp only
+  try dsimp only
   rw [hk_sp]; clear hk_sp k_sp
   mc_main_advance
-  try rw [mcMainFnEnv_mc_main_tail]
-  try (wp_later; imodintro; inext)
+  (try (first | (conv => arg 2; arg 4; amj_reduce_opt_match) | (conv => arg 1; arg 4; amj_reduce_opt_match)))
   iapply wpWith_bind_abs; iintro %k_tl %hk_tl
-  wp_bind
-  wp_apply (wp_mc_main_tail_step fnEnv γt p0 mid jid γ_u γ_w Φ_child rfl) $$
+  (try rw [LeanDev.ITree.bind_later])
+  (try wp_step_later)
+  (first | rw [LeanDev.ITree.Iris.wpWith_bind_eq] | wp_bind)
+  (try wp_step_later)
+  wp_apply_wand (wp_mc_main_tail_step fnEnv γt p0 mid jid γ_u γ_w Φ_child rfl) $$
     Harc Hcinv_m Ho_u_m Htok_join
-  iintro %res_u ⟨%hru1, %hru2⟩
-  rcases res_u with ⟨ru_v, ru_bs⟩
-  dsimp only at hru1 hru2
-  subst hru1; subst hru2
-  dsimp only
+  iintro %res_u %hres_u
+  subst hres_u
+  try dsimp only
   rw [hk_tl]; clear hk_tl k_tl
   mc_main_advance
-  have hc_tail :
-      ¬ (((false || (List.map LLBCSharp.toSymbolicVarTy mcMainTailDecl.params).any fun x => x.snd.hasNonStaticMutBorrows) ||
-          (LLBCSharp.toSymbolicTy mcMainTailDecl.retTy).hasNonStaticMutBorrows) = true) := by
-    rw [mcMainTail_hasMut_false]; decide
-  erw [ite_eq_right_iff.mpr (fun h => absurd h hc_tail)]
-  erw [LeanDev.ITree.Iris.wpWith_ret]
+  try rw [ITree_pure_eq_ret]
+  (first | rw [LeanDev.ITree.Iris.wpWith_ret] | itree_steps)
   try imodintro
-  ipureintro; simp
+  try (ipureintro; (first | rfl | simp))
 
 private theorem mc_externs_sound {GF : BundledGFunctors}
     [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] [instAD : ArcDemoGpreS GF]
@@ -5892,12 +6293,12 @@ private theorem mc_externs_sound {GF : BundledGFunctors}
   · exact arcDeref_externFnBodySound mutexCellIntTy (by decide) rfl hadt_arc harc_ms
   · exact arcDrop_externFnBodySound mutexCellIntTy rfl hadt_arc harc_ms
   · exact arcTryUnwrap_externFnBodySound mutexCellIntTy (by decide) rfl hadt_arc harc_ms
-  · exact spawnJoinable_sound (arcDemoMSpecs mcLinkedProg.fnEnv)
-      (cbName := "mc_worker") (cb_locals := wfd.locals)
+  · exact spawnJoinable_sound (GF := GF) (arcDemoMSpecs (GF := GF) mcLinkedProg.fnEnv)
+      (cbName := "mc_worker") (cb_sig := mcWorkerDecl.sig) (cb_locals := wfd.locals)
       (cb_retVar := wfd.retVar) (cb_body := wfd.body)
       rfl (by decide) rfl rfl (by decide) (by decide) (by decide) (by decide) hadt_jh
       (hasSpawnMagicSpecs_arcDemo mcLinkedProg.fnEnv)
-  · exact join_sound (arcDemoMSpecs mcLinkedProg.fnEnv) rfl (by decide) hadt_jh
+  · exact join_sound (GF := GF) (arcDemoMSpecs (GF := GF) mcLinkedProg.fnEnv) rfl (by decide) hadt_jh
       (hasJoinMagicSpecs_arcDemo mcLinkedProg.fnEnv)
 
 /-- Demo 4 end-to-end Iris `.NotStuck` adequacy theorem:

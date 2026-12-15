@@ -32,14 +32,14 @@ def BranchNestedInvPost {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS 
     (qTargets : FracMap) (L_ext : Loan → Option LLBC.Loan) (S_ext : ShrCtx)
     (S_sym_ext : SymCtx)
     (S : List (Outcome × State)) (K : List (ContITree Eff R))
-    (Φ_panic : IProp GF) (Ψ : R → IProp GF) (w : PL.Iris.RtVal) : IProp GF :=
-  iprop((⌜w = .eff .panic⌝ ∗ Φ_panic) ∨
+    (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : R → IProp GF) (w : PL.Iris.RtVal) : IProp GF :=
+  iprop((⌜w = .eff .abort⌝ ∗ Φ_fail.onAbort) ∨
     ∃ (i : Nat) (hi : i < S.length) (hk : i < K.length)
       (ρ' : SemEnv Eff) (ctx' : NestedResCtx GF),
-      ⌜w = outcomeToRtVal (S[i]'hi).1 ∧ (S[i]'hi).1 ≠ .panic ∧
+      ⌜w = outcomeToRtVal (S[i]'hi).1 ∧
         NestedReorgBaseWF (S[i]'hi).2 ρ' ∧ CtxInv ctx' (S[i]'hi).2⌝ ∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx' (S[i]'hi).2 ρ' S_sym_ext ∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic ((K[i]'hk) ρ') Ψ)
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail ((K[i]'hk) ρ') Ψ)
 
 def StmtNestedInvGoal {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
@@ -52,12 +52,12 @@ def StmtNestedInvGoal {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckness} 
     (Ω : State) (s : Stmt) (S : List (Outcome × State))
     (K : List (ContITree Eff R)) (e : ContITree Eff R) : IProp GF :=
   iprop(□ ProgFnSpecsNested γt st E prog fnEnv -∗
-    ∀ (ρ : SemEnv Eff) (Φ_panic : IProp GF) (Ψ : R → IProp GF),
+    ∀ (ρ : SemEnv Eff) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : R → IProp GF),
       ⌜NestedReorgBaseWF Ω ρ ∧ CtxInv ctx Ω⌝ -∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (e ρ) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (e ρ) Ψ -∗
       LLBC.Iris.LWP γt (LLBC.Iris.toRuntimeStmt env (ofSymbolicStmt s)) st E
-        (fun w => BranchNestedInvPost CtxInv γt E bMap qTargets L_ext S_ext S_sym_ext S K Φ_panic Ψ w))
+        (fun w => BranchNestedInvPost CtxInv γt E bMap qTargets L_ext S_ext S_sym_ext S K Φ_fail Ψ w))
 
 def StateRelNestedInvProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (Eff : LeanDev.ITree.Effect) [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -68,14 +68,14 @@ def StateRelNestedInvProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
     {ctx : NestedResCtx GF}
     (_hsub : ↑LLBC.Iris.syncN ⊆ E)
     {Ω_l Ω_r : State} {k_r k_l : ContITree Eff R} {ρ : SemEnv Eff}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF},
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF},
     StateRelITree Ω_l Ω_r k_r k_l → NestedReorgBaseWF Ω_l ρ → CtxInv ctx Ω_l →
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (k_l ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k_l ρ) Φ -∗
       LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
         ⌜NestedReorgBaseWF Ω_r ρ' ∧ CtxInv ctx' Ω_r⌝ ∗
         OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx' Ω_r ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic (k_r ρ') Φ)
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k_r ρ') Φ)
 
 def StmtNestedInvProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (Eff : LeanDev.ITree.Effect) [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -1457,8 +1457,8 @@ private theorem funSpecPost_proj_finish_ns {hlc : HasLC} {GF : BundledGFunctors}
     (hshr_pure : ((toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∧ i.shrArgs = []) ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
-      i.Ψ_itree (hv_ret, if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
-          normalizeFinalBacks (toSymbolicFunDecl fd) bs else []) -∗
+      i.Ψ_itree (.inl (hv_ret, if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
+          normalizeFinalBacks (toSymbolicFunDecl fd) bs else [])) -∗
       rawShrTokBag (GF := GF) γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) -∗
       ([∗list] p ∈ (toSymbolicFunDecl fd).regions.zip bs,
         ConcreteAbsInterpProjG (GF := GF) γt E p.1
@@ -1474,10 +1474,10 @@ private theorem funSpecPost_proj_finish_ns {hlc : HasLC} {GF : BundledGFunctors}
   rw [funSpecPostNested_eq_funSpecPost γt E i hflat_i]
   have hpost_eq :
       funSpecPost γt E ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
-        i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩ (.val vs_ret) =
+        i.hlen_pls, i.Φ_fail, i.Ψ_itree⟩ (.val vs_ret) =
       funSpecPost γt E ⟨i.fnName, toSymbolicFunDecl fd, hi_fd ▸ i.hfd, i.arg_pls, i.arg_llbcs,
-        i.arg_hvs, i.shrArgs, (by rw [← hi_fd]; exact i.hlen_pls), i.Φ_panic, i.Ψ_itree⟩ (.val vs_ret) := by
-    obtain ⟨fnName, fd_i, hfd_i, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_panic, Ψ_itree⟩ := i
+        i.arg_hvs, i.shrArgs, (by rw [← hi_fd]; exact i.hlen_pls), i.Φ_fail, i.Ψ_itree⟩ (.val vs_ret) := by
+    obtain ⟨fnName, fd_i, hfd_i, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_fail, Ψ_itree⟩ := i
     dsimp only at hi_fd ⊢
     cases hi_fd
     rfl
@@ -1630,14 +1630,14 @@ private theorem funSpecPost_proj_finish_ns {hlc : HasLC} {GF : BundledGFunctors}
             isplit
             · icases BI.and_elim_l $$ Hhd with Hl; iexact Hl
             · icases BI.and_elim_l $$ Hhd with Hl
-              iintro %loanHVs %Φ_panic %Ψ %hlen Hwp ⟨Hmut, Hpmut, Hshr, Hpsi⟩
+              iintro %loanHVs %Φ_fail %Ψ %hlen Hwp ⟨Hmut, Hpmut, Hshr, Hpsi⟩
               have hlvs_nil : loanHVs = [] := by
                 apply List.eq_nil_of_length_eq_zero
                 rw [hlen, hl_ret, hpm_ret]; rfl
               subst hlvs_nil
               irevert Hwp
-              dsimp only [LeanDev.ITree.Iris.wpMWith, unitBackITree]
-              rw [LeanDev.ITree.Iris.wpWith_ret]
+              dsimp only [LeanDev.ITree.Iris.wpMWithFail, unitBackITree]
+              rw [LeanDev.ITree.Iris.wpWithFail_ret]
               iintro Hwp
               imod Hwp with HΨ_u
               ihave Hout : (|={E}=>
@@ -2199,7 +2199,7 @@ private theorem projOutputList_hasNoNestedMut_ns {Ω : State} :
     · exact projOutput_hasNoNestedMut_ns h₀
     · exact projOutputList_hasNoNestedMut_ns h₁ τ htl
 
-theorem finalSym_mk_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId}
+theorem finalSym_mk_ret_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId}
     {st : Iris.Stuckness} {E : CoPset} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     (hsub : ↑LLBC.Iris.syncN ⊆ E)
@@ -2210,8 +2210,11 @@ theorem finalSym_mk_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
     (hi_fd : i.fd = toSymbolicFunDecl fd)
     (hlen_llbcs : (toSymbolicFunDecl fd).params.length = i.arg_llbcs.length)
     {absIds : List AbsId} {A_ext : RegionVar → List Val × List AbsProj}
-    {paramVals : List Val} {Ω₀ : State}
+    {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
     (hinit : InitSym (toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀)
+    (hfinal : FinalSym (toSymbolicFunDecl fd) absIds A_ext Ω₀ Ω' Ω₁)
+    {k_ret : ContITree Eff (FnOutcome Eff)}
+    (hrel : StateRelITree Ω' Ω₁ (finalContITree (toSymbolicFunDecl fd) absIds) k_ret)
     (hnested : (toSymbolicFunDecl fd).nestedInnerRegions = [])
     (hnodupVars : ((toSymbolicFunDecl fd).retVar ::
       ((toSymbolicFunDecl fd).params.map Prod.fst ++ (toSymbolicFunDecl fd).locals.map Prod.fst)).Nodup)
@@ -2237,137 +2240,118 @@ theorem finalSym_mk_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.ThreadId
     {paramBlocks localBlocks' : List PL.BlockId} {retBlock : PL.BlockId}
     (hb_len : paramBlocks.length = fd.params.length)
     (hl_loc_len : localBlocks'.length = fd.locals.length)
-    {S_out : List (Outcome × State)} {K_out : List (ContITree Eff (FnRetData Eff))}
-    (hlen_SK : S_out.length = K_out.length)
-    (hexit : ∀ (idx : Nat) (hidx : idx < S_out.length),
-      (S_out[idx]).1 = .panic ∨
-      ((S_out[idx]).1 = .ret ∧ ∃ Ω₁,
-        FinalSym (toSymbolicFunDecl fd) absIds A_ext Ω₀ (S_out[idx]).2 Ω₁ ∧
-        Nonempty (StateRelITree (S_out[idx]).2 Ω₁ (finalContITree (toSymbolicFunDecl fd) absIds)
-          (K_out[idx]'(hlen_SK ▸ hidx)))))
     (hshr_pure : ((toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∧ i.shrArgs = []) ∨
-      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
-    ∀ w,
-      BranchNestedInvPost CtxInv γt E (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
+      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
+    {ρ' : SemEnv Eff} {ctx' : NestedResCtx GF}
+    (hrwf' : NestedReorgBaseWF Ω' ρ') (hctx' : CtxInv ctx' Ω') :
+    ⊢@{IProp GF}
+      OwnStateNestedBaseFrameAt γt E (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
         (shrExtFullFold paramShrs.flatten)
-        (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) (initExtSymCtx symBs)
-        S_out K_out i.Φ_panic i.Ψ_itree w ⊢
-      LLBC.Iris.LWP γt (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof (.val w))
+        (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) ctx' Ω' ρ' (initExtSymCtx symBs) -∗
+      LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (k_ret ρ') i.Ψ_itree -∗
+      LLBC.Iris.LWP γt (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof (.val (.eff .ret)))
         st E (funSpecPostNested γt E i) := by
-  intro w
-  dsimp only [BranchNestedInvPost]
-  iintro Hbr
-  icases Hbr with (⟨%hw, Hpanic⟩ | ⟨%idx, %hi, %hk, %ρ', %ctx', %⟨hw_eq, hnot_panic, hrwf', hctx'⟩, Hfr, Hwp⟩)
-  · subst hw
-    iapply LLBC.Iris.lwp_callWrap_panic
-    iintro !>
-    dsimp only [funSpecPostNested]
-    imodintro
-    iexact Hpanic
-  · rcases hexit idx hi with hp_eq | ⟨hr_eq, Ω₁, hfinal, ⟨hrel⟩⟩
-    · exact absurd hp_eq hnot_panic
-    · have hw_ret : w = .eff .ret := by rw [hw_eq, hr_eq]; rfl
-      subst hw_ret
-      iapply LLBC.Iris.LUpd_lwp
-      imod (hstateRel hsub hrel hrwf' hctx') $$ Hfr Hwp with ⟨%ρ₁, %ctx₁, %⟨hrwf₁, _⟩, Hfr₁, Hwp₁⟩
-      imod (finalSym_mk_exit_to_funSpecPostNested_extract hi_fd hinit hfinal hnested
-          hnodupVars hnodupReg hwf_reg hb hpmut_ext hpshr_ext hdisjExt hb_len hl_loc_len hrwf₁)
-          $$ Hfr₁ with ⟨%bvs, %v_ret_llbc, %hv_ret, %bs, %shrRets,
-            %⟨hbvs_fst, htm_ret, hsm_ret, hret_cond, hblen, hlook⟩,
-            Hbvs, Hret_pt, Hraw_ret, Hconcs⟩
-      have hcont_eq : finalContITree (toSymbolicFunDecl fd) absIds ρ₁ =
-          LeanDev.ITree.ITree.ret (hv_ret,
-            if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
-              normalizeFinalBacks (toSymbolicFunDecl fd) bs
-            else []) := by
-        dsimp only [finalContITree]
-        cases hu : (toSymbolicFunDecl fd).retTy == .unit <;>
-          simp only [hu, ↓reduceIte, Bool.false_eq_true] at hret_cond ⊢
-        · simp [hret_cond]
-          cases hm : (toSymbolicFunDecl fd).hasNonStaticMutSignature <;> simp [hlook]
-        · subst hret_cond
-          simp
-          cases hm : (toSymbolicFunDecl fd).hasNonStaticMutSignature <;> simp [hlook]
-      have hwp_ret_eq :
-          LeanDev.ITree.Iris.wpMWith E i.Φ_panic (finalContITree (toSymbolicFunDecl fd) absIds ρ₁) i.Ψ_itree =
-          iprop(|={E}=> i.Ψ_itree (hv_ret,
-            if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
-              normalizeFinalBacks (toSymbolicFunDecl fd) bs
-            else [])) := by
-        rw [hcont_eq]; exact LeanDev.ITree.Iris.wpWith_ret _ _
-      irevert Hwp₁; rw [hwp_ret_eq]; iintro Hwp₁
-      ihave Hwp_lup : LLBC.Iris.LUpd γt E (i.Ψ_itree (hv_ret,
-          if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
-            normalizeFinalBacks (toSymbolicFunDecl fd) bs
-          else [])) $$ [Hwp₁]
-      · iapply LLBC.Iris.fupd_LUpd; iexact Hwp₁
-      imod Hwp_lup with HΨ
-      have hconcs_lift : ∀ (qs : List (RegionVar × BackClosure Eff)),
-          ([∗list] p ∈ qs,
-            ConcreteAbsInterpProjG (GF := GF) γt E p.1
-              (llbcLoansAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
-              (llbcMutProjSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
-              (adtShrSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
-              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
-              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
-              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
-              (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 (LeanDev.ITree.Iris.pureShrM GF Eff)) ⊢
-          ([∗list] p ∈ qs,
-            ConcreteAbsInterpProjG (GF := GF) γt E p.1
-              (llbcLoansAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
-              (llbcMutProjSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
-              (adtShrSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
-              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
-              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
-              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
-              (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 Bool.true) := by
-        intro qs
-        rcases hshr_pure with ⟨hno_shr, hnil⟩ | hpure
-        · induction qs with
-          | nil => exact .rfl
-          | cons q qs ih =>
-            iintro H
-            icases BI.BigSepL.bigSepL_cons.mp $$ H with ⟨Hhd, Htl⟩
-            iapply BI.BigSepL.bigSepL_cons.mpr
-            isplitl [Hhd]
-            · dsimp only [ConcreteAbsInterpProjG]
-              isplit
-              · iintro _ _
-                imodintro
-                rw [hnil]
-                isplitl []
-                · dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
-                · iapply (concreteProjShr_flatMap_emp_of_all_hasShrBorrows_false γt q.1 hno_shr)
-                  ipureintro; trivial
-              · icases BI.and_elim_r $$ Hhd with Hr; iexact Hr
-            · iapply ih; iexact Htl
-        · rw [hpure]
-      ihave Hconcs' := hconcs_lift _ $$ Hconcs
-      have hret_sz_eq : (toSymbolicFunDecl fd).retTy.sizeof = fd.retTy.sizeof := by
-        dsimp only [toSymbolicFunDecl]
-        have h1 := sizeof_toLLBCTy (toSymbolicTy fd.retTy)
-        rw [toLLBCTy_toSymbolicTy_eq_ns fd.retTy] at h1
-        exact h1.symm
-      iapply LLBC.Iris.LUpd_intro
-      iapply (LLBC.Iris.lwp_callWrap_llbc_ret bvs hbvs_fst htm_ret.hasOuterLoan_false
-        (htm_ret.sizeof_eq.trans hret_sz_eq)) $$ Hbvs Hret_pt
-      iintro !> %vs_ret %hlen_vs_ret Hown_ret
-      have hflat_fd : (toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true := by
-        have hp_out :
-            (∀ τ ∈ (toSymbolicFunDecl fd).params.map Prod.snd, τ.hasNestedMut = Bool.false) ∧
-            (toSymbolicFunDecl fd).outlives = [] := by
-          cases hinit with
-          | mkNested hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hnested hne
-          | @mk _ _ _ _ _ _ _ _ hparams _ _ _ _ _ _ _ hout _ _ _ =>
-            exact ⟨projOutputList_hasNoNestedMut_ns hparams, hout⟩
-        have hr : (toSymbolicFunDecl fd).retTy.hasNestedMut = Bool.false := by
-          cases hfinal with
-          | mkNested hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hnested hne
-          | @mk _ _ _ _ _ hret' _ _ _ _ _ _ => exact projOutput_hasNoNestedMut_ns hret'
-        obtain ⟨hp, hout⟩ := hp_out
-        exact isStage1aFlatSig_of_hasNestedMut_false_outlives_empty (toSymbolicFunDecl fd) hp hr hout
-      iapply (funSpecPost_proj_finish_ns hi_fd hlen_llbcs hflat_fd hwf_reg htm_ret hlen_vs_ret hblen hsm_ret hshr_pure)
-        $$ Hown_ret HΨ Hraw_ret Hconcs'
+  iintro Hfr Hwp
+  iapply LLBC.Iris.LUpd_lwp
+  imod (hstateRel hsub hrel hrwf' hctx') $$ Hfr Hwp with ⟨%ρ₁, %ctx₁, %⟨hrwf₁, _⟩, Hfr₁, Hwp₁⟩
+  imod (finalSym_mk_exit_to_funSpecPostNested_extract hi_fd hinit hfinal hnested
+      hnodupVars hnodupReg hwf_reg hb hpmut_ext hpshr_ext hdisjExt hb_len hl_loc_len hrwf₁)
+      $$ Hfr₁ with ⟨%bvs, %v_ret_llbc, %hv_ret, %bs, %shrRets,
+        %⟨hbvs_fst, htm_ret, hsm_ret, hret_cond, hblen, hlook⟩,
+        Hbvs, Hret_pt, Hraw_ret, Hconcs⟩
+  have hcont_eq : finalContITree (toSymbolicFunDecl fd) absIds ρ₁ =
+      LeanDev.ITree.ITree.ret (.inl (hv_ret,
+        if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
+          normalizeFinalBacks (toSymbolicFunDecl fd) bs
+        else [])) := by
+    dsimp only [finalContITree]
+    cases hu : (toSymbolicFunDecl fd).retTy == .unit <;>
+      simp only [hu, ↓reduceIte, Bool.false_eq_true] at hret_cond ⊢
+    · simp [hret_cond]
+      cases hm : (toSymbolicFunDecl fd).hasNonStaticMutSignature <;> simp [hlook]
+    · subst hret_cond
+      simp
+      cases hm : (toSymbolicFunDecl fd).hasNonStaticMutSignature <;> simp [hlook]
+  have hwp_ret_eq :
+      LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (finalContITree (toSymbolicFunDecl fd) absIds ρ₁) i.Ψ_itree =
+      iprop(|={E}=> i.Ψ_itree (.inl (hv_ret,
+        if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
+          normalizeFinalBacks (toSymbolicFunDecl fd) bs
+        else []))) := by
+    rw [hcont_eq]; exact LeanDev.ITree.Iris.wpWithFail_ret _ _
+  irevert Hwp₁; rw [hwp_ret_eq]; iintro Hwp₁
+  ihave Hwp_lup : LLBC.Iris.LUpd γt E (i.Ψ_itree (.inl (hv_ret,
+      if (toSymbolicFunDecl fd).hasNonStaticMutSignature then
+        normalizeFinalBacks (toSymbolicFunDecl fd) bs
+      else []))) $$ [Hwp₁]
+  · iapply LLBC.Iris.fupd_LUpd; iexact Hwp₁
+  imod Hwp_lup with HΨ
+  have hconcs_lift : ∀ (qs : List (RegionVar × BackClosure Eff)),
+      ([∗list] p ∈ qs,
+        ConcreteAbsInterpProjG (GF := GF) γt E p.1
+          (llbcLoansAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+          (llbcMutProjSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+          (adtShrSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+          (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+          (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
+          (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
+          (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 (LeanDev.ITree.Iris.pureShrM GF Eff)) ⊢
+      ([∗list] p ∈ qs,
+        ConcreteAbsInterpProjG (GF := GF) γt E p.1
+          (llbcLoansAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+          (llbcMutProjSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+          (adtShrSlotsAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+          (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+          (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
+          (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
+          (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 Bool.true) := by
+    intro qs
+    rcases hshr_pure with ⟨hno_shr, hnil⟩ | hpure
+    · induction qs with
+      | nil => exact .rfl
+      | cons q qs ih =>
+        iintro H
+        icases BI.BigSepL.bigSepL_cons.mp $$ H with ⟨Hhd, Htl⟩
+        iapply BI.BigSepL.bigSepL_cons.mpr
+        isplitl [Hhd]
+        · dsimp only [ConcreteAbsInterpProjG]
+          isplit
+          · iintro _ _
+            imodintro
+            rw [hnil]
+            isplitl []
+            · dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
+            · iapply (concreteProjShr_flatMap_emp_of_all_hasShrBorrows_false γt q.1 hno_shr)
+              ipureintro; trivial
+          · icases BI.and_elim_r $$ Hhd with Hr; iexact Hr
+        · iapply ih; iexact Htl
+    · rw [hpure]
+  ihave Hconcs' := hconcs_lift _ $$ Hconcs
+  have hret_sz_eq : (toSymbolicFunDecl fd).retTy.sizeof = fd.retTy.sizeof := by
+    dsimp only [toSymbolicFunDecl]
+    have h1 := sizeof_toLLBCTy (toSymbolicTy fd.retTy)
+    rw [toLLBCTy_toSymbolicTy_eq_ns fd.retTy] at h1
+    exact h1.symm
+  iapply LLBC.Iris.LUpd_intro
+  iapply (LLBC.Iris.lwp_callWrap_llbc_ret bvs hbvs_fst htm_ret.hasOuterLoan_false
+    (htm_ret.sizeof_eq.trans hret_sz_eq)) $$ Hbvs Hret_pt
+  iintro !> %vs_ret %hlen_vs_ret Hown_ret
+  have hflat_fd : (toSymbolicFunDecl fd).isStage1aFlatSig = Bool.true := by
+    have hp_out :
+        (∀ τ ∈ (toSymbolicFunDecl fd).params.map Prod.snd, τ.hasNestedMut = Bool.false) ∧
+        (toSymbolicFunDecl fd).outlives = [] := by
+      cases hinit with
+      | mkNested hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hnested hne
+      | @mk _ _ _ _ _ _ _ _ hparams _ _ _ _ _ _ _ hout _ _ _ =>
+        exact ⟨projOutputList_hasNoNestedMut_ns hparams, hout⟩
+    have hr : (toSymbolicFunDecl fd).retTy.hasNestedMut = Bool.false := by
+      cases hfinal with
+      | mkNested hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hnested hne
+      | @mk _ _ _ _ _ hret' _ _ _ _ _ _ => exact projOutput_hasNoNestedMut_ns hret'
+    obtain ⟨hp, hout⟩ := hp_out
+    exact isStage1aFlatSig_of_hasNestedMut_false_outlives_empty (toSymbolicFunDecl fd) hp hr hout
+  iapply (funSpecPost_proj_finish_ns hi_fd hlen_llbcs hflat_fd hwf_reg htm_ret hlen_vs_ret hblen hsm_ret hshr_pure)
+    $$ Hown_ret HΨ Hraw_ret Hconcs'
 
 end Stage1aExitNested
 

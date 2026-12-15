@@ -1319,11 +1319,20 @@ inductive Stmt where
   | output (p : Place)
   | ret
   | panic
+  | abort
   | loop (s : Stmt)
   | brk (i : Nat)
   | cont (i : Nat)
-  | call (dest : Place) (fnName : FunName) (args : List Operand)
+  | callUnwind (dest : Place) (fnName : FunName) (args : List Operand) (onUnwind : Stmt)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Alias for unwinding panic (`UnwindResume`). -/
+@[match_pattern] abbrev Stmt.unwind : Stmt := .panic
+
+/-- Function call statement with an explicit unwind-edge statement defaulting to `.panic`. -/
+@[match_pattern] abbrev Stmt.call (dest : Place) (fnName : FunName) (args : List Operand)
+    (onUnwind : Stmt := .panic) : Stmt :=
+  .callUnwind dest fnName args onUnwind
 
 /-- Top-level function declaration
     `fn f<regions>(params) (locals) (retVar : retTy) { body }` (Figure 12 of arXiv:2404.02680). -/

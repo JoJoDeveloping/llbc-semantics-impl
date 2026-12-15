@@ -64,8 +64,8 @@ def memSwapBorrowSem (τ : LLBC.Ty) {Eff : LeanDev.ITree.Effect} : LLBCSharp.FnS
       (memSwapBorrowInnerRegs τ).flatMap fun _ =>
         [(fun ins => ITree.ret ins.reverse : LLBCSharp.BackClosure Eff),
          (fun ins => ITree.ret ins : LLBCSharp.BackClosure Eff)]
-    ITree.ret (.lit .unit, [b0, b1] ++ innerBacks)
-  | _ => ITree.panic
+    ITree.ret (.inl (.lit .unit, [b0, b1] ++ innerBacks))
+  | _ => ITree.ub
 
 /-- Package `mem_swap` for borrow-bearing `τ` as an `ExternFunNested Eff`. -/
 @[reducible] def memSwapBorrowExternOf {Eff : LeanDev.ITree.Effect}
@@ -554,8 +554,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_flat {hlc : HasLC} {st : _root_.
       rw [hhvs_eq]
       dsimp only [memSwapBorrowExternOf, memSwapBorrowSem]
       rw [hinner, List.flatMap_nil, List.append_nil]
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+      rw [LeanDev.ITree.Iris.wpWithAbort_ret]
       iintro HΨ_fupd
       have ha_lu : calleeEnv "a" = some b_a := by
         simpa [PL.Iris.lookupVarBlock] using henv' "a"
@@ -654,8 +654,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_flat {hlc : HasLC} {st : _root_.
         have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
         subst hnil
         irevert Hwp_b
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+        rw [LeanDev.ITree.Iris.wpWithAbort_ret]
         iintro Hwp_b
         imod Hwp_b with HΨ_p
         imodintro
@@ -676,8 +676,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_flat {hlc : HasLC} {st : _root_.
         have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
         subst hnil
         irevert Hwp_a
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+        rw [LeanDev.ITree.Iris.wpWithAbort_ret]
         iintro Hwp_a
         imod Hwp_a with HΨ_p
         imodintro
@@ -936,8 +936,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
       dsimp only [memSwapBorrowExternOf, memSwapBorrowSem]
       rw [hinner]
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+      rw [LeanDev.ITree.Iris.wpWithAbort_ret]
       iintro HΨ_fupd
       have ha_lu : calleeEnv "a" = some b_a := by
         simpa [PL.Iris.lookupVarBlock] using henv' "a"
@@ -1193,7 +1193,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
           | nil =>
               have hmnil : mainIns = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_m)
               subst hmnil
-              irevert Hwp_m; dsimp only [LeanDev.ITree.Iris.wpMWith, b0]; rw [LeanDev.ITree.Iris.wpWith_ret]
+              irevert Hwp_m; dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, b0]; rw [LeanDev.ITree.Iris.wpWithAbort_ret]
               iintro Hwp_m; imod Hwp_m with HΨ_m; imodintro
               iexists [hv_b]
               isplitl []; · ipureintro; rfl
@@ -1236,7 +1236,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
           | nil =>
               have hmnil : mainIns = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_m)
               subst hmnil
-              irevert Hwp_m; dsimp only [LeanDev.ITree.Iris.wpMWith, b1]; rw [LeanDev.ITree.Iris.wpWith_ret]
+              irevert Hwp_m; dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, b1]; rw [LeanDev.ITree.Iris.wpWithAbort_ret]
               iintro Hwp_m; imod Hwp_m with HΨ_m; imodintro
               iexists [hv_a]
               isplitl []; · ipureintro; rfl
@@ -1276,8 +1276,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
             rcases pipeIns with _ | ⟨hv_pa, _ | ⟨hv_pb, _ | _⟩⟩ <;>
               try (simp at hpin_len; done)
             irevert Hwp_p
-            dsimp only [LeanDev.ITree.Iris.wpMWith, bp, List.reverse, List.reverseAux]
-            rw [LeanDev.ITree.Iris.wpWith_ret]
+            dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, bp, List.reverse, List.reverseAux]
+            rw [LeanDev.ITree.Iris.wpWithAbort_ret]
             iintro Hwp_p; imod Hwp_p with HΨ_p
             irevert Hpend
             simp only [List.cons_append, List.nil_append, List.filterMap_cons, List.filterMap_nil,
@@ -1320,8 +1320,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_refMut {hlc : HasLC} {st : _root
                 rcases mainIns with _ | ⟨hv_ma, _ | ⟨hv_mb, _ | _⟩⟩ <;>
                   try (simp at hmin_len; done)
                 irevert Hwp_m
-                dsimp only [LeanDev.ITree.Iris.wpMWith, bm]
-                rw [LeanDev.ITree.Iris.wpWith_ret]
+                dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, bm]
+                rw [LeanDev.ITree.Iris.wpWithAbort_ret]
                 iintro Hwp_m; imod Hwp_m with HΨ_m
                 irevert Hrem
                 simp only [List.length_nil, Nat.add_zero, List.drop, List.take, remAbs,

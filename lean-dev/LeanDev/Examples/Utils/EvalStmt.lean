@@ -3134,6 +3134,132 @@ private def findCallShrArgReorgInOp? (fixedAbs : List AbsId) (Ω : State) (skipL
     (evalOrReadArgOp? Ω op).bind fun v =>
       findCallShrArgReorgInVal? fixedAbs Ω skipLoans v τ
 
+/-- Shared function-exit reorganization policy for `.ret` (`skipRetVar? = some retVar`) and
+    `.panic` (`skipRetVar? = none`, where `retVar` is dropped to `.bot` rather than returned). -/
+def pickExitReorgStep? (fixedAbs : List AbsId) (Ω : State) (skipRetVar? : Option Var := none) :
+    Option ReorgStep :=
+  let tryRunStep? (step : ReorgStep) : Option ReorgStep :=
+    if (runReorgStep? Ω step).isSome then some step else none
+  let isSkippedIdent (id : Ident) : Bool :=
+    skipRetVar?.any (fun rv => id == .var rv)
+  let v_ret? := skipRetVar?.bind (fun rv => Ω (.var rv))
+  match (v_ret?.bind Val.firstResBorrow?).bind (fun ℓ_res =>
+      (stepToActivateReserved? fixedAbs Ω 10 ℓ_res).bind tryRunStep?) with
+  | some step => some step
+  | none =>
+    let retLoans := match v_ret? with | some v_ret => v_ret.allLoans | none => []
+    match retLoans.findSome? (fun ℓ_s =>
+        prepOrFreezeStaticForShrLoan? fixedAbs Ω ℓ_s Bool.true skipRetVar? retLoans) with
+    | some step => some step
+    | none =>
+      let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
+        (stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := skipRetVar?) (skipLoans := retLoans)).bind tryRunStep?
+      let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
+      let envFast? :=
+        envList.findSome? (fun (_, v) =>
+          (v.firstLoanExcept? retLoans).bind tryEndStep?)
+      envFast?.orElse fun _ =>
+        let pendingSplitStep? :=
+          envList.findSome? fun (id, v) =>
+            if isSkippedIdent id then none
+            else v.allBorrowMutLoans.findSome? fun ℓ =>
+              if Ω.abs.any (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ)) then
+                tryEndStep? ℓ
+              else none
+        pendingSplitStep?.orElse fun _ =>
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && !A.isStatic && A.hasNoActiveLoans && A.waitsOn.isEmpty then
+            tryRunStep? (endAbsStepFor Ω A)
+          else none)
+        |>.orElse fun _ =>
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && !A.isStatic then
+            match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A (skipRetVar? := skipRetVar?) (skipLoans := retLoans) with
+            | some (.inl step) => tryRunStep? step
+            | some (.inr ℓ') => tryEndStep? ℓ'
+            | none => none
+          else none).orElse fun _ =>
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && !A.isStatic && A.waitsOn.isEmpty then
+            (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind tryEndStep?
+          else none).orElse fun _ =>
+        (envList.findSome? (fun (_, v) =>
+          (valAllLoanIds v).findSome? fun ℓ =>
+            if retLoans.contains ℓ then none else tryEndStep? ℓ))
+        |>.orElse fun _ =>
+        (Ω.abs.findSome? fun A =>
+          if !fixedAbs.contains A.absId && !A.isStatic && A.waitsOn.isEmpty then
+            ((A.vals.flatMap valAllLoanIds).findSome? fun ℓ' =>
+              if retLoans.contains ℓ' then none else tryEndStep? ℓ').orElse fun _ =>
+              tryRunStep? (endAbsStepFor Ω A)
+          else none).orElse fun _ =>
+        let dropStaticShrRet? :=
+          envList.findSome? fun (id, v) =>
+            if isSkippedIdent id then none
+            else
+              (v.nonBorrowedHoles (.id id)).findSome? fun (h_bor, w) =>
+                match w with
+                | .borrowShr ℓ_s _ | .borrowRes ℓ_s _ =>
+                  if !retLoans.contains ℓ_s && (findStaticLoanShrAbs? Ω ℓ_s).isSome then
+                    (Ω.findSharedLoanHole? ℓ_s).bind (fun h_loan =>
+                      tryRunStep? (.endShrBorHole h_bor h_loan))
+                  else none
+                | _ => none
+        dropStaticShrRet?.orElse fun _ =>
+        let endStaticInnerShrLoanRet? :=
+          Ω.abs.findSome? fun A =>
+            if !A.isStatic then none
+            else
+              (List.range A.vals.length).findSome? fun idx =>
+                match (A.vals[idx]? : Option Val) with
+                | some v =>
+                  (v.allSubHoles (.abs A.absId idx)).reverse.findSome? fun h =>
+                    if h.insideSharedValue then
+                      match Ω.lookup h with
+                      | some (.loanShr ℓ' _) =>
+                        if !retLoans.contains ℓ' && !Ω.hasBorrowShrRes ℓ' then
+                          tryRunStep? (.endShrLoan ℓ')
+                        else none
+                      | _ => none
+                    else none
+                | none => none
+        endStaticInnerShrLoanRet?.orElse fun _ =>
+        let dropOrFreezeStaticMutRet? :=
+          envList.findSome? fun (id, v) =>
+            if isSkippedIdent id then none
+            else
+              (v.nonBorrowedHoles (.id id)).findSome? fun (h_bor, w) =>
+                match w with
+                | .borrowMut ℓ v_in =>
+                  if !retLoans.contains ℓ && (findStaticLoanMut? Ω ℓ).isSome then
+                    if v_in.isPlainVal then tryRunStep? (.dropStaticMut h_bor)
+                    else
+                      match v_in.firstLoanExcept? retLoans with
+                      | some ℓ_in => tryEndStep? ℓ_in
+                      | none => prepOrFreezeStaticAtHole? fixedAbs Ω h_bor skipRetVar? retLoans
+                  else none
+                | _ => none
+        dropOrFreezeStaticMutRet?.orElse fun _ =>
+        let dropStaticLoanMutRet? :=
+          Ω.abs.findSome? fun A =>
+            if !A.isStatic then none
+            else
+              (List.range A.vals.length).findSome? fun idx =>
+                match (A.vals[idx]? : Option Val) with
+                | some (.loanMut ℓ _) =>
+                  if !retLoans.contains ℓ && !Ω.hasBorrowMut ℓ then
+                    withNat A.absId fun aid =>
+                    withNat idx fun i =>
+                    tryRunStep? (.dropStaticLoanMut aid i)
+                  else none
+                | _ => none
+        dropStaticLoanMutRet?.orElse fun _ =>
+          Ω.abs.findSome? fun A =>
+            if A.isStatic && A.vals.isEmpty && A.projs.isEmpty then
+              withNat A.absId fun aid =>
+              tryRunStep? (.clearStaticAbs aid)
+            else none
+
 /-- Heuristic selecting the next `ReorgStep` when statement `s` is blocked by a loan,
     reserved borrow, symbolic pair, `Val.symB`, or un-frozen `'static` shared borrow in `Ω`. -/
 def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var := "ret")
@@ -3169,7 +3295,7 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
         match findResBorrowForOp? Ω cond with
         | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
         | none => none
-  | .call dest fnName args =>
+  | .call dest fnName args _ =>
     match (args.findSome? (findBlockingLoanForOp? Ω)).orElse (fun _ => findBlockingLoanForPlace? Ω .mut dest) with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
     | none =>
@@ -3185,128 +3311,8 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
             (args.zip (fd.params.map Prod.snd)).findSome? fun (op, τ_p) =>
               findCallShrArgReorgInOp? fixedAbs Ω callArgLoans op τ_p
           | none => none
-  | .ret =>
-    let tryRunStep? (step : ReorgStep) : Option ReorgStep :=
-      if (runReorgStep? Ω step).isSome then some step else none
-    let v_ret? := Ω (.var retVar)
-    match (v_ret?.bind Val.firstResBorrow?).bind (fun ℓ_res =>
-        (stepToActivateReserved? fixedAbs Ω 10 ℓ_res).bind tryRunStep?) with
-    | some step => some step
-    | none =>
-      let retLoans := match v_ret? with | some v_ret => v_ret.allLoans | none => []
-      match retLoans.findSome? (fun ℓ_s =>
-          prepOrFreezeStaticForShrLoan? fixedAbs Ω ℓ_s Bool.true (some retVar) retLoans) with
-      | some step => some step
-      | none =>
-        let tryEndStep? (ℓ : Loan) : Option ReorgStep :=
-          (stepToEndLoan? fixedAbs Ω 10 ℓ (skipRetVar? := some retVar) (skipLoans := retLoans)).bind tryRunStep?
-        let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
-        let envFast? :=
-          envList.findSome? (fun (_, v) =>
-            (v.firstLoanExcept? retLoans).bind tryEndStep?)
-        envFast?.orElse fun _ =>
-          let pendingSplitStep? :=
-            envList.findSome? fun (id, v) =>
-              if id == .var retVar then none
-              else v.allBorrowMutLoans.findSome? fun ℓ =>
-                if Ω.abs.any (fun B => B.projs.any (fun p => p.isPendingProjBorrows && p.containsLoan ℓ)) then
-                  tryEndStep? ℓ
-                else none
-          pendingSplitStep?.orElse fun _ =>
-          (Ω.abs.findSome? fun A =>
-            if !fixedAbs.contains A.absId && !A.isStatic && A.hasNoActiveLoans && A.waitsOn.isEmpty then
-              tryRunStep? (endAbsStepFor Ω A)
-            else none)
-          |>.orElse fun _ =>
-          (Ω.abs.findSome? fun A =>
-            if !fixedAbs.contains A.absId && !A.isStatic then
-              match stepToClearAbsProjsOrLoan? fixedAbs Ω 10 A (skipRetVar? := some retVar) (skipLoans := retLoans) with
-              | some (.inl step) => tryRunStep? step
-              | some (.inr ℓ') => tryEndStep? ℓ'
-              | none => none
-            else none).orElse fun _ =>
-          (Ω.abs.findSome? fun A =>
-            if !fixedAbs.contains A.absId && !A.isStatic && A.waitsOn.isEmpty then
-              (A.vals.findSome? (Val.firstLoanExcept? retLoans)).bind tryEndStep?
-            else none).orElse fun _ =>
-          (envList.findSome? (fun (_, v) =>
-            (valAllLoanIds v).findSome? fun ℓ =>
-              if retLoans.contains ℓ then none else tryEndStep? ℓ))
-          |>.orElse fun _ =>
-          (Ω.abs.findSome? fun A =>
-            if !fixedAbs.contains A.absId && !A.isStatic && A.waitsOn.isEmpty then
-              ((A.vals.flatMap valAllLoanIds).findSome? fun ℓ' =>
-                if retLoans.contains ℓ' then none else tryEndStep? ℓ').orElse fun _ =>
-                tryRunStep? (endAbsStepFor Ω A)
-            else none).orElse fun _ =>
-          -- Post-finite `.ret` fallback: drop remaining non-returned `'static` borrows, end inner
-          -- `.loanShr` sub-loans inside `A_static` bottom-up, and drop orphaned `'static` loans/abs
-          let dropStaticShrRet? :=
-            envList.findSome? fun (id, v) =>
-              if id == .var retVar then none
-              else
-                (v.nonBorrowedHoles (.id id)).findSome? fun (h_bor, w) =>
-                  match w with
-                  | .borrowShr ℓ_s _ | .borrowRes ℓ_s _ =>
-                    if !retLoans.contains ℓ_s && (findStaticLoanShrAbs? Ω ℓ_s).isSome then
-                      (Ω.findSharedLoanHole? ℓ_s).bind (fun h_loan =>
-                        tryRunStep? (.endShrBorHole h_bor h_loan))
-                    else none
-                  | _ => none
-          dropStaticShrRet?.orElse fun _ =>
-          let endStaticInnerShrLoanRet? :=
-            Ω.abs.findSome? fun A =>
-              if !A.isStatic then none
-              else
-                (List.range A.vals.length).findSome? fun idx =>
-                  match (A.vals[idx]? : Option Val) with
-                  | some v =>
-                    (v.allSubHoles (.abs A.absId idx)).reverse.findSome? fun h =>
-                      if h.insideSharedValue then
-                        match Ω.lookup h with
-                        | some (.loanShr ℓ' _) =>
-                          if !retLoans.contains ℓ' && !Ω.hasBorrowShrRes ℓ' then
-                            tryRunStep? (.endShrLoan ℓ')
-                          else none
-                        | _ => none
-                      else none
-                  | none => none
-          endStaticInnerShrLoanRet?.orElse fun _ =>
-          let dropOrFreezeStaticMutRet? :=
-            envList.findSome? fun (id, v) =>
-              if id == .var retVar then none
-              else
-                (v.nonBorrowedHoles (.id id)).findSome? fun (h_bor, w) =>
-                  match w with
-                  | .borrowMut ℓ v_in =>
-                    if !retLoans.contains ℓ && (findStaticLoanMut? Ω ℓ).isSome then
-                      if v_in.isPlainVal then tryRunStep? (.dropStaticMut h_bor)
-                      else
-                        match v_in.firstLoanExcept? retLoans with
-                        | some ℓ_in => tryEndStep? ℓ_in
-                        | none => prepOrFreezeStaticAtHole? fixedAbs Ω h_bor (some retVar) retLoans
-                    else none
-                  | _ => none
-          dropOrFreezeStaticMutRet?.orElse fun _ =>
-          let dropStaticLoanMutRet? :=
-            Ω.abs.findSome? fun A =>
-              if !A.isStatic then none
-              else
-                (List.range A.vals.length).findSome? fun idx =>
-                  match (A.vals[idx]? : Option Val) with
-                  | some (.loanMut ℓ _) =>
-                    if !retLoans.contains ℓ && !Ω.hasBorrowMut ℓ then
-                      withNat A.absId fun aid =>
-                      withNat idx fun i =>
-                      tryRunStep? (.dropStaticLoanMut aid i)
-                    else none
-                  | _ => none
-          dropStaticLoanMutRet?.orElse fun _ =>
-            Ω.abs.findSome? fun A =>
-              if A.isStatic && A.vals.isEmpty && A.projs.isEmpty then
-                withNat A.absId fun aid =>
-                tryRunStep? (.clearStaticAbs aid)
-              else none
+  | .ret => pickExitReorgStep? fixedAbs Ω (some retVar)
+  | .panic => pickExitReorgStep? fixedAbs Ω none
   | _ => none
 
 /-- Continuation evaluator for `loop s` over exit outcome branches (`r ≠ .cont 0`). -/
@@ -3885,5 +3891,63 @@ def synthesizeLoopInvariant?
             | some Ω_next => forceState Ω_next fun Ω_next' => widen k' Ω_next'
             | none => none
   widen iterFuel Ω_start
+
+/-! ## Syntactic Unwind & Control-Flow Analysis (`Stmt.mayUnwind`, `Prog.mayUnwind`) -/
+
+/-- Conservative check whether `s` may fall through sequentially (`Outcome.unit`). -/
+def Stmt.mayFallThrough : Stmt → Bool
+  | .skip | .assign _ _ | .output _ | .loop _ | .call _ _ _ _ => Bool.true
+  | .ret | .panic | .abort | .brk _ | .cont _ => Bool.false
+  | .seq s₀ s₁ => s₀.mayFallThrough && s₁.mayFallThrough
+  | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ => s₀.mayFallThrough || s₁.mayFallThrough
+
+/-- Conservative check whether `s` contains an executable `.ret` statement. -/
+def Stmt.mayReturn : Stmt → Bool
+  | .ret => Bool.true
+  | .skip | .assign _ _ | .output _ | .panic | .abort | .brk _ | .cont _ => Bool.false
+  | .seq s₀ s₁ => s₀.mayReturn || (s₀.mayFallThrough && s₁.mayReturn)
+  | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ => s₀.mayReturn || s₁.mayReturn
+  | .loop body => body.mayReturn
+  | .call _ _ _ onUnwind => onUnwind.mayReturn
+
+/-- Monotone conservative check whether `s` may exit via unwinding `.panic` (`UnwindResume`). -/
+def Stmt.mayUnwind (fnMay : FunName → Bool) : Stmt → Bool
+  | .panic => Bool.true
+  | .abort | .skip | .assign _ _ | .output _ | .ret | .brk _ | .cont _ => Bool.false
+  | .call _ fnName _ onUnwind => fnMay fnName && onUnwind.mayUnwind fnMay
+  | .seq s₀ s₁ => s₀.mayUnwind fnMay || (s₀.mayFallThrough && s₁.mayUnwind fnMay)
+  | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ => s₀.mayUnwind fnMay || s₁.mayUnwind fnMay
+  | .loop body => body.mayUnwind fnMay
+
+/-- Whether `fd` is a bodyless external signature stub (`LLBC.FunSig.toSymbolicStub`). -/
+def FunDecl.isExternStub (fd : FunDecl) : Bool :=
+  fd.retVar == "_extern_ret"
+
+private def progMayUnwindStep (prog : Prog) (externMayUnwind : FunName → Bool)
+    (cur : List FunName) : List FunName :=
+  let fnMay (fn : FunName) : Bool :=
+    match prog.findFun? fn with
+    | some fd => if fd.isExternStub then externMayUnwind fn else cur.contains fn
+    | none => externMayUnwind fn
+  prog.filterMap fun fd =>
+    if !fd.isExternStub && fd.body.mayUnwind fnMay then some fd.name else none
+
+private def progMayUnwindLoop (prog : Prog) (externMayUnwind : FunName → Bool) :
+    Nat → List FunName → List FunName
+  | 0, cur => cur
+  | fuel + 1, cur =>
+    let next := progMayUnwindStep prog externMayUnwind cur
+    if next.length == cur.length && next.all cur.contains then cur
+    else progMayUnwindLoop prog externMayUnwind fuel next
+
+/-- Monotone conservative whole-program unwind analysis (least fixpoint bounded by
+    `prog.length + 1` iterations). External signature stubs (`fd.isExternStub`) and functions
+    absent from `prog` delegate to `externMayUnwind`. -/
+def Prog.mayUnwind (prog : Prog) (externMayUnwind : FunName → Bool := fun _ => Bool.false)
+    (fn : FunName) : Bool :=
+  let unwSet := progMayUnwindLoop prog externMayUnwind (prog.length + 1) []
+  match prog.findFun? fn with
+  | some fd => if fd.isExternStub then externMayUnwind fn else unwSet.contains fn
+  | none => externMayUnwind fn
 
 end LeanDev.LLBCSharp

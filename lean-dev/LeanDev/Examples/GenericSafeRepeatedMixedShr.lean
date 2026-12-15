@@ -644,6 +644,12 @@ theorem chooseMixedSameReg_borrowChecksSafeNested
     chooseMixedSameReg_dagSubstWF Decls.chooseGenDeriv Decls.chooseFinalHint
     chooseMixedSameReg_eval_valid chooseMixedSameReg_exit_valid
     (by exact choose_eval_taint_common) (by solve_choose_exit_taint) (by solve_choose_split_taint)
+    (hexit_panic_v := fun p hp hpan => by
+      have hp_mem : p ∈ [(Outcome.ret, Decls.choose_Ω_j)] := hp
+      simp only [List.mem_singleton] at hp_mem; subst hp_mem; cases hpan)
+    (hexit_panic_taint := fun p hp hpan => by
+      have hp_mem : p ∈ [(Outcome.ret, Decls.choose_Ω_j)] := hp
+      simp only [List.mem_singleton] at hp_mem; subst hp_mem; cases hpan)
 
 theorem chooseSameShrPair_borrowChecksSafeNested
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
@@ -654,6 +660,12 @@ theorem chooseSameShrPair_borrowChecksSafeNested
     chooseSameShrPair_dagSubstWF Decls.chooseGenDeriv Decls.chooseFinalHint
     chooseSameShrPair_eval_valid chooseSameShrPair_exit_valid
     (by exact choose_eval_taint_common) (by solve_choose_exit_taint) (by solve_choose_split_taint)
+    (hexit_panic_v := fun p hp hpan => by
+      have hp_mem : p ∈ [(Outcome.ret, Decls.choose_Ω_j)] := hp
+      simp only [List.mem_singleton] at hp_mem; subst hp_mem; cases hpan)
+    (hexit_panic_taint := fun p hp hpan => by
+      have hp_mem : p ∈ [(Outcome.ret, Decls.choose_Ω_j)] := hp
+      simp only [List.mem_singleton] at hp_mem; subst hp_mem; cases hpan)
 
 private abbrev noPol : LLBCSharp.State → LLBCSharp.Stmt → Option (List ReorgStep) := fun _ _ => none
 
@@ -667,21 +679,20 @@ private theorem borrowChecksSafeNested_of_synthSome {E : Effect}
 
 /-! ## Concrete Caller Programs (`main_choose_mixed_same_reg`, `main_choose_same_shr_pair`) -/
 
-local elab "cbv_norm_val " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
-  let g ← Lean.Elab.Tactic.getMainGoal
-  let tm ← Lean.Elab.Term.elabTerm stx none
-  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 250000) do
-    match ← Lean.Meta.Tactic.Cbv.cbvEntry tm with
-    | .step e' _ _ _ => g.assign e'
-    | .rfl _ _ => g.assign tm
+local macro "step_wp_itree_wp" : tactic =>
+  `(tactic| (step_wp_itree; try wp_pures))
+
+local macro "fast_wp_bind" : tactic =>
+  `(tactic| simp only [pure_eq_ret, bind_eq_bind, bind_assoc, bind_ret, bind_ret_right,
+      wp_bind_eq, wpWith_bind_eq, wpPure_bind_eq])
+
+local macro "fast_wp_step_later" : tactic =>
+  `(tactic| (simp only [wp_later, wpWith_later, wpPure_later]; imodintro; inext))
 
 private def rseq : List LLBC.Stmt → LLBC.Stmt
   | [] => .skip
   | [s] => s
   | s :: rest => .seq s (rseq rest)
-
-private abbrev BRes := List (Outcome × LLBCSharp.State) × BranchContI EmptyE (FnRetData EmptyE)
-private abbrev KCont := ContITree EmptyE (FnRetData EmptyE)
 
 private def mainMixedB0 : LLBC.Stmt :=
   let (m1, s1, m2, s2) := (Var.of "m1" .int, Var.of "s1" .int, Var.of "m2" .int, Var.of "s2" .int)
@@ -729,48 +740,20 @@ def mainChooseMixedSameRegDecl : LLBC.FunDecl :=
 def mainChooseMixedSameRegProg : LLBCSharp.Prog :=
   SafeProg.toSymbolicProg [chooseMixedSameRegSafeDecl, SafeFunDecl.ofDecl mainChooseMixedSameRegDecl]
 
-private def mainMixedΩ₀ : LLBCSharp.State :=
-  ((SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl.initStateAuto?.get rfl).2
-private def mainMixedB0Res (fnEnv : FnEnv EmptyE) : BRes := by
-  cbv_norm_val (evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseMixedSameRegProg fnEnv (R := FnRetData EmptyE) mainMixedΩ₀ (toSymbolicStmt mainMixedB0) "ret").getD ([], fun _ => none)
-private def mainMixedΩ₁ : LLBCSharp.State := by cbv_norm_val ((mainMixedB0Res (fun _ => none)).1.head?.getD (.unit, LLBCSharp.State.empty)).2
-private theorem mainMixedB0_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseMixedSameRegProg fnEnv (R := FnRetData EmptyE) mainMixedΩ₀ (toSymbolicStmt mainMixedB0) "ret" = some ([(.unit, mainMixedΩ₁)], (mainMixedB0Res fnEnv).2) := by rfl
-private def mainMixedB1Res : BRes := by cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainChooseMixedSameRegProg (fun _ => none) (R := FnRetData EmptyE) mainMixedΩ₁ (toSymbolicStmt mainMixedB1) "ret").getD ([], fun _ => none)
-private def mainMixedΩ₂ : LLBCSharp.State := by cbv_norm_val (mainMixedB1Res.1.head?.getD (.unit, LLBCSharp.State.empty)).2
-private theorem mainMixedB1_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseMixedSameRegProg fnEnv (R := FnRetData EmptyE) mainMixedΩ₁ (toSymbolicStmt mainMixedB1) "ret" = some ([(.unit, mainMixedΩ₂)], mainMixedB1Res.2) := by rfl
-private def mainMixedB2Res : BRes := by cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainChooseMixedSameRegProg (fun _ => none) (R := FnRetData EmptyE) mainMixedΩ₂ (toSymbolicStmt mainMixedB2) "ret").getD ([], fun _ => none)
-private def mainMixedΩ₃ : LLBCSharp.State := by cbv_norm_val (mainMixedB2Res.1.head?.getD (.unit, LLBCSharp.State.empty)).2
-private theorem mainMixedB2_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseMixedSameRegProg fnEnv (R := FnRetData EmptyE) mainMixedΩ₂ (toSymbolicStmt mainMixedB2) "ret" = some ([(.unit, mainMixedΩ₃)], mainMixedB2Res.2) := by rfl
-private def mainMixedBLastRes : BRes := by cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainChooseMixedSameRegProg (fun _ => none) (R := FnRetData EmptyE) mainMixedΩ₃ (toSymbolicStmt mainMixedBLast) "ret").getD ([], fun _ => none)
-private theorem mainMixedBLast_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseMixedSameRegProg fnEnv (R := FnRetData EmptyE) mainMixedΩ₃ (toSymbolicStmt mainMixedBLast) "ret" = some (mainMixedBLastRes.1, mainMixedBLastRes.2) := by rfl
-private def mainMixedK : List KCont := by cbv_norm_val (finalContsITree? (E := EmptyE) (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl mainMixedΩ₀ mainMixedBLastRes.1).getD []
-private theorem mainMixedK_eq : finalContsITree? (E := EmptyE) (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl mainMixedΩ₀ mainMixedBLastRes.1 = some mainMixedK := by rfl
-private def mainMixedKLast : KCont := by cbv_norm_val (mainMixedBLastRes.2 mainMixedK).getD (fun _ => ITree.panic)
-private def mainMixedK2 (k : KCont) : KCont := by cbv_norm_val (mainMixedB2Res.2 [k]).getD (fun _ => ITree.panic)
-private def mainMixedK1 (k : KCont) : KCont := by cbv_norm_val (mainMixedB1Res.2 [k]).getD (fun _ => ITree.panic)
+set_option maxRecDepth 2048 in
+private theorem mainChooseMixedSameReg_isSome {E : Effect} (fnEnv : FnEnv E) :
+    (synthesizeFunSemITree? noPol mainChooseMixedSameRegProg fnEnv
+      (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl 50).isSome = true := rfl
 
-def mainChooseMixedSameRegSem (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  initSymWrapITree (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl [0, 2] [] mainMixedΩ₀.abs
-    (((mainMixedB0Res fnEnv).2 [mainMixedK1 (mainMixedK2 mainMixedKLast)]).getD (fun _ => ITree.panic))
+def mainChooseMixedSameRegSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
+  (synthesizeFunSemITree? noPol mainChooseMixedSameRegProg fnEnv
+    (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl 50).get
+      (mainChooseMixedSameReg_isSome fnEnv)
 
-private theorem mainMixedB0_app (fnEnv : FnEnv EmptyE) (k : KCont) :
-    (mainMixedB0Res fnEnv).2 [k] = some (((mainMixedB0Res fnEnv).2 [k]).getD (fun _ => ITree.panic)) := by
-  dsimp only [mainMixedB0Res]; cases fnEnv "choose" <;> rfl
-
-theorem mainChooseMixedSameReg_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
+theorem mainChooseMixedSameReg_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) :
     BorrowChecksSafeNested mainChooseMixedSameRegProg fnEnv
-      (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl (mainChooseMixedSameRegSem fnEnv) := by
-  have hinit : (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl.initStateAuto? = some ([], mainMixedΩ₀) := rfl
-  obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec mainMixedK_eq rfl
-  have hkLast : mainMixedBLastRes.2 mainMixedK = some mainMixedKLast := by rfl
-  have hk2 : mainMixedB2Res.2 [mainMixedKLast] = some (mainMixedK2 mainMixedKLast) := by rfl
-  have hk1 : mainMixedB1Res.2 [mainMixedK2 mainMixedKLast] = some (mainMixedK1 (mainMixedK2 mainMixedKLast)) := by rfl
-  have he_last := symEvalStmtITree_of_evalStmtWithPolicyITree? (mainMixedBLast_eq fnEnv) hkLast
-  have he_2 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainMixedB2_eq fnEnv) hk2) (by simpa using SymEvalContITree.consUnit he_last (.nil _))
-  have he_1 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainMixedB1_eq fnEnv) hk1) (by simpa using SymEvalContITree.consUnit he_2 (.nil _))
-  have he_0 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainMixedB0_eq fnEnv) (mainMixedB0_app fnEnv _)) (by simpa using SymEvalContITree.consUnit he_1 (.nil _))
-  exact borrowChecksSafeNested_of_flat_compiled ⟨_, _, [], mainMixedΩ₀, mainMixedBLastRes.1, mainMixedK, _,
-    initSym_of_initStateAuto? hinit, he_0, hlen, (by decide), (fun _ => rfl), hbranches, rfl⟩
+      (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl (mainChooseMixedSameRegSem fnEnv) :=
+  borrowChecksSafeNested_of_synthSome (mainChooseMixedSameReg_isSome fnEnv)
 
 private def mainShrB0 : LLBC.Stmt :=
   let (a, b, c, d) := (Var.of "a" .int, Var.of "b" .int, Var.of "c" .int, Var.of "d" .int)
@@ -807,42 +790,20 @@ def mainChooseSameShrPairDecl : LLBC.FunDecl :=
 def mainChooseSameShrPairProg : LLBCSharp.Prog :=
   SafeProg.toSymbolicProg [chooseSameShrPairSafeDecl, SafeFunDecl.ofDecl mainChooseSameShrPairDecl]
 
-private def mainShrΩ₀ : LLBCSharp.State :=
-  ((SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl.initStateAuto?.get rfl).2
-private def mainShrB0Res (fnEnv : FnEnv EmptyE) : BRes := by
-  cbv_norm_val (evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseSameShrPairProg fnEnv (R := FnRetData EmptyE) mainShrΩ₀ (toSymbolicStmt mainShrB0) "ret").getD ([], fun _ => none)
-private def mainShrΩ₁ : LLBCSharp.State := by cbv_norm_val ((mainShrB0Res (fun _ => none)).1.head?.getD (.unit, LLBCSharp.State.empty)).2
-private theorem mainShrB0_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseSameShrPairProg fnEnv (R := FnRetData EmptyE) mainShrΩ₀ (toSymbolicStmt mainShrB0) "ret" = some ([(.unit, mainShrΩ₁)], (mainShrB0Res fnEnv).2) := by rfl
-private def mainShrB1Res : BRes := by cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainChooseSameShrPairProg (fun _ => none) (R := FnRetData EmptyE) mainShrΩ₁ (toSymbolicStmt mainShrB1) "ret").getD ([], fun _ => none)
-private def mainShrΩ₂ : LLBCSharp.State := by cbv_norm_val (mainShrB1Res.1.head?.getD (.unit, LLBCSharp.State.empty)).2
-private theorem mainShrB1_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseSameShrPairProg fnEnv (R := FnRetData EmptyE) mainShrΩ₁ (toSymbolicStmt mainShrB1) "ret" = some ([(.unit, mainShrΩ₂)], mainShrB1Res.2) := by rfl
-private def mainShrBLastRes : BRes := by cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainChooseSameShrPairProg (fun _ => none) (R := FnRetData EmptyE) mainShrΩ₂ (toSymbolicStmt mainShrBLast) "ret").getD ([], fun _ => none)
-private theorem mainShrBLast_eq (fnEnv : FnEnv EmptyE) : evalStmtWithPolicyITree? noPol [0, 2] 50 mainChooseSameShrPairProg fnEnv (R := FnRetData EmptyE) mainShrΩ₂ (toSymbolicStmt mainShrBLast) "ret" = some (mainShrBLastRes.1, mainShrBLastRes.2) := by rfl
-private def mainShrK : List KCont := by cbv_norm_val (finalContsITree? (E := EmptyE) (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl mainShrΩ₀ mainShrBLastRes.1).getD []
-private theorem mainShrK_eq : finalContsITree? (E := EmptyE) (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl mainShrΩ₀ mainShrBLastRes.1 = some mainShrK := by rfl
-private def mainShrKLast : KCont := by cbv_norm_val (mainShrBLastRes.2 mainShrK).getD (fun _ => ITree.panic)
-private def mainShrK1 (k : KCont) : KCont := by cbv_norm_val (mainShrB1Res.2 [k]).getD (fun _ => ITree.panic)
+set_option maxRecDepth 2048 in
+private theorem mainChooseSameShrPair_isSome {E : Effect} (fnEnv : FnEnv E) :
+    (synthesizeFunSemITree? noPol mainChooseSameShrPairProg fnEnv
+      (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl 50).isSome = true := rfl
 
-def mainChooseSameShrPairSem (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  initSymWrapITree (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl [0, 2] [] mainShrΩ₀.abs
-    (((mainShrB0Res fnEnv).2 [mainShrK1 mainShrKLast]).getD (fun _ => ITree.panic))
+def mainChooseSameShrPairSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
+  (synthesizeFunSemITree? noPol mainChooseSameShrPairProg fnEnv
+    (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl 50).get
+      (mainChooseSameShrPair_isSome fnEnv)
 
-private theorem mainShrB0_app (fnEnv : FnEnv EmptyE) (k : KCont) :
-    (mainShrB0Res fnEnv).2 [k] = some (((mainShrB0Res fnEnv).2 [k]).getD (fun _ => ITree.panic)) := by
-  dsimp only [mainShrB0Res]; cases fnEnv "choose" <;> rfl
-
-theorem mainChooseSameShrPair_borrowChecksSafeNested (fnEnv : FnEnv EmptyE) :
+theorem mainChooseSameShrPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) :
     BorrowChecksSafeNested mainChooseSameShrPairProg fnEnv
-      (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl (mainChooseSameShrPairSem fnEnv) := by
-  have hinit : (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl.initStateAuto? = some ([], mainShrΩ₀) := rfl
-  obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec mainShrK_eq rfl
-  have hkLast : mainShrBLastRes.2 mainShrK = some mainShrKLast := by rfl
-  have hk1 : mainShrB1Res.2 [mainShrKLast] = some (mainShrK1 mainShrKLast) := by rfl
-  have he_last := symEvalStmtITree_of_evalStmtWithPolicyITree? (mainShrBLast_eq fnEnv) hkLast
-  have he_1 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainShrB1_eq fnEnv) hk1) (by simpa using SymEvalContITree.consUnit he_last (.nil _))
-  have he_0 := SymEvalStmtITree.seq (symEvalStmtITree_of_evalStmtWithPolicyITree? (mainShrB0_eq fnEnv) (mainShrB0_app fnEnv _)) (by simpa using SymEvalContITree.consUnit he_1 (.nil _))
-  exact borrowChecksSafeNested_of_flat_compiled ⟨_, _, [], mainShrΩ₀, mainShrBLastRes.1, mainShrK, _,
-    initSym_of_initStateAuto? hinit, he_0, hlen, (by decide), (fun _ => rfl), hbranches, rfl⟩
+      (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl (mainChooseSameShrPairSem fnEnv) :=
+  borrowChecksSafeNested_of_synthSome (mainChooseSameShrPair_isSome fnEnv)
 
 private theorem chooseSemDagFanout_indep (θ : TySubst)
     (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
@@ -853,8 +814,8 @@ noncomputable def f_sem_choose_mixed_same_reg : FnSem EmptyE :=
 
 private abbrev chooseMixedSameRegSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (m₁ s₁ m₂ s₂ : Int) :
-    LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE) → IProp LLBC.Iris.LLBCS :=
-  fun r => iprop(
+    FnOutcome EmptyE → IProp LLBC.Iris.LLBCS :=
+  fun r => Sum.casesOn r (fun r => iprop(
     ⌜r.1 = .pair (.lit (.int m₁)) (.lit (.int s₁))⌝ ∗
     ∃ b₀ b_pipe₂ b_main₂, ⌜r.2 = [b₀, b_pipe₂, b_main₂]⌝ ∗
       (∀ (w₀ w₁ : Int), wpPure ⊤ (b₀ [.pair (.lit (.int w₀)) (.lit (.int w₁))])
@@ -864,7 +825,8 @@ private abbrev chooseMixedSameRegSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LL
         (b_pipe₂ [.lit (.int p₀), .lit (.int p₁), .lit (.int c₀)])
         (fun outs => iprop(⌜outs = [.lit (.int p₀), .lit (.int p₁)]⌝))) ∗
       (∀ (wx wy : Int), wpPure ⊤ (b_main₂ [.lit (.int wx), .lit (.int wy)])
-        (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝))))
+        (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝)))))
+    (fun _ => iprop(False))
 
 theorem chooseMixedSameReg_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (m₁ s₁ m₂ s₂ : Int) :
@@ -899,18 +861,7 @@ theorem chooseMixedSameReg_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS
           conv => arg 2; arg 3; norm_itree_lhs
           try wp_val
 
-private def chooseMixedBody (f_sem_choose : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
-  cbv_norm_val (initSymWrapITree
-    (SafeFunDecl.ofDecl mainChooseMixedSameRegDecl).toSymbolicFunDecl [0, 2] [] mainMixedΩ₀.abs
-    (((mainMixedB0Res (fun nm => if nm == "choose" then some f_sem_choose else none)).2
-      [mainMixedK1 (mainMixedK2 mainMixedKLast)]).getD
-      (fun _ => ITree.panic)) [])
-
-private theorem chooseMixedBody_eq (f_sem_choose : FnSem EmptyE) :
-    mainChooseMixedSameRegSem (fun nm => if nm == "choose" then some f_sem_choose else none) [] =
-      chooseMixedBody f_sem_choose := rfl
-
+set_option maxRecDepth 2048 in
 private theorem mainChooseMixedSameReg_wp [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS]
     (f_sem_choose : FnSem EmptyE)
     (hwp_choose : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (m₁ s₁ m₂ s₂ : Int),
@@ -921,20 +872,22 @@ private theorem mainChooseMixedSameReg_wp [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainChooseMixedSameRegSem (fun nm => if nm == "choose" then some f_sem_choose else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 142)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 142)) (fun _ => False)⌝)) := by
   istart
-  rw [chooseMixedBody_eq f_sem_choose]
-  dsimp only [chooseMixedBody]
-  step_wp_itree_dag
-  wp_step_later
-  wp_bind
+  unfold mainChooseMixedSameRegSem
+  conv => arg 2; arg 3; congr; · whnf
+  dsimp only [Option.get]
+  step_wp_itree_wp
+  fast_wp_step_later
+  fast_wp_bind
   gen_wp_cont
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
     (Φ₁ := chooseMixedSameRegSpec 10 42 20 99))
-  · iintro %res ⟨%hres, %b₀, %b_pipe₂, %b_main₂, %hbacks, Hb₀, Hb_pipe₂, Hb_main₂⟩
-    rcases res with ⟨rv, bs⟩
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₀, %b_pipe₂, %b_main₂, %hbacks, Hb₀, Hb_pipe₂, Hb_main₂⟩
     dsimp only at hres hbacks; subst hres hbacks hk_wp; dsimp only
-    step_wp_itree_dag; wp_bind; gen_wp_cont
+    step_wp_itree_wp; fast_wp_bind; gen_wp_cont
     ispecialize Hb₀ $$ %(100 : Int) %(42 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List LLBC.DataVal) => iprop(⌜outs = [
@@ -942,12 +895,12 @@ private theorem mainChooseMixedSameReg_wp [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris
         .pair (.lit (.int 20)) (.lit (.int 99)),
         .lit (.int 100)]⌝))) $$ [Hb_pipe₂ Hb_main₂] Hb₀
     iintro %outs₀ %houts₀; subst houts₀ hk_wp; dsimp only
-    step_wp_itree_dag; wp_bind; gen_wp_cont
+    step_wp_itree_wp; fast_wp_bind; gen_wp_cont
     ispecialize Hb_pipe₂ $$ %(100 : Int) %(20 : Int) %(100 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List LLBC.DataVal) => iprop(⌜outs = [.lit (.int 100), .lit (.int 20)]⌝))) $$ [Hb_main₂] Hb_pipe₂
     iintro %outs_p2 %houts_p2; subst houts_p2 hk_wp; dsimp only
-    step_wp_itree_dag; wp_bind; gen_wp_cont
+    step_wp_itree_wp; fast_wp_bind; gen_wp_cont
     ispecialize Hb_main₂ $$ %(100 : Int) %(20 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List LLBC.DataVal) => iprop(⌜outs = [.lit (.int 100), .lit (.int 20)]⌝))) $$ [] Hb_main₂
@@ -984,15 +937,16 @@ noncomputable def f_sem_choose_same_shr_pair : FnSem EmptyE :=
 
 private abbrev chooseSameShrPairSpec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (a b c d : Int) :
-    LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE) → IProp LLBC.Iris.LLBCS :=
-  fun r => iprop(
+    FnOutcome EmptyE → IProp LLBC.Iris.LLBCS :=
+  fun r => Sum.casesOn r (fun r => iprop(
     ⌜r.1 = .pair (.lit (.int a)) (.lit (.int b))⌝ ∗
     ∃ b₀ b_pipe₂ b_main₂, ⌜r.2 = [b₀, b_pipe₂, b_main₂]⌝ ∗
       (∀ (w₀ w₁ : Int), wpPure ⊤ (b₀ [.pair (.lit (.int w₀)) (.lit (.int w₁))])
         (fun outs => iprop(⌜outs = [.pair (.lit (.int w₀)) (.lit (.int w₁)),
           .pair (.lit (.int c)) (.lit (.int d))]⌝))) ∗
       wpPure ⊤ (b_pipe₂ []) (fun outs => iprop(⌜outs = []⌝)) ∗
-      wpPure ⊤ (b_main₂ []) (fun outs => iprop(⌜outs = []⌝)))
+      wpPure ⊤ (b_main₂ []) (fun outs => iprop(⌜outs = []⌝))))
+    (fun _ => iprop(False))
 
 theorem chooseSameShrPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
     (a b c d : Int) :
@@ -1025,17 +979,7 @@ theorem chooseSameShrPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS]
           conv => arg 2; arg 3; norm_itree_lhs
           try wp_val
 
-private def chooseShrBody (f_sem_choose : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
-  cbv_norm_val (initSymWrapITree
-    (SafeFunDecl.ofDecl mainChooseSameShrPairDecl).toSymbolicFunDecl [0, 2] [] mainShrΩ₀.abs
-    (((mainShrB0Res (fun nm => if nm == "choose" then some f_sem_choose else none)).2
-      [mainShrK1 mainShrKLast]).getD (fun _ => ITree.panic)) [])
-
-private theorem chooseShrBody_eq (f_sem_choose : FnSem EmptyE) :
-    mainChooseSameShrPairSem (fun nm => if nm == "choose" then some f_sem_choose else none) [] =
-      chooseShrBody f_sem_choose := rfl
-
+set_option maxRecDepth 2048 in
 private theorem mainChooseSameShrPair_wp [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS]
     (f_sem_choose : FnSem EmptyE)
     (hwp_choose : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (a b c d : Int),
@@ -1046,31 +990,33 @@ private theorem mainChooseSameShrPair_wp [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainChooseSameShrPairSem (fun nm => if nm == "choose" then some f_sem_choose else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 99)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 99)) (fun _ => False)⌝)) := by
   istart
-  rw [chooseShrBody_eq f_sem_choose]
-  dsimp only [chooseShrBody]
-  step_wp_itree_dag
-  wp_step_later
-  wp_bind
+  unfold mainChooseSameShrPairSem
+  conv => arg 2; arg 3; congr; · whnf
+  dsimp only [Option.get]
+  step_wp_itree_wp
+  fast_wp_step_later
+  fast_wp_bind
   gen_wp_cont
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
     (Φ₁ := chooseSameShrPairSpec 40 59 1 2))
-  · iintro %res ⟨%hres, %b₀, %b_pipe₂, %b_main₂, %hbacks, Hb₀, Hb_pipe₂, Hb_main₂⟩
-    rcases res with ⟨rv, bs⟩
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₀, %b_pipe₂, %b_main₂, %hbacks, Hb₀, Hb_pipe₂, Hb_main₂⟩
     dsimp only at hres hbacks; subst hres hbacks hk_wp; dsimp only
-    step_wp_itree_dag; wp_bind; gen_wp_cont
+    step_wp_itree_wp; fast_wp_bind; gen_wp_cont
     ispecialize Hb₀ $$ %(40 : Int) %(59 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List LLBC.DataVal) => iprop(⌜outs = [
         .pair (.lit (.int 40)) (.lit (.int 59)),
         .pair (.lit (.int 1)) (.lit (.int 2))]⌝))) $$ [Hb_pipe₂ Hb_main₂] Hb₀
     iintro %outs₀ %houts₀; subst houts₀ hk_wp; dsimp only
-    step_wp_itree_dag; wp_bind; gen_wp_cont
+    step_wp_itree_wp; fast_wp_bind; gen_wp_cont
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List LLBC.DataVal) => iprop(⌜outs = []⌝))) $$ [Hb_main₂] Hb_pipe₂
     iintro %outs_p2 %houts_p2; subst houts_p2 hk_wp; dsimp only
-    step_wp_itree_dag; wp_bind; gen_wp_cont
+    step_wp_itree_wp; fast_wp_bind; gen_wp_cont
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List LLBC.DataVal) => iprop(⌜outs = []⌝))) $$ [] Hb_main₂
     iintro %outs_m2 %houts_m2; subst houts_m2 hk_wp; dsimp only

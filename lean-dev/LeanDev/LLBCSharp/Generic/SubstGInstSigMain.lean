@@ -600,7 +600,7 @@ private theorem collectOuterOf_static_eq_nil_m {tps : List TyParamDecl}
         collectOuterOf_static_eq_nil_m himp_none hnoImpStatic a hst.2, Bool.and_false]
       rfl
 
-private theorem outerOf_eq_collectNestedOuterRegions_of_ws2 {tps : List TyParamDecl}
+theorem outerOf_eq_collectNestedOuterRegions_of_ws2 {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
     (himp : ∀ tp ∈ tps, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp)
     (himp_none : ∀ tp ∈ tps, tp.noBorrows = true → tp.implicitRegion = none)
@@ -817,7 +817,7 @@ private theorem find?_zip_mem_fst {ids : List LLBCSharp.AbsId} {rs : List LLBC.R
     {p : LLBCSharp.AbsId × LLBC.RegionVar} (h : (ids.zip rs).find? (fun q => q.2 == p.2) = some p) :
     p.1 ∈ ids := (List.of_mem_zip (List.mem_of_find?_eq_some h)).1
 
-private theorem buildCallAbsList_waits_edges_mem (tps : List TyParamDecl)
+theorem buildCallAbsList_waits_edges_mem (tps : List TyParamDecl)
     (regions : List LLBC.RegionVar) (absIds pipeIds mainImpIds : List LLBCSharp.AbsId)
     (paramTys : List GTy) (retTy : GTy)
     (A_in_vals : LLBC.RegionVar → List GVal) (A_in_projs P_in : LLBC.RegionVar → List GAbsProj)
@@ -1768,7 +1768,7 @@ private theorem collectNestedOuterRegions_nil_imp_noNestedAt_noNestBeforeDir (c 
     exact ⟨by simp [SubstInstSig.noNestedAt, hcond, r_in.1],
       by simp [SubstInstSig.noNestBeforeDir, r_in.2]⟩
 
-private theorem collectNestedOuterRegions_nil_imp_noNestBeforeDirList (c : LLBC.RegionVar) :
+theorem collectNestedOuterRegions_nil_imp_noNestBeforeDirList (c : LLBC.RegionVar) :
     ∀ {τs : List LLBCSharp.Ty},
       (∀ τ ∈ τs, τ.collectNestedOuterRegions c = []) →
       (∀ τ ∈ τs, τ.nestedMutShapeOk = true) →
@@ -1782,7 +1782,7 @@ private theorem collectNestedOuterRegions_nil_imp_noNestBeforeDirList (c : LLBC.
       (fun τ' hτ' => hsh τ' (List.mem_cons_of_mem _ hτ'))
     simp [SubstInstSig.noNestBeforeDirList, r₀.1, r₀.2, ih]
 
-private theorem list_eraseDups_eq_nil_iff {α : Type _} [BEq α] [LawfulBEq α] :
+theorem list_eraseDups_eq_nil_iff {α : Type _} [BEq α] [LawfulBEq α] :
     ∀ {xs : List α}, xs.eraseDups = [] → xs = []
   | [], _ => rfl
   | x :: xs, h => by
@@ -1790,7 +1790,7 @@ private theorem list_eraseDups_eq_nil_iff {α : Type _} [BEq α] [LawfulBEq α] 
     have hm : x ∈ (x :: xs).eraseDups := List.mem_eraseDups.mpr List.mem_cons_self
     rw [h] at hm; cases hm
 
-private theorem nestedInnerRegionsOf_nil_imp_collectOuter_nil
+theorem nestedInnerRegionsOf_nil_imp_collectOuter_nil
     {regions_c : List LLBC.RegionVar} {paramTys_c : List LLBCSharp.Ty} {retTy_c : LLBCSharp.Ty}
     (hni : LLBCSharp.nestedInnerRegionsOf regions_c paramTys_c retTy_c = []) :
     ∀ c ∈ regions_c,
@@ -1818,7 +1818,7 @@ private theorem nestedInnerRegionsOf_nil_imp_collectOuter_nil
   rw [List.flatMap_eq_nil_iff] at happ_nil
   exact happ_nil.1 τ_c hτ_c
 
-private theorem preimage_some_of_mem {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem preimage_some_of_mem {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
@@ -1841,7 +1841,7 @@ private theorem preimage_some_of_mem {tps : List TyParamDecl} {fnRegs : List LLB
         (hsc r₀ List.mem_cons_self) (hsc r hr) hc₀ hc
       rw [hreq]
 
-private theorem flatMap_A_in_projs_eq {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem flatMap_A_in_projs_eq {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
@@ -1874,7 +1874,7 @@ private theorem flatMap_A_in_projs_eq {tps : List TyParamDecl} {fnRegs : List LL
     · rw [hc, List.flatMap_cons, List.flatMap_nil, List.append_nil,
         hA_in_projs r hr c (hc ▸ List.mem_cons_self)]
 
-private theorem buildCallAbsList_absIds_mem (tps : List TyParamDecl)
+theorem buildCallAbsList_absIds_mem (tps : List TyParamDecl)
     (regions : List LLBC.RegionVar) (absIds pipeIds mainImpIds : List LLBCSharp.AbsId)
     (paramTys : List GTy) (retTy : GTy)
     (A_in_vals : LLBC.RegionVar → List GVal) (A_in_projs P_in : LLBC.RegionVar → List GAbsProj)
@@ -1918,7 +1918,7 @@ private theorem buildCallAbsList_absIds_mem (tps : List TyParamDecl)
     · exact ⟨hid_pipe, rfl⟩
     · exact ⟨hid_main, rfl⟩
 
-private theorem substGRegionAbs?_fields {tps : List TyParamDecl} {θ : TySubst}
+theorem substGRegionAbs?_fields {tps : List TyParamDecl} {θ : TySubst}
     {keptIds : List LLBCSharp.AbsId} {B : GRegionAbs} {A : LLBCSharp.RegionAbs}
     (h : substGRegionAbs? tps θ keptIds B = some A) :
     A.noPureShr = B.noPureShr ∧ A.childOutTys = [] := by
@@ -1931,7 +1931,7 @@ private theorem substGRegionAbs?_fields {tps : List TyParamDecl} {θ : TySubst}
     rw [List.flatMap_map]
     exact List.flatMap_eq_nil_iff.mpr (fun _ _ => rfl)
 
-private theorem map_childOutTys_zip_eq_replicate (vals : LLBC.RegionVar → List LLBCSharp.Val)
+theorem map_childOutTys_zip_eq_replicate (vals : LLBC.RegionVar → List LLBCSharp.Val)
     (projs : LLBC.RegionVar → List LLBCSharp.AbsProj) (noPureShr : Bool) :
     ∀ {ids : List LLBCSharp.AbsId} {rs : List LLBC.RegionVar},
       ids.length = rs.length →
@@ -1945,7 +1945,7 @@ private theorem map_childOutTys_zip_eq_replicate (vals : LLBC.RegionVar → List
     simp only [List.zip_cons_cons, List.map_cons]
     exact congrArg ([] :: ·) (map_childOutTys_zip_eq_replicate vals projs noPureShr hlen)
 
-private theorem hasSelfNestedMutTys_of_gen {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem hasSelfNestedMutTys_of_gen {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
     (himp : ∀ tp ∈ tps, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp)
     (himp_none : ∀ tp ∈ tps, tp.noBorrows = true → tp.implicitRegion = none)
@@ -1975,7 +1975,7 @@ private theorem hasSelfNestedMutTys_of_gen {tps : List TyParamDecl} {fnRegs : Li
     dsimp only at hτ_c
     rw [hff] at hτ_c; cases hτ_c
 
-private theorem gInstSig_shrValid_subst {tps : List TyParamDecl} {θ : TySubst}
+theorem gInstSig_shrValid_subst {tps : List TyParamDecl} {θ : TySubst}
     {Ω : GState} {argVals : List GVal}
     (her : ErasedAbsEmptyVals tps θ Ω)
     (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ = true →
@@ -2021,7 +2021,7 @@ private theorem gInstSig_disjOut_subst {θ : TySubst}
     · exact Or.inr ⟨r, Or.inr (Or.inl hr)⟩
     · exact Or.inr ⟨r, Or.inr (Or.inr (Or.inr hr))⟩
 
-private theorem gInstSig_substGState_pushAbsList {tps : List TyParamDecl} {θ : TySubst}
+theorem gInstSig_substGState_pushAbsList {tps : List TyParamDecl} {θ : TySubst}
     {Ω : GState}
     (hfreshEdges : ∀ A ∈ Ω.abs, ∀ id ∈ A.waitsOn ++ A.edgeOutIds, ¬ Ω.FreshAbsId id)
     {regions : List LLBC.RegionVar} {absIds pipeIds mainImpIds : List LLBCSharp.AbsId}
@@ -2145,7 +2145,7 @@ private theorem buildCallAbsList_append_mkStaticOutGAbs_filterMap {tps : List Ty
       list_filter_congr_mem fun aid hid => hcont_eq aid (Or.inr hid)
     rw [hwaits_eq, hedges_eq]
 
-private theorem flatMap_mapRegion_containsStatic_false_m {tps : List TyParamDecl}
+theorem flatMap_mapRegion_containsStatic_false_m {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
     {regions : List LLBC.RegionVar}
     (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false)
@@ -2171,7 +2171,7 @@ private theorem flatMap_mapRegion_containsStatic_false_m {tps : List TyParamDecl
       rw [bne_iff_ne] at hne
       exact hne himp_eq
 
-private theorem not_isStatic_of_mem_callAbs_filterMap {tps : List TyParamDecl}
+theorem not_isStatic_of_mem_callAbs_filterMap {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubst tps fnRegs θ)
     {regions : List LLBC.RegionVar}
     (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false)

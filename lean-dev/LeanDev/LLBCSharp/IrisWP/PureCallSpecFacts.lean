@@ -2036,6 +2036,41 @@ theorem FinalSym.lookup?_other {fd : FunDecl} {absIds : List AbsId}
     Ω₁ (.var x) = none := by
   cases hfinal <;> exact FunDecl.finalSymState_other hret hp hl _ _
 
+theorem FinalSymPanic.lookup?_retVar_bot {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω₁ : State}
+    (hfinal : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁) :
+    Ω₁ (.var fd.retVar) = some (.bot fd.retTy) := by
+  cases hfinal <;> exact FunDecl.finalSymState_retVar fd (.bot fd.retTy) _
+
+theorem FinalSymPanic.lookup?_param_bot {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
+    (hinit : InitSym fd absIds A_ext paramVals Ω₀)
+    (hfinal : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁)
+    {x : LLBC.Var} {τ : Ty} (hmem : (x, τ) ∈ fd.params) :
+    Ω₁ (.var x) = some (.bot τ) := by
+  cases hfinal <;> exact FunDecl.finalSymState_param_bot (InitSym.nodup_vars hinit) hmem _ _
+
+theorem FinalSymPanic.lookup?_local_bot {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
+    (hinit : InitSym fd absIds A_ext paramVals Ω₀)
+    (hfinal : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁)
+    {x : LLBC.Var} {τ : Ty} (hmem : (x, τ) ∈ fd.locals) :
+    Ω₁ (.var x) = some (.bot τ) := by
+  cases hfinal <;> exact FunDecl.finalSymState_local_bot (InitSym.nodup_vars hinit) hmem _ _
+
+theorem FinalSymPanic.lookup?_unnamed_none {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω₁ : State}
+    (hfinal : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁) (u : Unnamed) :
+    Ω₁ (.unnamed u) = none := by
+  cases hfinal <;> exact FunDecl.finalSymState_unnamed_none fd _ _ u
+
+theorem FinalSymPanic.lookup?_other {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω₁ : State}
+    (hfinal : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁) {x : LLBC.Var}
+    (hret : x ≠ fd.retVar) (hp : x ∉ fd.params.map Prod.fst) (hl : x ∉ fd.locals.map Prod.fst) :
+    Ω₁ (.var x) = none := by
+  cases hfinal <;> exact FunDecl.finalSymState_other hret hp hl _ _
+
 private theorem lookupRegionAbsId?_mem_inj :
     ∀ {ids : List AbsId} {rs : List RegionVar},
       ids.length = rs.length → ids.Nodup → rs.Nodup →
@@ -2662,10 +2697,108 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ hself hndReg hlen hlenPipe hndAbs
       hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hws2 hord pipeChildTys outerEdgeTys noPureShr
       staticId hsd hsf hns hps hrs =>
-    exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, outerEdgeTys,
+      exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, outerEdgeTys,
       noPureShr, staticId, hself, hndReg, hlen, hlenPipe, hndAbs,
       hf, ht, hin, hA_in_vals, hout, hshr, hdisj, hpart, hopaque, hws2, hord,
       hsd, hsf, hns, hps, hrs, rfl⟩
+
+theorem InstSigPanic.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
+    {argVals : List Val} {retTy : Ty} {As_panic : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As_panic) :
+    (As_panic.map RegionAbs.absId).Nodup := by
+  cases hinst with
+  | @mk A_in absIds hlen hnodupAbs _ _ _ _ _ _ _ noPureShr _ _ _ =>
+    have hmap : (((absIds.zip regions).map (fun (id, ρ) =>
+        ({ absId := id, regions := [ρ],
+           vals := (A_in ρ).1, projs := (A_in ρ).2, noPureShr := noPureShr } : RegionAbs))).map
+        RegionAbs.absId) = absIds := by
+      rw [List.map_map]
+      exact map_fst_zip_eq_left hlen
+    rw [hmap]; exact hnodupAbs
+  | @mkNested _ _ _ _ absIds pipeIds _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ pipeChildTys noPureShr _ _ _ =>
+    exact buildNestedAbsList_absId_nodup regions _ absIds pipeIds _ _ _ _ _
+      hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys (fun _ _ => []) noPureShr
+
+theorem InstSigPanic.freshAbs {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As_panic : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As_panic) :
+    ∀ A ∈ As_panic, Ω.FreshAbsId A.absId := by
+  cases hinst with
+  | mk _ _ hfresh _ _ _ _ _ _ _ _ _ _ =>
+    intro A hA
+    rcases List.mem_map.mp hA with ⟨⟨id, ρ⟩, hz, rfl⟩
+    exact hfresh id (List.of_mem_zip hz).1
+  | @mkNested _ _ _ _ absIds pipeIds _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ pipeChildTys noPureShr _ _ _ =>
+    intro A hA
+    exact hfresh A.absId (buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
+      (outerEdgeTys := fun _ _ => []) (noPureShr := noPureShr) hlen hlenPipe hndAbs hndReg
+      (list_nodup_filter _ hndReg) hA)
+
+theorem InstSigPanic.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
+    {argVals : List Val} {retTy : Ty} {As_panic : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As_panic)
+    (hnested : nestedInnerRegionsOf regions paramTys retTy = []) :
+    ∃ (absIds : List AbsId) (A_in : RegionVar → List Val × List AbsProj) (noPureShr : Bool),
+      absIds.length = regions.length ∧ absIds.Nodup ∧
+      (∀ id ∈ absIds, Ω.FreshAbsId id) ∧
+      WellTypedArgs Ω regions argVals paramTys ∧
+      (∀ ρ ∈ regions, ProjInputs Ω ρ argVals paramTys (A_in ρ).1 (A_in ρ).2) ∧
+      (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
+        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) ∧
+      InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
+      regions.contains staticRegion = Bool.false ∧
+      paramTys.all Ty.staticShapeOk = Bool.true ∧
+      retTy.staticShapeOk = Bool.true ∧
+      As_panic = (absIds.zip regions).map (fun (id, ρ) =>
+        { absId := id
+          regions := [ρ]
+          vals := (A_in ρ).1
+          projs := (A_in ρ).2
+          noPureShr := noPureShr }) := by
+  cases hinst with
+  | @mk A_in absIds hlen hnd hf ht hin hshr hpart _ _ noPureShr hns hps hrs =>
+    exact ⟨absIds, A_in, noPureShr, hlen, hnd, hf, ht, hin, hshr, hpart, hns, hps, hrs, rfl⟩
+  | mkNested hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    exact False.elim (hne hnested)
+
+theorem InstSigPanic.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
+    {argVals : List Val} {retTy : Ty} {As_panic : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As_panic)
+    (hnested : nestedInnerRegionsOf regions paramTys retTy ≠ []) :
+    ∃ (absIds pipeIds : List AbsId) (A_in : RegionVar → List Val × List AbsProj)
+      (A_in_dir A_in_nest : RegionVar → List Val) (P_in : RegionVar → List AbsProj)
+      (pipeChildTys : RegionVar → List DataTy) (noPureShr : Bool),
+      hasSelfNestedMutTys paramTys retTy = Bool.false ∧
+      regions.Nodup ∧
+      absIds.length = regions.length ∧
+      pipeIds.length = (nestedInnerRegionsOf regions paramTys retTy).length ∧
+      (absIds ++ pipeIds).Nodup ∧
+      (∀ id ∈ absIds ++ pipeIds, Ω.FreshAbsId id) ∧
+      WellTypedArgsNested Ω regions argVals paramTys ∧
+      (∀ ρ ∈ regions, ProjInputsNested Ω ρ argVals paramTys
+        (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ)) ∧
+      (∀ ρ ∈ regions, (A_in ρ).1 = A_in_dir ρ ++ A_in_nest ρ) ∧
+      (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
+        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) ∧
+      InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
+      wellShapedNested2Sig regions paramTys retTy = Bool.true ∧
+      nestedArgMutOrderOk regions argVals paramTys = Bool.true ∧
+      regions.contains staticRegion = Bool.false ∧
+      paramTys.all Ty.staticShapeOk = Bool.true ∧
+      retTy.staticShapeOk = Bool.true ∧
+      As_panic = buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
+        (outerRegionsOfInnerTys paramTys retTy)
+        (fun _ => []) P_in
+        (fun ρ => (A_in ρ).1) (fun ρ => (A_in ρ).2)
+        pipeChildTys (fun _ _ => []) noPureShr := by
+  cases hinst with
+  | mk _ _ _ _ _ _ _ hnil _ _ _ _ _ =>
+    exact False.elim (hnested hnil)
+  | @mkNested A_in A_in_dir A_in_nest P_in absIds pipeIds _ hself hndReg hlen hlenPipe hndAbs
+      hf ht hin hA_in_vals hshr hpart hws2 hord pipeChildTys noPureShr hns hps hrs =>
+    exact ⟨absIds, pipeIds, A_in, A_in_dir, A_in_nest, P_in, pipeChildTys, noPureShr,
+      hself, hndReg, hlen, hlenPipe, hndAbs, hf, ht, hin, hA_in_vals, hshr, hpart,
+      hws2, hord, hns, hps, hrs, rfl⟩
 
 /-! ## 4. `BorrowChecksSem` & `BorrowChecksITree` Region Compatibility -/
 
@@ -2679,6 +2812,12 @@ theorem BorrowChecksSem.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
 theorem BorrowChecksITree.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
     {fnEnv : FnEnv E} {fd : FunDecl} {f_lean : FnLean E fd}
     (hbc : BorrowChecksITree prog fnEnv fd f_lean) :
+    fd.regionsStaticWF = Bool.true :=
+  BorrowChecksSem.fd_sig hbc
+
+theorem BorrowChecksITreePanic.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
+    {fnEnv : FnEnv E} {fd : FunDecl} {f_lean : FnLeanPanic E fd}
+    (hbc : BorrowChecksITreePanic prog fnEnv fd f_lean) :
     fd.regionsStaticWF = Bool.true :=
   BorrowChecksSem.fd_sig hbc
 

@@ -332,7 +332,7 @@ private theorem boxLeakMut_emitBack :
   rfl
 
 /-- Shared PL + Iris Stage 1b soundness proof for `box_leak_mut` parameterized over a
-    (later-guarded) ITree WP `▷ wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree`. -/
+    (later-guarded) ITree WP `▷ wpMWithFail E i.Φ_fail (f_sem i.arg_hvs) i.Ψ_itree`. -/
 private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [HasMagicSpecs GF Eff]
     (γt : LLBC.ThreadId) (E : CoPset)
@@ -362,7 +362,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
         ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
           ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) ∗
         rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-        ▷ wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree) -∗
+        ▷ wpMWithFail E i.Φ_fail (f_sem i.arg_hvs) i.Ψ_itree) -∗
       (retBlock ↦sz boxLeakMutPLDecl.retSz) -∗
       (⟨retBlock, 0⟩ ↦slice (List.replicate boxLeakMutPLDecl.retSz .bot)) -∗
       PL.Iris.ownBlocks (paramBlocks.zip i.arg_pls ++
@@ -379,7 +379,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
     have h := i.hlen_pls; rw [hi_fd] at h; exact h
   have hlen_llbc1 : i.arg_llbcs.length = 1 := by rw [hi_fd] at hlen_llbc; exact hlen_llbc
   have hlen_hvs1 : i.arg_hvs.length = 1 := by rw [hi_fd] at hlen_hvs; exact hlen_hvs
-  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_panic, Ψ_itree⟩
+  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_fail, Ψ_itree⟩
   dsimp only at hi_fn hi_fd hlen_pls1 hlen_llbc1 hlen_hvs1 htm_args hlen_p ⊢
   subst hi_fd
   rcases arg_pls with _ | ⟨vs_in, _ | _⟩ <;> try (simp at hlen_pls1; done)
@@ -419,19 +419,20 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   have hsem_eq :
       (wrapFnToSemNested boxLeakMutSig.toSymbolicStub (boxLeakMutCore (Eff := Eff))
         [.lit (.int n_y)]) =
-      ITree.ret (.lit (.int n_y),
+      ITree.ret (.inl (.lit (.int n_y),
         [wrapBackClosure [.int] [.int] (fun x => pure x),
          wrapBackClosure [.int] [.int] (fun x => pure x),
-         wrapBackClosure [.int] [.int] (fun x => pure x)]) := by
+         wrapBackClosure [.int] [.int] (fun x => pure x)])) := by
     dsimp only [wrapFnToSemNested, boxLeakMutCore, boxLeakMutStub]
     rw [show ofDataTuple (boxLeakMutSig.toSymbolicStub.params.map Prod.snd) [.lit (.int n_y)] =
-        some n_y from rfl]
-    dsimp only
+        some n_y from rfl,
+      show boxLeakMutSig.toSymbolicStub.hasNonStaticMutSignature = Bool.true from rfl]
+    dsimp only [↓reduceIte]
     erw [LeanDev.ITree.bind_ret]
     rfl
   irevert Hwp
-  dsimp only [boxLeakMutSem, wpMWith]
-  erw [hsem_eq, wpWith_ret]
+  dsimp only [boxLeakMutSem, wpMWithFail]
+  erw [hsem_eq, wpWithFail_ret]
   iintro HΨ
   imod (LLBC.Iris.loanAddrTok_alloc ⟨bi, 0⟩) with ⟨%ℓ_b, #Haddr_b⟩
   imod (Iris.ghost_map_alloc_empty
@@ -520,8 +521,8 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
               wrapBackClosure_toDataTupleD]
             erw [LeanDev.ITree.bind_ret]
           irevert Hwp_b
-          dsimp only [wpMWith]
-          erw [hb_ret, wpWith_ret]
+          dsimp only [wpMWithFail]
+          erw [hb_ret, wpWithFail_ret]
           iintro HΨ_b
           imod HΨ_b with HΨ_b'
           imod (Iris.ghost_map_insert_persist
@@ -598,8 +599,8 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
                 wrapBackClosure_toDataTupleD]
               erw [LeanDev.ITree.bind_ret]
             irevert Hwp_p
-            dsimp only [wpMWith]
-            erw [hp_ret, wpWith_ret]
+            dsimp only [wpMWithFail]
+            erw [hp_ret, wpWithFail_ret]
             iintro HΨ_p
             imod HΨ_p with HΨ_p'
             imodintro
@@ -676,8 +677,8 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
                 wrapBackClosure_toDataTupleD]
               erw [LeanDev.ITree.bind_ret]
             irevert Hwp_m
-            dsimp only [wpMWith]
-            erw [hm_ret, wpWith_ret]
+            dsimp only [wpMWithFail]
+            erw [hm_ret, wpWithFail_ret]
             iintro HΨ_m
             imod HΨ_m with HΨ_m'
             imodintro

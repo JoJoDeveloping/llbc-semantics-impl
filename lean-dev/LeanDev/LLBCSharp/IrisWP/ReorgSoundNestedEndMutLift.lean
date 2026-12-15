@@ -793,7 +793,7 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
     {γt : LLBC.ThreadId} {M : CoPset} {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     {Ω Ω₁ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ))
     (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v))
@@ -804,10 +804,10 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
     (hr_eq : h_loan.root = h_borrow.root) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   have hdisj : h_loan.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
     · exfalso; rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, _, rfl⟩
@@ -915,10 +915,10 @@ private theorem endMutBorrow_nonAbs_same_nested_sound
         hsz_llbc hsz_bot hns_l hns_b) $$ Hpt₀
     let ρ' := ρ.setVar (identKey id₀) hv_upd
     have hupd_val : holeUpdateData? ρ.vars h_loan hv_v = some (id₀, hv_upd) := holeUpdateData?_eq_dataValUpdate? hr_l hρ_rb hhv_l hvu_l_hv
-    have hwp_eq : LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      exact wpWith_applyReorgEndMutITree_env _ M Φ_panic Ω h_loan h_borrow k ρ hna_loan hf_v hfv_ret hupd_val Φ
+    have hwp_eq : LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      exact wpWithFail_applyReorgEndMutITree_env _ M Φ_fail Ω h_loan h_borrow k ρ hna_loan hf_v hfv_ret hupd_val Φ
     have hsym_ρ : ∀ σ, ρ.vars.lookup? (.sym σ) = ρ'.vars.lookup? (.sym σ) := fun σ => by
       simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, (identKey_ne_sym id₀ σ).symm]
     have hwf' := hwf.preserves_endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
@@ -1014,7 +1014,7 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
     {γt : LLBC.ThreadId} {M : CoPset} {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     {Ω Ω₁ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ))
     (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v))
@@ -1025,10 +1025,10 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true))
     (hr_neq : h_loan.root ≠ h_borrow.root) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   obtain ⟨hlook₁, _, _, _, _, hfind₁, hfind₂⟩ := reorg_endMutBorrow_loanShr hwf.wf.allUniqueAbs
     hwf.uniqueLoanShr hwf.loanShrClean hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ huniq
   have hns_bor : h_borrow.insideSharedValue = Bool.false := insideSharedValue_of_insideBorrowedValue_false hnotInBor
@@ -1128,10 +1128,10 @@ private theorem endMutBorrow_nonAbs_diff_nested_sound
       let fracsEnv' : Ident → FracMap := fun id' =>
         if (id' == id_l) = Bool.true then f_bor.add f_ctx_l else if (id' == id_b) = Bool.true then FracMap.empty.add f_ctx_b else fracsEnv id'
       have hupd_val : holeUpdateData? ρ.vars h_loan hv_v = some (id_l, hv_upd) := holeUpdateData?_eq_dataValUpdate? hr_l hρ_rl hhv_l hvu_l_hv
-      have hwp_eq : LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
-          LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        exact wpWith_applyReorgEndMutITree_env _ M Φ_panic Ω h_loan h_borrow k ρ hna_loan hf_v hfv_ret hupd_val Φ
+      have hwp_eq : LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
+          LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+        exact wpWithFail_applyReorgEndMutITree_env _ M Φ_fail Ω h_loan h_borrow k ρ hna_loan hf_v hfv_ret hupd_val Φ
       have hsym_ρ : ∀ σ, ρ.vars.lookup? (.sym σ) = ρ'.vars.lookup? (.sym σ) := fun σ => by
         simp [ρ', SemEnv.setVar, DataEnv.lookup?_set, (identKey_ne_sym id_l σ).symm]
       have hwf' := hwf.preserves_endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
@@ -1245,7 +1245,7 @@ theorem reorg_endMutBorrow_env_nested_sound
     {γt : LLBC.ThreadId} {M : CoPset} {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     {Ω Ω₁ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ))
     (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v))
@@ -1255,10 +1255,10 @@ theorem reorg_endMutBorrow_env_nested_sound
     (hsize : v.sizeof = τ.sizeof) (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ)
     (hnoPending : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, ¬ (p.isPendingProjBorrows = Bool.true ∧ p.containsLoan ℓ = Bool.true)) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   by_cases hr_eq : h_loan.root = h_borrow.root
   · exact endMutBorrow_nonAbs_same_nested_sound hwf hloan hbor hnotInBor hnotInAbs hna_loan
       hvalid hupd₁ hupd₂ hsize huniq hty hnoPending hr_eq
@@ -1412,7 +1412,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     {Ω Ω₁ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     {A : RegionAbs} {absId : AbsId} {idx : Nat}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ))
     (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v))
@@ -1427,10 +1427,10 @@ theorem reorg_endMutBorrow_abs_nested_sound
     (hroot : h_loan.root = .abs absId idx) (hfindA : Ω.findAbs? absId = some A)
     (hloanChild : ∀ ℓ₁ k, ctx.loanChildSlot? ℓ₁ = some k → ∃ pid cid i, k = .childOut pid cid i) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   obtain ⟨hlook₁, _, _, _, _, hfind₁, hfind₂⟩ := reorg_endMutBorrow_loanShr hwf.wf.allUniqueAbs
     hwf.uniqueLoanShr hwf.loanShrClean hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ huniq
   have hns_bor : h_borrow.insideSharedValue = Bool.false := insideSharedValue_of_insideBorrowedValue_false hnotInBor
@@ -1590,10 +1590,10 @@ theorem reorg_endMutBorrow_abs_nested_sound
         remVals.drop A'.inSlotData.length)
     let ρ' := ρ.setBack absId newBack
     have hback_abs : ρ.getBack absId = some oldBack := hAid ▸ hv_back
-    have hwp_eq : LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      exact wpWith_applyReorgEndMutITree_abs _ M Φ_panic k ρ hf_v hfv_ret hr_l hfindA hloan hbor hupd₁ hupd₂ hfind_A' hback_abs Φ
+    have hwp_eq : LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      exact wpWithFail_applyReorgEndMutITree_abs _ M Φ_fail k ρ hf_v hfv_ret hr_l hfindA hloan hbor hupd₁ hupd₂ hfind_A' hback_abs Φ
     have hsym_ρ : ∀ σ, ρ.vars.lookup? (.sym σ) = ρ'.vars.lookup? (.sym σ) := fun _ => rfl
     have hwf' := hwf.preserves_endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
       (fun _ => hplain) huniq hty hnoPending (fun _ => hnonNestedSlot) hnotStatic (fun σ => (hsym_ρ σ).symm)
@@ -2101,7 +2101,7 @@ theorem reorg_endMutBorrow_nested_sound
     {γt : LLBC.ThreadId} {M : CoPset} {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     {Ω Ω₁ Ω' : State} {ρ : SemEnv Eff} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ))
     (hbor : Ω.lookup h_borrow = some (.borrowMut ℓ v))
@@ -2115,10 +2115,10 @@ theorem reorg_endMutBorrow_nested_sound
     (hnotStatic : h_loan.insideStaticAbs Ω = Bool.false)
     (hctx : UniversalNestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   cases hia : h_loan.insideAbs with
   | false =>
     exact reorg_endMutBorrow_env_nested_sound hwf hloan hbor hnotInBor hnotInAbs hia

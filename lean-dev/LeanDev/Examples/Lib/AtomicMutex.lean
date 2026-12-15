@@ -1207,15 +1207,15 @@ theorem atomicNew_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
   irevert Hwp
   dsimp only [atomicNewFn]
   try erw [cast_eq]
-  erw [MagicSpecs.wpWith_specE_call]
-  have hwp_new : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
-      atomicNewSig.toSymbolicStub res)) =
-      (fun r : Nat => i.Ψ_itree (.adt "AtomicI32" (.nat r), [])) := rfl
+  erw [wpWithFail_specE_call]
+  have hwp_new : (fun res => i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicNewSig.toSymbolicStub res))) =
+      (fun r : Nat => i.Ψ_itree (.inl (.adt "AtomicI32" (.nat r), []))) := rfl
   erw [hwp_new]
   iintro Hwp
   have hdom : (SpecCall.mk "atomic" "new" [.lit (.int args)] none
       (.data (.adt "AtomicI32" .nat))).domain = "atomic" := rfl
-  ihave Hspec := hspec γt _ E (fun r : Nat => i.Ψ_itree (.adt "AtomicI32" (.nat r), [])) hdom $$ Hwp
+  ihave Hspec := hspec γt _ E (fun r : Nat => i.Ψ_itree (.inl (.adt "AtomicI32" (.nat r), []))) hdom $$ Hwp
   irevert Hspec
   dsimp only [atomicMagicSpecs, atomicLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
   erw [show atomicLifeHoare ⟨"atomic", "new", [.lit (.int args)], none, .data (.adt "AtomicI32" .nat)⟩ =
@@ -1286,19 +1286,20 @@ theorem atomicIntoInner_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunct
     iintro ⟨⟨%hvs_a, -⟩, _, %n_phys, %hvs', Hauth, Hpark, Hfrag, Ha_auth⟩
     subst hvs'; subst hvs_a
     irevert Hwp
-    dsimp only [atomicIntoInnerFn]
-    erw [cast_eq, MagicSpecs.wpWith_specE_call]
-    have hwp_ii : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
-        atomicIntoInnerSig.toSymbolicStub res)) =
-        (fun r : Int => i.Ψ_itree (.lit (.int r), [])) := rfl
+    have hfn_ii : atomicIntoInnerFn (cast rfl args) =
+        SpecE.call "atomic" "into_inner" [.adt "AtomicI32" (.nat args)] (.data .int) := rfl
+    erw [hfn_ii, wpWithFail_specE_call]
+    have hwp_ii : (fun res => i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (E := SpecE)
+        atomicIntoInnerSig.toSymbolicStub res))) =
+        (fun r : Int => i.Ψ_itree (.inl (.lit (.int r), []))) := rfl
     erw [hwp_ii]
     iintro Hwp
     have hdom : (SpecCall.mk "atomic" "into_inner"
         [.adt "AtomicI32" (.nat args)] none (.data .int)).domain = "atomic" := rfl
-    ihave Hspec := hspec γt _ E (fun r : Int => i.Ψ_itree (.lit (.int r), [])) hdom $$ Hwp
+    ihave Hspec := hspec γt _ E (fun r : Int => i.Ψ_itree (.inl (.lit (.int r), []))) hdom $$ Hwp
     irevert Hspec
     dsimp only [atomicMagicSpecs, atomicLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-    simp only [or_true, ↓reduceIte]
+    simp only [_root_.or_true, ↓reduceIte]
     erw [show atomicLifeHoare ⟨"atomic", "into_inner", [.adt "AtomicI32" (.nat args)], none, .data .int⟩ =
         { Idx := Int, Pre := fun n => atomicModel args n, Post := fun n (r : Int) => iprop(⌜r = n⌝) } from rfl]
     dsimp only
@@ -1350,16 +1351,17 @@ theorem atomicLoad_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
     ⟨%cid, %γ_sh, %γ_a, %hu_in_eq, #Hcinv_p, Hown_p, #Hcinv_a, Hown_a⟩
   subst hu_in_eq
   irevert Hwp
-  dsimp only [atomicLoadFn]
-  erw [cast_eq, MagicSpecs.wpWith_specE_call]
-  have hwp_ld : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
-      atomicLoadSig.toSymbolicStub res)) =
-      (fun r : Int => i.Ψ_itree (.lit (.int r), [])) := rfl
+  have hfn_ld : atomicLoadFn (cast rfl args) =
+      SpecE.call "atomic" "load" [.adt "AtomicI32" (.nat args)] (.data .int) := rfl
+  erw [hfn_ld, wpWithFail_specE_call]
+  have hwp_ld : (fun res => i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicLoadSig.toSymbolicStub res))) =
+      (fun r : Int => i.Ψ_itree (.inl (.lit (.int r), []))) := rfl
   erw [hwp_ld]
   iintro Hwp
   have hdom : (SpecCall.mk "atomic" "load" [.adt "AtomicI32" (.nat args)] none
       (.data .int)).domain = "atomic" := rfl
-  ihave Hspec := hspec γt _ E (fun r : Int => i.Ψ_itree (.lit (.int r), [])) hdom $$ Hwp
+  ihave Hspec := hspec γt _ E (fun r : Int => i.Ψ_itree (.inl (.lit (.int r), []))) hdom $$ Hwp
   irevert Hspec
   dsimp only [atomicMagicSpecs, atomicOpSpecs, MagicSpecs.ofAtomic]
   erw [show atomicAtomicSpec ⟨"atomic", "load", [.adt "AtomicI32" (.nat args)], none, .data .int⟩ =
@@ -1445,17 +1447,18 @@ theorem atomicStore_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
   icases ownVal_lit_elim γt (.int v_arg) vs_v $$ Hown_v with %hvs_v
   subst hvs_v
   irevert Hwp
-  dsimp only [atomicStoreFn]
-  erw [cast_eq, MagicSpecs.wpWith_specE_call]
-  have hwp_st : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
-      atomicStoreSig.toSymbolicStub res)) =
-      (fun _ : Unit => i.Ψ_itree (.lit .unit, [])) := rfl
+  have hfn_st : atomicStoreFn (cast rfl (aid_arg, v_arg)) =
+      SpecE.call "atomic" "store" [.adt "AtomicI32" (.nat aid_arg), .lit (.int v_arg)] (.data .unit) := rfl
+  erw [hfn_st, wpWithFail_specE_call]
+  have hwp_st : (fun res => i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicStoreSig.toSymbolicStub res))) =
+      (fun _ : Unit => i.Ψ_itree (.inl (.lit .unit, []))) := rfl
   erw [hwp_st]
   iintro Hwp
   have hdom : (SpecCall.mk "atomic" "store"
       [.adt "AtomicI32" (.nat aid_arg), .lit (.int v_arg)] none
       (.data .unit)).domain = "atomic" := rfl
-  ihave Hspec := hspec γt _ E (fun _ : Unit => i.Ψ_itree (.lit .unit, [])) hdom $$ Hwp
+  ihave Hspec := hspec γt _ E (fun _ : Unit => i.Ψ_itree (.inl (.lit .unit, []))) hdom $$ Hwp
   irevert Hspec
   dsimp only [atomicMagicSpecs, atomicOpSpecs, MagicSpecs.ofAtomic]
   erw [show atomicAtomicSpec ⟨"atomic", "store",
@@ -1548,17 +1551,19 @@ theorem atomicCas_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
   icases ownVal_lit_elim γt (.int des_arg) vs_d $$ Hown_d with %hvs_d
   subst hvs_e; subst hvs_d
   irevert Hwp
-  dsimp only [atomicCasFn]
-  erw [cast_eq, MagicSpecs.wpWith_specE_call]
-  have hwp_cas : (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (E := SpecE)
-      atomicCasSig.toSymbolicStub res)) =
-      (fun r : Bool => i.Ψ_itree (.lit (.bool r), [])) := rfl
+  have hfn_cas : atomicCasFn (cast rfl (aid_arg, exp_arg, des_arg)) =
+      SpecE.call "atomic" "cas"
+        [.adt "AtomicI32" (.nat aid_arg), .lit (.int exp_arg), .lit (.int des_arg)] (.data .bool) := rfl
+  erw [hfn_cas, wpWithFail_specE_call]
+  have hwp_cas : (fun res => i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (E := SpecE)
+      atomicCasSig.toSymbolicStub res))) =
+      (fun r : Bool => i.Ψ_itree (.inl (.lit (.bool r), []))) := rfl
   erw [hwp_cas]
   iintro Hwp
   have hdom : (SpecCall.mk "atomic" "cas"
       [.adt "AtomicI32" (.nat aid_arg), .lit (.int exp_arg), .lit (.int des_arg)] none
       (.data .bool)).domain = "atomic" := rfl
-  ihave Hspec := hspec γt _ E (fun r : Bool => i.Ψ_itree (.lit (.bool r), [])) hdom $$ Hwp
+  ihave Hspec := hspec γt _ E (fun r : Bool => i.Ψ_itree (.inl (.lit (.bool r), []))) hdom $$ Hwp
   irevert Hspec
   dsimp only [atomicMagicSpecs, atomicOpSpecs, MagicSpecs.ofAtomic]
   erw [show atomicAtomicSpec ⟨"atomic", "cas",
@@ -1587,7 +1592,7 @@ theorem atomicCas_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
     (Φ := fun v : PL.Iris.RtVal => iprop(∃ b_res : Bool,
       ⌜v = .val [.lit (.int (if b_res then 1 else 0))]⌝ ∗
       CancelableInvariant.own γ_sh q ∗ CancelableInvariant.own γ_a q ∗
-      (|={E}=> i.Ψ_itree (.lit (.bool b_res), []))))) $$ [Hspec Hown_p Hown_a]
+      (|={E}=> i.Ψ_itree (.inl (.lit (.bool b_res), [])))))) $$ [Hspec Hown_p Hown_a]
   · iapply _root_.Iris.twp.fupd_twp
     imod Hspec with Hau
     imodintro
@@ -1733,7 +1738,8 @@ def mutexWithLockPLDecl (τ_Env τ_R : LLBC.Ty) (cbName name : String) : PL.FunD
         (.seq
           (.assign (.var "v_ref") (.rawPtr (.proj (.deref (.var "m")) 1)))
           (.seq
-            (.call (.var "ret") cbName [.copy (.var "v_ref") 1, .copy (.var "env") τ_Env.sizeof])
+            (.call (.var "ret") cbName [.copy (.var "v_ref") 1, .copy (.var "env") τ_Env.sizeof]
+              (onUnwind := .abort))
             (.seq
               (.atomicStore (.copy (.var "m") 1) (.lit (.int 0)))
               .ret))) }
@@ -1742,16 +1748,16 @@ def mutexNewSem : LLBCSharp.FnSem SpecE
   | [hv] =>
     ITree.bind
       (SpecE.call "mutex" "new" [hv] (.data (.adt "Mutex" .nat)))
-      (fun mid => .ret (.adt "Mutex" (.nat mid), []))
-  | _ => ITree.panic
+      (fun mid => .ret (.inl (.adt "Mutex" (.nat mid), [])))
+  | _ => ITree.ub
 
 def mutexIntoInnerSem (τ : LLBC.Ty) : LLBCSharp.FnSem SpecE
   | [LLBC.DataVal.adt "Mutex" (.nat mid)] =>
     let τ_D := LLBC.eraseTyDataLLBC τ
     ITree.bind
       (SpecE.call "mutex" "into_inner" [.adt "Mutex" (.nat mid)] (.data τ_D))
-      (fun r => .ret (LLBC.toDataValD τ_D r, []))
-  | _ => ITree.panic
+      (fun r => .ret (.inl (LLBC.toDataValD τ_D r, [])))
+  | _ => ITree.ub
 
 def mutexWithLockSem (τ τ_Env : LLBC.Ty) (cb_sem : LLBCSharp.FnSem SpecE) :
     LLBCSharp.FnSem SpecE
@@ -1760,8 +1766,8 @@ def mutexWithLockSem (τ τ_Env : LLBC.Ty) (cb_sem : LLBCSharp.FnSem SpecE) :
     ITree.bind
       (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
       (fun hv_val =>
-        ITree.bind (cb_sem [LLBC.toDataValD τ_D hv_val, hv_env])
-          (fun (hv_ret, backs_cb) =>
+        ITree.bind (cb_sem [LLBC.toDataValD τ_D hv_val, hv_env]) fun
+          | .inl (hv_ret, backs_cb) =>
             match backs_cb with
             | back_0 :: backs_env =>
               ITree.bind (back_0 []) (fun outs_0 =>
@@ -1771,14 +1777,15 @@ def mutexWithLockSem (τ τ_Env : LLBC.Ty) (cb_sem : LLBCSharp.FnSem SpecE) :
                     (SpecE.call "mutex" "release"
                       [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
                     (fun _ =>
-                      .ret (hv_ret,
+                      .ret (.inl (hv_ret,
                         if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                           LLBCSharp.IrisWP.unitBackITree :: backs_env
                         else
-                          []))
-                | _ => ITree.panic)
-            | [] => ITree.panic))
-  | _ => ITree.panic
+                          [])))
+                | _ => ITree.ub)
+            | [] => ITree.ub
+          | .inr _ => ITree.abort)
+  | _ => ITree.ub
 
 @[reducible] def mutexNewExtern (τ : LLBC.Ty) (name : String := "mutex_new") : ExternFun SpecE :=
   { sig := mutexNewSig τ name, plDecl := mutexNewPLDecl τ name, fSem := mutexNewSem }
@@ -2266,13 +2273,13 @@ theorem mutexNew_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
     simpa [List.length_replicate] using hlen_ret_vs
   irevert Hwp
   dsimp only [mutexNewSem]
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  erw [MagicSpecs.wpWith_specE_call]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+  erw [wpWithFail_specE_call]
   iintro Hwp
   have hdom : (SpecCall.mk "mutex" "new" [hv_x] none (.data (.adt "Mutex" .nat))).domain =
       "mutex" := rfl
   ihave Hspec := hspec γt _ E
-    (fun r : Nat => wpWith (MSpecs γt) E i.Φ_panic (.ret (.adt "Mutex" (.nat r), [])) i.Ψ_itree)
+    (fun r : Nat => wpWithFail (MSpecs γt) E i.Φ_fail (.ret (.inl (.adt "Mutex" (.nat r), []))) i.Ψ_itree)
     hdom $$ Hwp
   irevert Hspec
   dsimp only [mutexMagicSpecs, mutexLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
@@ -2301,7 +2308,7 @@ theorem mutexNew_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
   imod (mutex_alloc hv_x) with ⟨%mid, Hgh_m, Hmod_m, Hpark_m⟩
   imod Hpost $$ %mid Hmod_m with Hwp_ret
   irevert Hwp_ret
-  rw [LeanDev.ITree.Iris.wpWith_ret]
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
   iintro HΨ
   imod HΨ
   imodintro
@@ -2434,15 +2441,15 @@ theorem mutexIntoInner_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFuncto
               simpa [List.length_replicate] using hlen_v
             irevert Hwp
             dsimp only [mutexIntoInnerSem]
-            erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-            erw [MagicSpecs.wpWith_specE_call]
+            erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+            erw [wpWithFail_specE_call]
             iintro Hwp
             let τ_D := LLBC.eraseTyDataLLBC τ
             have hdom : (SpecCall.mk "mutex" "into_inner"
                 [.adt "Mutex" (.nat mid)] none (.data τ_D)).domain = "mutex" := rfl
             ihave Hspec := hspec γt _ E
               (fun r : LLBC.eraseDataTy τ_D =>
-                wpWith (MSpecs γt) E i.Φ_panic (.ret (LLBC.toDataValD τ_D r, [])) i.Ψ_itree)
+                wpWithFail (MSpecs γt) E i.Φ_fail (.ret (.inl (LLBC.toDataValD τ_D r, []))) i.Ψ_itree)
               hdom $$ Hwp
             irevert Hspec
             dsimp only [mutexMagicSpecs, mutexLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
@@ -2475,7 +2482,7 @@ theorem mutexIntoInner_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFuncto
             obtain ⟨r_raw, hr_eq⟩ := ownPlainValTyLLBC_exists_raw hplain_v
             imod Hpost $$ %r_raw %hr_eq with Hwp_ret
             irevert Hwp_ret
-            rw [LeanDev.ITree.Iris.wpWith_ret]
+            rw [LeanDev.ITree.Iris.wpWithFail_ret]
             iintro HΨ
             imod HΨ
             imodintro
@@ -2620,8 +2627,6 @@ theorem wp_mutex_spin_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
     imod HΦ
     imodintro
     pl_steps
-    iapply PL.Iris.wp_loop_brk_zero
-    iintro !>
     iexists r_raw, v, hv, γt_src
     isplit; · ipureintro; exact ⟨rfl, hplain, hr_eq⟩
     iframe Hbm_c Hbcas_c Ho_lk' Ho_v_keep Ho_m_keep Hpark_keep Hperm_v HΦ
@@ -2638,7 +2643,7 @@ theorem wp_mutex_spin_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
     · simp only [hlk, ↓reduceIte]
       iexact Hbody
     imodintro
-    pl_steps
+    pl_step; pl_step; pl_step; pl_step; pl_step; pl_step
     iapply PL.Iris.wp_loop_cont_zero
     iintro !>
     iapply IH $$ Hbm_c [Hbcas_c] Ho_lk' Ho_v Ho_m Hau
@@ -2755,6 +2760,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
     (ef := mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem) hfind ?_
   intro instGS γt E hsub i _ hfd hlen_ll hlen_hv htm hshr
   letI := instGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
   dsimp only [mutexWithLockExtern, mutexWithLockSig, LLBC.FunSig.toSymbolicStub, List.length]
     at hlen_ll hlen_hv
   have hlen_pls : i.arg_pls.length = 2 := by
@@ -2843,32 +2849,35 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
               intro h; have h1 := τ_R.sizeof_pos
               have h2 := congrArg List.length h; simp at h2; omega
             let τ_D := LLBC.eraseTyDataLLBC τ
+            let K_out : LLBCSharp.FnOutcome SpecE →
+                ITree (BaseE ⊕ₑ SpecE) (LLBCSharp.FnOutcome SpecE) := fun
+              | .inl (hv_ret, backs_cb) =>
+                match backs_cb with
+                | back_0 :: backs_env =>
+                  ITree.bind (back_0 []) (fun outs_0 =>
+                    match outs_0 with
+                    | [hv_val'] =>
+                      ITree.bind
+                        (SpecE.call "mutex" "release"
+                          [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
+                        (fun _ =>
+                          .ret (.inl (hv_ret,
+                            if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
+                              LLBCSharp.IrisWP.unitBackITree :: backs_env
+                            else
+                              [])))
+                    | _ => ITree.ub)
+                | [] => ITree.ub
+              | .inr _ => ITree.abort
             let Φ_after : LLBC.eraseDataTy τ_D → IProp GF := fun hv_val =>
-              LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
-                (ITree.bind (cb_sem [LLBC.toDataValD τ_D hv_val, hv_env])
-                  (fun (hv_ret, backs_cb) =>
-                    match backs_cb with
-                    | back_0 :: backs_env =>
-                      ITree.bind (back_0 []) (fun outs_0 =>
-                        match outs_0 with
-                        | [hv_val'] =>
-                          ITree.bind
-                            (SpecE.call "mutex" "release"
-                              [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
-                            (fun _ =>
-                              .ret (hv_ret,
-                                if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
-                                  LLBCSharp.IrisWP.unitBackITree :: backs_env
-                                else
-                                  []))
-                        | _ => ITree.panic)
-                    | [] => ITree.panic))
+              LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail
+                (ITree.bind (cb_sem [LLBC.toDataValD τ_D hv_val, hv_env]) K_out)
                 i.Ψ_itree
             irevert Hwp
             rw [hhv_eq]
             dsimp only [mutexWithLockExtern, mutexWithLockSem]
-            erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-            erw [MagicSpecs.wpWith_specE_call]
+            erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+            erw [wpWithFail_specE_call]
             iintro Hwp
             have hdom_acq : (SpecCall.mk "mutex" "acquire"
                 [.adt "Mutex" (.nat mid)] none (.data τ_D)).domain = "mutex" := rfl
@@ -2932,26 +2941,9 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 arg_hvs := [hv_v, hv_env]
                 shrArgs := shr_env
                 hlen_pls := rfl
-                Φ_panic := i.Φ_panic
-                Ψ_itree := fun (hv_ret, backs_cb) =>
-                  LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
-                    (match backs_cb with
-                    | back_0 :: backs_env =>
-                      ITree.bind (back_0 []) (fun outs_0 =>
-                        match outs_0 with
-                        | [hv_val'] =>
-                          ITree.bind
-                            (SpecE.call "mutex" "release"
-                              [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
-                            (fun _ =>
-                              .ret (hv_ret,
-                                if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
-                                  LLBCSharp.IrisWP.unitBackITree :: backs_env
-                                else
-                                  []))
-                        | _ => ITree.panic)
-                    | [] => ITree.panic)
-                    i.Ψ_itree }
+                Φ_fail := i.Φ_fail
+                Ψ_itree := fun out =>
+                  LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail (K_out out) i.Ψ_itree }
             ihave HProg := HAll $$ %γt %E []
             · ipureintro; exact hsub
             iunfold LLBCSharp.IrisWP.ProgFnSpecs at HProg
@@ -3016,7 +3008,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 irevert Hwp_cb
                 dsimp only [Φ_after, idx_cb]
                 rw [hr_eq]
-                erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+                erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
                 iintro Hwp_cb
                 iexact Hwp_cb
             irevert Hcb_call
@@ -3029,23 +3021,40 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
               cases eff with
               | panic =>
                 irevert Hpost_cb
-                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb]
-                iintro Hpanic
+                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb, K_out]
+                iintro ⟨%panicBacks, -, Hpanic, -⟩
                 iapply _root_.Iris.fupd_wp
                 imod Hpanic
+                irevert Hpanic
+                rw [LeanDev.ITree.Iris.wpWithFail_abort]
+                iintro Habort
+                imod Habort
                 imodintro
                 rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
                     (.val (.eff .panic)) =
                     (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store (.val (.eff .panic)) from rfl]
                 iapply (PL.Iris.wp_bubble_eff (Ki := .storeR _) rfl)
                 iintro !>
-                dsimp only
-                iintro !>
-                iapply PL.Iris.wp_callWrap_panic
-                iintro !>
+                pl_steps
                 iframe Hth
-                dsimp only
-                imodintro; iexact Hpanic
+                dsimp only [LLBCSharp.IrisWP.funSpecPost]
+                imodintro; iexact Habort
+              | abort =>
+                irevert Hpost_cb
+                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb]
+                iintro Habort
+                iapply _root_.Iris.fupd_wp
+                imod Habort
+                imodintro
+                rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
+                    (.val (.eff .abort)) =
+                    (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store (.val (.eff .abort)) from rfl]
+                iapply (PL.Iris.wp_bubble_eff (Ki := .storeR _) rfl)
+                iintro !>
+                pl_steps
+                iframe Hth
+                dsimp only [LLBCSharp.IrisWP.funSpecPost]
+                imodintro; iexact Habort
               | ret | brk _ | cont _ =>
                 irevert Hpost_cb
                 dsimp only [LLBCSharp.IrisWP.funSpecPost]
@@ -3109,22 +3118,23 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
               iapply _root_.Iris.fupd_wp
               imod Hfupd_tup
               irevert Hfupd_tup
-              erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+              dsimp only [idx_cb, K_out]
+              erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
               iintro Hwp_back0
-              imod Hconc_0_b $$ %(@List.nil LLBC.DataVal) %i.Φ_panic
-                %(fun outs_0 => LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+              imod Hconc_0_b $$ %(@List.nil LLBC.DataVal) %i.Φ_fail
+                %(fun outs_0 => LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail
                   (match outs_0 with
                   | [hv_val'] =>
                     ITree.bind
                       (SpecE.call "mutex" "release"
                         [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
                       (fun _ =>
-                        .ret (hv_ret,
+                        .ret (.inl (hv_ret,
                           if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                             LLBCSharp.IrisWP.unitBackITree :: backs_env
                           else
-                            []))
-                  | _ => ITree.panic)
+                            [])))
+                  | _ => ITree.ub)
                   i.Ψ_itree)
                 %rfl Hwp_back0 [] []
                 with ⟨%retHVs, %hlen_outs, Hwp_rel, Hborr_0, -⟩
@@ -3160,18 +3170,18 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 with ⟨Hfrag_v', Hown_v'⟩
               irevert Hwp_rel
               dsimp only
-              erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-              erw [MagicSpecs.wpWith_specE_call]
+              erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+              erw [wpWithFail_specE_call]
               iintro Hwp_rel
               have hdom_rel : (SpecCall.mk "mutex" "release"
                   [.adt "Mutex" (.nat mid), hv_val'] none (.data .unit)).domain = "mutex" := rfl
               ihave Hspec_rel := hspec γt _ E
-                (fun _ : Unit => LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
-                  (.ret (hv_ret,
+                (fun _ : Unit => LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail
+                  (.ret (.inl (hv_ret,
                     if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
                       LLBCSharp.IrisWP.unitBackITree :: backs_env
                     else
-                      []))
+                      [])))
                   i.Ψ_itree)
                 hdom_rel $$ Hwp_rel
               irevert Hspec_rel
@@ -3187,7 +3197,6 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 rw [List.length_replicate, hlen_ret, sizeof_toSymbolicTy τ_R]
               iapply (PL.Iris.wp_store hne_rep_r hlen_ret_eq.symm) $$ Hret_sl
               iintro !> Hret_sl
-              dsimp only
               pl_steps
               iapply _root_.Iris.wp_atomic
               imod (mutex_cinvs_lk_acc (τ := τ) hsub) $$ Hcinv_lk Hown_lk Hcinv_m Hown_m_keep
@@ -3236,7 +3245,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 repeat (first | iapply _root_.Iris.BI.later_intro | pl_step)
                 ihave Hshr_m_back := Hrepack $$ Hown_lk' Ho_v_full Ho_m_full
                 irevert HΦ_rel
-                rw [LeanDev.ITree.Iris.wpWith_ret]
+                rw [LeanDev.ITree.Iris.wpWithFail_ret]
                 iintro HΦ_rel
                 let u_m_out : LLBC.Val :=
                   .adtShr (mutexSpec τ) (.nat mid)

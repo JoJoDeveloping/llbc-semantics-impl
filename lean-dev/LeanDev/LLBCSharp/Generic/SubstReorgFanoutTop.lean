@@ -2944,6 +2944,7 @@ theorem reorgGen_substFanout_itree_comp {E : Effect} {R : Type}
     reorgITreeM_taintFloorState taintFloor
       (reorgGen_dropStaticLoanMut_fanout_sound tps θ hA hnotImp hregs hprojs hnoImp
         hvals hnoBor hfresh huniq k)
+  | _, _, .dropStaticLoanShr .., _, _, _, hv, _ => False.elim hv
   | _, _, .freezeStatic hlook hnb hna hplain hty hupd hnoBorMut hA hnotImp hregs hprojs hnoImp
       hvals hnoBor hnr huniq hfresh hnoBorRes, her, _, _, _, k =>
     reorgITreeM_taintFloorState taintFloor

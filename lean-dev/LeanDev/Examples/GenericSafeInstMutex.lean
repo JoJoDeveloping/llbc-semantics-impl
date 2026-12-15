@@ -202,6 +202,8 @@ private def stateRelValidBool (tps : List TyParamDecl) (fnRegs : List LLBC.Regio
   | _, _, .dropStaticMut ..
   | _, _, .dropStaticLoanMut ..
   | _, _, .dropStaticShr ..
+  | _, _, .dropStaticLoanShr ..
+  | _, _, .clearStaticAbs ..
   | _, _, .introEmptyAbs .. => false
 
 private theorem validForConcrete_toAbs_nil {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
@@ -253,7 +255,8 @@ private theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List 
     subst h
     exact validForConcrete_toAbs_nil
   | toAbsSymB | mergeAbs | mergeAbsWaits | mergeParentChildWaits
-  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs =>
+  | dropStaticMut | dropStaticLoanMut | dropStaticShr
+  | dropStaticLoanShr | clearStaticAbs | introEmptyAbs =>
     simp [stateRelValidBool] at h
   | substLoan =>
     dsimp only [stateRelValidBool] at h
@@ -370,8 +373,9 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')], p.1 = .panic ∨ ∃ Ω₁', p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
+    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')],
+      (∃ Ω₁_p, p.1 = .panic ∧ Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      ∃ Ω₁', p.1 = .ret ∧ Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
     {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁}
     (hopt : finalHint Ω' = some ⟨Ω₁, hf⟩) :
     synthExitContsFlat (E := E) finalHint θ hinit hexit =
@@ -391,6 +395,7 @@ private def stmtValidBool {tps : List TyParamDecl} {gprog : GProg} {gexterns : L
   | _, _, _, .output .. => true
   | _, _, _, .ret _ => true
   | _, _, _, .panic _ => true
+  | _, _, _, .abort _ => true
   | _, _, _, .brk .. => true
   | _, _, _, .cont .. => true
   | _, _, _, .assign hrv .. => evalRvalMoveTyEqBool hrv
@@ -424,6 +429,7 @@ private def stmtValidBool {tps : List TyParamDecl} {gprog : GProg} {gexterns : L
       | some res => stateRelValidBool tps fnRegs θ res.2.2)
   | _, _, _, .reorg .. => false
   | _, _, _, .callSymbolic .. => false
+  | _, _, _, .callSymbolicWithPanic .. => false
   | _, _, _, .postReorg .. => false
 
 private def contValidBool {tps : List TyParamDecl} {gprog : GProg} {gexterns : List GFunSig}
@@ -450,6 +456,7 @@ private theorem stmtValidBool_sound {tps : List TyParamDecl} {gprog : GProg}
   | _, _, _, .output .., _ => trivial
   | _, _, _, .ret _, _ => trivial
   | _, _, _, .panic _, _ => trivial
+  | _, _, _, .abort _, _ => trivial
   | _, _, _, .brk .., _ => trivial
   | _, _, _, .cont .., _ => trivial
   | _, _, _, .assign hrv .., h => evalRvalMoveTyEqBool_sound hrv h
@@ -507,6 +514,7 @@ private theorem stmtValidBool_sound {tps : List TyParamDecl} {gprog : GProg}
           (stateRelValidBool_sound tps fnRegs θ res.2.2 hc)
   | _, _, _, .reorg .., h => by simp [stmtValidBool] at h
   | _, _, _, .callSymbolic .., h => by simp [stmtValidBool] at h
+  | _, _, _, .callSymbolicWithPanic .., h => by simp [stmtValidBool] at h
   | _, _, _, .postReorg .., h => by simp [stmtValidBool] at h
 
 private theorem contValidBool_sound {tps : List TyParamDecl} {gprog : GProg}
@@ -545,6 +553,7 @@ private theorem idMutex_hbc :
     (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_id_mutexInt) idGenDeriv idFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
+    (hexit_panic_v := fun p hp hpan => by simp only [idGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro p hp hret
   dsimp only [idGenDeriv, GenDeriv.SOf] at hp
   rw [List.mem_singleton] at hp
@@ -557,9 +566,9 @@ private theorem idMutex_hbc :
 private theorem fSemIdMutex_wp {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF]
     (MSpec : MagicSpecs GF SpecE) (mid : Nat)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
-      (∀ backs, Q (.adt "Mutex" (.nat mid), backs)) -∗
+      (∀ backs, Q (.inl (.adt "Mutex" (.nat mid), backs))) -∗
       wpWith MSpec ⊤ iprop(False) (fSemIdMutex [.adt "Mutex" (.nat mid)]) Q := by
   iintro HQ
   unfold fSemIdMutex synthGenFnSemFlat
@@ -602,6 +611,7 @@ private theorem idMutexGuard_hbc :
     (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv (θ_mutexGuardInt 2)
     (funDeclFlatSubstWF_of_bool validTySubst_id_mutexGuardInt) idGenDeriv idFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
+    (hexit_panic_v := fun p hp hpan => by simp only [idGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro p hp hret
   dsimp only [idGenDeriv, GenDeriv.SOf] at hp
   rw [List.mem_singleton] at hp
@@ -614,9 +624,9 @@ private theorem idMutexGuard_hbc :
 private theorem fSemIdMutexGuard_wp {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF]
     (MSpec : MagicSpecs GF SpecE) (mid mgid : Nat)
-    (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
-      (∀ backs, Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs)) -∗
+      (∀ backs, Q (.inl (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs))) -∗
       wpWith MSpec ⊤ iprop(False)
         (fSemIdMutexGuard [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
   iintro HQ
@@ -661,6 +671,7 @@ private theorem swapMutex_hbc :
     (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_swap_mutexInt) swapGenDeriv swapFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
+    (hexit_panic_v := fun p hp hpan => by simp only [swapGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro p hp hret
   dsimp only [swapGenDeriv, GenDeriv.SOf] at hp
   rw [List.mem_singleton] at hp
@@ -676,13 +687,14 @@ private theorem fSemSwapMutex_wp {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       wpWith MSpec ⊤ iprop(False)
         (fSemSwapMutex [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-        (fun r => iprop(
+        (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.adt "Mutex" (.nat mid2)) (.adt "Mutex" (.nat mid1))⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
             (∀ (wx wy : Nat),
               wpWith MSpec ⊤ iprop(False)
                 (back [.adt "Mutex" (.nat wx), .adt "Mutex" (.nat wy)])
-                (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy), .adt "Mutex" (.nat wx)]⌝))))) := by
+                (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy), .adt "Mutex" (.nat wx)]⌝)))))
+          (fun _ => iprop(False))) := by
   istart
   unfold fSemSwapMutex synthGenFnSemFlat
   dsimp only [swapGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
@@ -732,6 +744,7 @@ private theorem fMut2Mutex_hbc :
     (fun _ _ => none) (fun _ _ => none) lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_fMut2_mutexInt) fMut2GenDeriv fMut2FinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
+    (hexit_panic_v := fun p hp hpan => by simp only [fMut2GenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro p hp hret
   dsimp only [fMut2GenDeriv, GenDeriv.SOf] at hp
   rw [List.mem_singleton] at hp
@@ -747,7 +760,7 @@ private theorem fSemFMut2Mutex_wp {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       wpWith MSpec ⊤ iprop(False)
         (fSemFMut2Mutex [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-        (fun r => iprop(
+        (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.adt "Mutex" (.nat mid1)) (.adt "Mutex" (.nat mid2))⌝ ∗
           ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
             (∀ (wx : Nat),
@@ -755,7 +768,8 @@ private theorem fSemFMut2Mutex_wp {hlc : HasLC} {GF : BundledGFunctors}
                 (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wx)]⌝))) ∗
             (∀ (wy : Nat),
               wpWith MSpec ⊤ iprop(False) (b₁ [.adt "Mutex" (.nat wy)])
-                (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy)]⌝))))) := by
+                (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy)]⌝)))))
+          (fun _ => iprop(False))) := by
   istart
   unfold fSemFMut2Mutex synthGenFnSemFlat
   dsimp only [fMut2GenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,
@@ -808,6 +822,7 @@ private theorem chooseMutex_hbc :
     (fun _ _ => none) chooseRelHint lp.toSymbolicProg lp.fnEnv θ_mutexInt
     (funDeclFlatSubstWF_of_bool validTySubst_choose_mutexInt) chooseGenDeriv chooseFinalHint
     (stmtValidBool_sound _ _ _ _ _ _ (by decide)) ?_
+    (hexit_panic_v := fun p hp hpan => by simp only [chooseGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro p hp hret
   dsimp only [chooseGenDeriv, GenDeriv.SOf] at hp
   rw [List.mem_singleton] at hp
@@ -823,12 +838,13 @@ private theorem fSemChooseMutex_wp {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       wpWith MSpec ⊤ iprop(False)
         (fSemChooseMutex [.lit (.bool true), .adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-        (fun r => iprop(
+        (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .adt "Mutex" (.nat mid1)⌝ ∗
           ∃ back, ⌜r.2 = [back]⌝ ∗
             (∀ (w : Nat),
               wpWith MSpec ⊤ iprop(False) (back [.adt "Mutex" (.nat w)])
-                (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat w), .adt "Mutex" (.nat mid2)]⌝))))) := by
+                (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat w), .adt "Mutex" (.nat mid2)]⌝)))))
+          (fun _ => iprop(False))) := by
   istart
   unfold fSemChooseMutex synthGenFnSemFlat
   dsimp only [chooseGenDeriv, GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf,

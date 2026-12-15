@@ -333,14 +333,14 @@ theorem InterpAbsNested.postcompose_out {γt : LLBC.ThreadId} {M : CoPset}
     iexists ls_out'
     isplitl []; · ipureintro; exact hls_out'
     iframe Hbag_out' Hpo Hppo HchOut HexShrOut
-  · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in Hch_in
+  · iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in Hch_in
       HchShrIn Hpmh Hres HextIn HexShrIn Hreq Hraw Hpsh Hpin
     ihave Hfull : (∀ (allIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
         (ls_in : List LLBCSharp.Loan),
         ⌜allIns.length = (A.allInSlotData ctx.edgeChildTys).length ∧
           ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-        LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back allIns) Ψ -∗
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (v_back allIns) Ψ -∗
         absMutLoanInputsNested γt L (regionAbsLoanMutTys A)
           (allIns.take A.numLoansMut) nestedIns -∗
         absProjMutInputs γt S_sym A.projs
@@ -374,7 +374,7 @@ theorem InterpAbsNested.postcompose_out {γt : LLBC.ThreadId} {M : CoPset}
             extraOutsEval ctx A.absId extraOuts (allOuts.drop A.allOutSlotData.length) ∗
             extraShrEval extraShrOuts) $$ [Hboth]
     · iapply BI.and_elim_r; iexact Hboth
-    ihave Hupd := Hfull $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in
+    ihave Hupd := Hfull $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in
       Hch_in HchShrIn Hpmh Hres HextIn HexShrIn Hreq Hraw Hpsh Hpin
     imod Hupd with ⟨%allOuts, %ls_out, %hout_p, HΨ, Hbm, Hpm, Hpp, Hnlr, Hrem, HremShr, Hbag_out, Hpo, HextOut, HexShrOut⟩
     ihave Hnew := Hpost $$ %ls_out %hout_p.2 Hbag_out
@@ -1024,14 +1024,14 @@ theorem OwnAbsEntryNested.congr_ctx_fresh {γt : LLBC.ThreadId} {M : CoPset}
     isplitl []; · ipureintro; exact hls_out
     rw [hppShrOut_eq, hcons_eq, hchShrOut_eq]
     iframe Hbag_out Hpo Hppo HchOut HexShrOut
-  · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in Hch_in
+  · iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in Hch_in
       HchShrIn Hpmh' Hres' HextIn HexShrIn Hreq Hraw' Hpsh' Hpin
     ihave Hfull : (∀ (allIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
         (ls_in : List LLBCSharp.Loan),
         ⌜allIns.length = (A.allInSlotData ctx.edgeChildTys).length ∧
           ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-        LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back allIns) Ψ -∗
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (v_back allIns) Ψ -∗
         absMutLoanInputsNested γt L (regionAbsLoanMutTys A)
           (allIns.take A.numLoansMut) nestedIns -∗
         absProjMutInputs γt S_sym A.projs
@@ -1067,7 +1067,7 @@ theorem OwnAbsEntryNested.congr_ctx_fresh {γt : LLBC.ThreadId} {M : CoPset}
     · iapply BI.and_elim_r; iexact Hboth
     rw [hallIn_eq] at hlen ⊢
     rw [hppIn_eq, hch_abs_eq (fun c hc => hc), hchShrIn_eq (fun c hc => hc), hexIn_eq hex]
-    ihave Hupd := Hfull $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in
+    ihave Hupd := Hfull $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %hlen Hwp Hmut_in Hp_in Hpp_in
       Hch_in HchShrIn Hpmh' Hres' HextIn HexShrIn Hreq Hraw' Hpsh' Hpin
     imod Hupd with ⟨%allOuts, %ls_out, %hout_p, HΨ, Hbm, Hpm, Hpp, Hnlr, Hrem, HremShr, Hbag_out, Hpo, HextOut, HexShrOut⟩
     imodintro
@@ -2161,7 +2161,7 @@ theorem stateRel_reborrowBorrow_nested_sound {γt : LLBC.ThreadId} {M : CoPset} 
     {Ω_l Ω₁ Ω₂ Ω₃ : State} {ρ : SemEnv Eff} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan}
     {v v_keep v_fresh : Val} {splits : List (Loan × Loan)} {absId : AbsId} {regions : List RegionVar}
     {f_v : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
-    {k_r : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {k_r : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
     (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits) (hfreshLoan : Ω_l.FreshLoan ℓ₁)
     (hfreshAbs : Ω_l.FreshAbsId absId)
@@ -2174,13 +2174,13 @@ theorem stateRel_reborrowBorrow_nested_sound {γt : LLBC.ThreadId} {M : CoPset} 
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
     (hnoStaticReg : regions.contains staticRegion = Bool.false) {S_sym_ext : SymCtx} :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (bindValSymsITree v_fresh f_v (fun ρ => k_r (ρ.setBack absId (fun _ => LeanDev.ITree.ITree.ret []))) ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF (Ω₃.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh], projs := [] }) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext (rbFreshCtx ctx absId) (Ω₃.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh], projs := [] }) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ) := by
   let A_new : RegionAbs :=
     { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh], projs := [] }
   let ctx' : NestedResCtx GF := rbFreshCtx ctx absId
@@ -2285,7 +2285,7 @@ theorem stateRel_reborrowBorrow_nested_sound {γt : LLBC.ThreadId} {M : CoPset} 
   have hwp_eq : bindValSymsITree v_fresh f_v
       (fun ρ => k_r (ρ.setBack absId (fun _ => LeanDev.ITree.ITree.ret []))) ρ = k_r ρ' :=
     bindValSymsITree_eq_semEnv hf_ret (rb_srv_valLiveAgree_fresh hpart hev_v)
-  ihave Hwp' : LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ $$ [Hwp]
+  ihave Hwp' : LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ $$ [Hwp]
   · rw [← hwp_eq]; iexact Hwp
   have hfreshP : ∀ ℓ, (ℓ = ℓ₁ ∨ ℓ ∈ splits.map Prod.snd) → ¬ Ω_l.containsLoan ℓ := fun ℓ hℓ => by
     rcases hℓ with rfl | hm

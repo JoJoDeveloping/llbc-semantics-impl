@@ -227,12 +227,14 @@ theorem static_box_leak_mut_adequate :
   · have hwrap :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl staticBoxLeakMutMainDecl)
             static_box_leak_mut_main [] =
-          ITree.bind (static_box_leak_mut_main ()) (fun m => .ret (.lit (.int m), [])) :=
+          ITree.bind (static_box_leak_mut_main ()).catchUnwind (fun
+            | .inl r => .ret (.inl (.lit (.int r), []))
+            | .inr () => .ret (.inr [])) :=
       wrapFnToSem_nil_int_eq rfl rfl HEq.rfl
-    rw [hwrap]; unfold LeanDev.ITree.Iris.wp; rw [wpWith_bind_eq]
-    ihave Hwp := wp_static_box_leak_mut_main (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤)) $$ [] Hwp
-    iintro %r %hr; subst hr; rw [wpWith_ret]; imodintro; ipureintro; rfl
+    rw [hwrap]
+    iapply (wp_bind_catchUnwind_lit_of_wp .int 52 MagicSpecs.empty ⊤ (static_box_leak_mut_main ())
+      (fun _ => rfl))
+    iapply (wp_static_box_leak_mut_main (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
 
 end BoxLeakMutStatic
 
@@ -328,8 +330,66 @@ def smfSymProg : LLBCSharp.Prog :=
   LLBCSharp.toSymbolicProg [makeStaticMutexDecl, staticMutexFreezeMainDecl] ++
     smfExternFuns.map (·.toSymbolicStub)
 
+private theorem noUnwind_cast_itree_sl {α β : Type} {h : α = β} {P : β → Prop}
+    {t : ITree (BaseE ⊕ₑ SpecE) α} (ht : ITree.NoUnwindWith (fun a => P (cast h a)) t) :
+    ITree.NoUnwindWith P (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h) t) := by
+  subst h; exact ht
+
+def slMutexNewIntFn : Int → ITree (BaseE ⊕ₑ SpecE) Nat :=
+  mutex3NewFnOf .int "mutex_new"
+
+theorem slMutexNewIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind slMutexNewIntFn := by
+  intro x
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, slMutexNewIntFn, mutex3NewFnOf,
+    mutex3NewCore, SpecE.call]
+  apply noUnwind_cast_itree_sl (h := rfl)
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def slMutexLockIntFn :
+    LLBCSharp.FnLean SpecE (mutexLockSigOf .int "mutex_lock").toSymbolicStub :=
+  mutex3LockFnOf .int rfl "mutex_lock"
+
+theorem slMutexLockIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind slMutexLockIntFn := by
+  intro mid
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, slMutexLockIntFn, mutex3LockFnOf,
+    mutex3LockCore, SpecE.call]
+  apply noUnwind_cast_itree_sl (h := rfl)
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => ?_
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def slGuardDerefIntFn :
+    LLBCSharp.FnLean SpecE (guardDerefSigOf .int "guard_deref").toSymbolicStub :=
+  guardDerefFnOf .int rfl "guard_deref"
+
+theorem slGuardDerefIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind slGuardDerefIntFn := by
+  intro mg
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, slGuardDerefIntFn, guardDerefFnOf,
+    guardDerefCore, SpecE.call]
+  apply noUnwind_cast_itree_sl (h := rfl)
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => LLBCSharp.noUnwindWith_ret trivial
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def slGuardDropIntFn :
+    LLBCSharp.FnLean SpecE (guardDropSigOf .int "guard_drop").toSymbolicStub :=
+  guardDropFnOf .int rfl "guard_drop"
+
+theorem slGuardDropIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind slGuardDropIntFn := by
+  intro mg
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, slGuardDropIntFn, guardDropFnOf,
+    guardDropCore, SpecE.call]
+  apply noUnwind_cast_itree_sl (h := rfl)
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => ?_
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
 #compile_llbc (eff := SpecE)
-  (fnEnv := smfExternFnEnv)
+  (fnEnv := LLBCSharp.buildFnEnv
+    [ ("mutex_new", LLBCSharp.wrapFnToSem (mutexNewSigOf .int "mutex_new").toSymbolicStub slMutexNewIntFn),
+      ("mutex_lock", LLBCSharp.wrapFnToSem _ slMutexLockIntFn),
+      ("guard_deref", LLBCSharp.wrapFnToSem _ slGuardDerefIntFn),
+      ("guard_drop", LLBCSharp.wrapFnToSem _ slGuardDropIntFn) ]
+    smfExternFnEnv)
   smfSymProg
   (LLBCSharp.toSymbolicFunDecl makeStaticMutexDecl)
 
@@ -340,7 +400,14 @@ noncomputable def smfHelperFnEnv : LLBCSharp.FnEnv SpecE :=
     smfExternFnEnv
 
 #compile_llbc (eff := SpecE)
-  (fnEnv := smfHelperFnEnv)
+  (fnEnv := LLBCSharp.buildFnEnv
+    [ ("make_static_mutex",
+        LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl makeStaticMutexDecl) make_static_mutex),
+      ("mutex_new", LLBCSharp.wrapFnToSem (mutexNewSigOf .int "mutex_new").toSymbolicStub slMutexNewIntFn),
+      ("mutex_lock", LLBCSharp.wrapFnToSem _ slMutexLockIntFn),
+      ("guard_deref", LLBCSharp.wrapFnToSem _ slGuardDerefIntFn),
+      ("guard_drop", LLBCSharp.wrapFnToSem _ slGuardDropIntFn) ]
+    smfExternFnEnv)
   smfSymProg
   (LLBCSharp.toSymbolicFunDecl staticMutexFreezeMainDecl)
 
@@ -452,6 +519,19 @@ private theorem wp_mutex3_lock_exit_trigger {hlc : HasLC} {GF : BundledGFunctors
   · iintro %_ ⟨Hmod, Hlf'⟩
     imod Hmask; imodintro; iframe Hmod Hlf'
 
+local macro "sl_steps" : tactic =>
+  `(tactic|
+    (try (dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWith, LeanDev.ITree.Iris.wpWithFail,
+           LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpPure, LeanDev.ITree.Iris.wpPureWithFail];
+          wp_pures);
+     try simp only [↓reduceIte];
+     repeat (
+       wp_later;
+       imodintro;
+       (first | iapply _root_.Iris.BI.later_intro | inext);
+       try wp_pures;
+       try simp only [↓reduceIte])))
+
 private theorem wp_static_mutex_freeze_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] (γt : LLBC.ThreadId) :
     ⊢@{IProp GF} wp (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
@@ -470,12 +550,13 @@ private theorem wp_static_mutex_freeze_main {hlc : HasLC} {GF : BundledGFunctors
       (LLBCSharp.eraseTyData (toSymbolicTy .int))⌝ $$ []
   · ipureintro; exact hdt_lit 42
   unfold LeanDev.ITree.Iris.wp
-  dsimp only [static_mutex_freeze_main, make_static_mutex]
-  itree_steps
+  dsimp only [static_mutex_freeze_main, make_static_mutex, slMutexNewIntFn, mutex3NewFnOf,
+    mutex3NewCore, SpecE.call]
+  sl_steps
   wp_bind
   wp_apply (wp_mutex3_new_trigger hm .int (10 : Int)) $$ Hdt10
   iintro %mid ⟨Hmod, Hlf⟩
-  itree_steps
+  sl_steps
   -- Lock #1
   wp_bind
   wp_apply (wp_mutex3_lock_enter_trigger hm .int mid (LLBCSharp.toDataVal (toSymbolicTy .int) (10 : Int))) $$ Hdt10 Hmod Hlf
@@ -483,36 +564,36 @@ private theorem wp_static_mutex_freeze_main {hlc : HasLC} {GF : BundledGFunctors
   have hhv_ze1 : LLBCSharp.toDataVal (toSymbolicTy .int)
       (dataToEraseTy (toSymbolicTy .int) ze1) = .lit (.int 10) := by
     rw [toDataVal_dataToEraseTy]; exact hze1
-  itree_steps
+  sl_steps
   rw [hhv_ze1]
   wp_bind
   wp_apply (wp_mutexguard_new_trigger hm .int mid (.lit (.int 10)))
   iintro %p1 ⟨%hp1, Hmg1, Htok1⟩
   rcases p1 with ⟨mid1, mgid1⟩; dsimp only at hp1; rw [hp1]
-  itree_steps
+  sl_steps
   wp_bind
   wp_apply (wp_guard_mut_enter_trigger hm .int mid mgid1 (.lit (.int 10))) $$ Hmg1
   iintro %z1 %hz1
   have hz1_val : dataToEraseTy (toSymbolicTy .int) z1 = (10 : Int) :=
     int_eq_of_toDataValD_eq hz1
-  itree_steps
+  sl_steps
   rw [hz1_val]
   wp_bind
   wp_apply (wp_guard_mut_exit_trigger hm mid mgid1 (.lit (.int 22)))
   iintro %_ Hmg1'
-  itree_steps
+  sl_steps
   wp_bind
   wp_apply (wp_guard_drop_call_trigger hm .int mid mgid1 (.lit (.int 22))) $$ Hmg1' Htok1
   iintro %zd1 %hzd1
   have hhv_zd1 : LLBCSharp.toDataVal (toSymbolicTy .int)
       (dataToEraseTy (toSymbolicTy .int) zd1) = .lit (.int 22) := by
     rw [toDataVal_dataToEraseTy]; exact hzd1
-  itree_steps
+  sl_steps
   rw [hhv_zd1]
   wp_bind
   wp_apply (wp_mutex3_lock_exit_trigger hm .int mid (.lit (.int 22))) $$ Hdt22 Hlf1
   iintro %_ ⟨Hmod22, Hlf22⟩
-  itree_steps
+  sl_steps
   -- Lock #2
   wp_bind
   wp_apply (wp_mutex3_lock_enter_trigger hm .int mid (.lit (.int 22))) $$ Hdt22 Hmod22 Hlf22
@@ -520,45 +601,45 @@ private theorem wp_static_mutex_freeze_main {hlc : HasLC} {GF : BundledGFunctors
   have hhv_ze2 : LLBCSharp.toDataVal (toSymbolicTy .int)
       (dataToEraseTy (toSymbolicTy .int) ze2) = .lit (.int 22) := by
     rw [toDataVal_dataToEraseTy]; exact hze2
-  itree_steps
+  sl_steps
   rw [hhv_ze2]
   wp_bind
   wp_apply (wp_mutexguard_new_trigger hm .int mid (.lit (.int 22)))
   iintro %p2 ⟨%hp2, Hmg2, Htok2⟩
   rcases p2 with ⟨mid2, mgid2⟩; dsimp only at hp2; rw [hp2]
-  itree_steps
+  sl_steps
   wp_bind
   wp_apply (wp_guard_mut_enter_trigger hm .int mid mgid2 (.lit (.int 22))) $$ Hmg2
   iintro %z2 %hz2
   have hz2_val : dataToEraseTy (toSymbolicTy .int) z2 = (22 : Int) :=
     int_eq_of_toDataValD_eq hz2
-  itree_steps
+  sl_steps
   rw [hz2_val]
   wp_bind
   wp_apply (wp_guard_mut_exit_trigger hm mid mgid2 (.lit (.int 42)))
   iintro %_ Hmg2'
-  itree_steps
+  sl_steps
   wp_bind
   wp_apply (wp_guard_deref_call_trigger hm .int mid mgid2 (.lit (.int 42))) $$ Hmg2'
   iintro %zd ⟨%hzd, Hmg2''⟩
   have hzd_val : dataToEraseTy (toSymbolicTy .int) zd = (42 : Int) :=
     int_eq_of_toDataValD_eq hzd
-  itree_steps
+  sl_steps
   wp_bind
   wp_apply (wp_guard_drop_call_trigger hm .int mid mgid2 (.lit (.int 42))) $$ Hmg2'' Htok2
   iintro %zd2 %hzd2
   have hhv_zd2 : LLBCSharp.toDataVal (toSymbolicTy .int)
       (dataToEraseTy (toSymbolicTy .int) zd2) = .lit (.int 42) := by
     rw [UnsafeCellLib.toDataVal_dataToEraseTy]; exact hzd2
-  itree_steps
+  sl_steps
   rw [hhv_zd2]
   wp_bind
   wp_apply (wp_mutex3_lock_exit_trigger hm .int mid (.lit (.int 42))) $$ Hdt42 Hlf2
   iintro %_ _
   rw [hzd_val]
   simp only [↓reduceIte]
-  itree_steps
-  ipureintro; trivial
+  erw [wpWithAbort_ret]
+  imodintro; ipureintro; trivial
 
 /-- Flagship 2: End-to-end Iris `.NotStuck` `PL` adequacy for `static_mutex_freeze_main`,
     verifying concrete return value `.val [.lit (.int 42)]`. -/
@@ -617,12 +698,14 @@ theorem static_mutex_freeze_adequate :
   · have hwrap :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl staticMutexFreezeMainDecl)
             static_mutex_freeze_main [] =
-          ITree.bind (static_mutex_freeze_main ()) (fun m => .ret (.lit (.int m), [])) :=
+          ITree.bind (static_mutex_freeze_main ()).catchUnwind (fun
+            | .inl r => .ret (.inl (.lit (.int r), []))
+            | .inr () => .ret (.inr [])) :=
       wrapFnToSem_nil_int_eq rfl rfl HEq.rfl
-    rw [hwrap]; unfold LeanDev.ITree.Iris.wp; rw [wpWith_bind_eq]
-    ihave Hwp := wp_static_mutex_freeze_main (hlc := .hasLC) (GF := MutexGuardS) γt
-    iapply (wpWith_wand (MSpecs := MSpecs γt) (M := ⊤)) $$ [] Hwp
-    iintro %r %hr; subst hr; rw [wpWith_ret]; imodintro; ipureintro; rfl
+    rw [hwrap]
+    iapply (wp_bind_catchUnwind_lit_of_wp .int 42 (MSpecs γt) ⊤ (static_mutex_freeze_main ())
+      (fun _ => rfl))
+    iapply (@wp_static_mutex_freeze_main .hasLC MutexGuardS (lpNestedGS smfLinkedProg) instMG γt)
 
 end StaticMutexFreeze
 
@@ -992,18 +1075,134 @@ def ssdSymProg : LLBCSharp.Prog :=
     [makeStaticAtomicDecl, makeStaticMutexDecl, staticDetachedWorkerDecl, staticSpawnDetachedMainDecl] ++
     ssdExternFuns.map (·.toSymbolicStub)
 
+def ssdMutexNewIntFn : Int → ITree (BaseE ⊕ₑ SpecE) Nat :=
+  mutex3NewFnOf .int "mutex_new"
+
+theorem ssdMutexNewIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdMutexNewIntFn := by
+  intro x
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdMutexNewIntFn, mutex3NewFnOf,
+    mutex3NewCore, SpecE.call]
+  refine (by
+    have h : ∀ {α β : Type} (heq : α = β) (P : β → Prop) (t : ITree (BaseE ⊕ₑ SpecE) α),
+        ITree.NoUnwindWith (fun a => P (cast heq a)) t →
+        ITree.NoUnwindWith P (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) heq) t) := by
+      intro _ _ heq _ _ ht; subst heq; exact ht
+    apply h rfl
+    exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial)
+
+def ssdAtomicNewIntFn : Int → ITree (BaseE ⊕ₑ SpecE) Nat :=
+  MutexLib.atomicNewFn
+
+theorem ssdAtomicNewIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdAtomicNewIntFn := by
+  intro x
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdAtomicNewIntFn, MutexLib.atomicNewFn, SpecE.call]
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def ssdAtomicLoadIntFn :
+    LLBCSharp.FnLean SpecE MutexLib.atomicLoadSig.toSymbolicStub :=
+  MutexLib.atomicLoadFn
+
+theorem ssdAtomicLoadIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdAtomicLoadIntFn := by
+  intro aid
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdAtomicLoadIntFn, MutexLib.atomicLoadFn, SpecE.call]
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def ssdAtomicStoreIntFn :
+    LLBCSharp.FnLean SpecE MutexLib.atomicStoreSig.toSymbolicStub :=
+  MutexLib.atomicStoreFn
+
+theorem ssdAtomicStoreIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdAtomicStoreIntFn := by
+  intro x
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdAtomicStoreIntFn, MutexLib.atomicStoreFn, SpecE.call]
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def ssdMutexLockIntFn :
+    LLBCSharp.FnLean SpecE (mutexLockSigOf .int "mutex_lock").toSymbolicStub :=
+  mutex3LockFnOf .int rfl "mutex_lock"
+
+theorem ssdMutexLockIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdMutexLockIntFn := by
+  intro mid
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdMutexLockIntFn, mutex3LockFnOf,
+    mutex3LockCore, SpecE.call]
+  have h : ∀ {α β : Type} (heq : α = β) (P : β → Prop) (t : ITree (BaseE ⊕ₑ SpecE) α),
+      ITree.NoUnwindWith (fun a => P (cast heq a)) t →
+      ITree.NoUnwindWith P (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) heq) t) := by
+    intro _ _ heq _ _ ht; subst heq; exact ht
+  apply h rfl
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => ?_
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def ssdGuardDerefIntFn :
+    LLBCSharp.FnLean SpecE (guardDerefSigOf .int "guard_deref").toSymbolicStub :=
+  guardDerefFnOf .int rfl "guard_deref"
+
+theorem ssdGuardDerefIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdGuardDerefIntFn := by
+  intro mg
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdGuardDerefIntFn, guardDerefFnOf,
+    guardDerefCore, SpecE.call]
+  have h : ∀ {α β : Type} (heq : α = β) (P : β → Prop) (t : ITree (BaseE ⊕ₑ SpecE) α),
+      ITree.NoUnwindWith (fun a => P (cast heq a)) t →
+      ITree.NoUnwindWith P (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) heq) t) := by
+    intro _ _ heq _ _ ht; subst heq; exact ht
+  apply h rfl
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => LLBCSharp.noUnwindWith_ret trivial
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def ssdGuardDropIntFn :
+    LLBCSharp.FnLean SpecE (guardDropSigOf .int "guard_drop").toSymbolicStub :=
+  guardDropFnOf .int rfl "guard_drop"
+
+theorem ssdGuardDropIntFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind ssdGuardDropIntFn := by
+  intro mg
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, ssdGuardDropIntFn, guardDropFnOf,
+    guardDropCore, SpecE.call]
+  have h : ∀ {α β : Type} (heq : α = β) (P : β → Prop) (t : ITree (BaseE ⊕ₑ SpecE) α),
+      ITree.NoUnwindWith (fun a => P (cast heq a)) t →
+      ITree.NoUnwindWith P (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) heq) t) := by
+    intro _ _ heq _ _ ht; subst heq; exact ht
+  apply h rfl
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => ?_
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+  · exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
 #compile_llbc (eff := SpecE)
-  (fnEnv := ssdExternFnEnv)
+  (fnEnv := LLBCSharp.buildFnEnv
+    [ ("atomic_new", LLBCSharp.wrapFnToSem MutexLib.atomicNewSig.toSymbolicStub ssdAtomicNewIntFn),
+      ("atomic_load", LLBCSharp.wrapFnToSem _ ssdAtomicLoadIntFn),
+      ("atomic_store", LLBCSharp.wrapFnToSem _ ssdAtomicStoreIntFn),
+      ("mutex_new", LLBCSharp.wrapFnToSem (mutexNewSigOf .int "mutex_new").toSymbolicStub ssdMutexNewIntFn),
+      ("mutex_lock", LLBCSharp.wrapFnToSem _ ssdMutexLockIntFn),
+      ("guard_deref", LLBCSharp.wrapFnToSem _ ssdGuardDerefIntFn),
+      ("guard_drop", LLBCSharp.wrapFnToSem _ ssdGuardDropIntFn) ]
+    ssdExternFnEnv)
   ssdSymProg
   (LLBCSharp.toSymbolicFunDecl makeStaticAtomicDecl)
 
 #compile_llbc (name := ssd_make_static_mutex) (eff := SpecE)
-  (fnEnv := ssdExternFnEnv)
+  (fnEnv := LLBCSharp.buildFnEnv
+    [ ("atomic_new", LLBCSharp.wrapFnToSem MutexLib.atomicNewSig.toSymbolicStub ssdAtomicNewIntFn),
+      ("atomic_load", LLBCSharp.wrapFnToSem _ ssdAtomicLoadIntFn),
+      ("atomic_store", LLBCSharp.wrapFnToSem _ ssdAtomicStoreIntFn),
+      ("mutex_new", LLBCSharp.wrapFnToSem (mutexNewSigOf .int "mutex_new").toSymbolicStub ssdMutexNewIntFn),
+      ("mutex_lock", LLBCSharp.wrapFnToSem _ ssdMutexLockIntFn),
+      ("guard_deref", LLBCSharp.wrapFnToSem _ ssdGuardDerefIntFn),
+      ("guard_drop", LLBCSharp.wrapFnToSem _ ssdGuardDropIntFn) ]
+    ssdExternFnEnv)
   ssdSymProg
   (LLBCSharp.toSymbolicFunDecl makeStaticMutexDecl)
 
 #compile_llbc (eff := SpecE)
-  (fnEnv := ssdExternFnEnv)
+  (externMayUnwind := fun _ => false)
+  (fnEnv := LLBCSharp.buildFnEnv
+    [ ("atomic_new", LLBCSharp.wrapFnToSem MutexLib.atomicNewSig.toSymbolicStub ssdAtomicNewIntFn),
+      ("atomic_load", LLBCSharp.wrapFnToSem _ ssdAtomicLoadIntFn),
+      ("atomic_store", LLBCSharp.wrapFnToSem _ ssdAtomicStoreIntFn),
+      ("mutex_new", LLBCSharp.wrapFnToSem (mutexNewSigOf .int "mutex_new").toSymbolicStub ssdMutexNewIntFn),
+      ("mutex_lock", LLBCSharp.wrapFnToSem _ ssdMutexLockIntFn),
+      ("guard_deref", LLBCSharp.wrapFnToSem _ ssdGuardDerefIntFn),
+      ("guard_drop", LLBCSharp.wrapFnToSem _ ssdGuardDropIntFn) ]
+    ssdExternFnEnv)
   ssdSymProg
   (LLBCSharp.toSymbolicFunDecl staticDetachedWorkerDecl)
 
@@ -1019,7 +1218,23 @@ noncomputable def ssdHelperFnEnv : LLBCSharp.FnEnv SpecE :=
     ssdExternFnEnv
 
 #compile_llbc (eff := SpecE)
-  (fnEnv := ssdHelperFnEnv)
+  (externMayUnwind := fun _ => false)
+  (fnEnv := LLBCSharp.buildFnEnv
+    [ ("make_static_atomic",
+        LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl makeStaticAtomicDecl) make_static_atomic),
+      ("make_static_mutex",
+        LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl makeStaticMutexDecl) ssd_make_static_mutex),
+      ("static_detached_worker",
+        LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl staticDetachedWorkerDecl)
+          static_detached_worker),
+      ("atomic_new", LLBCSharp.wrapFnToSem MutexLib.atomicNewSig.toSymbolicStub ssdAtomicNewIntFn),
+      ("atomic_load", LLBCSharp.wrapFnToSem _ ssdAtomicLoadIntFn),
+      ("atomic_store", LLBCSharp.wrapFnToSem _ ssdAtomicStoreIntFn),
+      ("mutex_new", LLBCSharp.wrapFnToSem (mutexNewSigOf .int "mutex_new").toSymbolicStub ssdMutexNewIntFn),
+      ("mutex_lock", LLBCSharp.wrapFnToSem _ ssdMutexLockIntFn),
+      ("guard_deref", LLBCSharp.wrapFnToSem _ ssdGuardDerefIntFn),
+      ("guard_drop", LLBCSharp.wrapFnToSem _ ssdGuardDropIntFn) ]
+    ssdExternFnEnv)
   ssdSymProg
   (LLBCSharp.toSymbolicFunDecl staticSpawnDetachedMainDecl)
 
@@ -1271,9 +1486,23 @@ private theorem wp_static_detached_worker {hlc : HasLC} {GF : BundledGFunctors}
       LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl staticDetachedWorkerDecl)
         static_detached_worker
         [.pair (.adt "AtomicI32" (.nat aid)) (.adt "Mutex" (.nat mid))] =
-      ITree.bind (static_detached_worker (aid, mid)) (fun _ : PUnit =>
-        ITree.ret ((LLBCSharp.DataVal.unit, []) : LLBCSharp.FnRetData SpecE)) := rfl
-  rw [hsem, wpWith_bind_eq]
+      ITree.bind (static_detached_worker (aid, mid)).catchUnwind (fun
+        | .inl () => ITree.ret (.inl (LLBCSharp.DataVal.unit, []))
+        | .inr () => ITree.ret (.inr [])) := by
+    dsimp only [LLBCSharp.wrapFnToSem]
+    have harg_tup : LLBCSharp.ofDataTuple
+        (List.map Prod.snd (LLBCSharp.toSymbolicFunDecl staticDetachedWorkerDecl).params)
+        [.pair (.adt "AtomicI32" (.nat aid)) (.adt "Mutex" (.nat mid))] =
+        some (aid, mid) := rfl
+    have hmut_f : (LLBCSharp.toSymbolicFunDecl staticDetachedWorkerDecl).hasNonStaticMutSignature = Bool.false := rfl
+    rw [harg_tup, hmut_f]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    congr 1
+    funext s
+    cases s with
+    | inl u => cases u; rfl
+    | inr u => cases u; rfl
+  rw [hsem, wpWith_bind_eq, wpWith_catchUnwind_eq]
   dsimp only [static_detached_worker]
   itree_steps
   wp_bind
@@ -1335,7 +1564,9 @@ private theorem wp_static_spawn_detached_main {hlc : HasLC} {GF : BundledGFuncto
       (LLBCSharp.eraseTyData (toSymbolicTy .int))⌝ $$ []
   · ipureintro; exact hdt_lit 42
   unfold LeanDev.ITree.Iris.wp
-  dsimp only [static_spawn_detached_main, make_static_atomic, ssd_make_static_mutex]
+  dsimp only [static_spawn_detached_main, make_static_atomic, ssd_make_static_mutex,
+    ssdAtomicNewIntFn, MutexLib.atomicNewFn, ssdMutexNewIntFn, mutex3NewFnOf, mutex3NewCore,
+    SpecE.call]
   itree_steps
   wp_bind
   wp_apply (wp_ssd_atomic_new_trigger fnEnv γt 0)
@@ -1509,13 +1740,15 @@ theorem static_spawn_detached_adequate :
   · have hwrap :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl staticSpawnDetachedMainDecl)
             static_spawn_detached_main [] =
-          ITree.bind (static_spawn_detached_main ()) (fun m => .ret (.lit (.int m), [])) :=
+          ITree.bind (static_spawn_detached_main ()).catchUnwind (fun
+            | .inl r => .ret (.inl (.lit (.int r), []))
+            | .inr () => .ret (.inr [])) :=
       wrapFnToSem_nil_int_eq rfl rfl HEq.rfl
-    rw [hwrap]; unfold LeanDev.ITree.Iris.wp; rw [wpWith_bind_eq]
-    ihave Hwp := wp_static_spawn_detached_main (hlc := .hasLC) (GF := StaticSpawnS)
-      ssdLinkedProg.fnEnv rfl γt
-    iapply (wpWith_wand (MSpecs := MSpecs γt) (M := ⊤)) $$ [] Hwp
-    iintro %r %hr; subst hr; rw [wpWith_ret]; imodintro; ipureintro; rfl
+    rw [hwrap]
+    iapply (wp_bind_catchUnwind_lit_of_wp .int 42 (MSpecs γt) ⊤ (static_spawn_detached_main ())
+      (fun _ => rfl))
+    iapply (wp_static_spawn_detached_main (hlc := .hasLC) (GF := StaticSpawnS)
+      ssdLinkedProg.fnEnv rfl γt)
 
 end StaticSpawnDetached
 
@@ -1674,12 +1907,14 @@ theorem static_poly_id_pair_swap_adequate :
   · have hwrap :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl staticPolyMainDecl)
             static_poly_id_pair_swap_main [] =
-          ITree.bind (static_poly_id_pair_swap_main ()) (fun m => .ret (.lit (.int m), [])) :=
+          ITree.bind (static_poly_id_pair_swap_main ()).catchUnwind (fun
+            | .inl r => .ret (.inl (.lit (.int r), []))
+            | .inr () => .ret (.inr [])) :=
       wrapFnToSem_nil_int_eq rfl rfl HEq.rfl
-    rw [hwrap]; unfold LeanDev.ITree.Iris.wp; rw [wpWith_bind_eq]
-    ihave Hwp := wp_static_poly_main (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤)) $$ [] Hwp
-    iintro %r %hr; subst hr; rw [wpWith_ret]; imodintro; ipureintro; rfl
+    rw [hwrap]
+    iapply (wp_bind_catchUnwind_lit_of_wp .int 42 MagicSpecs.empty ⊤
+      (static_poly_id_pair_swap_main ()) (fun _ => rfl))
+    iapply (wp_static_poly_main (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
 
 end StaticPolyIdPairSwap
 
@@ -1803,8 +2038,8 @@ private def badEscalateParamShrDecl : LLBCSharp.FunDecl :=
 
 private def negStubEnv : LLBCSharp.FnEnv EmptyE :=
   LLBCSharp.buildFnEnv
-    [ ("take_static_mut", fun _ => .ret (.unit, [])),
-      ("take_static_shr", fun _ => .ret (.unit, [])) ]
+    [ ("take_static_mut", fun _ => .ret (.inl (.unit, []))),
+      ("take_static_shr", fun _ => .ret (.inl (.unit, []))) ]
     fun _ => none
 
 example :

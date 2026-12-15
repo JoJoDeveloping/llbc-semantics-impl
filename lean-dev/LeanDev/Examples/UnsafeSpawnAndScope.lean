@@ -1,6 +1,7 @@
 import LeanDev.Examples.Lib.AtomicMutex
 import LeanDev.Examples.Lib.MutexScope
 import LeanDev.Examples.Lib.SpawnSound
+import LeanDev.Examples.NormITreeLhs
 import Iris.Instances.Lib.GhostVar
 import LeanDev.UnsafeAutomationProj
 
@@ -14,6 +15,7 @@ open LeanDev.LLBCSharp (SpecE SpecCall SpecRetShape)
 open LeanDev.LLBCSharp.IrisWP
 open LeanDev.LLBC.MutexLib
 open LeanDev.LLBC.SpawnLib
+open LeanDev.LLBC.NormITreeLhs
 open _root_.Iris _root_.Iris.Std _root_.Iris.Std.LawfulSet _root_.Iris.Algebra _root_.Iris.BI
 open _root_.Iris.ProofMode _root_.Iris.ProgramLogic
 
@@ -345,13 +347,16 @@ theorem wp_detached_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
       (.lit (.int 41)) rfl)
   · iintro %γt_child !>
-    have hsem : (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
-        [.lit (.int 41)] =
-        ITree.bind (detached_worker 41) (fun () => .ret (.unit, [])) := rfl
-    rw [hsem]
-    dsimp only [detached_worker]
-    itree_steps
-    simp only [ite_true]
+    simp only [LLBCSharp.wrapFnToSem, LLBCSharp.ofDataTuple, LLBCSharp.ofDataVal,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+      LLBCSharp.wrapReturnData, LLBCSharp.toDataVal,
+      LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy, LLBCSharp.toSymbolicTy,
+      detachedWorkerDecl, ENV_DW, Var.of, TypedVar.decl,
+      List.map, List.any, List.isEmpty, Bool.or_false, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte, ↓reduceDIte]
+    dsimp only [detached_worker, LLBCSharp.EraseReturn, LLBCSharp.eraseTy]
+    simp only [↓reduceIte]
+    erw [LeanDev.ITree.catchUnwind_ret, LeanDev.ITree.bind_ret]
     itree_steps
   · iintro %_ _
     itree_steps
@@ -510,7 +515,10 @@ private theorem wp_spawn_joinable {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       (∀ γt_child : LLBC.ThreadId,
         ▷ LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs fnEnv γt_child) ⊤ (Φ_child none)
-            (cb_sem [hv_env]) (fun (r_hv, _) => Φ_child (some r_hv))) -∗
+            (cb_sem [hv_env])
+            (fun
+              | .inl (r_hv, _) => Φ_child (some r_hv)
+              | .inr _ => Φ_child none)) -∗
         LeanDev.ITree.Iris.wp (spawnScopeMSpecs fnEnv γt) ⊤
           (SpecE.call "spawn" "joinable"
             [.adt cbName .unit, hv_env, encodeTy τ_R] (.data (.adt "JoinHandle" .nat)))
@@ -529,7 +537,15 @@ private theorem wp_spawn_joinable {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [spawnJoinableContSpec]
   imodintro
   iexists Φ_child
-  isplitl [Hchild]; · iexact Hchild
+  isplitl [Hchild]
+  · iintro %γt_child
+    ihave Hc := Hchild $$ %γt_child
+    inext
+    iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := _)) $$ [] Hc
+    iintro %x Hx
+    cases x with
+    | inl p => rcases p with ⟨_, _⟩; iexact Hx
+    | inr _ => iexact Hx
   · iintro %jid Htok; imodintro; iexact Htok
 
 private theorem wp_join_handle {hlc : HasLC} {GF : BundledGFunctors}
@@ -584,15 +600,19 @@ theorem wp_joinable_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
       (.lit (.int 41)) .int Φ_child rfl)
   · iintro %γt_child !>
-    have hsem : (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
-        [.lit (.int 41)] =
-        ITree.bind (join_worker 41) (fun m => .ret (.lit (.int m), [])) := rfl
-    rw [hsem]
-    dsimp only [join_worker]
+    simp only [LLBCSharp.wrapFnToSem, LLBCSharp.ofDataTuple, LLBCSharp.ofDataVal,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.Ty.hasNonStaticMutBorrows,
+      LLBCSharp.wrapReturnData, LLBCSharp.toDataVal,
+      LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy, LLBCSharp.toSymbolicTy,
+      joinWorkerDecl, ENV_JW, Var.of, TypedVar.decl,
+      List.map, List.any, List.isEmpty, Bool.or_false, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte, ↓reduceDIte]
+    dsimp only [join_worker, LLBCSharp.EraseReturn, LLBCSharp.eraseTy]
+    erw [LeanDev.ITree.catchUnwind_ret, LeanDev.ITree.bind_ret]
     itree_steps
     imodintro
     ipureintro
-    simp
+    rfl
   · iintro %jid Htok_join
     wp_apply (wp_join_handle joinableLinkedProg.fnEnv γt jid .int .int Φ_child) $$ Htok_join
     iintro %opt HΦ
@@ -1195,11 +1215,13 @@ private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFuncto
       LeanDev.ITree.Iris.wp
         (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
         (mutexWithLockBumpExtern.fSem [.adt "Mutex" (.nat mid), .lit (.int delta)])
-        (fun res => iprop(
-          ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
-          ⌜res.2 = []⌝ ∗
-          CancelableInvariant.own γ_u q_u ∗
-          (γ_mine ↪VAR{.own (1 : Qp).half} delta))) := by
+        (fun
+          | .inl res => iprop(
+            ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
+            ⌜res.2 = []⌝ ∗
+            CancelableInvariant.own γ_u q_u ∗
+            (γ_mine ↪VAR{.own (1 : Qp).half} delta))
+          | .inr _ => iprop(False)) := by
   intro γ_mine delta
   iintro #Hcinv Ho_u Hmine
   dsimp only [mutexWithLockBumpExtern, mutexWithLockExtern,
@@ -1231,7 +1253,7 @@ private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFuncto
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpLockedDecl)
           bump_locked [LLBC.toDataValD .int r_old, .lit (.int delta)] =
         ITree.bind (bump_locked (r_old, delta)) fun r =>
-          .ret (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]]) := rfl
+          .ret (.inl (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]])) := rfl
     erw [hcb_eq]
     wp_apply (wp_bump_locked _ r_old delta)
     iintro %res ⟨%hres1, Hk_cb⟩
@@ -1296,7 +1318,11 @@ local macro "llbc_simp" : tactic =>
     simp only [LeanDev.ITree.bind_ret, LeanDev.ITree.bind_later, LeanDev.ITree.bind_vis,
       LeanDev.ITree.bind_ret_right, LeanDev.ITree.bind_assoc,
       LLBCSharp.applyAssignITree, LLBCSharp.applyCallSymbolicITree,
-      LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
+      LLBCSharp.applyCallSymbolicWithPanicITree, LLBCSharp.runCallOkBranch,
+      LLBCSharp.postReorgPanicBranchITree,
+      LLBCSharp.finalContITree, LLBCSharp.finalContPanicITree,
+      LLBCSharp.bindCallPanicBacksFor, LLBCSharp.bindCallPanicBacksNestedAux,
+      LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
       LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
       LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
       LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
@@ -1305,6 +1331,7 @@ local macro "llbc_simp" : tactic =>
       LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
       LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
+      LLBCSharp.reconstructBorrowedValITree,
       LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,
       LLBCSharp.translateUnOpI, LLBCSharp.translateBinOpI,
       LLBCSharp.toSymbolicRval, LLBCSharp.toSymbolicOperand, LLBCSharp.toSymbolicPlace,
@@ -1379,7 +1406,11 @@ local macro "llbc_conv_simp" : conv =>
     simp [LeanDev.ITree.bind_ret, LeanDev.ITree.bind_later, LeanDev.ITree.bind_vis,
       LeanDev.ITree.bind_ret_right, LeanDev.ITree.bind_assoc,
       LLBCSharp.applyAssignITree, LLBCSharp.applyCallSymbolicITree,
-      LLBCSharp.finalContITree, LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
+      LLBCSharp.applyCallSymbolicWithPanicITree, LLBCSharp.runCallOkBranch,
+      LLBCSharp.postReorgPanicBranchITree,
+      LLBCSharp.finalContITree, LLBCSharp.finalContPanicITree,
+      LLBCSharp.bindCallPanicBacksFor, LLBCSharp.bindCallPanicBacksNestedAux,
+      LLBCSharp.translateRvalITree, LLBCSharp.translateOperandITree,
       LLBCSharp.translatePlaceITree, LLBCSharp.translatePlaceUpdateITree,
       LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
       LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks, LLBCSharp.bindCallBacksNestedAux,
@@ -1388,6 +1419,7 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.FunDecl.nestedInnerRegions, LLBCSharp.isNestedInnerRegion,
       LLBCSharp.outerRegionsOfInner, LLBCSharp.Ty.collectNestedOuterRegions,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
+      LLBCSharp.reconstructBorrowedValITree,
       LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,
       LLBCSharp.translateUnOpI, LLBCSharp.translateBinOpI,
       LLBCSharp.toSymbolicRval, LLBCSharp.toSymbolicOperand, LLBCSharp.toSymbolicPlace,
@@ -1453,6 +1485,12 @@ local macro "llbc_conv_simp" : conv =>
       P_INNER_SM, ENV1_SM, ENV2_SM, PAIR_SM, C_SM, FIN_SM, RET_SM,
       scopeWorker1Decl, scopeWorker2Decl, scopeMutexMainDecl])
 
+private theorem wp_eq_wpWith_false {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {R : Type} (MSpecs : MagicSpecs GF SpecE) (M : CoPset)
+    (t : ITree (BaseE ⊕ₑ SpecE) R) (Φ : R → IProp GF) :
+    LeanDev.ITree.Iris.wp MSpecs M t Φ =
+      LeanDev.ITree.Iris.wpWith MSpecs M iprop(False) t Φ := rfl
+
 private theorem wp_scope_worker1 {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
@@ -1464,16 +1502,18 @@ private theorem wp_scope_worker1 {hlc : HasLC} {GF : BundledGFunctors}
       (γ_c1 ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
       LeanDev.ITree.Iris.wp MSpecs ⊤
         (scopeWorker1Sem [.pair (.lit (.int xv)) (.pair (.lit (.int y_in)) (.adt "Mutex" (.nat mid)))])
-        (fun res => iprop(
-          ⌜res.1 = .lit (.int 1)⌝ ∗
-          (∃ b, ⌜res.2 = [b]⌝ ∗
-            ∀ vs, LeanDev.ITree.Iris.wp MSpecs ⊤ (b vs)
-              (fun outs => iprop(⌜outs = [.lit (.int (y_in + xv))]⌝))) ∗
-          CancelableInvariant.own γ_u q_u ∗
-          (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))) := by
+        (fun
+          | .inl res => iprop(
+            ⌜res.1 = .lit (.int 1)⌝ ∗
+            (∃ b, ⌜res.2 = [b]⌝ ∗
+              ∀ vs, LeanDev.ITree.Iris.wp MSpecs ⊤ (b vs)
+                (fun outs => iprop(⌜outs = [.lit (.int (y_in + xv))]⌝))) ∗
+            CancelableInvariant.own γ_u q_u ∗
+            (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))
+          | .inr _ => iprop(False)) := by
   intro MSpecs
   iintro #Hcinv Ho_u Hc1
-  unfold LeanDev.ITree.Iris.wp
+  rw [wp_eq_wpWith_false]
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   llbc_simp
   rw [LeanDev.ITree.Iris.wpWith_ret]
@@ -1487,12 +1527,18 @@ private theorem wp_scope_worker1 {hlc : HasLC} {GF : BundledGFunctors}
   inext
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (LeanDev.ITree.Iris.wpWith_wand
-      (Φ₁ := fun res : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-        ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
-        ⌜res.2 = []⌝ ∗
-        CancelableInvariant.own γ_u q_u ∗
-        (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int))))) $$ [] [Ho_u Hc1]
-  · iintro %res ⟨⟨%n, %hres1⟩, %hres2, Ho_u, Hc1'⟩
+      (Φ₁ := fun
+        | .inl res => iprop(
+          ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
+          ⌜res.2 = []⌝ ∗
+          CancelableInvariant.own γ_u q_u ∗
+          (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))
+        | .inr _ => iprop(False))) $$ [] [Ho_u Hc1]
+  · iintro %out Hout
+    cases out with
+    | inr _ => iexfalso; iexact Hout
+    | inl res =>
+    icases Hout with ⟨⟨%n, %hres1⟩, %hres2, Ho_u, Hc1'⟩
     rcases res with ⟨rv, bs⟩
     dsimp only at hres1 hres2 ⊢
     subst hres1; subst hres2
@@ -1508,12 +1554,10 @@ private theorem wp_scope_worker1 {hlc : HasLC} {GF : BundledGFunctors}
     · iexists _
       isplit; · ipureintro; rfl
       · iintro %vs
+        rw [wp_eq_wpWith_false]
         conv => arg 2; arg 4; llbc_conv_simp
         try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
         try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-        conv => arg 2; arg 4; llbc_conv_simp
-        erw [LeanDev.ITree.Iris.wpWith_ret]
-        imodintro
         ipureintro
         dsimp only [LLBCSharp.lookupLoanDataVal, LLBCSharp.Val.activeBorrowsMutData,
           LLBCSharp.RegionAbs.loansMutData, LLBCSharp.FunDecl.outParamAbs,
@@ -1541,14 +1585,16 @@ private theorem wp_scope_worker2 {hlc : HasLC} {GF : BundledGFunctors}
       (γ_c2 ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
       LeanDev.ITree.Iris.wp MSpecs ⊤
         (scopeWorker2Sem [.pair (.lit (.int 10)) (.adt "Mutex" (.nat mid))])
-        (fun res => iprop(
-          ⌜res.1 = .lit (.int 2)⌝ ∗
-          ⌜res.2 = []⌝ ∗
-          CancelableInvariant.own γ_u q_u ∗
-          (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)))) := by
+        (fun
+          | .inl res => iprop(
+            ⌜res.1 = .lit (.int 2)⌝ ∗
+            ⌜res.2 = []⌝ ∗
+            CancelableInvariant.own γ_u q_u ∗
+            (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)))
+          | .inr _ => iprop(False)) := by
   intro MSpecs
   iintro #Hcinv Ho_u Hc2
-  unfold LeanDev.ITree.Iris.wp
+  rw [wp_eq_wpWith_false]
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   llbc_simp
   rw [LeanDev.ITree.Iris.wpWith_ret]
@@ -1562,12 +1608,18 @@ private theorem wp_scope_worker2 {hlc : HasLC} {GF : BundledGFunctors}
   inext
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (LeanDev.ITree.Iris.wpWith_wand
-      (Φ₁ := fun res : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-        ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
-        ⌜res.2 = []⌝ ∗
-        CancelableInvariant.own γ_u q_u ∗
-        (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int))))) $$ [] [Ho_u Hc2]
-  · iintro %res ⟨⟨%n, %hres1⟩, %hres2, Ho_u, Hc2'⟩
+      (Φ₁ := fun
+        | .inl res => iprop(
+          ⌜∃ n : Int, res.1 = .lit (.int n)⌝ ∗
+          ⌜res.2 = []⌝ ∗
+          CancelableInvariant.own γ_u q_u ∗
+          (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)))
+        | .inr _ => iprop(False))) $$ [] [Ho_u Hc2]
+  · iintro %out Hout
+    cases out with
+    | inr _ => iexfalso; iexact Hout
+    | inl res =>
+    icases Hout with ⟨⟨%n, %hres1⟩, %hres2, Ho_u, Hc2'⟩
     rcases res with ⟨rv, bs⟩
     dsimp only at hres1 hres2 ⊢
     subst hres1; subst hres2
@@ -1614,7 +1666,11 @@ private theorem wp_scope_branch1 {hlc : HasLC} {GF : BundledGFunctors}
   rw [show (20 : Int) + 10 = 30 from rfl] at hw1
   wp_bind
   wp_apply_wand hw1 $$ Hcinv Ho_u1 Hc1_w1
-  iintro %res1 ⟨%hr1, ⟨%b1, %hbs1, Hb1⟩, Ho_u1', Hc1'⟩
+  iintro %out1 Hout1
+  cases out1 with
+  | inr _ => iexfalso; iexact Hout1
+  | inl res1 =>
+  icases Hout1 with ⟨%hr1, ⟨%b1, %hbs1, Hb1⟩, Ho_u1', Hc1'⟩
   rcases res1 with ⟨r1, bs1⟩
   dsimp only at hr1 hbs1 ⊢
   subst hr1; subst hbs1
@@ -1658,7 +1714,11 @@ private theorem wp_scope_branch2 {hlc : HasLC} {GF : BundledGFunctors}
     scopeMutexLinkedProg.fnEnv γt2 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
   wp_bind
   wp_apply_wand hw2 $$ Hcinv Ho_u2 Hc2_w2
-  iintro %res2 ⟨%hr2, %hbs2, Ho_u2', Hc2'⟩
+  iintro %out2 Hout2
+  cases out2 with
+  | inr _ => iexfalso; iexact Hout2
+  | inl res2 =>
+  icases Hout2 with ⟨%hr2, %hbs2, Ho_u2', Hc2'⟩
   rcases res2 with ⟨r2, bs2⟩
   dsimp only at hr2 hbs2 ⊢
   subst hr2; subst hbs2
@@ -1691,24 +1751,22 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF} LeanDev.ITree.Iris.wp
       (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF)
         scopeMutexLinkedProg.fnEnv γt) ⊤
-      (scopeMutexMainSem []) (fun r => iprop(⌜r.1 = .lit .unit⌝)) := by
+      (scopeMutexMainSem [])
+      (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit .unit) (fun _ => False)⌝)) := by
   letI : LLBC.Iris.LLBCGS hlc GF := UnsafeAutomation.lpLLBCGS scopeMutexLinkedProg
   istart
-  unfold LeanDev.ITree.Iris.wp
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  conv => arg 2; arg 4; llbc_conv_simp
-  itree_steps
-  conv =>
-    arg 2; arg 4
-    simp only [mutexNewExtern, mutexIntoInnerExtern, scopeWorkersExtern, scope2Extern]
-    llbc_conv_simp
-  rw [show scopeExternFnEnv "mutex_new" = some (mutexNewExtern .int).fSem from rfl]
-  dsimp only [mutexNewSem, LLBC.eraseTyDataLLBC]
+  rw [wp_eq_wpWith_false]
+  unfold scopeMutexMainSem
+  dsimp only [Option.get]
+  conv => arg 2; arg 4; norm_itree_lhs
+  dsimp only [mutexNewExtern, mutexNewSem, LLBC.eraseTyDataLLBC]
+  conv => arg 2; arg 4; norm_itree_lhs
   itree_steps
   wp_bind
   wp_apply_wand (wp_mutex_new_scope scopeMutexLinkedProg.fnEnv γt (.lit (.int 100)))
   iintro %mid Hmod
-  itree_steps
+  dsimp only
+  conv => arg 2; arg 4; norm_itree_lhs
   iapply LeanDev.ITree.Iris.fupd_wpWith
   imod (_root_.Iris.ghost_var_alloc (0 : Int)) with ⟨%γ_c1, Hc1_full⟩
   imod (_root_.Iris.ghost_var_alloc (0 : Int)) with ⟨%γ_c2, Hc2_full⟩
@@ -1727,7 +1785,7 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     iframe Hc1_inv Hc2_inv Hsum_full
   isplit_half Ho_u_full with Ho_u1 Ho_u2
   imodintro
-  conv => arg 2; arg 4; llbc_conv_simp
+  itree_steps
   dsimp only [scopeWorkersExtern, scope2Extern, scope2Sem, LLBC.eraseTyDataLLBC]
   wp_bind
   iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun opt => iprop(∃ r1 retHVs1 r2 retHVs2,
@@ -1742,22 +1800,9 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
       ⟨⟨%hr1, %hhvs1⟩, Ho_u1', Hc1_fin⟩, ⟨⟨%hr2, %hhvs2⟩, Ho_u2', Hc2_fin⟩⟩
     subst hopt; subst hr1; subst hhvs1; subst hr2; subst hhvs2
     icombine_half Ho_u1' Ho_u2' as Ho_u_full
-    itree_steps
-    conv => arg 2; arg 4; llbc_conv_simp
-    try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-    conv => arg 2; arg 4; llbc_conv_simp
-    itree_steps
-    try (erw [LeanDev.ITree.Iris.wpWith_bind_eq]; erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-    conv => arg 2; arg 4; llbc_conv_simp
-    try rw [show scopeExternFnEnv "mutex_into_inner" = some (mutexIntoInnerExtern .int).fSem from rfl]
+    conv => arg 2; arg 4; norm_itree_lhs
     dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
-    conv =>
-      arg 2; arg 4
-      simp only [mutexSpec, LLBCSharp.toSymbolicTy,
-        LLBCSharp.Ty.hasNonStaticMutBorrows, LLBCSharp.Ty.hasMutBorrows,
-        LLBCSharp.staticRegion, List.filter, List.map, List.any, Bool.false_or, Bool.or_false,
-        Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.bind_ret, LeanDev.ITree.bind_assoc]
+    conv => arg 2; arg 4; norm_itree_lhs
     itree_steps
     wp_bind
     wp_apply_wand (wp_mutex_into_inner_scope scopeMutexLinkedProg.fnEnv γt mid γ_u
@@ -1773,11 +1818,8 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     injection hlit_eq with hr_int_eq
     have h130 : r_fin = 130 := by omega
     subst h130
-    itree_steps
-    conv => arg 2; arg 4; llbc_conv_simp
-    try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-    try (conv => arg 2; arg 4; llbc_conv_simp)
+    dsimp only
+    conv => arg 2; arg 4; norm_itree_lhs
     itree_steps
   · ihave Hw1_pf := wp_scope_branch1 (hlc := hlc) (GF := GF) mid γ_u γ_c1 γ_c2 γ_sum $$
       Hcinv Ho_u1 Hc1_w1

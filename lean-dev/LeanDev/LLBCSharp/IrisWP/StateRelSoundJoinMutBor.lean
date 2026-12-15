@@ -1683,7 +1683,7 @@ private theorem joinNested_outer_entry {γt : LLBC.ThreadId} {M : CoPset}
     · iintro ⟨Hatom, _⟩
       imod (Iris.ghost_map_insert_persist (H := RtStateF) (RtLoc.anon 0) (LLBC.Val.pair v_gb (encodeShrList shr_gb))
           (Iris.Std.LawfulPartialMap.get?_empty (M := RtStateF) (RtLoc.anon 0))) $$ Hauth with ⟨_, #Hfrag⟩
-      irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro Hwp
+      irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro Hwp
       imod Hwp with HΨ; imodintro; iexists [hv], ls_in
       isplitl []; · ipureintro; exact ⟨by simp [A_outer, RegionAbs.allOutSlotData, RegionAbs.outSlotData, RegionAbs.borrowsMutData, RegionAbs.projBorrowsData, RegionAbs.pendingProjBorrowsData, Val.activeBorrowsMutI, NestedResCtx.childTys, ctx', joinNestedCtx], hls, fun _ h => by simp [FracMap.empty] at h⟩
       iframe HΨ
@@ -1835,7 +1835,7 @@ private theorem joinNested_pipe_entry {γt : LLBC.ThreadId} {M : CoPset}
         intro t; induction regs_in with | nil => rfl | cons r _ ih => simp only [List.filterMap_cons]; cases giveBackDataTy? [r] τ_in <;> simp [ih]
       have hlu := map_lookupSlotDataVal_of_nodup (t := A_pipe.pendingProjLoansData.zip allIns) (by rw [hfst]; exact hnd_ppl)
       rw [hfst, List.map_snd_zip (Nat.le_of_eq hallLen)] at hlu; rw [hmap, ← hppl_eq, hlu]
-    irevert Hwp; rw [hback_eq]; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro Hwp; imod Hwp with HΨ; imodintro
+    irevert Hwp; rw [hback_eq]; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro Hwp; imod Hwp with HΨ; imodintro
     have hallOut_eq : A_pipe.allOutSlotData = A_pipe.pendingProjBorrowsData := by simp [A_pipe, RegionAbs.allOutSlotData, RegionAbs.outSlotData, RegionAbs.borrowsMutData, hpbd_nil]
     have hnumOut : A_pipe.numOutSlots = 0 := by simp [RegionAbs.numOutSlots, RegionAbs.outSlotData, A_pipe, RegionAbs.borrowsMutData, hpbd_nil]
     have hnumIn : A_pipe.numInSlots = 0 := by simp [RegionAbs.numInSlots, RegionAbs.inSlotData, A_pipe, RegionAbs.loansMutData, hpld_nil]
@@ -1927,7 +1927,7 @@ private theorem joinNested_main_entry {γt : LLBC.ThreadId} {M : CoPset}
       let regVals := regs_in.filterMap fun r => match giveBackDataTy? [r] τ_in with
         | some dty => some (r, lookupSlotDataVal inTable (.symProj σ_pp [r], dty)) | none => none
       match collectHelperOutTable regVals v₀ τ_in with
-      | some outTable => .ret (A_main.outSlotData.map (lookupSlotDataVal outTable)) | none => LeanDev.ITree.ITree.panic
+      | some outTable => .ret (A_main.outSlotData.map (lookupSlotDataVal outTable)) | none => LeanDev.ITree.ITree.ub
     ρ'.getBack id_main = some backMain →
     ⊢@{IProp GF} OwnAbsEntryNested γt M L' S S_sym' ρ' ctx' FracMap.empty (fracOfEntries xs) A_main := by
   intro regs_in ctx' A_main backMain hget
@@ -1997,7 +1997,7 @@ private theorem joinNested_main_entry {γt : LLBC.ThreadId} {M : CoPset}
     have hpbd_nil : A_main.projBorrowsData = [] := by rw [RegionAbs.projBorrowsData, hprojs_main, List.filterMap_map]; simp [Function.comp_def, AbsProj.projBorrowsSlotData?]
     have houtSlot_eq : A_main.outSlotData = v₀.activeBorrowsMutData.map (fun p => (SlotKey.loan p.1, p.2)) := by simp [A_main, RegionAbs.outSlotData, RegionAbs.borrowsMutData, hbmd_eq, hpbd_nil]
     have hback_eq : backMain allIns = .ret (outTable.map Prod.snd) := by dsimp only [backMain]; rw [hinTable_eq, hcol]; dsimp only; rw [houtSlot_eq, ← hk, map_lookupSlotDataVal_of_nodup hnd_out]
-    irevert Hwp; rw [hback_eq]; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro Hwp; imod Hwp with HΨ; imod hshr_bag $$ Hpsi with ⟨%ls_out, %hls_out, Hbag⟩; imodintro
+    irevert Hwp; rw [hback_eq]; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro Hwp; imod Hwp with HΨ; imod hshr_bag $$ Hpsi with ⟨%ls_out, %hls_out, Hbag⟩; imodintro
     have hppb_nil : A_main.pendingProjBorrowsData = [] := by rw [RegionAbs.pendingProjBorrowsData, hprojs_main, List.filterMap_map]; simp [Function.comp_def, AbsProj.pendingProjBorrowsSlotData?]
     have hallOut_eq : A_main.allOutSlotData = A_main.outSlotData := by simp [A_main, RegionAbs.allOutSlotData, hppb_nil]
     have hlen_aux : ∀ w : Val, w.canMove = Bool.true → w.activeBorrowsMutI.length = w.activeBorrowsMutData.length ∧ (activeBorrowMutTys w).length = w.activeBorrowsMutData.length := by
@@ -2181,7 +2181,7 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
     {σ_pp : SymId} {τ_in : Ty} {id_outer id_pipe id_main : AbsId}
     {regions_outer : List RegionVar} {As : List RegionAbs}
     {f_v : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
-    {k_r : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {k_r : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hubm : Ω_l.UniqueBorrowMut) (hul : Ω_l.UniqueLoanShr) (hslt : Ω_l.SharedLoansTyped)
     (hclean : Ω_l.LoanShrClean) (henv_shr : Ω_l.EnvBorrowsHaveLoan)
     (hwf_wo : Ω_l.WaitsOnWF) (hwf_pp : Ω_l.PendingProjWF)
@@ -2225,7 +2225,7 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
     let Ω_r := (((Ω_mid.pushAbs A_outer).pushAbs A_pipe).pushAbs A_main);
     OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
         fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext Ω_l ρ -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer v₀ As f_v k_r ρ) Φ ={M}=∗
       ∃ L' S_sym' ctx' ρ' fracsEnv' fracsAbsReq' fracsAbsOut' f_pool',
         ⌜Ω_r.WaitsOnWF ∧ Ω_r.PendingProjWF ∧
@@ -2245,7 +2245,7 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
           (∀ ℓ, ¬ Ω_l.FreshLoan ℓ → L' ℓ = L ℓ)⌝ ∗
         OwnStateNested (GF := GF) γt M L' S S_sym' uMap bMap ctx' fracsEnv' loanFracsEnv
           fracsAbsReq' fracsAbsOut' f_pool' qTargets ls_pool L_ext S_ext Ω_r ρ' ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   intro A_outer A_pipe A_main Ω_r
   have heq_vty : EqUpToRegions v₀.ty τ_in := eqUpToRegions_eraseRegions_left_iff.mp hty
   obtain ⟨id_r, v_r, v_r', hr_eq, hget_r, hvl_r, hup_r, heq_mid⟩ :=
@@ -2416,7 +2416,7 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
       | some dty => some (r, lookupSlotDataVal inTable (.symProj σ_pp [r], dty)) | none => none
     match collectHelperOutTable regVals v₀ τ_in with
     | some outTable => LeanDev.ITree.ITree.ret (A_main.outSlotData.map (lookupSlotDataVal outTable))
-    | none => LeanDev.ITree.ITree.panic
+    | none => LeanDev.ITree.ITree.ub
   let ρ' := (((ρ.setVar (.sym σ_pp) hu).setBack id_outer backOuter).setBack id_pipe backPipe).setBack id_main backMain
   have hρ'_id : ∀ id', ρ'.vars.lookup? (identKey id') = ρ.vars.lookup? (identKey id') := fun id' => by
     cases id' <;> simp [ρ', SemEnv.setVar, SemEnv.setBack, DataEnv.lookup?_set]

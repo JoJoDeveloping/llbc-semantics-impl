@@ -1107,6 +1107,37 @@ theorem wpWith_rc_drop {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS h
 
 /-! ### Trigger-Level Direct-Style `ITree` WPs for `Rc<T>` (for `wp_apply`) -/
 
+theorem wpWithAbort_rc_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
+        (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) := by
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [rcMagicSpecs, MagicSpecs.ofHoare, rcMagicSpec]
+  imodintro
+  iexists (toDataVal (toSymbolicTy τ) x)
+  isplitl []
+  · ipureintro; exact ⟨rfl, toDataVal_hasTy (toSymbolicTy τ) x⟩
+  · iintro %res #Hctx; imodintro; iexact Hctx
+
+theorem wpWithFail_rc_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF} wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
+        (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) :=
+  wpWithAbort_rc_new_trigger hin τ x
+
 theorem wp_rc_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
@@ -1117,14 +1148,52 @@ theorem wp_rc_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCG
         (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
           { domain := "rc", op := "new", args := [toDataVal (toSymbolicTy τ) x],
             extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
-        (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) := by
-  have h := wpWith_rc_new (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ x
-    (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) (toDataVal_hasTy (toSymbolicTy τ) x)
-  dsimp only [rcNewCore, SpecE.call] at h
-  iapply h
-  iintro %p #Hctx
+        (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) :=
+  wpWithAbort_rc_new_trigger hin τ x
+
+theorem wpWithAbort_rc_clone_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (p : Nat × Nat) {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      RcCtx γt τ p.1 hv -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "clone",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
+        (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv)) := by
+  have hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)) := by
+    subst hx; exact toDataVal_hasTy _ _
+  iintro #Hctx
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [rcMagicSpecs, MagicSpecs.ofHoare, rcMagicSpec]
   imodintro
-  iexact Hctx
+  iexists hv
+  isplitl []
+  · isplitl []; · ipureintro; exact hval
+    · iexact Hctx
+  · iintro %p' ⟨%hp', #Hctx'⟩
+    imodintro
+    isplitl []; · ipureintro; exact hp'
+    · rw [hp']; iexact Hctx'
+
+theorem wpWithFail_rc_clone_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (p : Nat × Nat) {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF} RcCtx γt τ p.1 hv -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "clone",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
+        (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv)) :=
+  wpWithAbort_rc_clone_trigger hin τ p x hx
 
 theorem wp_rc_clone_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
@@ -1139,18 +1208,55 @@ theorem wp_rc_clone_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
           { domain := "rc", op := "clone",
             args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
             extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
-        (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv)) := by
-  have hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)) := by
-    subst hx; exact toDataVal_hasTy _ _
-  have h := wpWith_rc_clone (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ p hv hval
-    (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv))
-  dsimp only [rcCloneCore, SpecE.call] at h
+        (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv)) :=
+  wpWithAbort_rc_clone_trigger hin τ p x hx
+
+theorem wpWithAbort_rc_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (p : Nat × Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      RcCtx γt τ p.1 hv -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "deref",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) := by
   iintro #Hctx
-  iapply h $$ Hctx
-  iintro %p' %hp' #Hctx'
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [rcMagicSpecs, MagicSpecs.ofHoare, rcMagicSpec]
   imodintro
-  isplitl []; · ipureintro; exact hp'
-  · rw [hp']; iexact Hctx'
+  iexists hv
+  isplitl []
+  · isplitl []
+    · ipureintro; refine ⟨hdt, ?_⟩; subst hx; subst hdt; exact toDataVal_hasTy _ _
+    · iexact Hctx
+  · iintro %z %hz
+    imodintro
+    ipureintro
+    subst hz
+    exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+
+theorem wpWithFail_rc_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (p : Nat × Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ)) (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF} RcCtx γt τ p.1 hv -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "deref",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) :=
+  wpWithAbort_rc_deref_trigger hin τ dt p x hdt hx
 
 theorem wp_rc_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
@@ -1167,22 +1273,49 @@ theorem wp_rc_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
           { domain := "rc", op := "deref",
             args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
             extra := some (1, .bot τ), ret := .data dt })
-        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) := by
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) :=
+  wpWithAbort_rc_deref_trigger hin τ dt p x hdt hx
+
+theorem wpWithAbort_rc_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (p : Nat × Nat) {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      RcCtx γt τ p.1 hv -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "drop",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => iprop(True)) := by
+  have hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)) := by
+    subst hx; exact toDataVal_hasTy _ _
   iintro #Hctx
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hin _ M _ rfl)
   simp only [rcMagicSpecs, MagicSpecs.ofHoare, rcMagicSpec]
   imodintro
   iexists hv
   isplitl []
-  · isplitl []
-    · ipureintro; refine ⟨hdt, ?_⟩; subst hx; subst hdt; exact toDataVal_hasTy _ _
+  · isplitl []; · ipureintro; exact hval
     · iexact Hctx
-  · iintro %z %hz
-    imodintro
-    ipureintro
-    subst hz
-    exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+  · iintro %_ _; imodintro; ipureintro; trivial
+
+theorem wpWithFail_rc_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (p : Nat × Nat) {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF} RcCtx γt τ p.1 hv -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "drop",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => iprop(True)) :=
+  wpWithAbort_rc_drop_trigger hin τ p x hx
 
 theorem wp_rc_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
@@ -1197,15 +1330,8 @@ theorem wp_rc_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
           { domain := "rc", op := "drop",
             args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
             extra := some (1, .bot τ), ret := .data .unit })
-        (fun _ => iprop(True)) := by
-  have hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)) := by
-    subst hx; exact toDataVal_hasTy _ _
-  have h := wpWith_rc_drop (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ p hv hval (fun _ => iprop(True))
-  dsimp only [rcDropCore, SpecE.call] at h
-  iintro #Hctx
-  iapply h $$ Hctx
-  imodintro
-  ipureintro; trivial
+        (fun _ => iprop(True)) :=
+  wpWithAbort_rc_drop_trigger hin τ p x hx
 
 end RcSpecs
 
@@ -1252,13 +1378,13 @@ private theorem wpWith_rc_unpack {hlc : HasLC} {GF : BundledGFunctors}
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasRcMagicSpecs MSpecs)
     (c : SpecCall) (hdom : c.domain = "rc")
-    {E : CoPset} {Φ_panic : IProp GF} (Ψ : c.ret.TypeOf → IProp GF)
+    {E : CoPset} {Φ_fail : FailPost GF} (Ψ : c.ret.TypeOf → IProp GF)
     (s : HoareMagicSpec GF SpecE c)
     (hs : rcMagicSpec (hlc := hlc) (GF := GF) γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Ψ ⊢
       |={E}=> ∃ idx : s.Idx, s.Pre idx ∗
         (∀ res : c.ret.TypeOf, s.Post idx res ={E}=∗ Ψ res) := by
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   iintro Hwp
   imod (hm γt c E Ψ hdom) $$ Hwp with Hrc
   have hrun : (rcMagicSpecs (hlc := hlc) (GF := GF) γt).run c E Ψ =
@@ -1387,7 +1513,7 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (rcNewSigOf τ name).toSymbolicStub := by
     simp [EraseReturn, rcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       rcSpec, eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [rcNewCore, SpecE.call]
   iintro Hwp
   iapply LLBC.Iris.lwp_of_wp
@@ -1554,7 +1680,7 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (rcCloneSig_noMut τ hnb name)]
       simp [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, rcSpec, eraseTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [rcCloneCore, SpecE.call]
     iintro Hwp
     unfold LLBC.Iris.LWP
@@ -1776,12 +1902,12 @@ private theorem rc_deref_absInterp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
   isplit
   · iintro _ Hbag; iapply Hreclaim $$ Hbag
-  · iintro %loanHVs %Φ_panic2 %Ψ2 %hlen_l Hwp_b _ Hbag
+  · iintro %loanHVs %Φ_fail2 %Ψ2 %hlen_l Hwp_b _ Hbag
     have hnil_l : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
     subst hnil_l
     irevert Hwp_b
-    dsimp only [LLBCSharp.IrisWP.unitBackITree, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [LLBCSharp.IrisWP.unitBackITree, LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro Hwp_b
     imod Hwp_b
     imod Hreclaim $$ Hbag with Hbag'
@@ -1838,9 +1964,9 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (rcDerefSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (rcDerefSig_noMut τ hnb name)]
       simp [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [rcDerefCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     unfold LLBC.Iris.LWP
     iintro Hth
@@ -1868,7 +1994,7 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ispecialize Hpost $$ %z_out [//]
     imod Hpost with Hcont
     irevert Hcont
-    rw [wpWith_ret]
+    rw [wpWithFail_ret]
     iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
@@ -2233,7 +2359,7 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [rcDropFnOf]
     have hret_eq : Unit = EraseReturn (E := SpecE) (rcDropSigOf τ name).toSymbolicStub := by
       simp [EraseReturn, rcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [rcDropCore, SpecE.call]
     iintro Hwp
     unfold LLBC.Iris.LWP

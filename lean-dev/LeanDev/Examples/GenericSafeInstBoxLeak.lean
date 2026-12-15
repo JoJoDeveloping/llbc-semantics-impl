@@ -210,6 +210,7 @@ private def reorgNoSplitNoShr {tps : List TyParamDecl} :
   | _, _, .activateReserved .. => true
   | _, _, .dropStaticMut .. => true
   | _, _, .dropStaticLoanMut .. => true
+  | _, _, .dropStaticLoanShr .. => false
   | _, _, .freezeStatic .. => true
   | _, _, .clearStaticAbs .. => true
   | _, _, .endAbstraction _ _ _ _ _ hrel .. => releaseNoShr hrel
@@ -230,6 +231,7 @@ private theorem reorgGen_valid_of_noSplitNoShr {tps : List TyParamDecl} (θ : Ty
   | endMutBorrow | endShrBorrow | endSharedLoan | activateReserved
   | dropStaticMut | dropStaticLoanMut | freezeStatic | clearStaticAbs =>
     exact ⟨trivial, trivial⟩
+  | dropStaticLoanShr => cases hn
   | endAbstraction _ _ _ _ _ hrel =>
     dsimp only [reorgNoSplitNoShr] at hn
     refine ⟨trivial, fun _ => ?_⟩
@@ -453,7 +455,8 @@ private theorem stateRelGen_validForConcrete_of_simpleOk {tps : List TyParamDecl
     exact stateRel_validForConcrete_toAbs_empty hlook habs hnodup hfresh
   | toAbsSymB | substSymBAt | substLoan | reborrowMutBorrow | mergeAbs | mergeAbsWaits
   | mergeParentChildWaits | absPerm | absPermProjs | absClearValue | absTaintNoPureShr
-  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs => cases hr
+  | dropStaticMut | dropStaticLoanMut | dropStaticLoanShr | dropStaticShr
+  | clearStaticAbs | introEmptyAbs => cases hr
 
 private theorem gstate_push_nil (Ω : GState) :
     Ω.pushAbsList [] = Ω := by
@@ -699,8 +702,8 @@ private theorem pickReorgBranch_singleton_eq {E : Effect} {R : Type}
     (hex : ∃ q' ∈ [(o, Ω₁)], (o, Ω₀).1 = q'.1 ∧ Nonempty (ReorgGen tps (o, Ω₀).2 q'.2))
     (ks : List (LLBCSharp.ContITree E R)) :
     lowerReorgGenCont tps θ (pickReorgBranch reorgHint hex).2.2
-        (ks.getD (pickReorgBranch reorgHint hex).1.1 (fun _ => ITree.panic)) =
-      lowerReorgGenCont tps θ h (ks.headD (fun _ => ITree.panic)) := by
+        (ks.getD (pickReorgBranch reorgHint hex).1.1 (fun _ => ITree.ub)) =
+      lowerReorgGenCont tps θ h (ks.headD (fun _ => ITree.ub)) := by
   have heq := pickReorgBranch_of_find_some
     (findReorgIdx?_cons_hit (p := (o, Ω₀)) (q := (o, Ω₁)) (qs := []) rfl hopt) hex
   generalize pickReorgBranch reorgHint hex = w at *
@@ -712,8 +715,11 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
     {P_ext M_ext : LLBC.RegionVar → List GAbsProj} {paramVals : List GVal} {Ω₀ Ω_e Ω_f : GState}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀) (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω_e)], p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))
+    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω_e)],
+      (∃ Ω₁_p, p.1 = .panic ∧
+        Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      ∃ Ω₁, p.1 = .ret ∧
+        Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))
     {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω_e Ω_f}
     (hopt : finalHint Ω_e = some ⟨Ω_f, hf⟩) :
     synthExitContsFlat (E := E) finalHint θ hinit hexit =
@@ -776,7 +782,8 @@ private theorem synthStateRelGenITree_of_noOp {E : Effect} {R : Type}
   | toSymbolic | moveValue | toAbsSymB | substSymBAt | reborrowMutBorrow |
     mergeAbs | mergeAbsWaits | mergeParentChildWaits | absPerm |
     absPermProjs | absClearValue | absTaintNoPureShr |
-    dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs => cases hr
+    dropStaticMut | dropStaticLoanMut | dropStaticLoanShr | dropStaticShr |
+    clearStaticAbs | introEmptyAbs => cases hr
 
 private theorem substGRegionAbs?_of_not_implicit {tps : List TyParamDecl} {θ : TySubst}
     {keptIds : List LLBCSharp.AbsId} {A : GRegionAbs} (h : A.isImplicit = false) :
@@ -926,7 +933,7 @@ private theorem holeToITreeState_subst_inVar_borrowMut_sym {E : Effect}
     {ℓ : LLBC.Loan} {σ : LLBCSharp.SymId} {τ_s : GTy}
     (hbor : Ω.lookupHole? (GHole.inVar (.unnamed u) .hole) = some (.borrowMut ℓ (.sym σ τ_s))) :
     LLBCSharp.holeToITreeState (E := E) (substGState tps θ Ω) (substGHole (GHole.inVar (.unnamed u) .hole)) =
-      some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic) := by
+      some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub) := by
   simp only [GState.lookupHole?, Option.bind_eq_some_iff, GHole.lookupVal?] at hbor
   obtain ⟨v₀, hid, hv₀⟩ := hbor
   injection hv₀ with hv₀; subst hv₀
@@ -945,7 +952,7 @@ private theorem applyReorgEndMutITree_inVar_sym {E : Effect} {R : Type}
     LLBCSharp.applyReorgEndMutITree (substGState tps θ Ω)
       (substGHole (GHole.inVar (.var x) h_inner))
       (substGHole (GHole.inVar (.unnamed u) .hole)) k ρ =
-      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
         (fun dv => k (ρ.setVar (.prog x) dv)) := by
   dsimp only [LLBCSharp.applyReorgEndMutITree]
   rw [holeToITreeState_subst_inVar_borrowMut_sym tps θ hbor, h_root]
@@ -1011,14 +1018,14 @@ private theorem holeOrFallbackReaderITree_subst_inVar_hole_sym {E : Effect}
     holeOrFallbackReaderITree (substGStateWith false (fun _ => 0) tps θ Ω)
       (substGHole (GHole.inVar (.var x) .hole))
       (substGValWith false (fun _ => 0) θ v) ρ =
-      match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic := by
+      match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub := by
   simp only [GState.lookupHole?, Option.bind_eq_some_iff, GHole.lookupVal?] at hlook
   obtain ⟨v₀, hid, hv₀⟩ := hlook
   injection hv₀ with hv₀; subst hv₀
   have hsub :
       LLBCSharp.holeToITreeState (E := E) (substGStateWith false (fun _ => 0) tps θ Ω)
         (substGHole (GHole.inVar (.var x) .hole)) =
-        some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic) := by
+        some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub) := by
     simp [LLBCSharp.holeToITreeState, substGHole, substGValHole, LLBCSharp.State.lookup,
       substGStateWith_lookupIdent?, hid, substGValWith, LLBCSharp.Val.stripLoans]; rfl
   simp [holeOrFallbackReaderITree, hsub]
@@ -1031,14 +1038,14 @@ private theorem holeOrFallbackReaderITree_subst_inVar_borrowMut_sym {E : Effect}
     holeOrFallbackReaderITree (substGStateWith false (fun _ => 0) tps θ Ω)
       (substGHole (GHole.inVar (.var x) (.borrowMut ℓ .hole)))
       (substGValWith false (fun _ => 0) θ v) ρ =
-      match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic := by
+      match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub := by
   simp only [GState.lookupHole?, Option.bind_eq_some_iff] at hlook
   obtain ⟨v₀, hv_hole⟩ := hlook
   have hid : Ω.lookupIdent? (.var x) = some v₀ := hv_hole.1
   have hsub :
       LLBCSharp.holeToITreeState (E := E) (substGStateWith false (fun _ => 0) tps θ Ω)
         (substGHole (GHole.inVar (.var x) (.borrowMut ℓ .hole))) =
-        some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic) := by
+        some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub) := by
     cases v₀ with
     | borrowMut ℓ' v₁ =>
       have h1 := hv_hole.2
@@ -1050,14 +1057,14 @@ private theorem holeOrFallbackReaderITree_subst_inVar_borrowMut_sym {E : Effect}
   simp [holeOrFallbackReaderITree, hsub]
 
 private def retLookupCont {E : Effect} (ρ : LLBCSharp.SemEnv E) :
-    ITree (BaseE ⊕ₑ E) (LLBCSharp.FnRetData E) :=
+    ITree (BaseE ⊕ₑ E) (LLBCSharp.FnOutcome E) :=
   match ρ.getVar (.prog "ret") with
-  | some d => ITree.ret (d, [])
-  | none => ITree.panic
+  | some d => ITree.ret (.inl (d, []))
+  | none => ITree.ub
 
 private theorem retLookupCont_eq {E : Effect} {ρ : LLBCSharp.SemEnv E} {dv : LLBC.DataVal}
     (h : ρ.getVar (.prog "ret") = some dv) :
-    retLookupCont ρ = ITree.ret (dv, []) := by
+    retLookupCont ρ = ITree.ret (.inl (dv, [])) := by
   dsimp only [retLookupCont]; rw [h]
 
 private theorem semEnv_getVar_setVar_ne {E : Effect} {ρ : LLBCSharp.SemEnv E}
@@ -1193,7 +1200,7 @@ private theorem synthStateRelGenITree_noop_toAbs_empty_spec
     (hplain : v.hasNoLoansOrBorrows tps = true)
     (hnodup : (([] : List GRegionAbs).map GRegionAbs.absId).Nodup)
     (hfresh : ∀ A ∈ ([] : List GRegionAbs), Ω_l.FreshAbsId A.absId)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE))
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE))
     (ρ : LLBCSharp.SemEnv SpecE) :
     synthStateRelGenITree false (fun _ => 0) tps θ
       (StateRelGen.toAbs hlook (.empty hplain) hnodup hfresh) k ρ = k ρ := rfl
@@ -1273,7 +1280,7 @@ private theorem synthStateRelGenITree_lasFinal_retLookup (τ : LLBC.Ty)
     (hret : ρ.getVar (.prog "ret") = some dv_ret) :
     synthStateRelGenITree false (fun _ => 0) leakAndSwapGenDecl.tyParams (fun _ => τ)
         (finalSymRelOf lasFinal) retLookupCont ρ =
-      ITree.ret (dv_ret, []) := by
+      ITree.ret (.inl (dv_ret, [])) := by
   dsimp only [finalSymRelOf, lasFinal, las_rel_final, synthStateRelGenITree]
   step_synth_noop (fun _ => τ)
   step_synth_trans (fun _ => τ)
@@ -1381,7 +1388,7 @@ private theorem finalContITree_las_eq (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = fa
   cases ρ.getVar (.prog "ret") <;> simp [ITree.bind_ret]
 
 private theorem las_exitConts_spec (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) :
-    ∃ k_exit : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE),
+    ∃ k_exit : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE),
       synthExitContsFlat (E := SpecE) leakAndSwapFinalHint (fun _ => τ)
         leakAndSwapGenDeriv.hinitOf leakAndSwapGenDeriv.hexitOf = [k_exit] ∧
       ∀ (ρ : LLBCSharp.SemEnv SpecE) (dv5 dv3 dv_ret : LLBC.DataVal),
@@ -1389,7 +1396,7 @@ private theorem las_exitConts_spec (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false
         ρ.getVar (.sym 3) = some dv3 →
         ρ.getVar (.sym 4) = some dv_ret →
         ρ.getVar (.prog "ret") = some dv_ret →
-        k_exit ρ = ITree.ret (dv_ret, []) := by
+        k_exit ρ = ITree.ret (.inl (dv_ret, [])) := by
   refine ⟨_, ?_, fun ρ dv5 dv3 dv_ret h5 h3 h4 hret =>
     synthStateRelGenITree_lasFinal_retLookup τ h5 h3 h4 hret⟩
   apply Eq.trans (synthExitContsFlat_singleton _ _ _ _ leakAndSwapFinalHint_exit)
@@ -1408,7 +1415,7 @@ private theorem lasSynthFnSem_eq (τ : LLBC.Ty)
     (hfn_swap : fnEnv "mem_swap" = some memSwapSem)
     (dv_x dv_y : LLBC.DataVal) :
     lasSynthFnSem prog fnEnv τ [dv_x, dv_y] =
-      ITree.later (ITree.later (ITree.ret (dv_y, []))) := by
+      ITree.later (ITree.later (ITree.ret (.inl (dv_y, [])))) := by
   have hswap_flat : (memSwapSigOf τ "mem_swap").toSymbolicStub.nestedInnerRegions = [] :=
     (callExpectedChildTys_memSwap τ hnb ht_cor).1
   have hns_τ : (toSymbolicTy τ).hasNonStaticMutBorrows = false :=
@@ -1451,6 +1458,7 @@ private theorem lasSynthFnSem_eq (τ : LLBC.Ty)
     VarKey.prog.injEq, String.reduceEq, reduceCtorEq, ITree.bind_ret, hfn_box, boxLeakStaticSem,
     ITree.bind_later]
   congr 1
+  dsimp only [LLBCSharp.runCallOkBranch]
   simp only [hbox_nomut, Bool.false_eq_true, ↓reduceIte]
   rw [bindDefaultCallBacks_loanMut_singleton _ rfl rfl rfl rfl]
   dsimp only [LLBCSharp.bindValSymsValITree, LLBCSharp.Val.expandShrLoans,
@@ -1505,6 +1513,7 @@ private theorem lasSynthFnSem_eq (τ : LLBC.Ty)
     VarKey.prog.injEq, String.reduceEq, ITree.bind_ret, hfn_swap, memSwapSem,
     ITree.bind_later]
   congr 1
+  dsimp only [LLBCSharp.runCallOkBranch]
   simp only [hswap_mut, ↓reduceIte]
   rw [bindCallBacksFor_two_flat _ _ _ hswap_flat
     rfl rfl rfl rfl (Or.inl rfl) (Or.inr rfl) rfl rfl]
@@ -1597,9 +1606,7 @@ theorem leak_and_swap_int_adequate :
     istart
     rw [f_sem_las_int, lasSynthFnSem_eq .int rfl rfl (fun _ => rfl)
       mainLeakAndSwapIntProg boxLeakIntExtFnEnv rfl rfl rfl rfl]
-    rw [ITree.Iris.wp, wpWith_later]; imodintro; inext
-    rw [wpWith_later]; imodintro; inext
-    rw [wpWith_ret]; imodintro; ipureintro; rfl
+    wp_step_later; wp_step_later; wp_val
 
 /-- Closed, unconditional end-to-end `PL.Iris` adequacy theorem for regionless `leak_and_swap<Cell<Int>>`. -/
 theorem leak_and_swap_cell_adequate :
@@ -1621,8 +1628,6 @@ theorem leak_and_swap_cell_adequate :
     istart
     rw [f_sem_las_cell, lasSynthFnSem_eq (.adt (CellLib.cellSpec .int)) rfl rfl (fun _ => rfl)
       mainLeakAndSwapCellProg boxLeakCellExtFnEnv rfl rfl rfl rfl]
-    rw [ITree.Iris.wp, wpWith_later]; imodintro; inext
-    rw [wpWith_later]; imodintro; inext
-    rw [wpWith_ret]; imodintro; ipureintro; rfl
+    wp_step_later; wp_step_later; wp_val
 
 end LeanDev.LLBC.GenericSafe

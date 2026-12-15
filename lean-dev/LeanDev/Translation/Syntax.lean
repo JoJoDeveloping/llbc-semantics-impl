@@ -310,11 +310,12 @@ def toSymbolicStmt : LeanDev.LLBC.Stmt → LeanDev.LLBCSharp.Stmt
   | .output p => .output (toSymbolicPlace p)
   | .ret => .ret
   | .panic => .panic
+  | .abort => .abort
   | .loop s => .loop (toSymbolicStmt s)
   | .brk i => .brk i
   | .cont i => .cont i
-  | .call dest fnName args =>
-    .call (toSymbolicPlace dest) fnName (args.map toSymbolicOperand)
+  | .call dest fnName args onUnwind =>
+    .call (toSymbolicPlace dest) fnName (args.map toSymbolicOperand) (toSymbolicStmt onUnwind)
 
 /-- OfSymbolic a statement from `LeanDev.LLBCSharp` to `LeanDev.LLBC`. -/
 def ofSymbolicStmt : LeanDev.LLBCSharp.Stmt → LeanDev.LLBC.Stmt
@@ -326,11 +327,12 @@ def ofSymbolicStmt : LeanDev.LLBCSharp.Stmt → LeanDev.LLBC.Stmt
   | .output p => .output (ofSymbolicPlace p)
   | .ret => .ret
   | .panic => .panic
+  | .abort => .abort
   | .loop s => .loop (ofSymbolicStmt s)
   | .brk i => .brk i
   | .cont i => .cont i
-  | .call dest fnName args =>
-    .call (ofSymbolicPlace dest) fnName (args.map ofSymbolicOperand)
+  | .call dest fnName args onUnwind =>
+    .call (ofSymbolicPlace dest) fnName (args.map ofSymbolicOperand) (ofSymbolicStmt onUnwind)
 
 @[simp]
 theorem ofSymbolicStmt_toSymbolicStmt (s : LeanDev.LLBC.Stmt) :
@@ -397,37 +399,6 @@ def dataTyToDummyLLBCTy : LLBC.DataTy → LLBC.Ty
     LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy (dataTyToDummyLLBCTy dt)) = dt := by
   induction dt <;> simp [dataTyToDummyLLBCTy, toSymbolicTy, *] <;> constructor <;> rfl
 
-private def eraseFirstDataTyOpt (d : DataTy) : List DataTy → Option (List DataTy)
-  | [] => none
-  | x :: xs => if x == d then some xs else (eraseFirstDataTyOpt d xs).map (x :: ·)
-
-/-- Remove every `d ∈ retSlots` left-to-right from `paramSlots` by exact whole-slot match. -/
-def eraseAllExact? (paramSlots : List DataTy) : List DataTy → Option (List DataTy)
-  | [] => some paramSlots
-  | d :: ds => (eraseFirstDataTyOpt d paramSlots).bind (fun rest => eraseAllExact? rest ds)
-
-/-- Decompose `.pair` nodes into leaf `DataTy`s while keeping `.adt` and `.sum` atomic. -/
-def flattenPairDataTy : DataTy → List DataTy
-  | .pair a b => flattenPairDataTy a ++ flattenPairDataTy b
-  | d => [d]
-
-private def eraseFirstDataTy (d : DataTy) : List DataTy → List DataTy
-  | [] => []
-  | x :: xs => if x == d then xs else x :: eraseFirstDataTy d xs
-
-/-- Whole-slot-first multiset subtraction `paramSlots \ retSlots`, falling back to `.pair`
-    leaf decomposition only when `eraseAllExact? paramSlots retSlots = none`.
-    Note: whole-slot-first preservation is required for generic `T = (&'a mut U, &'a mut V)`
-    lowering (`SubstInitFinalDag`); concrete field-splitting bodies with `retSlots = []`
-    are documented in `Examples/LIMITATIONS.md` §3.2. -/
-def subtractSlotDataTys (paramSlots retSlots : List DataTy) : List DataTy :=
-  match eraseAllExact? paramSlots retSlots with
-  | some rem => rem
-  | none =>
-    let paramLeaves := paramSlots.flatMap flattenPairDataTy
-    let retLeaves := retSlots.flatMap flattenPairDataTy
-    retLeaves.foldl (fun acc d => eraseFirstDataTy d acc) paramLeaves
-
 /-- Infer nested inner `pipe_ρ → main_ρ` residual slot types (`remSlotTys`) purely from
     `(regions, paramTys, retTy)`. -/
 def inferRemSlotTysSig (regions : List LLBC.RegionVar) (paramTys : List Ty) (retTy : Ty) :
@@ -438,72 +409,6 @@ def inferRemSlotTysSig (regions : List LLBC.RegionVar) (paramTys : List Ty) (ret
     let retNest := retTy.nestedMutInnerDataTysAtDag ρ
     let rem := subtractSlotDataTys paramNest retNest
     if rem.isEmpty then none else some (ρ, rem.map dataTyToDummyLLBCTy)
-
-/-- Flat/moveable direct mutable borrow pointee `DataTy`s at region `r` (excluding nested
-    `&^r mut τ_in` layers and symbolic-projector heads). -/
-def Ty.flatDirectMutDataTysAt (r : RegionVar) : Ty → List DataTy
-  | .pair τ₀ τ₁ => τ₀.flatDirectMutDataTysAt r ++ τ₁.flatDirectMutDataTysAt r
-  | .refMut ρ' τ_in =>
-    if ρ' == r && !(τ_in.hasBorrows && τ_in.nestedMutShapeOk) then [eraseTyData τ_in]
-    else []
-  | _ => []
-
-private def outlReachableBfs (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar) :
-    Nat → List RegionVar → List RegionVar → Bool
-  | 0, frontier, _ => frontier.contains r_to
-  | n + 1, frontier, visited =>
-    if frontier.contains r_to then Bool.true
-    else
-      let visited' := visited ++ frontier
-      let next := (frontier.flatMap outlChildren).eraseDups.filter (!visited'.contains ·)
-      if next.isEmpty then Bool.false
-      else outlReachableBfs outlChildren r_to n next visited'
-
-private def outlReachableAux (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar)
-    (fuel : Nat) (r_from : RegionVar) : Bool :=
-  outlReachableBfs outlChildren r_to fuel [r_from] []
-
-private def lookupEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
-    (rs rl : RegionVar) : List DataTy :=
-  ((acc.find? (fun p => p.1 == (rs, rl))).map Prod.snd).getD []
-
-private def setEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
-    (rs rl : RegionVar) (slots : List DataTy) : List ((RegionVar × RegionVar) × List DataTy) :=
-  if slots.isEmpty then acc else ((rs, rl), slots) :: acc
-
-private def peelOutlOne (outlChildren : RegionVar → List RegionVar)
-    (reachesLocalMutSink : RegionVar → Bool) (paramTys : List Ty) (retTy : Ty)
-    (regs : List RegionVar) (fuel : Nat)
-    (acc : List ((RegionVar × RegionVar) × List DataTy)) (r_long : RegionVar) :
-    List ((RegionVar × RegionVar) × List DataTy) :=
-  let activeShorts := (outlChildren r_long).filter reachesLocalMutSink
-  let immediateActiveShorts := activeShorts.filter fun r_t =>
-    activeShorts.all fun r_s => outlReachableAux outlChildren r_s fuel r_t
-  match immediateActiveShorts with
-  | [r_target] =>
-    let ownIn := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long)
-    let relayedIn := regs.flatMap fun r_anc =>
-      if (outlChildren r_anc).contains r_long then lookupEdgeSlots acc r_long r_anc else []
-    let unretLong := subtractSlotDataTys (ownIn ++ relayedIn) (retTy.flatDirectMutDataTysAt r_long)
-    setEdgeSlots acc r_target r_long unretLong
-  | _ => acc
-
-private def peelOutlEdges (outlChildren : RegionVar → List RegionVar)
-    (reachesLocalMutSink : RegionVar → Bool) (paramTys : List Ty) (retTy : Ty)
-    (regs : List RegionVar) (reachFuel : Nat) :
-    Nat → List RegionVar → List ((RegionVar × RegionVar) × List DataTy) →
-    List ((RegionVar × RegionVar) × List DataTy)
-  | 0, _, acc => acc
-  | n + 1, rem, acc =>
-    if rem.isEmpty then acc
-    else
-      let ready := rem.filter fun u => rem.all fun anc => !(outlChildren anc).contains u
-      let blocked := rem.filter fun u => rem.any fun anc => (outlChildren anc).contains u
-      if ready.isEmpty then acc
-      else
-        let acc' := ready.foldl
-          (peelOutlOne outlChildren reachesLocalMutSink paramTys retTy regs reachFuel) acc
-        peelOutlEdges outlChildren reachesLocalMutSink paramTys retTy regs reachFuel n blocked acc'
 
 /-- Infer sibling `outlives` edge residual slot types (`remEdgeSlotTys`) purely from
     `(regions, paramTys, retTy, outlives)`. Returns `[]` definitionally when `outlives.isEmpty`. -/

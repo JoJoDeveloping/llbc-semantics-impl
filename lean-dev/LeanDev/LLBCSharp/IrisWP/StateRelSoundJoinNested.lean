@@ -1577,7 +1577,7 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
     {f_pool qTargets : FracMap} {ls_pool : List LLBCSharp.Loan}
     {L_ext : LLBCSharp.Loan → Option LLBCSharp.Loan} {S_ext : ShrCtx}
     {Ω_l : State} {ρ : SemEnv Eff} {A₀ A₁ A : RegionAbs}
-    {k_r : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {k_r : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hu : Ω_l.UniqueLoanShr) (hulm : Ω_l.UniqueLoanMut) (hubm : Ω_l.UniqueBorrowMut)
     (hwf_wo : Ω_l.WaitsOnWF) (hwf_pp : Ω_l.PendingProjWF)
     (hnd_in : ∀ B ∈ Ω_l.abs, B.inSlotData.Nodup)
@@ -1616,14 +1616,14 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
       A.absId A₁.absId).pushAbs A
     OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool qTargets ls_pool L_ext S_ext Ω_l ρ -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (LLBCSharp.synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k_r ρ) Φ ={M}=∗
       ∃ ctx' ρ' fracsAbsReq' fracsAbsOut',
         ⌜Ω_r.WaitsOnWF ∧ Ω_r.PendingProjWF ∧
           ρ'.vars = ρ.vars ∧ ctx' = mergeWaitsCtx ctx A₀ A₁ A⌝ ∗
         OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx' fracsEnv loanFracsEnv
           fracsAbsReq' fracsAbsOut' f_pool qTargets ls_pool L_ext S_ext Ω_r ρ' ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   intro Ω_r
   let Ω₁ := Ω_l.removeAbs A₀.absId
   let Ω₂ := Ω₁.removeAbs A₁.absId

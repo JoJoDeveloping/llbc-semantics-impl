@@ -237,6 +237,134 @@ theorem sumRec_wpPure (n : Nat) :
   iapply hgen $$ %(n, 0)
   ipureintro; simp
 
+/-! ## 7. `BaseE` 3-Tag Failure Effects (`unwind`, `abort`, `ub`), `FailPost`, & `catchUnwind` -/
+
+example : UbE -< (BaseE ⊕ₑ CounterE) := inferInstance
+example : AbortE -< (BaseE ⊕ₑ CounterE) := inferInstance
+example : UnwindE -< (BaseE ⊕ₑ CounterE) := inferInstance
+
+theorem translate_and_mrec_failure_simp
+    (D : Unit → Nat → ITree (CallE Unit (fun _ => Nat) (fun _ => Int) ⊕ₑ (BaseE ⊕ₑ CounterE)) Int) :
+    ITree.mrec D ITree.unwind = (ITree.unwind : ITree (BaseE ⊕ₑ CounterE) Int) ∧
+    ITree.mrec D ITree.abort = (ITree.abort : ITree (BaseE ⊕ₑ CounterE) Int) ∧
+    ITree.mrec D ITree.ub = (ITree.ub : ITree (BaseE ⊕ₑ CounterE) Int) ∧
+    ITree.translate (inferInstance : (BaseE ⊕ₑ EmptyE) -< (BaseE ⊕ₑ CounterE))
+      (ITree.unwind : ITree (BaseE ⊕ₑ EmptyE) Int) = ITree.unwind ∧
+    ITree.translate (inferInstance : (BaseE ⊕ₑ EmptyE) -< (BaseE ⊕ₑ CounterE))
+      (ITree.abort : ITree (BaseE ⊕ₑ EmptyE) Int) = ITree.abort ∧
+    ITree.translate (inferInstance : (BaseE ⊕ₑ EmptyE) -< (BaseE ⊕ₑ CounterE))
+      (ITree.ub : ITree (BaseE ⊕ₑ EmptyE) Int) = ITree.ub := by
+  simp
+
+/-- `ITree.unwind` inside a `do`-block is caught by `ITree.catchUnwind` as `.inr ()`. -/
+theorem unwind_caught_by_catchUnwind :
+    ⊢@{IProp GF} wpPure ⊤
+      (do
+        let res ← (do
+          let _ ← (ITree.unwind : ITree (BaseE ⊕ₑ EmptyE) Int)
+          return (99 : Int)).catchUnwind
+        match res with
+        | .inl v => return v
+        | .inr () => return 42)
+      (fun r => iprop(⌜r = 42⌝)) := by
+  wp_pures
+
+/-- `ITree.abort` bypasses `ITree.catchUnwind`: under strict `wpPure` (`Φ_abort = False`) it
+    collapses to `|={⊤}=> False`, while under `FailPost.allowAbort` (`Φ_abort = True`) it holds. -/
+theorem abort_bypasses_catchUnwind_strict (Φ : (Int ⊕ Unit) → IProp GF) :
+    wpPure ⊤
+      (do
+        let _ ← (ITree.abort : ITree (BaseE ⊕ₑ EmptyE) Int)
+        return (1 : Int)).catchUnwind Φ =
+      iprop(|={⊤}=> False) := by
+  wp_pures
+
+theorem abort_bypasses_catchUnwind_allowed :
+    ⊢@{IProp GF} wpPureWithFail ⊤ (FailPost.allowAbort iprop(False))
+      (do
+        let _ ← (ITree.abort : ITree (BaseE ⊕ₑ EmptyE) Int)
+        return (1 : Int)).catchUnwind
+      (fun _ => iprop(False)) := by
+  wp_pures
+
+/-- `ITree.ub` bypasses `ITree.catchUnwind` and collapses to `|={⊤}=> False` even under
+    `FailPost.allowAll`. -/
+theorem ub_bypasses_catchUnwind_even_allowAll (Φ : (Int ⊕ Unit) → IProp GF) :
+    wpPureWithFail ⊤ FailPost.allowAll
+      (do
+        let _ ← (ITree.ub : ITree (BaseE ⊕ₑ EmptyE) Int)
+        return (1 : Int)).catchUnwind Φ =
+      iprop(|={⊤}=> False) := by
+  wp_pures
+
+/-- Stateful `CounterE` program that mutates state and conditionally unwinds. -/
+private def bumpThenMaybeUnwind (shouldUnwind : Bool) : ITree (BaseE ⊕ₑ CounterE) Int := do
+  let x : Int ← ITree.trigger (E₁ := CounterE) CounterE.I.get
+  ITree.trigger (E₁ := CounterE) (CounterE.I.set (x + 10))
+  if shouldUnwind then
+    ITree.unwind
+  else
+    return (x + 10)
+
+/-- End-to-end verification using `wpWithAbort_catchUnwind_eq` (`wp_catchUnwind_eq`):
+    `catchUnwind` catches the unwind after `CounterE.I.set (x + 10)`, preserving the mutated
+    counter `n + 10` across the unwind boundary! -/
+theorem bumpThenMaybeUnwind_catchUnwind_wp
+    (ownCounter : Int → IProp GF) (n : Int) (shouldUnwind : Bool) :
+    ownCounter n ⊢
+      wp (counterSpecs ownCounter) ⊤ (bumpThenMaybeUnwind shouldUnwind).catchUnwind
+        (fun
+          | .inl r => iprop(ownCounter (n + 10) ∗ ⌜shouldUnwind = false ∧ r = n + 10⌝)
+          | .inr () => iprop(ownCounter (n + 10) ∗ ⌜shouldUnwind = true⌝)) := by
+  iintro Hc
+  rw [wp_catchUnwind_eq]
+  dsimp only [bumpThenMaybeUnwind, counterSpecs]
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun x => iprop(ownCounter n ∗ ⌜x = n⌝))) $$ [] [Hc]
+  · iintro %x ⟨Hc, %hx⟩
+    subst x
+    wp_bind
+    iapply (wpWith_wand (Φ₁ := fun _ => ownCounter (n + 10))) $$ [] [Hc]
+    · iintro %_ Hc
+      cases shouldUnwind with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        wp_pures
+        imodintro
+        iframe Hc
+        ipureintro
+        trivial
+      | true =>
+        simp only [↓reduceIte]
+        wp_pures
+        imodintro
+        iframe Hc
+    · iapply (wpWith_hoareAll_trigger (counterTbl ownCounter) (CounterE.I.set (n + 10)) n)
+      dsimp only [counterTbl]
+      isplitl [Hc]
+      · iexact Hc
+      · iintro %_ Hpost; imodintro; iexact Hpost
+  · iapply (wpWith_hoareAll_trigger (counterTbl ownCounter) CounterE.I.get n)
+    dsimp only [counterTbl]
+    isplitl [Hc]
+    · iexact Hc
+    · iintro %r Hpost; imodintro; iexact Hpost
+
+/-- ProofMode modal elimination, framing, and `wpMWithFail_catchUnwind_eq` check on `wpMWithFail`. -/
+example [HasMagicSpecs GF CounterE] (M : CoPset) (Φ_fail : FailPost GF) (P Q : IProp GF) :
+    iprop((|={M}=> P) ∗ Q ⊢
+      wpMWithFail M Φ_fail
+        (ITree.unwind : ITree (BaseE ⊕ₑ CounterE) Int).catchUnwind
+        (fun
+          | .inl _ => iprop(False)
+          | .inr () => iprop(P ∗ Q))) := by
+  iintro ⟨HP, HQ⟩
+  imod HP
+  rw [wpMWithFail_catchUnwind_eq]
+  wp_pures
+  imodintro
+  iframe HP HQ
+
 end MilestoneTests
 
 example : InvGpreS InvGF := inferInstance

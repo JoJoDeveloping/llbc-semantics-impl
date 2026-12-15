@@ -419,6 +419,9 @@ private theorem pairSwap_exit_valid_gen (θ : TySubst)
       B.pendingProjLoansData.Nodup ∧ B.pendingProjBorrowsData.Nodup) :
     GenDerivFlatExitValidExpandFanout efLoanOf efSymOf pairSwapFinalHint θ
       pairSwapGenDeriv.hinitOfEF pairSwapGenDeriv.hexitOfEF := by
+  refine ⟨?_, fun p hp hpan => by
+    simp only [GenDeriv.SOfEF, pairSwapGenDeriv, List.mem_singleton] at hp
+    subst hp; cases hpan⟩
   intro p hp _
   simp only [GenDeriv.SOfEF, GenDeriv.hinitOfEF, pairSwapGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp; subst hp
@@ -571,8 +574,7 @@ private theorem pairSwap_mut_ret_get_eq₂ :
 theorem pairSwapMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_pair_swap_mut_pair [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => iprop(
-        ⌜r.1 = .pair (.lit (.int v₁)) (.lit (.int v₀))⌝ ∗
-        ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+        ∃ b₂ b₃, ⌜r = .inl (.pair (.lit (.int v₁)) (.lit (.int v₀)), [b₂, b₃])⌝ ∗
           (∀ (z₀ : Int), wpPure ⊤ (b₂ [.lit (.int z₀)])
             (fun outs => iprop(⌜outs = [.lit (.int z₀)]⌝))) ∗
           (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
@@ -586,8 +588,6 @@ theorem pairSwapMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (
   conv => arg 2; arg 3; norm_itree_lhs
   try wp_val
   imodintro
-  isplitl []
-  · ipureintro; trivial
   iexists _, _
   isplitl []
   · ipureintro; rfl
@@ -640,7 +640,7 @@ theorem mainPairSwapMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E
   borrowChecksSafeNested_of_synthSome rfl
 
 private def mainPairSwapMutPairBody (f_sem_ps : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
+    ITree (BaseE ⊕ₑ EmptyE) (FnOutcome EmptyE) := by
   mk_multi_caller_body (mainPairSwapMutPairSem (fun nm => if nm == "pair_swap" then some f_sem_ps else none) [])
 
 private theorem mainPairSwapMutPairBody_eq (f_sem_ps : FnSem EmptyE) :
@@ -651,8 +651,7 @@ private theorem mainPairSwapMutPair_wp (f_sem_ps : FnSem EmptyE)
     (hwp_ps : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
         wpPure ⊤ (f_sem_ps [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => iprop(
-          ⌜r.1 = .pair (.lit (.int v₁)) (.lit (.int v₀))⌝ ∗
-          ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+          ∃ b₂ b₃, ⌜r = .inl (.pair (.lit (.int v₁)) (.lit (.int v₀)), [b₂, b₃])⌝ ∗
             (∀ (z₀ : Int), wpPure ⊤ (b₂ [.lit (.int z₀)])
               (fun outs => iprop(⌜outs = [.lit (.int z₀)]⌝))) ∗
             (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
@@ -661,7 +660,7 @@ private theorem mainPairSwapMutPair_wp (f_sem_ps : FnSem EmptyE)
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainPairSwapMutPairSem (fun nm => if nm == "pair_swap" then some f_sem_ps else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 142)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 142)) (fun _ => False)⌝)) := by
   istart
   rw [mainPairSwapMutPairBody_eq f_sem_ps]
   dsimp only [mainPairSwapMutPairBody]
@@ -669,16 +668,14 @@ private theorem mainPairSwapMutPair_wp (f_sem_ps : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
-      ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+    (Φ₁ := fun r => iprop(
+      ∃ b₂ b₃, ⌜r = .inl (.pair (.lit (.int 20)) (.lit (.int 10)), [b₂, b₃])⌝ ∗
         (∀ (z₀ : Int), wpPure ⊤ (b₂ [.lit (.int z₀)])
           (fun outs => iprop(⌜outs = [.lit (.int z₀)]⌝))) ∗
         (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
           (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %b₃, %hbacks, Hb₂, Hb₃⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
+  · iintro %res ⟨%b₂, %b₃, %hres, Hb₂, Hb₃⟩
+    subst hres
     step_wp_itree_wp
     wp_bind
     ispecialize Hb₃ $$ %(100 : Int)
@@ -875,8 +872,7 @@ private theorem pairSwap_same_ret_get_eq₃ :
 theorem pairSwapSameMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy vz : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_pair_swap_same_mut_pair [.pair (.pair (.lit (.int vx)) (.lit (.int vy))) (.lit (.int vz))]) (fun r => iprop(
-        ⌜r.1 = .pair (.lit (.int vz)) (.pair (.lit (.int vx)) (.lit (.int vy)))⌝ ∗
-        ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+        ∃ b₂ b₃, ⌜r = .inl (.pair (.lit (.int vz)) (.pair (.lit (.int vx)) (.lit (.int vy))), [b₂, b₃])⌝ ∗
           (∀ (wx wy : Int), wpPure ⊤ (b₂ [.lit (.int wx), .lit (.int wy)])
             (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝))) ∗
           (∀ (wz : Int), wpPure ⊤ (b₃ [.lit (.int wz)])
@@ -899,8 +895,6 @@ theorem pairSwapSameMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBC
   conv => arg 2; arg 3; norm_itree_lhs
   try wp_val
   imodintro
-  isplitl []
-  · ipureintro; trivial
   iexists _, _
   isplitl []
   · ipureintro; rfl
@@ -958,7 +952,7 @@ theorem mainPairSwapSameMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnE
   borrowChecksSafeNested_of_synthSome rfl
 
 private def mainPairSwapSameMutPairBody (f_sem_ps : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
+    ITree (BaseE ⊕ₑ EmptyE) (FnOutcome EmptyE) := by
   mk_multi_caller_body (mainPairSwapSameMutPairSem (fun nm => if nm == "pair_swap" then some f_sem_ps else none) [])
 
 private theorem mainPairSwapSameMutPairBody_eq (f_sem_ps : FnSem EmptyE) :
@@ -969,8 +963,7 @@ private theorem mainPairSwapSameMutPair_wp (f_sem_ps : FnSem EmptyE)
     (hwp_ps : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy vz : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
         wpPure ⊤ (f_sem_ps [.pair (.pair (.lit (.int vx)) (.lit (.int vy))) (.lit (.int vz))]) (fun r => iprop(
-          ⌜r.1 = .pair (.lit (.int vz)) (.pair (.lit (.int vx)) (.lit (.int vy)))⌝ ∗
-          ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+          ∃ b₂ b₃, ⌜r = .inl (.pair (.lit (.int vz)) (.pair (.lit (.int vx)) (.lit (.int vy))), [b₂, b₃])⌝ ∗
             (∀ (wx wy : Int), wpPure ⊤ (b₂ [.lit (.int wx), .lit (.int wy)])
               (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝))) ∗
             (∀ (wz : Int), wpPure ⊤ (b₃ [.lit (.int wz)])
@@ -979,7 +972,7 @@ private theorem mainPairSwapSameMutPair_wp (f_sem_ps : FnSem EmptyE)
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainPairSwapSameMutPairSem (fun nm => if nm == "pair_swap" then some f_sem_ps else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 342)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 342)) (fun _ => False)⌝)) := by
   istart
   rw [mainPairSwapSameMutPairBody_eq f_sem_ps]
   dsimp only [mainPairSwapSameMutPairBody]
@@ -987,16 +980,14 @@ private theorem mainPairSwapSameMutPair_wp (f_sem_ps : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 3)) (.pair (.lit (.int 1)) (.lit (.int 2)))⌝ ∗
-      ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+    (Φ₁ := fun r => iprop(
+      ∃ b₂ b₃, ⌜r = .inl (.pair (.lit (.int 3)) (.pair (.lit (.int 1)) (.lit (.int 2))), [b₂, b₃])⌝ ∗
         (∀ (wx wy : Int), wpPure ⊤ (b₂ [.lit (.int wx), .lit (.int wy)])
           (fun outs => iprop(⌜outs = [.lit (.int wx), .lit (.int wy)]⌝))) ∗
         (∀ (wz : Int), wpPure ⊤ (b₃ [.lit (.int wz)])
           (fun outs => iprop(⌜outs = [.lit (.int wz)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %b₃, %hbacks, Hb₂, Hb₃⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
+  · iintro %res ⟨%b₂, %b₃, %hres, Hb₂, Hb₃⟩
+    subst hres
     step_wp_itree_wp
     wp_bind
     ispecialize Hb₃ $$ %(42 : Int)

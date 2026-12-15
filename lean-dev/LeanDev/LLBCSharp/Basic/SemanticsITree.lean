@@ -262,8 +262,14 @@ def Ty.slotDataTysAt (ρ : RegionVar) (τ : Ty) : List DataTy :=
 /-- Internal return payload of an ITree function: direct `DataVal` and backward closures. -/
 abbrev FnRetData (E : Effect) := DataVal × List (BackClosure E)
 
+/-- Internal panic-unwind payload of an ITree function: panic-edge backward closures. -/
+abbrev FnPanicData (E : Effect) := List (BackClosure E)
+
+/-- Internal normal-or-unwind outcome of an ITree function (`FnRetData E ⊕ FnPanicData E`). -/
+abbrev FnOutcome (E : Effect) := FnRetData E ⊕ FnPanicData E
+
 /-- Internal semantic signature of a compiled/external LLBC# function. -/
-abbrev FnSem (E : Effect) := List DataVal → ITree (BaseE ⊕ₑ E) (FnRetData E)
+abbrev FnSem (E : Effect) := List DataVal → ITree (BaseE ⊕ₑ E) (FnOutcome E)
 
 /-- Semantic function environment mapping `FunName` to `FnSem E`. -/
 abbrev FnEnv (E : Effect) := FunName → Option (FnSem E)
@@ -307,6 +313,47 @@ def wrapBackTuple {E : Effect} (fd : FunDecl) :
   | ρ :: ρ₁ :: ρs, bs =>
     wrapBackClosure (fd.retTy.mutBorrowDataTysAt ρ) (fd.backOutDataTysAt ρ) bs.1 ::
     wrapBackTuple fd (ρ₁ :: ρs) bs.2
+
+/-- Native Lean tuple of Stage 1a panic-edge backward closures across a function's region parameters. -/
+@[reducible] def ErasePanicBackTuple (E : Effect) (fd : FunDecl) : List RegionVar → Type
+  | [] => Unit
+  | [ρ] =>
+    EraseBackClosure E [] (fd.backOutDataTysAt ρ)
+  | ρ :: ρ₁ :: ρs =>
+    EraseBackClosure E [] (fd.backOutDataTysAt ρ) ×
+    ErasePanicBackTuple E fd (ρ₁ :: ρs)
+
+/-- Native Lean panic-edge return payload of `fd` (Tier 3). -/
+@[reducible] def ErasePanicReturn (E : Effect) (fd : FunDecl) : Type :=
+  if fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
+    ErasePanicBackTuple E fd fd.regions
+  else
+    Unit
+
+/-- Tier 3 user-facing native Lean function signature for unwinding mutable-borrow `fd : FunDecl`. -/
+@[reducible] def FnLeanPanic (E : Effect) (fd : FunDecl) : Type :=
+  EraseTuple (fd.params.map Prod.snd) →
+    ITree (BaseE ⊕ₑ E) (EraseReturn E fd ⊕ ErasePanicReturn E fd)
+
+/-- Wrap an `ErasePanicBackTuple` into a list of `BackClosure E`s. -/
+def wrapPanicBackTuple {E : Effect} (fd : FunDecl) :
+    (rs : List RegionVar) → ErasePanicBackTuple E fd rs → List (BackClosure E)
+  | [], _ => []
+  | [ρ], b =>
+    [wrapBackClosure [] (fd.backOutDataTysAt ρ) b]
+  | ρ :: ρ₁ :: ρs, bs =>
+    wrapBackClosure [] (fd.backOutDataTysAt ρ) bs.1 ::
+    wrapPanicBackTuple fd (ρ₁ :: ρs) bs.2
+
+/-- Encode a native `ErasePanicReturn E fd` value as `FnPanicData E`. -/
+def wrapPanicReturnData {E : Effect} (fd : FunDecl) : ErasePanicReturn E fd → FnPanicData E :=
+  if h : fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
+    fun pbs =>
+      let pbs' : ErasePanicBackTuple E fd fd.regions :=
+        cast (by simp [ErasePanicReturn, h]) pbs
+      wrapPanicBackTuple fd fd.regions pbs'
+  else
+    fun _ => []
 
 /-- Encode a native `EraseReturn E fd` value as `FnRetData E`. -/
 def wrapReturnData {E : Effect} (fd : FunDecl) : EraseReturn E fd → FnRetData E :=
@@ -434,19 +481,140 @@ def wrapReturnDataNested {E : Effect} (fd : FunDecl) : EraseReturnNested E fd �
         cast (by simp [EraseReturnNested, h]) res
       (toDataVal fd.retTy res', [])
 
-/-- Wrap a native `FnLeanNested E fd` into an internal semantic `FnSem E`. -/
+/-- Stage 1b panic-edge input `DataTy`s for `pipe_ρ` (param-side `pendingProjLoans` only). -/
+@[reducible] def FunDecl.pipeInDataTysPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAt ρ)
+
+/-- Stage 1b panic-edge output `DataTy`s for `pipe_ρ` (`remSlotTysPanicFor ρ`). -/
+@[reducible] def FunDecl.pipeOutDataTysPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.remSlotTysPanicFor ρ
+
+/-- Stage 1b panic-edge input `DataTy`s for `main_ρ` (`remSlotTysPanicFor ρ`). -/
+@[reducible] def FunDecl.mainInDataTysPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.remSlotTysPanicFor ρ
+
+/-- Stage 1b panic-edge output `DataTy`s for outer `main_ρ` (`backOutDataTysAt ρ`). -/
+@[reducible] def FunDecl.outerBackOutDataTysPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.backOutDataTysAt ρ
+
+/-- Expected panic-edge `childOutTys` list aligned 1-to-1 with `buildNestedAbsList` / `InstSigPanic`. -/
+@[reducible] def FunDecl.callExpectedChildTysPanic (fd : FunDecl) : List (List DataTy) :=
+  fd.regions.flatMap fun ρ =>
+    if fd.nestedInnerRegions.contains ρ then [fd.remSlotTysPanicFor ρ, []]
+    else [[]]
+
+/-- Native Lean panic-edge backward-closure type for region `ρ` in Stage 1b nested mode. -/
+@[reducible] def ErasePanicBackRegionNested (E : Effect) (fd : FunDecl) (ρ : RegionVar) : Type :=
+  if isNestedInnerRegion fd.params fd.retTy ρ then
+    EraseBackClosure E (fd.pipeInDataTysPanicAt ρ) (fd.pipeOutDataTysPanicAt ρ) ×
+    EraseBackClosure E (fd.mainInDataTysPanicAt ρ) (fd.mainOutDataTysAt ρ)
+  else
+    EraseBackClosure E [] (fd.outerBackOutDataTysPanicAt ρ)
+
+/-- Native Lean tuple of panic-edge backward closures across `fd.regions` in Stage 1b nested mode. -/
+@[reducible] def ErasePanicBackTupleNested (E : Effect) (fd : FunDecl) : List RegionVar → Type
+  | [] => Unit
+  | [ρ] => ErasePanicBackRegionNested E fd ρ
+  | ρ :: ρ₁ :: ρs => ErasePanicBackRegionNested E fd ρ × ErasePanicBackTupleNested E fd (ρ₁ :: ρs)
+
+/-- Stage 1b native Lean panic-edge return payload (Tier 3). -/
+@[reducible] def ErasePanicReturnNested (E : Effect) (fd : FunDecl) : Type :=
+  if fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
+    ErasePanicBackTupleNested E fd fd.regions
+  else
+    Unit
+
+/-- Stage 1b Tier 3 native Lean function signature for unwinding mutable-borrow `fd : FunDecl`. -/
+@[reducible] def FnLeanPanicNested (E : Effect) (fd : FunDecl) : Type :=
+  EraseTuple (fd.params.map Prod.snd) →
+    ITree (BaseE ⊕ₑ E) (EraseReturnNested E fd ⊕ ErasePanicReturnNested E fd)
+
+/-- Wrap an `ErasePanicBackTupleNested` into a flat `List (BackClosure E)` aligned with
+    `buildNestedAbsList`'s `[pipe_ρ, main_ρ]` / `[main_ρ]` ordering. -/
+def wrapPanicBackTupleNested {E : Effect} (fd : FunDecl) :
+    (rs : List RegionVar) → ErasePanicBackTupleNested E fd rs → List (BackClosure E)
+  | [], _ => []
+  | [ρ], b =>
+    if h : isNestedInnerRegion fd.params fd.retTy ρ then
+      let bp : EraseBackClosure E (fd.pipeInDataTysPanicAt ρ) (fd.pipeOutDataTysPanicAt ρ) ×
+               EraseBackClosure E (fd.mainInDataTysPanicAt ρ) (fd.mainOutDataTysAt ρ) :=
+        cast (by simp only [ErasePanicBackTupleNested, ErasePanicBackRegionNested, h, ↓reduceIte]) b
+      [wrapBackClosure (fd.pipeInDataTysPanicAt ρ) (fd.pipeOutDataTysPanicAt ρ) bp.1,
+       wrapBackClosure (fd.mainInDataTysPanicAt ρ) (fd.mainOutDataTysAt ρ) bp.2]
+    else
+      let bm : EraseBackClosure E [] (fd.outerBackOutDataTysPanicAt ρ) :=
+        cast (by simp only [ErasePanicBackTupleNested, ErasePanicBackRegionNested, h, Bool.false_eq_true, ↓reduceIte]) b
+      [wrapBackClosure [] (fd.outerBackOutDataTysPanicAt ρ) bm]
+  | ρ :: ρ₁ :: ρs, bs =>
+    let head : List (BackClosure E) :=
+      if h : isNestedInnerRegion fd.params fd.retTy ρ then
+        let bp : EraseBackClosure E (fd.pipeInDataTysPanicAt ρ) (fd.pipeOutDataTysPanicAt ρ) ×
+                 EraseBackClosure E (fd.mainInDataTysPanicAt ρ) (fd.mainOutDataTysAt ρ) :=
+          cast (by simp only [ErasePanicBackRegionNested, h, ↓reduceIte]) bs.1
+        [wrapBackClosure (fd.pipeInDataTysPanicAt ρ) (fd.pipeOutDataTysPanicAt ρ) bp.1,
+         wrapBackClosure (fd.mainInDataTysPanicAt ρ) (fd.mainOutDataTysAt ρ) bp.2]
+      else
+        let bm : EraseBackClosure E [] (fd.outerBackOutDataTysPanicAt ρ) :=
+          cast (by simp only [ErasePanicBackRegionNested, h, Bool.false_eq_true, ↓reduceIte]) bs.1
+        [wrapBackClosure [] (fd.outerBackOutDataTysPanicAt ρ) bm]
+    head ++ wrapPanicBackTupleNested fd (ρ₁ :: ρs) bs.2
+
+/-- Encode a native `ErasePanicReturnNested E fd` value as `FnPanicData E`. -/
+def wrapPanicReturnDataNested {E : Effect} (fd : FunDecl) :
+    ErasePanicReturnNested E fd → FnPanicData E :=
+  if h : fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
+    fun pbs =>
+      let pbs' : ErasePanicBackTupleNested E fd fd.regions :=
+        cast (by simp [ErasePanicReturnNested, h]) pbs
+      wrapPanicBackTupleNested fd fd.regions pbs'
+  else
+    fun _ => []
+
+/-- Wrap a Tier 1 / Tier 2 native `FnLeanNested E fd` into an internal semantic `FnSem E`. -/
 def wrapFnToSemNested {E : Effect} (fd : FunDecl) (f_lean : FnLeanNested E fd) : FnSem E :=
   fun argVals =>
     match ofDataTuple (fd.params.map Prod.snd) argVals with
-    | some argTup => ITree.bind (f_lean argTup) (fun res => .ret (wrapReturnDataNested fd res))
-    | none => ITree.panic
+    | some argTup =>
+      if fd.hasNonStaticMutSignature then
+        ITree.bind (f_lean argTup) (fun res => .ret (.inl (wrapReturnDataNested fd res)))
+      else
+        ITree.bind (f_lean argTup).catchUnwind fun
+          | .inl res => .ret (.inl (wrapReturnDataNested fd res))
+          | .inr ()  => .ret (.inr [])
+    | none => ITree.ub
 
-/-- Wrap a native `FnLean E fd` into an internal semantic `FnSem E`. -/
+/-- Wrap a Tier 1 / Tier 2 native `FnLean E fd` into an internal semantic `FnSem E`. -/
 def wrapFnToSem {E : Effect} (fd : FunDecl) (f_lean : FnLean E fd) : FnSem E :=
   fun argVals =>
     match ofDataTuple (fd.params.map Prod.snd) argVals with
-    | some argTup => ITree.bind (f_lean argTup) (fun res => .ret (wrapReturnData fd res))
-    | none => ITree.panic
+    | some argTup =>
+      if fd.hasNonStaticMutSignature then
+        ITree.bind (f_lean argTup) (fun res => .ret (.inl (wrapReturnData fd res)))
+      else
+        ITree.bind (f_lean argTup).catchUnwind fun
+          | .inl res => .ret (.inl (wrapReturnData fd res))
+          | .inr ()  => .ret (.inr [])
+    | none => ITree.ub
+
+/-- Wrap a Tier 3 native `FnLeanPanic E fd` into an internal semantic `FnSem E`. -/
+def wrapFnToSemPanic {E : Effect} (fd : FunDecl) (f_lean : FnLeanPanic E fd) : FnSem E :=
+  fun argVals =>
+    match ofDataTuple (fd.params.map Prod.snd) argVals with
+    | some argTup =>
+      ITree.bind (f_lean argTup) fun
+        | .inl res => .ret (.inl (wrapReturnData fd res))
+        | .inr pbs => .ret (.inr (wrapPanicReturnData fd pbs))
+    | none => ITree.ub
+
+/-- Wrap a Tier 3 native `FnLeanPanicNested E fd` into an internal semantic `FnSem E`. -/
+def wrapFnToSemPanicNested {E : Effect} (fd : FunDecl) (f_lean : FnLeanPanicNested E fd) : FnSem E :=
+  fun argVals =>
+    match ofDataTuple (fd.params.map Prod.snd) argVals with
+    | some argTup =>
+      ITree.bind (f_lean argTup) fun
+        | .inl res => .ret (.inl (wrapReturnDataNested fd res))
+        | .inr pbs => .ret (.inr (wrapPanicReturnDataNested fd pbs))
+    | none => ITree.ub
 
 /-! ### Stage 2b General DAG `(pipe_ρ, main_ρ, Rem_ρ)` Tuple & Signature Adapters -/
 
@@ -588,12 +756,148 @@ def wrapReturnDataDag {E : Effect} (fd : FunDecl) : EraseReturnDag E fd → FnRe
         cast (by simp [EraseReturnDag, h]) res
       (toDataVal fd.retTy res', [])
 
-/-- Wrap a native `FnLeanDag E fd` into an internal semantic `FnSem E`. -/
+/-- Stage 2b DAG panic-edge input `DataTy`s for `pipe_ρ` (param-side `pendingProjLoans` only). -/
+@[reducible] def FunDecl.pipeInDataTysDagPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ)
+
+/-- Stage 2b DAG panic-edge output `DataTy`s for `pipe_ρ` (`remSlotTysPanicFor ρ`). -/
+@[reducible] def FunDecl.pipeOutDataTysDagPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.remSlotTysPanicFor ρ
+
+/-- Stage 2b DAG panic-edge `childOut` residual `DataTy`s received by `main_ρ` along `outlivesChildrenFor`. -/
+@[reducible] def FunDecl.outlInDataTysPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  (outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives ρ).flatMap
+    (fun r_short => fd.remEdgeSlotTysPanicFor r_short ρ)
+
+/-- Stage 2b DAG panic-edge `childOutTys` exported by `main_{ρ_out}` (`outlEdgesOut` only). -/
+@[reducible] def FunDecl.outerChildDataTysDagPanicAt (fd : FunDecl) (ρ_out : RegionVar) : List DataTy :=
+  let outlChildren := outlivesChildrenFor fd.regions fd.nestedInnerRegionsDag fd.outerRegionsOfInnerDag fd.outlives
+  (fd.regions.filter (fun r_long => (outlChildren r_long).contains ρ_out)).flatMap
+    (fun r_long => fd.remEdgeSlotTysPanicFor ρ_out r_long)
+
+/-- Stage 2b DAG panic-edge input `DataTy`s for `main_ρ`. -/
+@[reducible] def FunDecl.mainInDataTysDagPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  (if fd.nestedInnerRegionsDag.contains ρ then fd.remSlotTysPanicFor ρ else []) ++
+  fd.outlInDataTysPanicAt ρ
+
+/-- Stage 2b DAG panic-edge output `DataTy`s for `main_ρ`. -/
+@[reducible] def FunDecl.mainOutDataTysDagPanicAt (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  fd.backOutDataTysAt ρ ++
+  (if fd.nestedInnerRegionsDag.contains ρ then
+     (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ)
+   else []) ++
+  fd.outerChildDataTysDagPanicAt ρ
+
+/-- Expected panic-edge `childOutTys` list aligned 1-to-1 with `buildDagAbsList` / `InstSigDagPanic`. -/
+@[reducible] def FunDecl.callExpectedChildTysDagPanic (fd : FunDecl) : List (List DataTy) :=
+  fd.regions.flatMap fun ρ =>
+    if fd.nestedInnerRegionsDag.contains ρ then
+      [fd.remSlotTysPanicFor ρ, fd.outerChildDataTysDagPanicAt ρ]
+    else
+      [fd.outerChildDataTysDagPanicAt ρ]
+
+/-- Expected panic-edge per-edge `edgeOutTys.map Prod.snd` lists aligned 1-to-1 with `InstSigDagPanic`. -/
+@[reducible] def FunDecl.callExpectedEdgeTysDagPanic (fd : FunDecl) : List (List (List DataTy)) :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsDagOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerDagTys paramTys fd.retTy
+  let outlChildren := outlivesChildrenFor fd.regions nestedInner outerOf fd.outlives
+  fd.regions.flatMap fun ρ =>
+    let nestEdgeTys := (nestedInner.filter (fun r_in => (outerOf r_in).contains ρ)).map
+      (fun _ => [])
+    let outlEdgeTys := (fd.regions.filter (fun r_long => (outlChildren r_long).contains ρ)).map
+      (fun r_long => fd.remEdgeSlotTysPanicFor ρ r_long)
+    if nestedInner.contains ρ then [[fd.remSlotTysPanicFor ρ], nestEdgeTys ++ outlEdgeTys]
+    else [nestEdgeTys ++ outlEdgeTys]
+
+/-- Native Lean panic-edge backward-closure type for region `ρ` in Stage 2b general DAG mode. -/
+@[reducible] def ErasePanicBackRegionDag (E : Effect) (fd : FunDecl) (ρ : RegionVar) : Type :=
+  if fd.nestedInnerRegionsDag.contains ρ then
+    EraseBackClosure E (fd.pipeInDataTysDagPanicAt ρ) (fd.pipeOutDataTysDagPanicAt ρ) ×
+    EraseBackClosure E (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ)
+  else
+    EraseBackClosure E (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ)
+
+/-- Native Lean tuple of panic-edge backward closures across `fd.regions` in Stage 2b general DAG mode. -/
+@[reducible] def ErasePanicBackTupleDag (E : Effect) (fd : FunDecl) : List RegionVar → Type
+  | [] => Unit
+  | [ρ] => ErasePanicBackRegionDag E fd ρ
+  | ρ :: ρ₁ :: ρs => ErasePanicBackRegionDag E fd ρ × ErasePanicBackTupleDag E fd (ρ₁ :: ρs)
+
+/-- Stage 2b native Lean panic-edge return payload (Tier 3). -/
+@[reducible] def ErasePanicReturnDag (E : Effect) (fd : FunDecl) : Type :=
+  if fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
+    ErasePanicBackTupleDag E fd fd.regions
+  else
+    Unit
+
+/-- Stage 2b Tier 3 native Lean function signature supporting general DAG panic-edge backward closures. -/
+@[reducible] def FnLeanPanicDag (E : Effect) (fd : FunDecl) : Type :=
+  EraseTuple (fd.params.map Prod.snd) →
+    ITree (BaseE ⊕ₑ E) (EraseReturnDag E fd ⊕ ErasePanicReturnDag E fd)
+
+/-- Wrap an `ErasePanicBackTupleDag` into a flat `List (BackClosure E)` aligned with
+    `buildDagAbsList`'s `[pipe_ρ, main_ρ]` / `[main_ρ]` ordering. -/
+def wrapPanicBackTupleDag {E : Effect} (fd : FunDecl) :
+    (rs : List RegionVar) → ErasePanicBackTupleDag E fd rs → List (BackClosure E)
+  | [], _ => []
+  | [ρ], b =>
+    if h : fd.nestedInnerRegionsDag.contains ρ then
+      let bp : EraseBackClosure E (fd.pipeInDataTysDagPanicAt ρ) (fd.pipeOutDataTysDagPanicAt ρ) ×
+               EraseBackClosure E (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) :=
+        cast (by simp only [ErasePanicBackTupleDag, ErasePanicBackRegionDag, h, ↓reduceIte]) b
+      [wrapBackClosure (fd.pipeInDataTysDagPanicAt ρ) (fd.pipeOutDataTysDagPanicAt ρ) bp.1,
+       wrapBackClosure (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) bp.2]
+    else
+      let bm : EraseBackClosure E (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) :=
+        cast (by simp only [ErasePanicBackTupleDag, ErasePanicBackRegionDag, h, Bool.false_eq_true, ↓reduceIte]) b
+      [wrapBackClosure (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) bm]
+  | ρ :: ρ₁ :: ρs, bs =>
+    let head : List (BackClosure E) :=
+      if h : fd.nestedInnerRegionsDag.contains ρ then
+        let bp : EraseBackClosure E (fd.pipeInDataTysDagPanicAt ρ) (fd.pipeOutDataTysDagPanicAt ρ) ×
+                 EraseBackClosure E (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) :=
+          cast (by simp only [ErasePanicBackRegionDag, h, ↓reduceIte]) bs.1
+        [wrapBackClosure (fd.pipeInDataTysDagPanicAt ρ) (fd.pipeOutDataTysDagPanicAt ρ) bp.1,
+         wrapBackClosure (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) bp.2]
+      else
+        let bm : EraseBackClosure E (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) :=
+          cast (by simp only [ErasePanicBackRegionDag, h, Bool.false_eq_true, ↓reduceIte]) bs.1
+        [wrapBackClosure (fd.mainInDataTysDagPanicAt ρ) (fd.mainOutDataTysDagPanicAt ρ) bm]
+    head ++ wrapPanicBackTupleDag fd (ρ₁ :: ρs) bs.2
+
+/-- Encode a native `ErasePanicReturnDag E fd` value as `FnPanicData E`. -/
+def wrapPanicReturnDataDag {E : Effect} (fd : FunDecl) : ErasePanicReturnDag E fd → FnPanicData E :=
+  if h : fd.hasNonStaticMutSignature && !fd.regions.isEmpty then
+    fun pbs =>
+      let pbs' : ErasePanicBackTupleDag E fd fd.regions :=
+        cast (by simp [ErasePanicReturnDag, h]) pbs
+      wrapPanicBackTupleDag fd fd.regions pbs'
+  else
+    fun _ => []
+
+/-- Wrap a Tier 1 / Tier 2 native `FnLeanDag E fd` into an internal semantic `FnSem E`. -/
 def wrapFnToSemDag {E : Effect} (fd : FunDecl) (f_lean : FnLeanDag E fd) : FnSem E :=
   fun argVals =>
     match ofDataTuple (fd.params.map Prod.snd) argVals with
-    | some argTup => ITree.bind (f_lean argTup) (fun res => .ret (wrapReturnDataDag fd res))
-    | none => ITree.panic
+    | some argTup =>
+      if fd.hasNonStaticMutSignature then
+        ITree.bind (f_lean argTup) (fun res => .ret (.inl (wrapReturnDataDag fd res)))
+      else
+        ITree.bind (f_lean argTup).catchUnwind fun
+          | .inl res => .ret (.inl (wrapReturnDataDag fd res))
+          | .inr ()  => .ret (.inr [])
+    | none => ITree.ub
+
+/-- Wrap a Tier 3 native `FnLeanPanicDag E fd` into an internal semantic `FnSem E`. -/
+def wrapFnToSemPanicDag {E : Effect} (fd : FunDecl) (f_lean : FnLeanPanicDag E fd) : FnSem E :=
+  fun argVals =>
+    match ofDataTuple (fd.params.map Prod.snd) argVals with
+    | some argTup =>
+      ITree.bind (f_lean argTup) fun
+        | .inl res => .ret (.inl (wrapReturnDataDag fd res))
+        | .inr pbs => .ret (.inr (wrapPanicReturnDataDag fd pbs))
+    | none => ITree.ub
 
 @[simp]
 theorem wrapBackClosure_toDataTupleD {E : Effect} (inTys outTys : List DataTy)
@@ -613,8 +917,64 @@ theorem normalizeBackIn_wrapBackClosure {E : Effect} (inTys outTys : List DataTy
 theorem wrapFnToSem_toDataTuple {E : Effect} (fd : FunDecl) (f_lean : FnLean E fd)
     (args : EraseTuple (fd.params.map Prod.snd)) :
     wrapFnToSem fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
-      ITree.bind (f_lean args) (fun res => .ret (wrapReturnData fd res)) := by
+      if fd.hasNonStaticMutSignature then
+        ITree.bind (f_lean args) (fun res => .ret (.inl (wrapReturnData fd res)))
+      else
+        ITree.bind (f_lean args).catchUnwind fun
+          | .inl res => .ret (.inl (wrapReturnData fd res))
+          | .inr ()  => .ret (.inr []) := by
   simp [wrapFnToSem]
+
+@[simp]
+theorem wrapFnToSemNested_toDataTuple {E : Effect} (fd : FunDecl) (f_lean : FnLeanNested E fd)
+    (args : EraseTuple (fd.params.map Prod.snd)) :
+    wrapFnToSemNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+      if fd.hasNonStaticMutSignature then
+        ITree.bind (f_lean args) (fun res => .ret (.inl (wrapReturnDataNested fd res)))
+      else
+        ITree.bind (f_lean args).catchUnwind fun
+          | .inl res => .ret (.inl (wrapReturnDataNested fd res))
+          | .inr ()  => .ret (.inr []) := by
+  simp [wrapFnToSemNested]
+
+@[simp]
+theorem wrapFnToSemDag_toDataTuple {E : Effect} (fd : FunDecl) (f_lean : FnLeanDag E fd)
+    (args : EraseTuple (fd.params.map Prod.snd)) :
+    wrapFnToSemDag fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+      if fd.hasNonStaticMutSignature then
+        ITree.bind (f_lean args) (fun res => .ret (.inl (wrapReturnDataDag fd res)))
+      else
+        ITree.bind (f_lean args).catchUnwind fun
+          | .inl res => .ret (.inl (wrapReturnDataDag fd res))
+          | .inr ()  => .ret (.inr []) := by
+  simp [wrapFnToSemDag]
+
+@[simp]
+theorem wrapFnToSemPanic_toDataTuple {E : Effect} (fd : FunDecl) (f_lean : FnLeanPanic E fd)
+    (args : EraseTuple (fd.params.map Prod.snd)) :
+    wrapFnToSemPanic fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+      ITree.bind (f_lean args) fun
+        | .inl res => .ret (.inl (wrapReturnData fd res))
+        | .inr pbs => .ret (.inr (wrapPanicReturnData fd pbs)) := by
+  simp [wrapFnToSemPanic]
+
+@[simp]
+theorem wrapFnToSemPanicNested_toDataTuple {E : Effect} (fd : FunDecl)
+    (f_lean : FnLeanPanicNested E fd) (args : EraseTuple (fd.params.map Prod.snd)) :
+    wrapFnToSemPanicNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+      ITree.bind (f_lean args) fun
+        | .inl res => .ret (.inl (wrapReturnDataNested fd res))
+        | .inr pbs => .ret (.inr (wrapPanicReturnDataNested fd pbs)) := by
+  simp [wrapFnToSemPanicNested]
+
+@[simp]
+theorem wrapFnToSemPanicDag_toDataTuple {E : Effect} (fd : FunDecl)
+    (f_lean : FnLeanPanicDag E fd) (args : EraseTuple (fd.params.map Prod.snd)) :
+    wrapFnToSemPanicDag fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+      ITree.bind (f_lean args) fun
+        | .inl res => .ret (.inl (wrapReturnDataDag fd res))
+        | .inr pbs => .ret (.inr (wrapPanicReturnDataDag fd pbs)) := by
+  simp [wrapFnToSemPanicDag]
 
 theorem exists_toDataVal_of_dataValHasTy {v : DataVal} {τ : Ty}
     (h : DataValHasTy v (eraseTyData τ)) :
@@ -1159,28 +1519,28 @@ def translatePlaceITree {E : Effect} (Ω : State) :
   | .var x _ => fun ρ =>
     match ρ.getVar (.prog x) with
     | some dv => .ret dv
-    | none => ITree.panic
+    | none => ITree.ub
   | .deref p => translatePlaceITree Ω p
   | .proj p .fst => fun ρ =>
-    ITree.bind (translatePlaceITree Ω p ρ) (fun | .pair a _ => .ret a | _ => ITree.panic)
+    ITree.bind (translatePlaceITree Ω p ρ) (fun | .pair a _ => .ret a | _ => ITree.ub)
   | .proj p .snd => fun ρ =>
-    ITree.bind (translatePlaceITree Ω p ρ) (fun | .pair _ b => .ret b | _ => ITree.panic)
+    ITree.bind (translatePlaceITree Ω p ρ) (fun | .pair _ b => .ret b | _ => ITree.ub)
   | .proj p .left => fun ρ =>
     match readPlace? Ω .imm (.proj p .left) with
     | some v =>
       match v.stripLoans with
       | .sym σ _ | .symB σ _ =>
-        match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic
-      | _ => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inl a => .ret a | _ => ITree.panic)
-    | none => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inl a => .ret a | _ => ITree.panic)
+        match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub
+      | _ => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inl a => .ret a | _ => ITree.ub)
+    | none => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inl a => .ret a | _ => ITree.ub)
   | .proj p .right => fun ρ =>
     match readPlace? Ω .imm (.proj p .right) with
     | some v =>
       match v.stripLoans with
       | .sym σ _ | .symB σ _ =>
-        match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic
-      | _ => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inr b => .ret b | _ => ITree.panic)
-    | none => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inr b => .ret b | _ => ITree.panic)
+        match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub
+      | _ => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inr b => .ret b | _ => ITree.ub)
+    | none => ITree.bind (translatePlaceITree Ω p ρ) (fun | .inr b => .ret b | _ => ITree.ub)
 
 /-- Build the updated `DataVal` reader for the root variable of `p` when assigning `m_v` to `p`. -/
 def translatePlaceUpdateITree {E : Effect} (Ω : State) :
@@ -1193,13 +1553,13 @@ def translatePlaceUpdateITree {E : Effect} (Ω : State) :
       ITree.bind (m_v ρ) fun v_new =>
         ITree.bind (translatePlaceITree Ω p ρ) fun
           | .pair _ b => .ret (.pair v_new b)
-          | _ => ITree.panic)
+          | _ => ITree.ub)
   | .proj p .snd, m_v =>
     translatePlaceUpdateITree Ω p (fun ρ =>
       ITree.bind (m_v ρ) fun v_new =>
         ITree.bind (translatePlaceITree Ω p ρ) fun
           | .pair a _ => .ret (.pair a v_new)
-          | _ => ITree.panic)
+          | _ => ITree.ub)
   | .proj p .left, m_v =>
     translatePlaceUpdateITree Ω p (fun ρ =>
       ITree.bind (m_v ρ) fun dv => .ret (.inl dv))
@@ -1267,7 +1627,7 @@ def applyReorgEndMutITree {E : Effect} {R : Type} (Ω : State) (h_loan h_borrow 
                       let fullArgs := A.inSlotData.map (lookupSlotDataVal fullTable)
                       backA (fullArgs ++ remVals.drop A'.inSlotData.length)
                     k (ρ.setBack absId back')
-                | none => ITree.panic
+                | none => ITree.ub
             | none => k
           | none => k
         | none => k
@@ -1290,7 +1650,7 @@ def applyReorgExpandPairITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
   fun ρ =>
     ITree.bind (m_h ρ) fun
       | .pair dv₀ dv₁ => k ((ρ.setVar (.sym σ₀) dv₀).setVar (.sym σ₁) dv₁)
-      | _ => ITree.panic
+      | _ => ITree.ub
 
 /-- Relational helper binding `.anon u` for each released `.borrowShr ℓ τ` in `shrPairs`. -/
 inductive BindShrReleasesITree {E : Effect} {R : Type} (Ω_rem : State) :
@@ -1403,8 +1763,8 @@ def applyReorgEndAbsITree {E : Effect} {R : Type} (A : RegionAbs)
         let ρ₁ := bindEndAbsPairs outVals pairs 0 ρ
         match applyProjLinksITree (A.outSlotData.zip outVals) links ρ₁ with
         | some ρ₂ => k_shr ρ₂
-        | none => ITree.panic
-    | none => ITree.panic
+        | none => ITree.ub
+    | none => ITree.ub
 
 /-! ### Stage 1b Nested `endAbstractionNested` and `splitPendingMutBorrow` Helpers -/
 
@@ -1579,8 +1939,8 @@ def applyReorgEndAbsNestedITree {E : Effect} {R : Type} (A : RegionAbs)
         | some ρ₃ =>
           let ρ₄ := applyChildOutsITree A.absId edgeSlices edgeChildTys Ω_rem_afterProjs.abs ρ₃
           k_shr ρ₄
-        | none => ITree.panic
-    | none => ITree.panic
+        | none => ITree.ub
+    | none => ITree.ub
 
 /-- Structural well-formedness predicate for `v_gb` at type `τ` under split region set `R`:
     permits plain values, `.loanMut` at `!hasBorrows` or nested `&^ρ' mut τ_in` (`ρ' ∈ R`),
@@ -1766,7 +2126,7 @@ def applyReorgSplitPendingMutITree {E : Effect} {R_eff : Type}
                     .ret (A_pipe'.allOutSlotData.map (lookupSlotDataVal (extraOut ++ oldOutTable)) ++
                       pipeOutVals.drop A_pipe.allOutSlotData.length)
                 k ((ρ.setBack absId backOuter').setBack pipeId backPipe')
-            | _, _ => ITree.panic
+            | _, _ => ITree.ub
         | none => k
       | none => k
     | _, _ => k
@@ -1997,7 +2357,7 @@ def applyReorgSplitPendingMultiITree {E : Effect} {R_eff : Type}
                   let fullArgs := (A_outer.allInSlotData edgeChildTys).map (lookupSlotDataVal fullTable)
                   backOuter (fullArgs ++ remVals.drop (A_outer'.allInSlotData edgeChildTys).length)
                 k (ρ_pipes.setBack absId backOuter')
-            | _, _ => ITree.panic
+            | _, _ => ITree.ub
         | none => k
       | none => k
     | _, _ => k
@@ -2238,8 +2598,8 @@ def applyReorgExpandSymPairITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
         let ρ₁ := (ρ.setVar (.sym σ₀) dv₀).setVar (.sym σ₁) dv₁
         match applyAbsBackWrap? σ (wrapBackExpandPair σ σ₀ σ₁ τ₀ τ₁) Ω.abs ρ₁ with
         | some ρ₂ => k ρ₂
-        | none => ITree.panic
-      | _ => ITree.panic
+        | none => ITree.ub
+      | _ => ITree.ub
 
 /-- Continuation transformer for `ReorgITreeM.expandSymRefMut`. -/
 def applyReorgExpandSymRefMutITree {E : Effect} {R_eff : Type} (Ω : State) (h : Hole)
@@ -2257,7 +2617,7 @@ def applyReorgExpandSymRefMutITree {E : Effect} {R_eff : Type} (Ω : State) (h :
             projs := A_owner.projs.filter fun p => !(p.isProjLoans && (p.symId == σ)) }
         let ρ₁ := ρ.setVar (.sym σ₀) dv
         k (ρ₁.setBack ownerId (wrapBackExpandRefMut σ R_reg ℓ τ₀ A_owner A_owner' backA))
-      | _, _ => ITree.panic
+      | _, _ => ITree.ub
 
 /-- Continuation transformer for `ReorgITreeM.expandSymRefMutNested`. -/
 def applyReorgExpandSymRefMutNestedITree {E : Effect} {R_eff : Type} (Ω : State) (h : Hole)
@@ -2275,7 +2635,7 @@ def applyReorgExpandSymRefMutNestedITree {E : Effect} {R_eff : Type} (Ω : State
         wrapBackExpandRefMutNested edgeChildTys ownerId ℓ σ σ₀ r A A' backA
       match applyAbsBackWrap? σ wrapA Ω.abs ρ₁ with
       | some ρ₂ => k ρ₂
-      | none => ITree.panic
+      | none => ITree.ub
 
 /-- Continuation transformer for `ReorgITreeM.expandSymRef`. -/
 def applyReorgExpandSymRefITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
@@ -2287,7 +2647,7 @@ def applyReorgExpandSymRefITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
       let ρ₁ := ρ.setVar (.sym σ₀) dv
       match applyAbsBackWrap? σ (wrapBackExpandRef σ σ₀ r τ₀) Ω.abs ρ₁ with
       | some ρ₂ => k ρ₂
-      | none => ITree.panic
+      | none => ITree.ub
 
 /-- Continuation transformer for 2-branch `SymEvalStmtITree.expandSymSum`. -/
 def applyExpandSymSumITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
@@ -2300,13 +2660,13 @@ def applyExpandSymSumITree {E : Effect} {R : Type} (Ω : State) (h : Hole)
         let ρ₁ := ρ.setVar (.sym σ₀) dv₀
         match applyAbsBackWrap? σ (wrapBackExpandSumLeft σ σ₀ τ₀ τ₁) Ω.abs ρ₁ with
         | some ρ₂ => k₀ ρ₂
-        | none => ITree.panic
+        | none => ITree.ub
       | .inr dv₁ =>
         let ρ₁ := ρ.setVar (.sym σ₁) dv₁
         match applyAbsBackWrap? σ (wrapBackExpandSumRight σ σ₁ τ₀ τ₁) Ω.abs ρ₁ with
         | some ρ₂ => k₁ ρ₂
-        | none => ITree.panic
-      | _ => ITree.panic
+        | none => ITree.ub
+      | _ => ITree.ub
 
 /-- Continuation-free core of `ReorgITreeM` over `State` alone. -/
 inductive ReorgCoreI (m : SymMode) : State → State → Prop where
@@ -3267,7 +3627,7 @@ def buildLoopITree {E : Effect} {R : Type}
       | (j, ρ_exit) =>
         match K_exit[j]? with
         | some k_j => k_j ρ_exit
-        | none => ITree.panic
+        | none => ITree.ub
 
 /-- Continuation transformer for `SymEvalStmtITree.assign` (`p := rv`, saving `v_p` into `.anon u`). -/
 def applyAssignITree {E : Effect} {R : Type} (Ω : State) (p : Place) (rv : Rval)
@@ -3384,8 +3744,56 @@ def bindCallBacksFor {E : Effect} (fd : FunDecl) (As : List RegionAbs)
   if fd.nestedInnerRegions.isEmpty then bindCallBacks As_fin backs ρ_s
   else bindCallBacksNestedAux fd fd.regions As_fin backs ρ_s
 
-/-- Continuation transformer for `SymEvalStmtITree.callSymbolic` (`dest := fnName(args)`),
-    introducing exactly one `ITree.later (fnSem argVals)` tick. -/
+/-- Region-directed binder for Stage 1b nested panic-edge backward closures (`As_panic` has no `'static` abstractions). -/
+def bindCallPanicBacksNestedAux {E : Effect} (fd : FunDecl) :
+    List RegionVar → List RegionAbs → List (BackClosure E) → SemEnv E → Option (SemEnv E)
+  | [], [], [], ρ => some ρ
+  | r :: rs, As, bs, ρ =>
+    if fd.nestedInnerRegions.contains r then
+      match As, bs with
+      | A_pipe :: A_main :: As', b_pipe :: b_main :: bs' =>
+        let srcTys := fd.mainOutDataTysAt r
+        let tgtTys := A_main.allOutSlotData.map Prod.snd
+        let b_main' :=
+          if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main
+        bindCallPanicBacksNestedAux fd rs As' bs'
+          ((ρ.setBack A_pipe.absId b_pipe).setBack A_main.absId b_main')
+      | _, _ => none
+    else
+      match As, bs with
+      | A :: As', b :: bs' =>
+        let srcTys := fd.outerBackOutDataTysPanicAt r
+        let tgtTys := A.allOutSlotData.map Prod.snd
+        let b' := if srcTys == tgtTys then b else wrapNestedMainBack srcTys tgtTys b
+        bindCallPanicBacksNestedAux fd rs As' bs' (ρ.setBack A.absId b')
+      | _, _ => none
+  | _, _, _, _ => none
+
+/-- Bind panic-edge `BackClosure E`s in `backs` onto `As_panic` (Stage 1a/1b). -/
+def bindCallPanicBacksFor {E : Effect} (fd : FunDecl) (As_panic : List RegionAbs)
+    (backs : List (BackClosure E)) (ρ : SemEnv E) : Option (SemEnv E) :=
+  if fd.nestedInnerRegions.isEmpty then bindCallBacks As_panic backs ρ
+  else bindCallPanicBacksNestedAux fd fd.regions As_panic backs ρ
+
+/-- Execute the normal-return branch of a Stage 1a/1b call once `dv_ret` and `backs` arrive. -/
+def runCallOkBranch {E : Effect} {R : Type} (Ω : State) (dest : Place) (fd : FunDecl)
+    (As : List RegionAbs) (v_out : Val) (dv_ret : DataVal) (backs : List (BackClosure E))
+    (k : ContITree E R) (ρ : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+  let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+    bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+      (fun ρ_sym =>
+        ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+          fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+      ρ_backs
+  if fd.hasNonStaticMutSignature then
+    match bindCallBacksFor fd As backs ρ with
+    | some ρ_backs => runCont ρ_backs
+    | none => ITree.ub
+  else
+    runCont (bindDefaultCallBacks As ρ)
+
+/-- Continuation transformer for 1-branch non-panicking `SymEvalStmtITree.callSymbolic`
+    (`dest := fnName(args)`), introducing exactly one `ITree.later (fnSem argVals)` tick. -/
 def applyCallSymbolicITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
     (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
     (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R) :
@@ -3395,23 +3803,44 @@ def applyCallSymbolicITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State
       match fnEnv fnName with
       | none => ITree.ub
       | some fnSem =>
-        ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
-          let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-            bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-              (fun ρ_sym =>
-                ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                  fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-              ρ_backs
-          if fd.hasNonStaticMutSignature then
-            match bindCallBacksFor fd As backs ρ with
-            | some ρ_backs => runCont ρ_backs
-            | none => ITree.panic
-          else
-            runCont (bindDefaultCallBacks As ρ)
+        ITree.bind (ITree.later (fnSem argVals)) fun
+          | .inl (dv_ret, backs) =>
+            runCallOkBranch Ω dest fd As v_out dv_ret backs k ρ
+          | .inr _ => ITree.ub
   if v_p.isBot then k_call
   else fun ρ => ITree.bind (translatePlaceITree Ω dest ρ) fun dv_p => k_call (ρ.setVar (.anon u) dv_p)
 
-/-- Region-directed binder for Stage 2b DAG backward closures (`InstSig.mkDag`), adapting
+abbrev applyCallSymbolicNoPanicITree := @applyCallSymbolicITree
+
+/-- Continuation transformer for `SymEvalStmtITree.callSymbolicWithPanic`, dispatching
+    `.inl (dv_ret, okBacks)` to `k_ok` (saving `dest` into `.anon u` only on normal return)
+    and `.inr panicBacks` to `k_unw` (without touching `dest` or `.anon u`). -/
+def applyCallSymbolicWithPanicITree {E : Effect} {R : Type}
+    (fnEnv : FnEnv E) (Ω₀ : State) (dest : Place) (fnName : FunName)
+    (args : List Operand) (fd : FunDecl)
+    (As_ok As_panic : List RegionAbs) (v_out v_p : Val) (u : Unnamed)
+    (k_ok k_unw : ContITree E R) : ContITree E R :=
+  fun ρ =>
+    ITree.bind (EvalArgsListITree Ω₀ args ρ) fun argVals =>
+      match fnEnv fnName with
+      | none => ITree.ub
+      | some f_sem =>
+        ITree.bind (ITree.later (f_sem argVals)) fun
+          | .inl (dv_ret, okBacks) =>
+            let runOk (ρ_base : SemEnv E) :=
+              runCallOkBranch Ω₀ dest fd As_ok v_out dv_ret okBacks k_ok ρ_base
+            if v_p.isBot then runOk ρ
+            else ITree.bind (translatePlaceITree Ω₀ dest ρ) fun dv_p =>
+              runOk (ρ.setVar (.anon u) dv_p)
+          | .inr panicBacks =>
+            if fd.hasNonStaticMutSignature then
+              match bindCallPanicBacksFor fd As_panic panicBacks ρ with
+              | some ρ_p => k_unw ρ_p
+              | none => ITree.ub
+            else
+              k_unw (bindDefaultCallBacks As_panic ρ)
+
+/-- Region-directed binder for Stage 2b DAG backward closures (`InstSigDag.mk`), adapting
     each `main_r` closure when `fd.mainOutDataTysDagAt r ≠ A_main.allOutSlotData.map Prod.snd ++ A_main.childOutTys`. -/
 def bindCallBacksDagAux {E : Effect} (fd : FunDecl) :
     List RegionVar → List RegionAbs → List (BackClosure E) → SemEnv E → Option (SemEnv E)
@@ -3443,7 +3872,54 @@ def bindCallBacksDagFor {E : Effect} (fd : FunDecl) (As : List RegionAbs)
     (backs : List (BackClosure E)) (ρ : SemEnv E) : Option (SemEnv E) :=
   bindCallBacksDagAux fd fd.regions (As.filter (!·.isStatic)) backs (bindStaticCallBacks As ρ)
 
-/-- Continuation transformer for `SymEvalStmtITree.callSymbolicDag` (Stage 2b general DAG calls). -/
+/-- Region-directed binder for Stage 2b DAG panic-edge backward closures (`InstSigDagPanic.mk`). -/
+def bindCallPanicBacksDagAux {E : Effect} (fd : FunDecl) :
+    List RegionVar → List RegionAbs → List (BackClosure E) → SemEnv E → Option (SemEnv E)
+  | [], [], [], ρ => some ρ
+  | r :: rs, As, bs, ρ =>
+    if fd.nestedInnerRegionsDag.contains r then
+      match As, bs with
+      | A_pipe :: A_main :: As', b_pipe :: b_main :: bs' =>
+        let srcTys := fd.mainOutDataTysDagPanicAt r
+        let tgtTys := A_main.allOutSlotData.map Prod.snd ++ A_main.childOutTys
+        let b_main' :=
+          if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main
+        bindCallPanicBacksDagAux fd rs As' bs'
+          ((ρ.setBack A_pipe.absId b_pipe).setBack A_main.absId b_main')
+      | _, _ => none
+    else
+      match As, bs with
+      | A :: As', b :: bs' =>
+        let srcTys := fd.mainOutDataTysDagPanicAt r
+        let tgtTys := A.allOutSlotData.map Prod.snd ++ A.childOutTys
+        let b' := if srcTys == tgtTys then b else wrapNestedMainBack srcTys tgtTys b
+        bindCallPanicBacksDagAux fd rs As' bs' (ρ.setBack A.absId b')
+      | _, _ => none
+  | _, _, _, _ => none
+
+/-- Bind Stage 2b DAG panic-edge `BackClosure E`s in `backs` onto `As_panic`. -/
+def bindCallPanicBacksDagFor {E : Effect} (fd : FunDecl) (As_panic : List RegionAbs)
+    (backs : List (BackClosure E)) (ρ : SemEnv E) : Option (SemEnv E) :=
+  bindCallPanicBacksDagAux fd fd.regions As_panic backs ρ
+
+/-- Execute the normal-return branch of a Stage 2b DAG call once `dv_ret` and `backs` arrive. -/
+def runCallDagOkBranch {E : Effect} {R : Type} (Ω : State) (dest : Place) (fd : FunDecl)
+    (As : List RegionAbs) (v_out : Val) (dv_ret : DataVal) (backs : List (BackClosure E))
+    (k : ContITree E R) (ρ : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+  let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
+    bindValSymsValITree (v_out.expandShrLoans As) dv_ret
+      (fun ρ_sym =>
+        ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
+          fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+      ρ_backs
+  if fd.hasNonStaticMutSignature then
+    match bindCallBacksDagFor fd As backs ρ with
+    | some ρ_backs => runCont ρ_backs
+    | none => ITree.ub
+  else
+    runCont (bindDefaultCallBacks As ρ)
+
+/-- Continuation transformer for 1-branch non-panicking `SymEvalStmtITree.callSymbolicDag`. -/
 def applyCallSymbolicDagITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
     (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
     (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R) :
@@ -3453,21 +3929,40 @@ def applyCallSymbolicDagITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : St
       match fnEnv fnName with
       | none => ITree.ub
       | some fnSem =>
-        ITree.bind (ITree.later (fnSem argVals)) fun (dv_ret, backs) =>
-          let runCont (ρ_backs : SemEnv E) : ITree (BaseE ⊕ₑ E) R :=
-            bindValSymsValITree (v_out.expandShrLoans As) dv_ret
-              (fun ρ_sym =>
-                ITree.bind (translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret) ρ_sym)
-                  fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-              ρ_backs
-          if fd.hasNonStaticMutSignature then
-            match bindCallBacksDagFor fd As backs ρ with
-            | some ρ_backs => runCont ρ_backs
-            | none => ITree.panic
-          else
-            runCont (bindDefaultCallBacks As ρ)
+        ITree.bind (ITree.later (fnSem argVals)) fun
+          | .inl (dv_ret, backs) =>
+            runCallDagOkBranch Ω dest fd As v_out dv_ret backs k ρ
+          | .inr _ => ITree.ub
   if v_p.isBot then k_call
   else fun ρ => ITree.bind (translatePlaceITree Ω dest ρ) fun dv_p => k_call (ρ.setVar (.anon u) dv_p)
+
+abbrev applyCallSymbolicNoPanicDagITree := @applyCallSymbolicDagITree
+
+/-- Continuation transformer for `SymEvalStmtITree.callSymbolicDagWithPanic` (Stage 2b general DAG calls). -/
+def applyCallSymbolicDagWithPanicITree {E : Effect} {R : Type}
+    (fnEnv : FnEnv E) (Ω₀ : State) (dest : Place) (fnName : FunName)
+    (args : List Operand) (fd : FunDecl)
+    (As_ok As_panic : List RegionAbs) (v_out v_p : Val) (u : Unnamed)
+    (k_ok k_unw : ContITree E R) : ContITree E R :=
+  fun ρ =>
+    ITree.bind (EvalArgsListITree Ω₀ args ρ) fun argVals =>
+      match fnEnv fnName with
+      | none => ITree.ub
+      | some f_sem =>
+        ITree.bind (ITree.later (f_sem argVals)) fun
+          | .inl (dv_ret, okBacks) =>
+            let runOk (ρ_base : SemEnv E) :=
+              runCallDagOkBranch Ω₀ dest fd As_ok v_out dv_ret okBacks k_ok ρ_base
+            if v_p.isBot then runOk ρ
+            else ITree.bind (translatePlaceITree Ω₀ dest ρ) fun dv_p =>
+              runOk (ρ.setVar (.anon u) dv_p)
+          | .inr panicBacks =>
+            if fd.hasNonStaticMutSignature then
+              match bindCallPanicBacksDagFor fd As_panic panicBacks ρ with
+              | some ρ_p => k_unw ρ_p
+              | none => ITree.ub
+            else
+              k_unw (bindDefaultCallBacks As_panic ρ)
 
 mutual
 
@@ -3529,14 +4024,16 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
       SymEvalStmtITree prog fnEnv Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k]
         (applyAssignITree Ω p rv v v_p u k)
   | ret (Ω : State) {R : Type} (k : ContITree E R) : SymEvalStmtITree prog fnEnv Ω .ret [(.ret, Ω)] [k] k
-  | panic (Ω : State) {R : Type} (k : ContITree E R) : SymEvalStmtITree prog fnEnv Ω .panic [(.panic, Ω)] [k] (fun _ => ITree.panic)
+  | panic (Ω : State) {R : Type} (k : ContITree E R) : SymEvalStmtITree prog fnEnv Ω .panic [(.panic, Ω)] [k] k
+  | abort (Ω : State) {R : Type} : SymEvalStmtITree prog fnEnv (R := R) Ω .abort [] [] (fun _ => ITree.abort)
   | brk (Ω : State) (i : Nat) {R : Type} (k : ContITree E R) : SymEvalStmtITree prog fnEnv Ω (.brk i) [(.brk i, Ω)] [k] k
   | cont (Ω : State) (i : Nat) {R : Type} (k : ContITree E R) : SymEvalStmtITree prog fnEnv Ω (.cont i) [(.cont i, Ω)] [k] k
   | loop {Ω : State} {s : Stmt} {S_body S : List (Outcome × State)} {R : Type}
       {K_body K : List (ContITree E R)} {k_body : ContITree E R}
       (hbody : SymEvalStmtITree prog fnEnv Ω s S_body K_body k_body) (hcont : SymEvalLoopContITree prog fnEnv S_body s S K K_body) :
       SymEvalStmtITree prog fnEnv Ω (.loop s) S K k_body
-  | callSymbolic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
+  | callSymbolic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand}
+      {onUnwind : Stmt} {fd : FunDecl}
       {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {R : Type} {k : ContITree E R}
       (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
       (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
@@ -3557,9 +4054,10 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
          else if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
          else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide)
       (houtlives : fd.outlives = [] := by decide) :
-      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
+      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args onUnwind) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
-  | callSymbolicDag {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
+  | callSymbolicDag {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand}
+      {onUnwind : Stmt} {fd : FunDecl}
       {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {R : Type} {k : ContITree E R}
       (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
       (hinst : InstSigDag Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.outlives As v_out)
@@ -3578,8 +4076,72 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
       (hedge_call : (As.filter (!·.isStatic)).map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag)
       (hnoPureShr_call : ∀ A ∈ As, A.noPureShr =
         (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide) :
-      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
+      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args onUnwind) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicDagITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
+  | callSymbolicWithPanic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName}
+      {args : List Operand} {onUnwind : Stmt} {fd : FunDecl}
+      {argVals : List Val} {As_ok As_panic : List RegionAbs} {v_out v_p : Val}
+      {h : Hole} {u : Unnamed} {S_unw : List (Outcome × State)} {R : Type}
+      {K_unw : List (ContITree E R)} {k_ok k_unw : ContITree E R}
+      (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As_ok v_out)
+      (habs : Ω_abs = Ω_n.pushAbsList As_ok)
+      (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
+      (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
+      (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
+      (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
+      (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions := by decide)
+      (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
+      (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty := by
+        intro _; first | rfl | decide | assumption)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
+        intro _; first | exact .refl _ | decide | assumption)
+      (hchild_call : (As_ok.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTys)
+      (hnoPureShr_call : ∀ A ∈ As_ok, A.noPureShr =
+        (if A.isStatic then Bool.false
+         else if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+         else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide)
+      (houtlives : fd.outlives = [] := by decide)
+      (hinst_panic : InstSigPanic Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As_panic)
+      (hchild_panic : As_panic.map RegionAbs.childOutTys = fd.callExpectedChildTysPanic)
+      (hnoPureShr_panic : ∀ A ∈ As_panic, A.noPureShr =
+        (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+         else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide)
+      (hunw : SymEvalStmtITree prog fnEnv (Ω_n.pushAbsList As_panic) onUnwind S_unw K_unw k_unw) :
+      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args onUnwind)
+        ((.unit, Ω'.set (.unnamed u) v_p) :: S_unw) (k_ok :: K_unw)
+        (applyCallSymbolicWithPanicITree fnEnv Ω₀ dest fnName args fd As_ok As_panic v_out v_p u k_ok k_unw)
+  | callSymbolicDagWithPanic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName}
+      {args : List Operand} {onUnwind : Stmt} {fd : FunDecl}
+      {argVals : List Val} {As_ok As_panic : List RegionAbs} {v_out v_p : Val}
+      {h : Hole} {u : Unnamed} {S_unw : List (Outcome × State)} {R : Type}
+      {K_unw : List (ContITree E R)} {k_ok k_unw : ContITree E R}
+      (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+      (hinst : InstSigDag Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.outlives As_ok v_out)
+      (habs : Ω_abs = Ω_n.pushAbsList As_ok)
+      (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
+      (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
+      (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
+      (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
+      (hret_regs : ∀ ρ ∈ fd.retTy.nonStaticRegions, ρ ∈ fd.regions := by decide)
+      (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
+      (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTyData (stateValTy Ω_abs v_p) = eraseTyData dest.ty := by
+        intro _; first | rfl | decide | assumption)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by
+        intro _; first | exact .refl _ | decide | assumption)
+      (hchild_call : (As_ok.filter (!·.isStatic)).map RegionAbs.childOutTys = fd.callExpectedChildTysDag)
+      (hedge_call : (As_ok.filter (!·.isStatic)).map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDag)
+      (hnoPureShr_call : ∀ A ∈ As_ok, A.noPureShr =
+        (if A.isStatic then Bool.false else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by decide)
+      (hinst_panic : InstSigDagPanic Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.outlives As_panic)
+      (hchild_panic : As_panic.map RegionAbs.childOutTys = fd.callExpectedChildTysDagPanic)
+      (hedge_panic : As_panic.map (fun A => A.edgeOutTys.map Prod.snd) = fd.callExpectedEdgeTysDagPanic)
+      (hnoPureShr_panic : ∀ A ∈ As_panic, A.noPureShr =
+        (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) := by decide)
+      (hunw : SymEvalStmtITree prog fnEnv (Ω_n.pushAbsList As_panic) onUnwind S_unw K_unw k_unw) :
+      SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args onUnwind)
+        ((.unit, Ω'.set (.unnamed u) v_p) :: S_unw) (k_ok :: K_unw)
+        (applyCallSymbolicDagWithPanicITree fnEnv Ω₀ dest fnName args fd As_ok As_panic v_out v_p u k_ok k_unw)
   | expandSymSum {Ω Ω_mid₀ Ω_mid₁ : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
       {s : Stmt} {S₀ S₁ : List (Outcome × State)} {R : Type}
       {K₀ K₁ : List (ContITree E R)} {k₀ k₁ : ContITree E R}
@@ -3671,6 +4233,9 @@ inductive SymEvalLoopContITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
 
 end
 
+@[match_pattern] abbrev SymEvalStmtITree.callSymbolicNoPanic := @SymEvalStmtITree.callSymbolic
+@[match_pattern] abbrev SymEvalStmtITree.callSymbolicNoPanicDag := @SymEvalStmtITree.callSymbolicDag
+
 mutual
 
 theorem SymEvalStmtITree.length_eq {E : Effect} {prog : Prog} {fnEnv : FnEnv E} {Ω : State}
@@ -3691,11 +4256,16 @@ theorem SymEvalStmtITree.length_eq {E : Effect} {prog : Prog} {fnEnv : FnEnv E} 
   | .assign _ _ _ _ _ _ _ _ _ _ _ _ => rfl
   | .ret _ _ => rfl
   | .panic _ _ => rfl
+  | .abort _ => rfl
   | .brk _ _ _ => rfl
   | .cont _ _ _ => rfl
   | .loop _ hcont => (SymEvalLoopContITree.length_eq hcont).2
   | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
   | .callSymbolicDag _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  | .callSymbolicWithPanic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hunw => by
+    simp [SymEvalStmtITree.length_eq hunw]
+  | .callSymbolicDagWithPanic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hunw => by
+    simp [SymEvalStmtITree.length_eq hunw]
   | .expandSymSum _ _ _ _ _ _ heval₀ heval₁ _ => by
     have ih₀ := SymEvalStmtITree.length_eq heval₀
     have ih₁ := SymEvalStmtITree.length_eq heval₁
@@ -3748,9 +4318,9 @@ end
        abstractions and `fun vals => .ret vals` otherwise). -/
 def initSymWrapITree {E : Effect} (fd : FunDecl) (absIds : List AbsId)
     (paramVals : List Val) (As : List RegionAbs)
-    (k_body : ContITree E (FnRetData E)) : FnSem E :=
+    (k_body : ContITree E (FnOutcome E)) : FnSem E :=
   fun argVals =>
-    let k_withAbs : ContITree E (FnRetData E) := fun ρ =>
+    let k_withAbs : ContITree E (FnOutcome E) := fun ρ =>
       let ρ_abs := absIds.foldl (fun acc absId =>
         let b : BackClosure E :=
           if (As.find? (·.absId == absId)).any RegionAbs.isStatic then
@@ -3759,7 +4329,7 @@ def initSymWrapITree {E : Effect} (fd : FunDecl) (absIds : List AbsId)
             fun vals => .ret vals
         acc.setBack absId b) ρ
       k_body ρ_abs
-    let k_syms : ContITree E (FnRetData E) :=
+    let k_syms : ContITree E (FnOutcome E) :=
       (paramVals.zip argVals).foldr (fun (v_param, dv_param) acc =>
         bindValSymsValITree (v_param.expandShrLoans As) dv_param acc) k_withAbs
     let ρ_params : SemEnv E :=
@@ -3808,23 +4378,67 @@ theorem normalizeFinalBacks_wrapBackTuple {E : Effect} (fd : FunDecl)
     | cons _ rs ih => cases rs with | nil => rfl | cons _ _ => simp [wrapBackTuple, ih bs.2]
   simp [normalizeFinalBacks, hlen, normalizeFinalBacksAux_wrapBackTuple]
 
+/-- Normalize panic-edge backward closures onto each region's `[]` (`Unit`) canonical domain. -/
+def normalizeFinalBacksPanic {E : Effect} (fd : FunDecl) (backs : List (BackClosure E)) :
+    List (BackClosure E) :=
+  if backs.length = fd.regions.length then
+    backs.map (normalizeBackIn [])
+  else
+    backs
+
+theorem normalizeFinalBacksPanicAux_wrapPanicBackTuple {E : Effect} (fd : FunDecl)
+    (rs : List RegionVar) (bs : ErasePanicBackTuple E fd rs) :
+    (wrapPanicBackTuple fd rs bs).map (normalizeBackIn []) =
+      wrapPanicBackTuple fd rs bs := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    cases rs with
+    | nil => simp [wrapPanicBackTuple]
+    | cons r₁ rs' =>
+      rcases bs with ⟨b, bs'⟩
+      simp [wrapPanicBackTuple, ih bs']
+
+@[simp]
+theorem normalizeFinalBacksPanic_wrapPanicBackTuple {E : Effect} (fd : FunDecl)
+    (bs : ErasePanicBackTuple E fd fd.regions) :
+    normalizeFinalBacksPanic fd (wrapPanicBackTuple fd fd.regions bs) =
+      wrapPanicBackTuple fd fd.regions bs := by
+  have hlen : (wrapPanicBackTuple fd fd.regions bs).length = fd.regions.length := by
+    generalize fd.regions = rs at bs ⊢
+    induction rs with
+    | nil => rfl
+    | cons _ rs ih => cases rs with | nil => rfl | cons _ _ => simp [wrapPanicBackTuple, ih bs.2]
+  simp [normalizeFinalBacksPanic, hlen, normalizeFinalBacksPanicAux_wrapPanicBackTuple]
+
 /-- Canonical target return continuation `finalContITree fd absIds` at the final symbolic state `Ω₁`. -/
 def finalContITree {E : Effect} (fd : FunDecl) (absIds : List AbsId) :
-    ContITree E (FnRetData E) :=
+    ContITree E (FnOutcome E) :=
   fun ρ =>
     let getRet : ITree (BaseE ⊕ₑ E) DataVal :=
       if fd.retTy == .unit then .ret (.lit .unit)
       else
         match ρ.getVar (.prog fd.retVar) with
         | some dv => .ret dv
-        | none => ITree.panic
+        | none => ITree.ub
     ITree.bind getRet fun dv_ret =>
       if fd.hasNonStaticMutSignature then
         match lookupBacksITree ρ absIds with
-        | some backs => .ret (dv_ret, normalizeFinalBacks fd backs)
-        | none => ITree.panic
+        | some backs => .ret (.inl (dv_ret, normalizeFinalBacks fd backs))
+        | none => ITree.ub
       else
-        .ret (dv_ret, [])
+        .ret (.inl (dv_ret, []))
+
+/-- Canonical target panic-exit continuation `finalContPanicITree fd absIds` at `Ω₁_p`. -/
+def finalContPanicITree {E : Effect} (fd : FunDecl) (absIds : List AbsId) :
+    ContITree E (FnOutcome E) :=
+  fun ρ =>
+    if fd.hasNonStaticMutSignature then
+      match lookupBacksITree ρ absIds with
+      | some backs => .ret (.inr (normalizeFinalBacksPanic fd backs))
+      | none => ITree.ub
+    else
+      .ret (.inr [])
 
 /-- Top-level semantic borrow-checking predicate against an internal `FnSem E`. -/
 def BorrowChecksSem {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
@@ -3839,16 +4453,23 @@ def BorrowChecksSem {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
           initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
             (toDataTuple (fd.params.map Prod.snd) args)) ∧
       (∀ (i : Nat) (hi : i < S.length),
-        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
+        (∃ Ω' Ω₁_p, S[i]'hi = (.panic, Ω') ∧
+          FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁_p ∧
+          StateRelITree Ω' Ω₁_p (finalContPanicITree fd absIds) (K[i]'(by omega))) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
           StateRelITree Ω' Ω₁ (finalContITree fd absIds) (K[i]'(by omega)))) ∧
       fd.nestedInnerRegions = []
 
-/-- Top-level user-facing borrow-checking predicate against a native Lean function `FnLean E fd`. -/
+/-- Top-level Tier 1 / Tier 2 user-facing borrow-checking predicate against `FnLean E fd`. -/
 def BorrowChecksITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
     (f_lean : FnLean E fd) : Prop :=
   BorrowChecksSem prog fnEnv fd (wrapFnToSem fd f_lean)
+
+/-- Top-level Tier 3 user-facing borrow-checking predicate against `FnLeanPanic E fd`. -/
+def BorrowChecksITreePanic {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
+    (f_lean : FnLeanPanic E fd) : Prop :=
+  BorrowChecksSem prog fnEnv fd (wrapFnToSemPanic fd f_lean)
 
 /-! ### Stage 1b Nested `BorrowChecksSemNested` & `BorrowChecksITreeNested` -/
 
@@ -4016,21 +4637,113 @@ def adaptFinalBacksNested {E : Effect} (fd : FunDecl) (Ω₁ : State)
 
 /-- Canonical target return continuation `finalContNestedITree` for Stage 1b nested functions. -/
 def finalContNestedITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁ : State) :
-    ContITree E (FnRetData E) :=
+    ContITree E (FnOutcome E) :=
   fun ρ =>
     let getRet : ITree (BaseE ⊕ₑ E) DataVal :=
       if fd.retTy == .unit then .ret (.lit .unit)
       else
         match ρ.getVar (.prog fd.retVar) with
         | some dv => .ret dv
-        | none => ITree.panic
+        | none => ITree.ub
     ITree.bind getRet fun dv_ret =>
       if fd.hasNonStaticMutSignature then
         match lookupBacksITree ρ allAbsIds with
-        | some backs => .ret (dv_ret, normalizeFinalBacksNested fd (adaptFinalBacksNested fd Ω₁ allAbsIds backs))
-        | none => ITree.panic
+        | some backs => .ret (.inl (dv_ret, normalizeFinalBacksNested fd (adaptFinalBacksNested fd Ω₁ allAbsIds backs)))
+        | none => ITree.ub
       else
-        .ret (dv_ret, [])
+        .ret (.inl (dv_ret, []))
+
+/-- Expected per-abstraction panic-edge input `DataTy` list aligned with `wrapPanicBackTupleNested`. -/
+def FunDecl.nestedBackInDataTysPanicList (fd : FunDecl) : List (List DataTy) :=
+  fd.regions.flatMap fun ρ =>
+    if isNestedInnerRegion fd.params fd.retTy ρ then
+      [fd.pipeInDataTysPanicAt ρ, fd.mainInDataTysPanicAt ρ]
+    else
+      [[]]
+
+/-- Normalize Stage 1b panic-edge backward closures onto `fd.nestedBackInDataTysPanicList`. -/
+def normalizeFinalBacksNestedPanic {E : Effect} (fd : FunDecl) (backs : List (BackClosure E)) :
+    List (BackClosure E) :=
+  let inTysList := fd.nestedBackInDataTysPanicList
+  if backs.length = inTysList.length then
+    (inTysList.zip backs).map (fun (inTys, b) => normalizeBackIn inTys b)
+  else
+    backs
+
+theorem normalizeFinalBacksNestedPanic_wrapPanicBackTupleNested {E : Effect} (fd : FunDecl) :
+    ∀ (rs : List RegionVar) (bs : ErasePanicBackTupleNested E fd rs),
+      ((rs.flatMap fun ρ =>
+          if isNestedInnerRegion fd.params fd.retTy ρ then
+            [fd.pipeInDataTysPanicAt ρ, fd.mainInDataTysPanicAt ρ]
+          else
+            [[]]).zip (wrapPanicBackTupleNested fd rs bs)).map
+        (fun (inTys, b) => normalizeBackIn inTys b) =
+      wrapPanicBackTupleNested fd rs bs := by
+  intro rs
+  induction rs with
+  | nil => intro _; rfl
+  | cons ρ rs ih =>
+    cases rs with
+    | nil =>
+      intro b
+      dsimp only [wrapPanicBackTupleNested]
+      rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      by_cases h : isNestedInnerRegion fd.params fd.retTy ρ = Bool.true
+      · simp only [h, ↓reduceDIte, ↓reduceIte, List.zip_cons_cons, List.zip_nil_right,
+          List.map_cons, List.map_nil, normalizeBackIn_wrapBackClosure]
+      · simp only [h, Bool.false_eq_true, ↓reduceDIte, ↓reduceIte, List.zip_cons_cons,
+          List.zip_nil_right, List.map_cons, List.map_nil, normalizeBackIn_wrapBackClosure]
+    | cons ρ₁ rs' =>
+      intro bs
+      have hih := ih bs.2
+      dsimp only [wrapPanicBackTupleNested] at hih ⊢
+      rw [List.flatMap_cons]
+      by_cases h : isNestedInnerRegion fd.params fd.retTy ρ = Bool.true
+      · simp only [h, ↓reduceDIte, ↓reduceIte, List.cons_append, List.nil_append,
+          List.zip_cons_cons, List.map_cons, normalizeBackIn_wrapBackClosure]
+        exact congrArg (fun tl => _ :: _ :: tl) hih
+      · simp only [h, Bool.false_eq_true, ↓reduceDIte, ↓reduceIte, List.cons_append,
+          List.nil_append, List.zip_cons_cons, List.map_cons, normalizeBackIn_wrapBackClosure]
+        exact congrArg (fun tl => _ :: tl) hih
+
+/-- Region-list worker adapting raw `FinalSymPanic.mkNested` backward closures onto
+    Stage 1b panic-edge domains (`nDirect = nProjMut = nNestedMut = 0`, `A_out_ret_pipe = []`,
+    `outerChildValsPanic = []`). -/
+def adaptFinalBacksNestedPanicAux {E : Effect} (fd : FunDecl) (_Ω₁_p : State) :
+    List RegionVar → List AbsId → List (BackClosure E) → List (BackClosure E)
+  | [], _, _ => []
+  | r :: rs, absIds, backs =>
+    if isNestedInnerRegion fd.params fd.retTy r then
+      match absIds, backs with
+      | _ :: _ :: ids, b_pipe :: b_main :: bs =>
+        let b_pipe' : BackClosure E := fun pipeIns =>
+          b_pipe (pipeIns.take (fd.pipeInPendLenAt r))
+        b_pipe' :: b_main :: adaptFinalBacksNestedPanicAux fd _Ω₁_p rs ids bs
+      | _, _ => backs
+    else
+      match absIds, backs with
+      | _ :: ids, b_outer :: bs =>
+        b_outer :: adaptFinalBacksNestedPanicAux fd _Ω₁_p rs ids bs
+      | _, _ => backs
+
+/-- Adapt raw `FinalSymPanic.mkNested` backward closures onto canonical Stage 1b panic domains. -/
+def adaptFinalBacksNestedPanic {E : Effect} (fd : FunDecl) (Ω₁_p : State)
+    (allAbsIds : List AbsId) (backs : List (BackClosure E)) : List (BackClosure E) :=
+  if fd.nestedInnerRegions.isEmpty then backs
+  else adaptFinalBacksNestedPanicAux fd Ω₁_p fd.regions allAbsIds backs
+
+/-- Canonical target panic-exit continuation `finalContNestedPanicITree` for Stage 1b nested functions. -/
+def finalContNestedPanicITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁_p : State) :
+    ContITree E (FnOutcome E) :=
+  fun ρ =>
+    if fd.hasNonStaticMutSignature then
+      match lookupBacksITree ρ allAbsIds with
+      | some backs =>
+        .ret (.inr (normalizeFinalBacksNestedPanic fd
+          (adaptFinalBacksNestedPanic fd Ω₁_p allAbsIds backs)))
+      | none => ITree.ub
+    else
+      .ret (.inr [])
 
 /-- Stage 1b semantic borrow-checking predicate supporting `(pipe_ρ, main_ρ, Rem_ρ)` abstractions. -/
 def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
@@ -4045,17 +4758,26 @@ def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : Fun
           initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
             (toDataTuple (fd.params.map Prod.snd) args)) ∧
       (∀ (i : Nat) (hi : i < S.length),
-        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
+        (∃ Ω' Ω₁_p, S[i]'hi = (.panic, Ω') ∧
+          FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω₁_p ∧
+          StateRelITree Ω' Ω₁_p
+            (finalContNestedPanicITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁_p)
+            (K[i]'(by omega))) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
           StateRelITree Ω' Ω₁
             (finalContNestedITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
             (K[i]'(by omega))))
 
-/-- Stage 1b user-facing borrow-checking predicate against `FnLeanNested E fd`. -/
+/-- Stage 1b Tier 1 / Tier 2 user-facing borrow-checking predicate against `FnLeanNested E fd`. -/
 def BorrowChecksITreeNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
     (f_lean : FnLeanNested E fd) : Prop :=
   BorrowChecksSemNested prog fnEnv fd (wrapFnToSemNested fd f_lean)
+
+/-- Stage 1b Tier 3 user-facing borrow-checking predicate against `FnLeanPanicNested E fd`. -/
+def BorrowChecksITreePanicNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
+    (f_lean : FnLeanPanicNested E fd) : Prop :=
+  BorrowChecksSemNested prog fnEnv fd (wrapFnToSemPanicNested fd f_lean)
 
 /-! ### Stage 2b General DAG `BorrowChecksSemDag` & `BorrowChecksITreeDag` -/
 
@@ -4255,24 +4977,159 @@ def adaptFinalBacksDag {E : Effect} (fd : FunDecl) (Ω₁ : State)
 
 /-- Canonical target return continuation `finalContDagITree` for Stage 2b general DAG functions. -/
 def finalContDagITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁ : State) :
-    ContITree E (FnRetData E) :=
+    ContITree E (FnOutcome E) :=
   fun ρ =>
     let getRet : ITree (BaseE ⊕ₑ E) DataVal :=
       if fd.retTy == .unit then .ret (.lit .unit)
       else
         match ρ.getVar (.prog fd.retVar) with
         | some dv => .ret dv
-        | none => ITree.panic
+        | none => ITree.ub
     ITree.bind getRet fun dv_ret =>
       if fd.hasNonStaticMutSignature then
         match lookupBacksITree ρ allAbsIds with
-        | some backs => .ret (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs))
-        | none => ITree.panic
+        | some backs => .ret (.inl (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs)))
+        | none => ITree.ub
       else
-        .ret (dv_ret, [])
+        .ret (.inl (dv_ret, []))
+
+/-- Expected per-abstraction panic-edge input `DataTy` list aligned with `wrapPanicBackTupleDag`. -/
+def FunDecl.dagBackInDataTysPanicList (fd : FunDecl) : List (List DataTy) :=
+  fd.regions.flatMap fun ρ =>
+    if fd.nestedInnerRegionsDag.contains ρ then
+      [fd.pipeInDataTysDagPanicAt ρ, fd.mainInDataTysDagPanicAt ρ]
+    else
+      [fd.mainInDataTysDagPanicAt ρ]
+
+/-- Normalize Stage 2b DAG panic-edge backward closures onto `fd.dagBackInDataTysPanicList`. -/
+def normalizeFinalBacksDagPanic {E : Effect} (fd : FunDecl) (backs : List (BackClosure E)) :
+    List (BackClosure E) :=
+  let inTysList := fd.dagBackInDataTysPanicList
+  if backs.length = inTysList.length then
+    (inTysList.zip backs).map (fun (inTys, b) => normalizeBackIn inTys b)
+  else
+    backs
+
+theorem normalizeFinalBacksDagPanic_wrapPanicBackTupleDag {E : Effect} (fd : FunDecl) :
+    ∀ (rs : List RegionVar) (bs : ErasePanicBackTupleDag E fd rs),
+      ((rs.flatMap fun ρ =>
+          if fd.nestedInnerRegionsDag.contains ρ then
+            [fd.pipeInDataTysDagPanicAt ρ, fd.mainInDataTysDagPanicAt ρ]
+          else
+            [fd.mainInDataTysDagPanicAt ρ]).zip (wrapPanicBackTupleDag fd rs bs)).map
+        (fun (inTys, b) => normalizeBackIn inTys b) =
+      wrapPanicBackTupleDag fd rs bs := by
+  intro rs
+  induction rs with
+  | nil => intro _; rfl
+  | cons ρ rs ih =>
+    cases rs with
+    | nil =>
+      intro b
+      dsimp only [wrapPanicBackTupleDag]
+      rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      by_cases h : fd.nestedInnerRegionsDag.contains ρ = Bool.true
+      · simp only [h, ↓reduceDIte, ↓reduceIte, List.zip_cons_cons, List.zip_nil_right,
+          List.map_cons, List.map_nil, normalizeBackIn_wrapBackClosure]
+      · simp only [h, Bool.false_eq_true, ↓reduceDIte, ↓reduceIte, List.zip_cons_cons,
+          List.zip_nil_right, List.map_cons, List.map_nil, normalizeBackIn_wrapBackClosure]
+    | cons ρ₁ rs' =>
+      intro bs
+      have hih := ih bs.2
+      dsimp only [wrapPanicBackTupleDag] at hih ⊢
+      rw [List.flatMap_cons]
+      by_cases h : fd.nestedInnerRegionsDag.contains ρ = Bool.true
+      · simp only [h, ↓reduceDIte, ↓reduceIte, List.cons_append, List.nil_append,
+          List.zip_cons_cons, List.map_cons, normalizeBackIn_wrapBackClosure]
+        exact congrArg (fun tl => _ :: _ :: tl) hih
+      · simp only [h, Bool.false_eq_true, ↓reduceDIte, ↓reduceIte, List.cons_append,
+          List.nil_append, List.zip_cons_cons, List.map_cons, normalizeBackIn_wrapBackClosure]
+        exact congrArg (fun tl => _ :: tl) hih
+
+/-- Permute `fd.mainInDataTysDagPanicAt r` inputs into `A_sig[main_r].allInSlotData` slot order
+    for `FinalSymDagPanic.mk` (`nDirect = nProjMut = nNestedMut = 0`). -/
+def permMainDagInPanic (fd : FunDecl) (Ω₁_p : State) (id_pipe? : Option AbsId) (id_main : AbsId)
+    (r : RegionVar) (mainIns : List DataVal) : List DataVal :=
+  let isInner := fd.nestedInnerRegionsDag.contains r
+  let nRemPipe := if isInner then (fd.remSlotTysPanicFor r).length else 0
+  let nPipeMut := match id_pipe? with
+    | some id_pipe => ((Ω₁_p.findAbs? id_pipe).map (fun A => A.borrowsMutData.length)).getD 0
+    | none => 0
+  let nLinksMut := ((Ω₁_p.findAbs? id_main).map (fun A => A.loansMutData.length)).getD 0
+  let nOutlMut := nLinksMut - nPipeMut
+  let remPipe := mainIns.take nRemPipe
+  let remOutlIn := mainIns.drop nRemPipe
+  remPipe.take nPipeMut ++ remOutlIn.take nOutlMut ++
+    remPipe.drop nPipeMut ++ remOutlIn.drop nOutlMut
+
+/-- Permute raw `FinalSymDagPanic.mk` `main_r` outputs (`A_sig[main_r].allOutSlotData`) onto
+    `fd.mainOutDataTysDagPanicAt r` (`nestChildVals = []`). -/
+def permMainDagOutPanic (fd : FunDecl) (Ω₁_p : State) (id_main : AbsId) (r : RegionVar)
+    (outVals : List DataVal) : List DataVal :=
+  let paramTys := fd.params.map Prod.snd
+  let nDirectOut := (paramTys.flatMap (fun τ => τ.directMutDataTysAt r)).length
+  let nProjOut := (paramTys.flatMap (fun τ => τ.projMutDataTysAt r)).length
+  let nNestOut :=
+    if fd.nestedInnerRegionsDag.contains r then
+      (paramTys.flatMap (Ty.nestedMutInnerDataTysAtDag r)).length
+    else 0
+  let nOutlMutOut :=
+    ((Ω₁_p.findAbs? id_main).map (fun A => A.borrowsMutData.length)).getD nDirectOut - nDirectOut
+  let directOut := outVals.take nDirectOut
+  let rest₁ := outVals.drop nDirectOut
+  let outlMutOut := rest₁.take nOutlMutOut
+  let rest₂ := rest₁.drop nOutlMutOut
+  let projOut := rest₂.take nProjOut
+  let rest₃ := rest₂.drop nProjOut
+  let nestOut := rest₃.take nNestOut
+  let outlSymOut := rest₃.drop nNestOut
+  directOut ++ projOut ++ nestOut ++ outlMutOut ++ outlSymOut
+
+/-- Region-list worker adapting raw `FinalSymDagPanic.mk` backward closures onto
+    `fd.dagBackInDataTysPanicList` / `pipeOutDataTysDagPanicAt` / `mainOutDataTysDagPanicAt`. -/
+def adaptFinalBacksDagPanicAux {E : Effect} (fd : FunDecl) (Ω₁_p : State) :
+    List RegionVar → List AbsId → List (BackClosure E) → List (BackClosure E)
+  | [], _, _ => []
+  | r :: rs, absIds, backs =>
+    let permMain (id_pipe? : Option AbsId) (id_main : AbsId) (b_main : BackClosure E) : BackClosure E :=
+      fun mainIns =>
+        ITree.bind (b_main (permMainDagInPanic fd Ω₁_p id_pipe? id_main r mainIns)) fun outVals =>
+          .ret (permMainDagOutPanic fd Ω₁_p id_main r outVals)
+    if fd.nestedInnerRegionsDag.contains r then
+      match absIds, backs with
+      | id_pipe :: id_main :: ids, b_pipe :: b_main :: bs =>
+        let b_pipe' : BackClosure E := fun pipeIns =>
+          b_pipe (pipeIns.take (fd.pipeInPendLenDagAt r))
+        let b_main' := permMain (some id_pipe) id_main b_main
+        b_pipe' :: b_main' :: adaptFinalBacksDagPanicAux fd Ω₁_p rs ids bs
+      | _, _ => backs
+    else
+      match absIds, backs with
+      | id_main :: ids, b_main :: bs =>
+        permMain none id_main b_main :: adaptFinalBacksDagPanicAux fd Ω₁_p rs ids bs
+      | _, _ => backs
+
+/-- Adapt raw `FinalSymDagPanic.mk` backward closures onto canonical Stage 2b DAG panic domains. -/
+def adaptFinalBacksDagPanic {E : Effect} (fd : FunDecl) (Ω₁_p : State)
+    (allAbsIds : List AbsId) (backs : List (BackClosure E)) : List (BackClosure E) :=
+  if fd.nestedInnerRegionsDag.isEmpty && fd.outlives.isEmpty then backs
+  else adaptFinalBacksDagPanicAux fd Ω₁_p fd.regions allAbsIds backs
+
+/-- Canonical target panic-exit continuation `finalContDagPanicITree` for Stage 2b general DAG functions. -/
+def finalContDagPanicITree {E : Effect} (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁_p : State) :
+    ContITree E (FnOutcome E) :=
+  fun ρ =>
+    if fd.hasNonStaticMutSignature then
+      match lookupBacksITree ρ allAbsIds with
+      | some backs =>
+        .ret (.inr (normalizeFinalBacksDagPanic fd
+          (adaptFinalBacksDagPanic fd Ω₁_p allAbsIds backs)))
+      | none => ITree.ub
+    else
+      .ret (.inr [])
 
 /-- Stage 2b semantic borrow-checking predicate supporting general DAG functions
-    (`InitSymDag.mk` and `FinalSymDag.mk`). -/
+    (`InitSymDag.mk`, `FinalSymDag.mk`, and `FinalSymDagPanic.mk`). -/
 def BorrowChecksSemDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
     (fnSem : FnSem E) : Prop :=
   ∃ absIds A_ext paramVals Ω₀ S K e_body,
@@ -4285,16 +5142,25 @@ def BorrowChecksSemDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDec
           initSymWrapITree fd (Ω₀.abs.map RegionAbs.absId) paramVals Ω₀.abs e_body
             (toDataTuple (fd.params.map Prod.snd) args)) ∧
       (∀ (i : Nat) (hi : i < S.length),
-        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
+        (∃ Ω' Ω₁_p, S[i]'hi = (.panic, Ω') ∧
+          FinalSymDagPanic fd absIds A_ext Ω₀ Ω' Ω₁_p ∧
+          StateRelITree Ω' Ω₁_p
+            (finalContDagPanicITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁_p)
+            (K[i]'(by omega))) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSymDag fd absIds A_ext Ω₀ Ω' Ω₁ ∧
           StateRelITree Ω' Ω₁
             (finalContDagITree fd ((Ω₀.abs.filter (!·.isStatic)).map RegionAbs.absId) Ω₁)
             (K[i]'(by omega))))
 
-/-- Stage 2b user-facing borrow-checking predicate against `FnLeanDag E fd`. -/
+/-- Stage 2b Tier 1 / Tier 2 user-facing borrow-checking predicate against `FnLeanDag E fd`. -/
 def BorrowChecksITreeDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
     (f_lean : FnLeanDag E fd) : Prop :=
   BorrowChecksSemDag prog fnEnv fd (wrapFnToSemDag fd f_lean)
+
+/-- Stage 2b Tier 3 user-facing borrow-checking predicate against `FnLeanPanicDag E fd`. -/
+def BorrowChecksITreePanicDag {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl)
+    (f_lean : FnLeanPanicDag E fd) : Prop :=
+  BorrowChecksSemDag prog fnEnv fd (wrapFnToSemPanicDag fd f_lean)
 
 end LeanDev.LLBCSharp

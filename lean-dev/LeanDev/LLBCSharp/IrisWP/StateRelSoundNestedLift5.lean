@@ -1266,8 +1266,8 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
       isplitl []
       · ipureintro
         refine ⟨by rw [← borrowsMutData_length_toabs, borrowsMutData_eq_map_toabs]; simp [regionAbsBorrowMutTys, hb_nil],
-          fun Φ_panic Ψ => ?_⟩
-        dsimp only [v_back, LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]
+          fun Φ_fail Ψ => ?_⟩
+        dsimp only [v_back, LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro %ls_in ⟨%hls, _⟩ _ Hbag _
       imodintro; iexists ls_in; isplitl []
       · ipureintro; exact ⟨hls, fun ℓ h => by simp [FracMap.empty] at h⟩
@@ -1320,8 +1320,8 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
       isplitl []
       · ipureintro
         refine ⟨by rw [← borrowsMutData_length_toabs, borrowsMutData_eq_map_toabs]; simp [regionAbsBorrowMutTys, activeBorrowMutTys],
-          fun Φ_panic Ψ => ?_⟩
-        dsimp only [v_back, LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]
+          fun Φ_fail Ψ => ?_⟩
+        dsimp only [v_back, LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro %ls_in ⟨%hls, _⟩ _ Hbag _
       let ls_out := if ℓ ∈ ls_in then ls_in else ℓ :: ls_in
       have hnd' : ls_out.Nodup := by
@@ -1359,7 +1359,7 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
     · iapply optCellsNoAddr_unwrap_left_lift; iexact Hpt
     have hm_next : ∀ ρ' : SemEnv Eff, ρ'.vars = ρ_cur.vars →
         (fun ρ => LeanDev.ITree.ITree.bind (m_u' ρ)
-          (fun | .inl dv' => LeanDev.ITree.ITree.ret dv' | _ => LeanDev.ITree.ITree.panic)) ρ' =
+          (fun | .inl dv' => LeanDev.ITree.ITree.ret dv' | _ => LeanDev.ITree.ITree.ub)) ρ' =
           LeanDev.ITree.ITree.ret hv' := fun ρ' hvars => by
       dsimp only; rw [hm_u ρ' hvars, LeanDev.ITree.bind_ret]
     ihave Hsb' : symRawShrBagOf γt S_sym (valAllSymBs v') $$ [Hsb]
@@ -1380,7 +1380,7 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
     · iapply optCellsNoAddr_unwrap_right_lift; iexact Hpt
     have hm_next : ∀ ρ' : SemEnv Eff, ρ'.vars = ρ_cur.vars →
         (fun ρ => LeanDev.ITree.ITree.bind (m_u' ρ)
-          (fun | .inr dv' => LeanDev.ITree.ITree.ret dv' | _ => LeanDev.ITree.ITree.panic)) ρ' =
+          (fun | .inr dv' => LeanDev.ITree.ITree.ret dv' | _ => LeanDev.ITree.ITree.ub)) ρ' =
           LeanDev.ITree.ITree.ret hv' := fun ρ' hvars => by
       dsimp only; rw [hm_u ρ' hvars, LeanDev.ITree.bind_ret]
     ihave Hsb' : symRawShrBagOf γt S_sym (valAllSymBs v') $$ [Hsb]
@@ -1415,7 +1415,7 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
       have := hopt h; simp only [valHasNoBorrowMutAndLoans, Bool.and_eq_true] at this; exact this.2
     have hm_l : ∀ ρ' : SemEnv Eff, ρ'.vars = ρ_cur.vars →
         (fun ρ => LeanDev.ITree.ITree.bind (m_u' ρ)
-          (fun | .pair dv_l _ => LeanDev.ITree.ITree.ret dv_l | _ => LeanDev.ITree.ITree.panic)) ρ' =
+          (fun | .pair dv_l _ => LeanDev.ITree.ITree.ret dv_l | _ => LeanDev.ITree.ITree.ub)) ρ' =
           LeanDev.ITree.ITree.ret hv_l := fun ρ' hvars => by
       dsimp only; rw [hm_u ρ' hvars, LeanDev.ITree.bind_ret]
     imod (ihl hno.1 henv.1 hnd.1 hcnt_l hopt_l' hm_l) $$ Hpt_l Hsb_l Hvf_l with
@@ -1425,7 +1425,7 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
     · rw [hvars₁]; iexact Hvf_r
     have hm_r : ∀ ρ' : SemEnv Eff, ρ'.vars = ρ₁.vars →
         (fun ρ => LeanDev.ITree.ITree.bind (m_u' ρ)
-          (fun | .pair _ dv_r => LeanDev.ITree.ITree.ret dv_r | _ => LeanDev.ITree.ITree.panic)) ρ' =
+          (fun | .pair _ dv_r => LeanDev.ITree.ITree.ret dv_r | _ => LeanDev.ITree.ITree.ub)) ρ' =
           LeanDev.ITree.ITree.ret hv_r := fun ρ' hvars => by
       dsimp only; rw [hm_u ρ' (hvars.trans hvars₁), LeanDev.ITree.bind_ret]
     imod (ihr hno.2 henv.2 hnd.2.1 hcnt_r hopt_r' hm_r) $$ Hpt_r Hsb_r Hvf_r' with
@@ -1544,11 +1544,11 @@ private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
         obtain ⟨hv_out, hrec_lt⟩ := toabs_reconstructBorrowedValITree_of_shape_lift (loansTyped.zip loanHVs) hshape
         iexists [hv_out]
         isplitl []
-        · ipureintro; refine ⟨?_, fun Φ_panic Ψ => ?_⟩
+        · ipureintro; refine ⟨?_, fun Φ_fail Ψ => ?_⟩
           · rw [← borrowsMutData_length_toabs, borrowsMutData_eq_map_toabs]
             simp [A, regionAbsBorrowMutTys, activeBorrowMutTys, hb2]
-          · dsimp only [back, LeanDev.ITree.Iris.wpMWith]
-            rw [hrec_lt, LeanDev.ITree.bind_ret, LeanDev.ITree.Iris.wpWith_ret]
+          · dsimp only [back, LeanDev.ITree.Iris.wpMWithFail]
+            rw [hrec_lt, LeanDev.ITree.bind_ret, LeanDev.ITree.Iris.wpWithFail_ret]
         iintro %ls_in ⟨%hls, %hcov⟩ Hmut Hbag _
         ihave Hmut' : absMutLoanInputs (GF := GF) γt L (activeLoanMutTys w) loanHVs $$ [Hmut]
         · simp only [A, regionAbsLoanMutTys, List.flatMap_cons, activeLoanMutTys, List.nil_append, hltys_eq]
@@ -1731,23 +1731,23 @@ theorem stateRel_toAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Type
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {ctx : NestedResCtx GF}
     (hsub : ↑LLBC.Iris.syncN ⊆ M)
     {Ω_l : State} {ρ : SemEnv Eff} {u : Unnamed} {v : Val} {As : List RegionAbs}
-    {k_r k_l : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {k_r k_l : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ)
     (hlook : Ω_l (.unnamed u) = some v)
     (htoAbs : ToAbsITree (fun ρ => match ρ.getVar (.anon u) with
-      | some dv => LeanDev.ITree.ITree.ret dv | none => LeanDev.ITree.ITree.panic) v As k_r k_l)
+      | some dv => LeanDev.ITree.ITree.ret dv | none => LeanDev.ITree.ITree.ub) v As k_r k_l)
     (hnodup : (As.map RegionAbs.absId).Nodup)
     (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
     (hnonNested : ∀ A ∈ As, A.vals.all Val.noNestedMutSlots = Bool.true)
     (hctx_As : ∀ A ∈ As, ctx.consumers A.absId = [] ∧ ∀ cid, ctx.edgeChildTys A.absId cid = [])
     {S_sym_ext : SymCtx} :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (k_l ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_l ρ) Φ -∗
       LLBC.Iris.LUpd γt M
         iprop(∃ ρ', ⌜NestedReorgBaseWF ((Ω_l.erase (.unnamed u)).pushAbsList As) ρ'⌝ ∗
           OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
             ((Ω_l.erase (.unnamed u)).pushAbsList As) ρ' S_sym_ext ∗
-          LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ) := by
+          LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ) := by
   have hnolm : ∀ A ∈ As, ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.false := by
     intro A hA p hp
     dsimp only [regionAbsLoanMutTys] at hp

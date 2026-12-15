@@ -55,11 +55,24 @@ open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 local macro "step_wp_itree" : tactic =>
   `(tactic|
     ((first
-       | (conv => arg 2; arg 3; norm_itree_lhs)
+       | (conv => arg 2; arg 5; norm_itree_lhs)
        | (conv => arg 2; arg 4; norm_itree_lhs)
+       | (conv => arg 2; arg 3; norm_itree_lhs)
+       | (conv => arg 1; arg 5; norm_itree_lhs)
        | (conv => arg 1; arg 4; norm_itree_lhs)
        | (conv => arg 1; arg 3; norm_itree_lhs));
      try wp_pures))
+
+local macro "fast_wp_bind" : tactic =>
+  `(tactic|
+    (try simp only [pure_eq_ret, bind_eq_bind, ITree.bind_assoc, bind_ret, bind_ret_right];
+     first
+       | rw [wp_bind_eq]
+       | rw [wpWith_bind_eq]
+       | rw [wpPure_bind_eq]))
+
+local macro "fast_wp_step_later" : tactic =>
+  `(tactic| (simp only [wp_later, wpWith_later, wpPure_later]; repeat (imodintro; inext)))
 
 private theorem stateRel_validForConcrete_cast {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} {Ω₀ Ω₁ Ω₂ : GState}
@@ -212,6 +225,9 @@ private theorem dupCopy_borrowChecksSafeNested {E : Effect}
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
     prog fnEnv θ (funDeclFlatSubstWF_of_bool hval hwf_b)
     dupCopyGenDeriv dupCopyFinalHint ?_ ?_
+    (hexit_panic_v := fun p hp hpan => by
+      dsimp only [dupCopyGenDeriv, GenDeriv.SOf] at hp
+      simp only [List.mem_singleton] at hp; subst hp; cases hpan)
   · dsimp only [dupCopyGenDeriv, GenDeriv.hevalOf, dupCopy_eval,
       symEvalStmtGen_valid, symEvalContGen_valid]
     exact ⟨⟨trivial, trivial⟩, trivial, trivial⟩
@@ -254,9 +270,8 @@ theorem dup_copy_int_adequate :
   conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
-  wp_step_later
-  dsimp only [ITree.Iris.wp]
-  rw [wpWith_ret]; imodintro; ipureintro; decide
+  fast_wp_step_later
+  step_wp_itree
 
 /-! ## Section 2: `dup_copy_pair_adequate` (`dup_copy<(Int, Bool)>((32, true))`, returns `64`) -/
 
@@ -329,9 +344,8 @@ theorem dup_copy_pair_adequate :
   conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
-  wp_step_later
-  dsimp only [ITree.Iris.wp]
-  rw [wpWith_ret]; imodintro; ipureintro; decide
+  fast_wp_step_later
+  step_wp_itree
 
 /-! ## Section 3: Shared `dup_shr` Lowering Helper + `dup_shr_int_adequate` (returns `42`) -/
 
@@ -351,7 +365,7 @@ private theorem dupShr_rel_raw_merged_valid (θ : TySubst) :
   · intro r₁ hr₁ r₂ hr₂ hne
     change r₁ ∈ ([0, 0] : List LLBC.RegionVar) at hr₁
     change r₂ ∈ ([0, 0] : List LLBC.RegionVar) at hr₂
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr₁ hr₂
+    simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hr₁ hr₂
     rcases hr₁ with rfl | rfl <;> rcases hr₂ with rfl | rfl <;> exact absurd rfl hne
   · intro _ _ _ hp; cases hp
   · intro h; cases h
@@ -392,7 +406,7 @@ private theorem dupShr_rel_raw_merged_valid (θ : TySubst) :
                  (.var "p", .bot dupShr_pTy),
                  (.var "ret", .sym 1 .int)] := by decide
               rw [henv] at hp
-              simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+              simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hp
               rcases hp with rfl | rfl | rfl <;> rfl)
             id v hget
         exact absurd hc (by rw [hfalse]; decide)
@@ -440,6 +454,9 @@ private theorem dupShr_borrowChecksSafeNested {E : Effect}
   refine borrowChecksSafeNested_of_genDeriv_flat_with dupShrReorgHint dupShrRelHint
     prog fnEnv θ (funDeclFlatSubstWF_of_bool hval hwf_b)
     dupShrGenDeriv dupShrFinalHint ?_ ?_
+    (hexit_panic_v := fun p hp hpan => by
+      dsimp only [dupShrGenDeriv, GenDeriv.SOf] at hp
+      simp only [List.mem_singleton] at hp; subst hp; cases hpan)
   · dsimp only [dupShrGenDeriv, GenDeriv.hevalOf, GenDeriv.SOf, dupShr_eval]
     refine ⟨⟨?_, ?_, ?_⟩, ?_, ?_⟩
     · -- dupShr_eval_raw
@@ -463,7 +480,7 @@ private theorem dupShr_borrowChecksSafeNested {E : Effect}
         · simp [dupShrGenDecl] at htp; subst htp; simp [har]
       · intro τ' hτ' r hr
         simp only [gUseShrPairSig, List.mem_map, Prod.exists, List.mem_cons,
-          List.not_mem_nil, or_false] at hτ'
+          List.not_mem_nil, _root_.or_false] at hτ'
         rcases hτ' with ⟨_, _, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩, rfl⟩ <;>
           (change GTy.containsRegion dupShrGenDecl.tyParams r dupShr_rTy = true at hr
            simp [GTy.containsRegion, dupShrGenDecl] at hr; subst hr; decide)
@@ -538,12 +555,17 @@ def dupShrIntProg : LLBCSharp.Prog :=
   SafeProg.toSymbolicProg
     [SafeFunDecl.ofDecl useShrPairIntDecl, dupShrIntSafeDecl, SafeFunDecl.ofDecl mainDupShrIntDecl]
 
-def useShrPairIntSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
-  (synthesizeFunSemITree? noPol dupShrIntProg fnEnv
-    (toSymbolicFunDecl useShrPairIntDecl) 200).get rfl
+private theorem useShrPairInt_isSome :
+    (synthesizeFunSemITree? noPol dupShrIntProg (fun _ => (none : Option (FnSem EmptyE)))
+      (toSymbolicFunDecl useShrPairIntDecl) 20).isSome = true := by
+  decide
+
+def useShrPairIntSem : FnSem EmptyE :=
+  (synthesizeFunSemITree? noPol dupShrIntProg (fun _ => none)
+    (toSymbolicFunDecl useShrPairIntDecl) 20).get useShrPairInt_isSome
 
 def dupShrIntCalleeEnv : FnEnv EmptyE :=
-  fun nm => if nm == "use_shr_pair" then some (useShrPairIntSem (fun _ => none)) else none
+  fun nm => if nm == "use_shr_pair" then some useShrPairIntSem else none
 
 noncomputable def fSemDupShrInt : FnSem EmptyE :=
   synthGenFnSemFlat dupShrReorgHint dupShrRelHint
@@ -551,7 +573,7 @@ noncomputable def fSemDupShrInt : FnSem EmptyE :=
 
 noncomputable def dupShrIntMainEnv : FnEnv EmptyE :=
   fun nm =>
-    if nm == "use_shr_pair" then some (useShrPairIntSem (fun _ => none))
+    if nm == "use_shr_pair" then some useShrPairIntSem
     else if nm == "dup_shr" then some fSemDupShrInt
     else none
 
@@ -564,7 +586,7 @@ noncomputable def dupShrIntLP : LinkedProgNested EmptyE :=
     safeFuns := [SafeFunDecl.ofDecl useShrPairIntDecl, dupShrIntSafeDecl,
                  SafeFunDecl.ofDecl mainDupShrIntDecl]
     safeFnEnv := fun nm =>
-      if nm == "use_shr_pair" then some (useShrPairIntSem (fun _ => none))
+      if nm == "use_shr_pair" then some useShrPairIntSem
       else if nm == "dup_shr" then some fSemDupShrInt
       else if nm == "main_dup_shr_int" then some mainDupShrIntSem
       else none }
@@ -578,16 +600,16 @@ theorem dup_shr_int_adequate :
     decide
   have hwf_safe : ∀ fd ∈ dupShrIntLP.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = true := by
     intro fd hfd
-    simp only [dupShrIntLP, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [dupShrIntLP, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl | rfl <;> decide
   have hbc : ∀ fd ∈ dupShrIntLP.safeFuns, ∃ f_sem, dupShrIntLP.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested dupShrIntLP.toSymbolicProg dupShrIntLP.fnEnv fd.toSymbolicFunDecl f_sem := by
     intro fd hfd
-    simp only [dupShrIntLP, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [dupShrIntLP, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl | rfl
-    · refine ⟨useShrPairIntSem (fun _ => none), rfl, ?_⟩
+    · refine ⟨useShrPairIntSem, rfl, ?_⟩
       exact _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv
-        (fun _ hmem => by cases hmem) (borrowChecksSafeNested_of_synthSome rfl)
+        (fun _ hmem => by cases hmem) (borrowChecksSafeNested_of_synthSome useShrPairInt_isSome)
     · refine ⟨fSemDupShrInt, rfl, ?_⟩
       have h0 := dupShr_borrowChecksSafeNested dupShrIntLP.toSymbolicProg dupShrIntCalleeEnv
         θ_int validTySubst_dupShr_int (by decide) rfl rfl
@@ -620,10 +642,8 @@ theorem dup_shr_int_adequate :
     conv => arg 2; arg 3; congr; · whnf
     dsimp only [Option.get]
     step_wp_itree
-    wp_step_later
-    wp_step_later
-    dsimp only [ITree.Iris.wp]
-    rw [wpWith_ret]; imodintro; ipureintro; decide
+    fast_wp_step_later
+    step_wp_itree
 
 /-! ## Section 4: `dup_shr_cell_adequate` (`dup_shr<'0, Cell<Int>>(&c)`, returns `42`) -/
 
@@ -669,13 +689,18 @@ def dupShrCellProg : LLBCSharp.Prog :=
 noncomputable def cellOnlyFnEnv : FnEnv SpecE :=
   fun nm => (cellExternFunsInt.find? (fun ef => ef.sig.name == nm)).map (·.fSem)
 
-def useShrPairCellSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
-  (synthesizeFunSemITree? noPol dupShrCellProg fnEnv
-    (toSymbolicFunDecl useShrPairCellDecl) 200).get rfl
+private theorem useShrPairCell_isSome :
+    (synthesizeFunSemITree? noPol dupShrCellProg cellOnlyFnEnv
+      (toSymbolicFunDecl useShrPairCellDecl) 20).isSome = true := by
+  decide
+
+noncomputable def useShrPairCellSem : FnSem SpecE :=
+  (synthesizeFunSemITree? noPol dupShrCellProg cellOnlyFnEnv
+    (toSymbolicFunDecl useShrPairCellDecl) 20).get useShrPairCell_isSome
 
 noncomputable def dupShrCellCalleeEnv : FnEnv SpecE :=
   fun nm =>
-    if nm == "use_shr_pair" then some (useShrPairCellSem cellOnlyFnEnv)
+    if nm == "use_shr_pair" then some useShrPairCellSem
     else cellOnlyFnEnv nm
 
 noncomputable def fSemDupShrCell : FnSem SpecE :=
@@ -684,7 +709,7 @@ noncomputable def fSemDupShrCell : FnSem SpecE :=
 
 noncomputable def dupShrCellMainEnv : FnEnv SpecE :=
   fun nm =>
-    if nm == "use_shr_pair" then some (useShrPairCellSem cellOnlyFnEnv)
+    if nm == "use_shr_pair" then some useShrPairCellSem
     else if nm == "dup_shr" then some fSemDupShrCell
     else cellOnlyFnEnv nm
 
@@ -697,7 +722,7 @@ noncomputable def dupShrCellLP : LinkedProgNested SpecE :=
     safeFuns := [SafeFunDecl.ofDecl useShrPairCellDecl, dupShrCellSafeDecl,
                  SafeFunDecl.ofDecl mainDupShrCellDecl]
     safeFnEnv := fun nm =>
-      if nm == "use_shr_pair" then some (useShrPairCellSem cellOnlyFnEnv)
+      if nm == "use_shr_pair" then some useShrPairCellSem
       else if nm == "dup_shr" then some fSemDupShrCell
       else if nm == "main_dup_shr_cell" then some (mainDupShrCellSem dupShrCellMainEnv)
       else none
@@ -719,7 +744,7 @@ theorem dup_shr_cell_adequate :
     intro fd hfd
     simp only [dupShrCellLP, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl | rfl
-    · refine ⟨useShrPairCellSem cellOnlyFnEnv, rfl, ?_⟩
+    · refine ⟨useShrPairCellSem, rfl, ?_⟩
       exact _root_.LeanDev.BorrowChecksSafeNested.congr_fnEnv
         (fun fn hmem => by
           have hc : (SafeFunDecl.ofDecl useShrPairCellDecl).toSymbolicFunDecl.body.calledFuns =
@@ -727,7 +752,7 @@ theorem dup_shr_cell_adequate :
           rw [hc] at hmem
           simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
           rcases hmem with rfl | rfl <;> rfl)
-        (borrowChecksSafeNested_of_synthSome rfl)
+        (borrowChecksSafeNested_of_synthSome useShrPairCell_isSome)
     · refine ⟨fSemDupShrCell, rfl, ?_⟩
       have h0 := dupShr_borrowChecksSafeNested dupShrCellLP.toSymbolicProg dupShrCellCalleeEnv
         θ_cellInt validTySubst_dupShr_cellInt (by decide) rfl rfl
@@ -779,22 +804,20 @@ theorem dup_shr_cell_adequate :
     dsimp only [Option.get]
     subst hEnvMain
     step_wp_itree
-    wp_step_later
-    wp_bind
+    fast_wp_step_later
+    fast_wp_bind
     iapply (wp_cellNew_int_fSem hin 10 "cell_new")
     iintro %cid Hmod
     step_wp_itree
-    wp_step_later
-    wp_step_later
-    wp_step_later
+    fast_wp_step_later
     step_wp_itree
-    wp_bind
+    fast_wp_bind
     iapply (wp_cellSet_int_fSem hin rfl cid 42 "cell_set") $$ Hmod
     iintro Hmod
     step_wp_itree
-    wp_step_later
+    fast_wp_step_later
     step_wp_itree
-    wp_bind
+    fast_wp_bind
     iapply (wp_cellGet_int_fSem hin rfl cid 42 "cell_get") $$ Hmod
     iintro _Hmod
     step_wp_itree
@@ -831,6 +854,9 @@ private theorem pairSwap_borrowChecksSafeNested {E : Effect}
   refine borrowChecksSafeNested_of_genDeriv_flat_with (fun _ _ => none) (fun _ _ => none)
     prog fnEnv θ (funDeclFlatSubstWF_of_bool hval hwf_b)
     pairSwapGenDeriv pairSwapFinalHint ?_ ?_
+    (hexit_panic_v := fun p hp hpan => by
+      dsimp only [pairSwapGenDeriv, GenDeriv.SOf] at hp
+      simp only [List.mem_singleton] at hp; subst hp; cases hpan)
   · dsimp only [pairSwapGenDeriv, GenDeriv.hevalOf, pairSwap_eval,
       symEvalStmtGen_valid, symEvalContGen_valid]
     exact ⟨⟨rfl, rfl⟩, trivial, trivial⟩
@@ -988,21 +1014,20 @@ theorem pair_swap_int_cell_adequate :
     dsimp only [Option.get]
     subst hEnvPS
     step_wp_itree
-    wp_step_later
-    wp_bind
+    fast_wp_step_later
+    fast_wp_bind
     iapply (wp_cellNew_int_fSem hin 20 "cell_new")
     iintro %cid Hmod
     step_wp_itree
-    wp_step_later
-    wp_step_later
+    fast_wp_step_later
     step_wp_itree
-    wp_bind
+    fast_wp_bind
     iapply (wp_cellSet_int_fSem hin rfl cid 42 "cell_set") $$ Hmod
     iintro Hmod
     step_wp_itree
-    wp_step_later
+    fast_wp_step_later
     step_wp_itree
-    wp_bind
+    fast_wp_bind
     iapply (wp_cellIntoInner_int_fSem hin cid 42 "cell_into_inner") $$ Hmod
     step_wp_itree
 
@@ -1096,9 +1121,8 @@ theorem pair_swap_opt_shr2_adequate :
   conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
-  wp_step_later
-  dsimp only [ITree.Iris.wp]
-  rw [wpWith_ret]; imodintro; ipureintro; decide
+  fast_wp_step_later
+  step_wp_itree
 
 /-- Kernel-checked `SubstTop` lowering coverage for mixed `.adt` + `.sum` heads
     `(MutexGuard<'2, Int>, Option<&'3 Int>)` (`θ_mg2_optShr3`). -/

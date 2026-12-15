@@ -899,6 +899,25 @@ theorem FinalSymDag.staticRegionsWF {fd : FunDecl} {absIds : List AbsId}
     · rw [not_contains_staticRegion_of_mem_buildDagAbsList hnoStatic hfin] at hc; cases hc
     · exact mkStaticOutAbs_staticWF (hret₀.staticRegion_spec hretShape).2.2 A hstat
 
+theorem FinalSymPanic.staticRegionsWF {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (hfin : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω_fin) : Ω_fin.StaticRegionsWF := by
+  cases hfin with
+  | mk hA_sig _ _ hnoStatic _ =>
+    intro A hA hc; rw [FunDecl.finalSymState_abs, hA_sig] at hA
+    rw [not_contains_staticRegion_of_mem_zip_map hnoStatic (fun _ _ => rfl) hA] at hc; cases hc
+  | mkNested _ _ _ _ _ _ _ _ _ hA_sig hnoStatic _ =>
+    intro A hA hc; rw [FunDecl.finalSymState_abs, hA_sig] at hA
+    rw [not_contains_staticRegion_of_mem_buildNestedAbsList hnoStatic hA] at hc; cases hc
+
+theorem FinalSymDagPanic.staticRegionsWF {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (hfin : FinalSymDagPanic fd absIds A_ext Ω₀ Ω' Ω_fin) : Ω_fin.StaticRegionsWF := by
+  cases hfin with
+  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig hnoStatic _ =>
+    intro A hA hc; rw [FunDecl.finalSymState_abs, hA_sig] at hA
+    rw [not_contains_staticRegion_of_mem_buildDagAbsList hnoStatic hA] at hc; cases hc
+
 theorem InstSig.staticRegionsWF_list {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
@@ -933,6 +952,39 @@ theorem InstSigDag.preserves_staticRegionsWF {Ω : State} {regions : List Region
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
     {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs} {v_out : Val}
     (hinst : InstSigDag Ω regions paramTys argVals retTy outlives As v_out) (hwf : Ω.StaticRegionsWF) :
+    (Ω.pushAbsList As).StaticRegionsWF := hwf.pushAbsList hinst.staticRegionsWF_list
+
+theorem InstSigPanic.staticRegionsWF_list {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As) :
+    ∀ A ∈ As, A.regions.contains staticRegion = Bool.true → A.isStatic = Bool.true ∧ A.staticWF = Bool.true := by
+  cases hinst with
+  | mk _ _ _ _ _ _ _ _ _ _ hnoStatic _ _ =>
+    intro A hA hc
+    rw [not_contains_staticRegion_of_mem_zip_map hnoStatic (fun _ _ => rfl) hA] at hc; cases hc
+  | mkNested _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStatic _ _ =>
+    intro A hA hc
+    rw [not_contains_staticRegion_of_mem_buildNestedAbsList hnoStatic hA] at hc; cases hc
+
+theorem InstSigPanic.preserves_staticRegionsWF {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As) (hwf : Ω.StaticRegionsWF) :
+    (Ω.pushAbsList As).StaticRegionsWF := hwf.pushAbsList hinst.staticRegionsWF_list
+
+theorem InstSigDagPanic.staticRegionsWF_list {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (hinst : InstSigDagPanic Ω regions paramTys argVals retTy outlives As) :
+    ∀ A ∈ As, A.regions.contains staticRegion = Bool.true → A.isStatic = Bool.true ∧ A.staticWF = Bool.true := by
+  cases hinst with
+  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStatic _ _ =>
+    intro A hA hc
+    rw [not_contains_staticRegion_of_mem_buildDagAbsList hnoStatic hA] at hc; cases hc
+
+theorem InstSigDagPanic.preserves_staticRegionsWF {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (hinst : InstSigDagPanic Ω regions paramTys argVals retTy outlives As) (hwf : Ω.StaticRegionsWF) :
     (Ω.pushAbsList As).StaticRegionsWF := hwf.pushAbsList hinst.staticRegionsWF_list
 
 theorem EvalOp.preserves_staticRegionsWF {m : SymMode} {Ω Ω' : State} {op : Operand} {v : Val}
@@ -1346,6 +1398,7 @@ theorem SymEvalStmtITree.preserves_staticRegionsWF {E : LeanDev.ITree.Effect}
         (hres.insideAbs_false_of_ne_imm (by decide)) hupd).set _ _)
     (fun _ _ _ hwf _ _ hm => by cases List.mem_singleton.mp hm; exact hwf)
     (fun _ _ _ hwf _ _ hm => by cases List.mem_singleton.mp hm; exact hwf)
+    (fun _ _ _ _ _ hm => nomatch hm)
     (fun _ _ _ _ hwf _ _ hm => by cases List.mem_singleton.mp hm; exact hwf)
     (fun _ _ _ _ hwf _ _ hm => by cases List.mem_singleton.mp hm; exact hwf)
     (fun _ _ ihb ihc hwf => ihc (ihb hwf))
@@ -1357,6 +1410,20 @@ theorem SymEvalStmtITree.preserves_staticRegionsWF {E : LeanDev.ITree.Effect}
       cases List.mem_singleton.mp hm
       have hwf_abs := habs ▸ hinst.preserves_staticRegionsWF (hargs.preserves_staticRegionsWF hwf)
       exact (hwf_abs.of_update_not_insideAbs (hres.insideAbs_false_of_ne_imm (by decide)) hupd).set _ _)
+    (fun _ hargs hinst habs hres _ _ hupd _ _ _ _ _ _ _ _ _ _ _ hinst_p _ _ _ ih_unw hwf r Ω_out hm => by
+      have hwf_n := hargs.preserves_staticRegionsWF hwf
+      rcases List.mem_cons.mp hm with hEq | h_unw
+      · cases hEq
+        have hwf_abs := habs ▸ hinst.preserves_staticRegionsWF hwf_n
+        exact (hwf_abs.of_update_not_insideAbs (hres.insideAbs_false_of_ne_imm (by decide)) hupd).set _ _
+      · exact ih_unw (hinst_p.preserves_staticRegionsWF hwf_n) r Ω_out h_unw)
+    (fun _ hargs hinst habs hres _ _ hupd _ _ _ _ _ _ _ _ _ _ _ hinst_p _ _ _ _ ih_unw hwf r Ω_out hm => by
+      have hwf_n := hargs.preserves_staticRegionsWF hwf
+      rcases List.mem_cons.mp hm with hEq | h_unw
+      · cases hEq
+        have hwf_abs := habs ▸ hinst.preserves_staticRegionsWF hwf_n
+        exact (hwf_abs.of_update_not_insideAbs (hres.insideAbs_false_of_ne_imm (by decide)) hupd).set _ _
+      · exact ih_unw (hinst_p.preserves_staticRegionsWF hwf_n) r Ω_out h_unw)
     (fun {Ω₀ Ω_m₀ Ω_m₁ h σ σ₀ σ₁ τ₀ τ₁ _ _ _ _ _ _ _ _} hlook _ _ hupd₀ hupd₁ huniq _ _ _ ih₀ ih₁ hwf r Ω_out hm => by
       have hwf₀ := (hwf.of_update_val_rule hlook hupd₀ huniq
         ⟨fun h => by simp [Val.isStaticAbsVal] at h,

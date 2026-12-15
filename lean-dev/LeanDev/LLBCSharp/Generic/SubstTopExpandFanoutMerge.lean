@@ -740,7 +740,7 @@ private theorem state_mergeOneRegion_sound {E : Effect} {R : Type}
       have hlook₁ : S₁ (.unnamed u) = some (.lit .unit) := by
         simp [S₁, LLBCSharp.State.set_apply]
       have htoAbs₁ : LLBCSharp.ToAbsITree
-          (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
+          (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub)
           (.lit .unit) [DummyInit] k_merge k_toAbs :=
         .plain dummyId [c] rfl hL₀_leaf.2.2.2.2.2.2
       have hfresh₁ : ∀ A ∈ [DummyInit], S₁.FreshAbsId A.absId := by
@@ -1296,7 +1296,7 @@ theorem expandSymBVal_toAbs_grouped_itree {E : Effect} {R : Type}
     let As_raw := expandSymBValAbsList loanOf absId σ [] k_uniq τc
     let nextTmp0 := k_uniq + (tyRefMutRegionsEF τc).length
     let m_u : LLBCSharp.SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) LLBCSharp.DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     let k_grouped := synthGroupByRegionsITree u absId nextTmp0 As_raw uniqRegs.zipIdx k_r
     let A : GRegionAbs :=
       { absId := absId, regions := [r], isImplicit := true, projs := [.projBorrows σ τ [r]] }
@@ -1565,11 +1565,11 @@ def synthStateRelGenITreeExpandFanout {E : Effect} {R : Type}
       (fun dv => k_r (ρ.setVar (.anon u) dv))
   | _, _, .toAbs (u := u) (htoAbs := htoAbs) .., k_r =>
     let m_u : LLBCSharp.SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) LLBCSharp.DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     synthToAbsGenITreeNoSymBEF loanOf symOf tps θ m_u htoAbs k_r
   | _, _, .toAbsSymB (u := u) (σ := σ) (τ := τ) (absId := absId) .., k_r =>
     let m_u : LLBCSharp.SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) LLBCSharp.DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     let τc := substGTySym θ τ
     if τc.hasBorrows = false then k_r
     else
@@ -1624,6 +1624,7 @@ def synthStateRelGenITreeExpandFanout {E : Effect} {R : Type}
   | _, _, .absClearValue .., k_r => k_r
   | _, _, .absTaintNoPureShr .., k_r => k_r
   | _, _, .dropStaticMut .., k_r | _, _, .dropStaticLoanMut .., k_r
-  | _, _, .dropStaticShr .., k_r | _, _, .introEmptyAbs .., k_r => k_r
+  | _, _, .dropStaticShr .., k_r | _, _, .dropStaticLoanShr .., k_r
+  | _, _, .clearStaticAbs .., k_r | _, _, .introEmptyAbs .., k_r => k_r
 
 end LeanDev.LLBCSharp.Generic

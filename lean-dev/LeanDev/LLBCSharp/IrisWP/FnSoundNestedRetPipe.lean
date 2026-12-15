@@ -852,7 +852,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
         · iexact Hrem_shr_out
         · iexact Hextra_shr_out
   · icases BI.and_elim_r $$ Hfull with Hrun
-    iintro %pipeIns %Φ_panic %Ψ %hlen_p Hwp_norm Hpend Hchild Hchild_shr
+    iintro %pipeIns %Φ_fail %Ψ %hlen_p Hwp_norm Hpend Hchild Hchild_shr
     irevert Hpend Hchild
     rw [← hnPendIn]
     iintro Hpend Hchild
@@ -868,8 +868,8 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       rw [hpipeInTys_len]; exact hfa_in
     irevert Hwp_norm
     rw [normalizeBackIn_take_of_forall2 _ hfa_in', hpipeInTys_len, List.take_take, Nat.min_self]
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp
     ihave ⟨Hrem_waits, Hex_in_out⟩ :
         ([∗list] cid ∈ outerWaits, ctx₁.remAbs cid id_p []) ∗ extraOutsEval ctx₁ id_p (edgesExtraIns edges id_p) [] $$ [Hchild]
@@ -985,8 +985,8 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       iintro _; dsimp only [shrTokBag]; ipureintro; trivial
     let emp_nis : List (LLBC.Val × ShrList) := []
     let emp_ls : List Loan := []
-    imod Hrun $$ %(pipeIns.take nPendIn) %emp_nis %Φ_panic
-      %(fun outs => LeanDev.ITree.Iris.wpMWith E Φ_panic (.ret (outs.drop nRem ++ outs.take nRem)) Ψ)
+    imod Hrun $$ %(pipeIns.take nPendIn) %emp_nis %Φ_fail
+      %(fun outs => LeanDev.ITree.Iris.wpMWithFail E Φ_fail (.ret (outs.drop nRem ++ outs.take nRem)) Ψ)
       %emp_ls %⟨hlen_take.trans hallIn_len.symm, .nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
       Hwp [] [] Hpend_abs Hch_abs Hch_shr_abs Hpm Hres Hex_in Hex_shr_in [] Hraw Hpsh [] with
       ⟨%outs, %ls_out, %⟨hallOut_eq, _, _⟩, Hwp_ret, Hbm, Hpout, Hpend_out, _Hres_out,
@@ -1011,8 +1011,8 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
         rw [List.drop_append_of_le_length (Nat.le_of_eq hdn.symm),
           List.drop_of_length_le (Nat.le_of_eq hdn), List.nil_append]
       irevert Hwp_ret
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro HΨ_fupd
       imod HΨ_fupd with HΨ
       irevert Hbm Hpout Hpend_out Hrem_out Hextra_out

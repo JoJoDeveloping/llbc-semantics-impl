@@ -33,20 +33,28 @@ scoped elab "gen_wp_cont" : tactic => Lean.Elab.Tactic.withMainContext do
   let wpExpr := tgt.getAppArgs.back!
   let wpFn := wpExpr.getAppFn
   let wpArgs := wpExpr.getAppArgs
-  if wpFn.isConstOf ``ITree.Iris.wp && wpArgs.size >= 1 then
-    let k := wpArgs.back!
-    let kTy ← Lean.Meta.inferType k
-    let goalType ← Lean.Meta.withLocalDeclD `k_wp kTy fun kVar => do
-      let wp' := Lean.mkAppN wpFn (wpArgs.set! (wpArgs.size - 1) kVar)
-      let tgt' := Lean.mkAppN tgt.getAppFn (tgt.getAppArgs.set! (tgt.getAppArgs.size - 1) wp')
-      let eqTy ← Lean.Meta.mkEq k kVar
-      Lean.Meta.withLocalDeclD `hk_wp eqTy fun hkVar =>
-        Lean.Meta.mkForallFVars #[kVar, hkVar] tgt'
-    let newMVar ← Lean.Meta.mkFreshExprSyntheticOpaqueMVar goalType
-    mvarId.assign (Lean.mkAppN newMVar #[k, ← Lean.Meta.mkEqRefl k])
-    let (_, mvarId') ← newMVar.mvarId!.intro `k_wp
-    let (_, mvarId'') ← mvarId'.intro `hk_wp
-    Lean.Elab.Tactic.replaceMainGoal [mvarId'']
+  let isWpConst (n : Lean.Name) : Bool :=
+    n == ``ITree.Iris.wp || n == ``ITree.Iris.wpWith ||
+    n == ``ITree.Iris.wpWithFail || n == ``ITree.Iris.wpWithAbort ||
+    n == ``ITree.Iris.wpM || n == ``ITree.Iris.wpMWith ||
+    n == ``ITree.Iris.wpMWithFail || n == ``ITree.Iris.wpMWithAbort ||
+    n == ``ITree.Iris.wpPure || n == ``ITree.Iris.wpPureWith ||
+    n == ``ITree.Iris.wpPureWithFail || n == ``ITree.Iris.wpPureWithAbort
+  if let .const wn _ := wpFn then
+    if isWpConst wn && wpArgs.size >= 1 then
+      let k := wpArgs.back!
+      let kTy ← Lean.Meta.inferType k
+      let goalType ← Lean.Meta.withLocalDeclD `k_wp kTy fun kVar => do
+        let wp' := Lean.mkAppN wpFn (wpArgs.set! (wpArgs.size - 1) kVar)
+        let tgt' := Lean.mkAppN tgt.getAppFn (tgt.getAppArgs.set! (tgt.getAppArgs.size - 1) wp')
+        let eqTy ← Lean.Meta.mkEq k kVar
+        Lean.Meta.withLocalDeclD `hk_wp eqTy fun hkVar =>
+          Lean.Meta.mkForallFVars #[kVar, hkVar] tgt'
+      let newMVar ← Lean.Meta.mkFreshExprSyntheticOpaqueMVar goalType
+      mvarId.assign (Lean.mkAppN newMVar #[k, ← Lean.Meta.mkEqRefl k])
+      let (_, mvarId') ← newMVar.mvarId!.intro `k_wp
+      let (_, mvarId'') ← mvarId'.intro `hk_wp
+      Lean.Elab.Tactic.replaceMainGoal [mvarId'']
 
 scoped elab "mk_multi_caller_body " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
   let g ← Lean.Elab.Tactic.getMainGoal
@@ -65,7 +73,8 @@ scoped elab "mk_multi_caller_body " stx:term : tactic => Lean.Elab.Tactic.withMa
 
 def isITreeStop (n : Lean.Name) : Bool :=
   n == ``ITree.bind || n == ``ITree.ret || n == ``ITree.later ||
-  n == ``ITree.panic || n == ``ITree.ub || n == ``ITree.trigger
+  n == ``ITree.unwind || n == ``ITree.abort || n == ``ITree.ub ||
+  n == ``ITree.vis || n == ``ITree.trigger || n == ``ITree.catchUnwind
 
 def fastEqTransKnown (ty a b c p1 p2 : Lean.Expr) : Lean.MetaM Lean.Expr := do
   let u ← Lean.Meta.getLevel ty
@@ -306,7 +315,7 @@ def holeToITreeStateOfLookupVal {E : Effect} (ov : Option LLBCSharp.Val) (h : LL
     some (fun ρ =>
       match ρ.getVar (.sym σ) with
       | some dv => .ret dv
-      | none => ITree.panic)
+      | none => ITree.ub)
   | some (.bot _) | some (.loanMut _ _) | none => none
   | _ => LLBCSharp.evalHoleITree h
 
@@ -457,7 +466,7 @@ def applyReorgEndMutITreeAux {E : Effect} {R : Type} (Ω : State) (h_loan h_borr
             (k ρ)
             (fun r =>
               Option.casesOn (ρ.getBack absId)
-                ITree.panic
+                ITree.ub
                 (fun backA =>
                   ITree.bind (m_v ρ) fun dv_v =>
                     let back' : BackClosure E := fun remVals =>
@@ -533,7 +542,7 @@ theorem applyReorgEndMutITree_eq_aux {E : Effect} {R : Type} (Ω : State)
                         (Ω₁.update h_loan v).bind (·.findAbs? absId))
                       (k ρ)
                       (fun A' =>
-                        Option.casesOn (ρ.getBack absId) ITree.panic fun backA =>
+                        Option.casesOn (ρ.getBack absId) ITree.ub fun backA =>
                           ITree.bind (m_v ρ) fun dv_v =>
                             k (ρ.setBack absId fun remVals =>
                               backA (List.map (lookupSlotDataVal
@@ -549,7 +558,7 @@ theorem applyReorgEndMutITree_eq_aux {E : Effect} {R : Type} (Ω : State)
                        | none => none)
                       (k ρ)
                       (fun r =>
-                        Option.casesOn (ρ.getBack absId) ITree.panic fun backA =>
+                        Option.casesOn (ρ.getBack absId) ITree.ub fun backA =>
                           ITree.bind (m_v ρ) fun dv_v =>
                             k (ρ.setBack absId fun remVals =>
                               backA (List.map (lookupSlotDataVal
@@ -651,7 +660,7 @@ def applyReorgSplitPendingMultiITreeAux {E : Effect} {R_eff : Type}
               let fullArgs := (A_outer.allInSlotData edgeChildTys).map (lookupSlotDataVal fullTable)
               backOuter (fullArgs ++ remVals.drop (A_outer'.allInSlotData edgeChildTys).length)
             k (ρ_pipes.setBack absId backOuter')
-        | _, _ => ITree.panic
+        | _, _ => ITree.ub
 
 theorem applyReorgSplitPendingMultiITree_eq_aux {E : Effect} {R_eff : Type}
     (Ω : State) (h_loan h_borrow : LLBCSharp.Hole)
@@ -755,8 +764,8 @@ def applyReorgExpandSymPairITreeAux {E : Effect} {R : Type}
       let ρ₁ := (ρ.setVar (.sym σ₀) dv₀).setVar (.sym σ₁) dv₁
       match LLBCSharp.applyAbsBackWrap? σ (LLBCSharp.wrapBackExpandPair σ σ₀ σ₁ τ₀ τ₁) abs ρ₁ with
       | some ρ₂ => k ρ₂
-      | none => ITree.panic
-    | _ => ITree.panic
+      | none => ITree.ub
+    | _ => ITree.ub
 
 theorem applyReorgExpandSymPairITree_eq_aux {E : Effect} {R : Type}
     (Ω : State) (h : LLBCSharp.Hole) (σ σ₀ σ₁ : LLBCSharp.SymId) (τ₀ τ₁ : LLBCSharp.Ty)
@@ -778,7 +787,7 @@ def applyReorgExpandSymRefMutNestedITreeAux {E : Effect} {R_eff : Type}
       LLBCSharp.wrapBackExpandRefMutNested edgeChildTys ownerId ℓ σ σ₀ r A A' backA
     match LLBCSharp.applyAbsBackWrap? σ wrapA abs ρ₁ with
     | some ρ₂ => k ρ₂
-    | none => ITree.panic
+    | none => ITree.ub
 
 theorem applyReorgExpandSymRefMutNestedITree_eq_aux {E : Effect} {R_eff : Type}
     (Ω : State) (h : LLBCSharp.Hole) (ownerId : AbsId) (ℓ : Loan)
@@ -1338,7 +1347,7 @@ partial def isPureCbvTy (ty : Lean.Expr) : Bool :=
       true
     else if (fn.isConstOf ``List || fn.isConstOf ``Option) && args.size == 1 then
       isPureCbvTy args[0]!
-    else if fn.isConstOf ``Prod && args.size == 2 then
+    else if (fn.isConstOf ``Prod || fn.isConstOf ``Sum) && args.size == 2 then
       isPureCbvTy args[0]! && isPureCbvTy args[1]!
     else
       false
@@ -1355,13 +1364,22 @@ def isSemArgNormConst (n : Lean.Name) : Bool :=
   n == ``LLBCSharp.applyReorgEndShrLoanITree ||
   n == ``LLBCSharp.applyAssignITree ||
   n == ``LLBCSharp.applyCallSymbolicITree ||
+  n == ``LLBCSharp.applyCallSymbolicDagITree ||
+  n == ``LLBCSharp.applyCallSymbolicWithPanicITree ||
+  n == ``LLBCSharp.applyCallSymbolicDagWithPanicITree ||
+  n == ``LLBCSharp.runCallOkBranch ||
+  n == ``LLBCSharp.runCallDagOkBranch ||
   n == ``LLBCSharp.bindDefaultCallBacks ||
   n == ``LLBCSharp.bindCallBacks ||
   n == ``LLBCSharp.bindCallBacksNestedAux ||
   n == ``LLBCSharp.bindStaticCallBacks ||
   n == ``LLBCSharp.bindCallBacksFor ||
+  n == ``LLBCSharp.bindCallPanicBacksFor ||
+  n == ``LLBCSharp.bindCallPanicBacksNestedAux ||
   n == ``LLBCSharp.bindCallBacksDagAux ||
   n == ``LLBCSharp.bindCallBacksDagFor ||
+  n == ``LLBCSharp.bindCallPanicBacksDagFor ||
+  n == ``LLBCSharp.bindCallPanicBacksDagAux ||
   n == ``LLBCSharp.evalHoleITree ||
   n == ``LLBCSharp.holeUpdateITree ||
   n == ``LLBCSharp.holeToITreeState ||
@@ -1389,16 +1407,22 @@ partial def isNormalizedBackList (e : Lean.Expr) : Bool :=
       isNormalizedBackList tl
   else false
 
+def isFinalContConst (n : Lean.Name) : Bool :=
+  n == ``LLBCSharp.finalContITree || n == ``LLBCSharp.finalContPanicITree ||
+  n == ``LLBCSharp.finalContNestedITree || n == ``LLBCSharp.finalContNestedPanicITree ||
+  n == ``LLBCSharp.finalContDagITree || n == ``LLBCSharp.finalContDagPanicITree
+
 def findContArgIdx? (fn : Lean.Expr) (args : Array Lean.Expr) :
     Option (Nat × Option Nat × Option Lean.Expr) :=
   if let .const n _ := fn then
-    if isITreeStop n || n == ``LLBCSharp.finalContITree then
+    if isITreeStop n || isFinalContConst n then
       none
     else if args.size < 4 then none
     else
       let kIdx := args.size - 2
-      if args[kIdx]!.isFVar || args[kIdx]!.hasLooseBVars ||
-         args[kIdx]!.getAppFn.isConstOf ``LLBCSharp.finalContITree then
+      let kFn := args[kIdx]!.getAppFn
+      let kIsFinal := match kFn with | .const kn _ => isFinalContConst kn | _ => false
+      if args[kIdx]!.isFVar || args[kIdx]!.hasLooseBVars || kIsFinal then
         none
       else if n == ``LLBCSharp.applyAssignITree && args.size == 10 then
         let kTy := Lean.mkApp2 (Lean.mkConst ``LLBCSharp.ContITree) args[0]! args[1]!
@@ -1426,9 +1450,7 @@ def findContArgIdx? (fn : Lean.Expr) (args : Array Lean.Expr) :
         some (kIdx, none, some kTy)
       else if n == ``LLBCSharp.initSymWrapITree && args.size >= 6 then
         let eEff := args[0]!
-        let bcTy := Lean.mkApp (Lean.mkConst ``LLBCSharp.BackClosure) eEff
-        let resTy := Lean.mkApp2 (Lean.mkConst ``Prod [0, 0])
-          (Lean.mkConst ``LLBC.DataVal) (Lean.mkApp (Lean.mkConst ``List [0]) bcTy)
+        let resTy := Lean.mkApp (Lean.mkConst ``LLBCSharp.FnOutcome) eEff
         let kTy := Lean.mkApp2 (Lean.mkConst ``LLBCSharp.ContITree) eEff resTy
         some (kIdx, none, some kTy)
       else none
@@ -1586,7 +1608,8 @@ partial def whnfITreeCbv (fuel : Nat) (e : Lean.Expr) : Lean.MetaM Lean.Meta.Sim
     if let .const n _ := fn then
       if isITreeStop n || n == ``LLBCSharp.SemEnv.mk ||
          n == ``List.nil || n == ``List.cons ||
-         n == ``Option.none || n == ``Option.some || n == ``Prod.mk then
+         n == ``Option.none || n == ``Option.some || n == ``Prod.mk ||
+         n == ``Sum.inl || n == ``Sum.inr then
         return { expr := cur, proof? := pTot? }
       if (findContArgIdx? fn cur.getAppArgs).isSome then
         return { expr := cur, proof? := pTot? }
@@ -2387,6 +2410,66 @@ partial def normITreeCbvFuel (fuel : Nat) (eTy : Lean.Expr) (e : Lean.Expr) :
             fastEqTransKnown eTy eStep1 eLat inner p_lat (← Lean.Meta.mkCongrArg (Lean.mkAppN tfn (targs.extract 0 2)) pn)
         let p_tot ← joinEqProofsKnown eTy e₁ eStep1 inner p_step1? (some p_lat')
         return ← wrap { expr := inner, proof? := p_tot }
+      if (tfn.isConstOf ``ITree.unwind || tfn.isConstOf ``ITree.abort || tfn.isConstOf ``ITree.ub) &&
+         targs.size == 3 then
+        let thm :=
+          if tfn.isConstOf ``ITree.unwind then ``ITree.bind_unwind
+          else if tfn.isConstOf ``ITree.abort then ``ITree.bind_abort
+          else ``ITree.bind_ub
+        if let some (p_b, rhs) ← (try
+            let p ← Lean.Meta.mkAppOptM thm #[some targs[0]!, some targs[1]!, some targs[2]!, some args[2]!, some k]
+            match (← Lean.Meta.inferType p).eq? with
+            | some (_, _, rhs) => pure (some (p, rhs))
+            | none => pure none
+          catch _ => pure none) then
+          let p_tot ← joinEqProofsKnown eTy e₁ eStep1 rhs p_step1? (some p_b)
+          return ← wrap { expr := rhs, proof? := p_tot }
+      return ← wrap { expr := eStep1, proof? := p_step1? }
+    if fn.isConstOf ``ITree.catchUnwind && args.size == 3 then
+      let t := args[2]!
+      let baseE := Lean.mkConst ``ITree.BaseE (fn.constLevels!)
+      let sumE := Lean.mkApp2 (Lean.mkConst ``ITree.SumE (fn.constLevels!)) baseE args[0]!
+      let tTy ← Lean.Meta.mkAppM ``ITree #[sumE, args[1]!]
+      let rt ← normITreeCbvFuel remFuel tTy t
+      let t' := rt.expr
+      let cuHead := Lean.mkAppN fn (args.extract 0 2)
+      let eStep1 := Lean.mkApp cuHead t'
+      let p_step1? ← match rt.proof? with
+        | none => pure none
+        | some pt => some <$> Lean.Meta.mkCongrArg cuHead pt
+      let tfn := t'.getAppFn
+      let targs := t'.getAppArgs
+      if tfn.isConstOf ``ITree.ret && targs.size == 3 then
+        let p_cu ← Lean.Meta.mkAppOptM ``ITree.catchUnwind_ret #[some args[0]!, some args[1]!, some targs[2]!]
+        if let some (_, _, rhs) := (← Lean.Meta.inferType p_cu).eq? then
+          let p_tot ← joinEqProofsKnown eTy e₁ eStep1 rhs p_step1? (some p_cu)
+          return ← wrap { expr := rhs, proof? := p_tot }
+      if tfn.isConstOf ``ITree.later && targs.size == 3 then
+        let p_lat ← Lean.Meta.mkAppOptM ``ITree.catchUnwind_later #[some args[0]!, some args[1]!, some targs[2]!]
+        let nextCu := Lean.mkApp cuHead targs[2]!
+        let rn ← normITreeCbvFuel remFuel eTy nextCu
+        if let some (_, _, eLat) := (← Lean.Meta.inferType p_lat).eq? then
+          let latFn := eLat.appFn!
+          let inner := Lean.mkApp latFn rn.expr
+          let p_lat' ← match rn.proof? with
+            | none => pure p_lat
+            | some pn => fastEqTransKnown eTy eStep1 eLat inner p_lat (← Lean.Meta.mkCongrArg latFn pn)
+          let p_tot ← joinEqProofsKnown eTy e₁ eStep1 inner p_step1? (some p_lat')
+          return ← wrap { expr := inner, proof? := p_tot }
+      if (tfn.isConstOf ``ITree.unwind || tfn.isConstOf ``ITree.abort || tfn.isConstOf ``ITree.ub) &&
+         targs.size == 3 then
+        let thm :=
+          if tfn.isConstOf ``ITree.unwind then ``ITree.catchUnwind_unwind
+          else if tfn.isConstOf ``ITree.abort then ``ITree.catchUnwind_abort
+          else ``ITree.catchUnwind_ub
+        if let some (p_cu, rhs) ← (try
+            let p ← Lean.Meta.mkAppOptM thm #[some args[0]!, some args[1]!]
+            match (← Lean.Meta.inferType p).eq? with
+            | some (_, _, rhs) => pure (some (p, rhs))
+            | none => pure none
+          catch _ => pure none) then
+          let p_tot ← joinEqProofsKnown eTy e₁ eStep1 rhs p_step1? (some p_cu)
+          return ← wrap { expr := rhs, proof? := p_tot }
       return ← wrap { expr := eStep1, proof? := p_step1? }
     return ← wrap { expr := e₁ }
   throwError "normITreeCbvFuel fuel out at: {cur.getAppFn}"
@@ -2394,11 +2477,24 @@ partial def normITreeCbvFuel (fuel : Nat) (eTy : Lean.Expr) (e : Lean.Expr) :
 scoped elab "norm_itree_cbv" : conv => do
   let lhs ← Lean.Elab.Tactic.Conv.getLhs
   let lhsTy ← Lean.Meta.inferType lhs
+  let lhsTyW ← Lean.Meta.whnf lhsTy
+  unless lhsTy.isAppOf ``ITree || lhsTyW.isAppOf ``CoInd do
+    throwError "norm_itree_cbv: expected ITree expression, got type {lhsTy}"
   let res ← normITreeCbvFuel 400 lhsTy lhs
   Lean.Elab.Tactic.Conv.applySimpResult res
 
 scoped macro "step_wp_itree_dag" : tactic =>
-  `(tactic| ((conv => arg 2; arg 3; norm_itree_cbv); try wp_pures))
+  `(tactic|
+    ((first
+       | (conv => arg 2; arg 5; norm_itree_cbv)
+       | (conv => arg 1; arg 5; norm_itree_cbv)
+       | (conv => arg 2; arg 4; norm_itree_cbv)
+       | (conv => arg 1; arg 4; norm_itree_cbv)
+       | (conv => arg 2; arg 3; norm_itree_cbv)
+       | (conv => arg 1; arg 3; norm_itree_cbv)
+       | (conv => arg 2; arg 2; norm_itree_cbv)
+       | (conv => arg 1; arg 2; norm_itree_cbv));
+     try wp_pures))
 
 /-! ## Section 2: Shared Two-Function `LinkedProgNested` Adequacy Wrappers -/
 
@@ -2462,7 +2558,7 @@ theorem multiCaller_adequate_of_wp
       ⊢@{IProp LLBC.Iris.LLBCS}
         ITree.Iris.wp MagicSpecs.empty ⊤
           (mainSem (fun nm => if nm == callee.decl.name then some f_sem_callee else none) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
     let lp := multiCallerLinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -2525,7 +2621,7 @@ theorem multiCallerDag_adequate_of_wp
       ⊢@{IProp LLBC.Iris.LLBCS}
         ITree.Iris.wp MagicSpecs.empty ⊤
           (mainSem (fun nm => if nm == callee.decl.name then some f_sem_callee else none) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
     let lp := multiCallerLinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -2575,9 +2671,10 @@ theorem borrowChecksSafeNested_of_synthSome {E : Effect}
 
 theorem borrowChecksSafeNested_of_synthSome_getD {E : Effect}
     {prog : LLBCSharp.Prog} {fnEnv : FnEnv E} {fd : LLBCSharp.FunDecl} {fuel : Nat}
+    {dflt : FnSem E}
     (hsome : (synthesizeFunSemITree? noPol prog fnEnv fd fuel).isSome = true) :
     BorrowChecksSafeNested prog fnEnv fd
-      ((synthesizeFunSemITree? noPol prog fnEnv fd fuel).getD (fun _ => ITree.panic)) := by
+      ((synthesizeFunSemITree? noPol prog fnEnv fd fuel).getD dflt) := by
   cases h : synthesizeFunSemITree? noPol prog fnEnv fd fuel with
   | none => simp [h] at hsome
   | some sem =>

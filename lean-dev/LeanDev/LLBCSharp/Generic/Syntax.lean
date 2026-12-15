@@ -1077,11 +1077,20 @@ inductive GStmt where
   | output (p : GPlace)
   | ret
   | panic
+  | abort
   | loop (s : GStmt)
   | brk (i : Nat)
   | cont (i : Nat)
-  | call (dest : GPlace) (fnName : LLBC.FunName) (args : List GOperand)
+  | callUnwind (dest : GPlace) (fnName : LLBC.FunName) (args : List GOperand) (onUnwind : GStmt)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Alias for unwinding panic (`UnwindResume`). -/
+@[match_pattern] abbrev GStmt.unwind : GStmt := .panic
+
+/-- Generic function call statement with an explicit unwind-edge statement defaulting to `.panic`. -/
+@[match_pattern] abbrev GStmt.call (dest : GPlace) (fnName : LLBC.FunName) (args : List GOperand)
+    (onUnwind : GStmt := .panic) : GStmt :=
+  .callUnwind dest fnName args onUnwind
 
 /-- Generic function signature (for external/abstract generic declarations). -/
 structure GFunSig where
@@ -1093,6 +1102,7 @@ structure GFunSig where
   emitBack : Bool := false
   outlives : List (LLBC.RegionVar × LLBC.RegionVar) := []
   pureShrOk : Bool := true
+  noUnwind : Bool := Bool.false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Generic function declaration with type parameters and generic body
@@ -1152,16 +1162,54 @@ def GRval.staticShapeOkGen (tps : List TyParamDecl) : GRval → Bool
 
 abbrev GRval.staticShapeOkOf := GRval.staticShapeOkGen
 
+/-- Conservative syntactic check for whether a generic statement `s` may unwind under `fnMayUnwind`. -/
+def GStmt.mayUnwindWith (fnMayUnwind : LLBC.FunName → Bool) : GStmt → Bool
+  | .skip | .assign _ _ | .output _ | .ret | .abort | .brk _ | .cont _ => Bool.false
+  | .panic => Bool.true
+  | .seq s₀ s₁ | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ =>
+    s₀.mayUnwindWith fnMayUnwind || s₁.mayUnwindWith fnMayUnwind
+  | .loop s => s.mayUnwindWith fnMayUnwind
+  | .call _ fnName _ onUnwind =>
+    fnMayUnwind fnName && onUnwind.mayUnwindWith fnMayUnwind
+
+/-- One monotone fixpoint step of `GProg.mayUnwindGen`. -/
+def gProgMayUnwindStep (gprog : GProg) (gexterns : List GFunSig)
+    (cur : LLBC.FunName → Bool) (fn : LLBC.FunName) : Bool :=
+  match gprog.find? (·.name == fn) with
+  | some gfd => gfd.body.mayUnwindWith cur
+  | none =>
+    match gexterns.find? (·.name == fn) with
+    | some sig => !sig.noUnwind
+    | none => Bool.true
+
+/-- Bounded fixpoint iteration for `GProg.mayUnwindGen`. -/
+def gProgMayUnwindIter (gprog : GProg) (gexterns : List GFunSig) :
+    Nat → (LLBC.FunName → Bool)
+  | 0 => fun fn =>
+    match gprog.find? (·.name == fn) with
+    | some _ => Bool.false
+    | none =>
+      match gexterns.find? (·.name == fn) with
+      | some sig => !sig.noUnwind
+      | none => Bool.true
+  | k + 1 => gProgMayUnwindStep gprog gexterns (gProgMayUnwindIter gprog gexterns k)
+
+/-- Syntactic conservative check for whether `fn` may unwind in `(gprog, gexterns)`. -/
+def GProg.mayUnwindGen (gprog : GProg) (gexterns : List GFunSig) (fn : LLBC.FunName) : Bool :=
+  gProgMayUnwindIter gprog gexterns gprog.length fn
+
 /-- Check `GTy.staticShapeOkGen` recursively on all type annotations in a `GStmt`. -/
 def GStmt.staticShapeOkGen (tps : List TyParamDecl) : GStmt → Bool
-  | .skip | .ret | .panic | .brk _ | .cont _ => true
+  | .skip | .ret | .panic | .abort | .brk _ | .cont _ => true
   | .seq s₀ s₁ => s₀.staticShapeOkGen tps && s₁.staticShapeOkGen tps
   | .assign p rv => p.staticShapeOkGen tps && rv.staticShapeOkGen tps
   | .ite cond s₀ s₁ => cond.staticShapeOkGen tps && s₀.staticShapeOkGen tps && s₁.staticShapeOkGen tps
   | .matchSum p s₀ s₁ => p.staticShapeOkGen tps && s₀.staticShapeOkGen tps && s₁.staticShapeOkGen tps
   | .output p => p.staticShapeOkGen tps
   | .loop s => s.staticShapeOkGen tps
-  | .call dest _ args => dest.staticShapeOkGen tps && args.all (GOperand.staticShapeOkGen tps)
+  | .call dest _ args onUnwind =>
+    dest.staticShapeOkGen tps && args.all (GOperand.staticShapeOkGen tps) &&
+      onUnwind.staticShapeOkGen tps
 
 abbrev GStmt.staticShapeOkOf := GStmt.staticShapeOkGen
 
@@ -1219,10 +1267,12 @@ def substGStmt (θ : TySubst) : GStmt → LLBC.Stmt
   | .output p => .output (substGPlace θ p)
   | .ret => .ret
   | .panic => .panic
+  | .abort => .abort
   | .loop s => .loop (substGStmt θ s)
   | .brk i => .brk i
   | .cont i => .cont i
-  | .call dest fnName args => .call (substGPlace θ dest) fnName (args.map (substGOperand θ))
+  | .call dest fnName args onUnwind =>
+    .call (substGPlace θ dest) fnName (args.map (substGOperand θ)) (substGStmt θ onUnwind)
 
 /-- Deduplicate region list against `seen`, preserving order of first occurrence. -/
 def dedupRegionsAux (seen : List LLBC.RegionVar) : List LLBC.RegionVar → List LLBC.RegionVar
@@ -2149,7 +2199,7 @@ theorem toSymbolicStmt_substGStmt_staticShapeOk_of_tp (tps : List TyParamDecl) (
     (hty : ∀ (τ : GTy), τ.staticShapeOkGen tps = true → (substGTySym θ τ).staticShapeOk = true) :
     ∀ (s : GStmt), s.staticShapeOkGen tps = true →
       (LLBCSharp.toSymbolicStmt (substGStmt θ s)).staticShapeOk = true
-  | .skip, _ | .ret, _ | .panic, _ | .brk _, _ | .cont _, _ => rfl
+  | .skip, _ | .ret, _ | .panic, _ | .abort, _ | .brk _, _ | .cont _, _ => rfl
   | .seq s₀ s₁, h => by
       simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
       simp [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
@@ -2174,15 +2224,16 @@ theorem toSymbolicStmt_substGStmt_staticShapeOk_of_tp (tps : List TyParamDecl) (
         toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s₁ h.2]
   | .output p, h => toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty p h
   | .loop s, h => toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty s h
-  | .call dest _ args, h => by
+  | .call dest _ args onUnwind, h => by
       simp only [GStmt.staticShapeOkGen, Bool.and_eq_true] at h
       simp only [substGStmt, LLBCSharp.toSymbolicStmt, LLBCSharp.Stmt.staticShapeOk,
         Bool.and_eq_true]
-      refine ⟨toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty dest h.1, ?_⟩
+      refine ⟨⟨toSymbolicPlace_substGPlace_staticShapeOk_of_tp tps θ hty dest h.1.1, ?_⟩,
+        toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ hty onUnwind h.2⟩
       rw [List.map_map, List.all_map]
       rw [List.all_eq_true] at h ⊢
       intro o ho
-      exact toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o (h.2 o ho)
+      exact toSymbolicOperand_substGOperand_staticShapeOk_of_tp tps θ hty o (h.1.2 o ho)
 
 mutual
 private theorem llbcList_hasMutBorrowsIn_false_of_noBor (R : List LLBC.RegionVar) :

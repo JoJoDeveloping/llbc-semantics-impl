@@ -120,6 +120,9 @@ def toRuntimeStmt (env : PL.Iris.VarEnv) (s : LLBC.Stmt) : PL.Iris.Expr :=
 @[simp] theorem toRuntimeStmt_panic (env : PL.Iris.VarEnv) :
     toRuntimeStmt env .panic = .val (.eff .panic) := rfl
 
+@[simp] theorem toRuntimeStmt_abort (env : PL.Iris.VarEnv) :
+    toRuntimeStmt env .abort = .val (.eff .abort) := rfl
+
 @[simp] theorem toRuntimeStmt_loop (env : PL.Iris.VarEnv) (s : Stmt) :
     toRuntimeStmt env (.loop s) = .loop (toRuntimeStmt env s) (toRuntimeStmt env s) := rfl
 
@@ -135,6 +138,18 @@ def toRuntimeStmt (env : PL.Iris.VarEnv) (s : LLBC.Stmt) : PL.Iris.Expr :=
       .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env))) := by
   simp [toRuntimeStmt, PL.compileStmt, PL.Iris.toRuntimeStmt, List.map_map, Function.comp_def,
     toRuntimeOperand, toRuntimePlace]
+
+theorem toRuntimeStmt_call_onUnwind (env : PL.Iris.VarEnv) (dest : Place) (fnName : FunName)
+    (args : List Operand) (onUnwind : Stmt) :
+    toRuntimeStmt env (.call dest fnName args onUnwind) =
+      let e_call : PL.Iris.Expr :=
+        .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))
+      match onUnwind with
+      | .panic => e_call
+      | _ => .onUnwind e_call (toRuntimeStmt env onUnwind) := by
+  cases onUnwind <;>
+    simp [toRuntimeStmt, PL.compileStmt, PL.Iris.toRuntimeStmt, List.map_map, Function.comp_def,
+      toRuntimeOperand, toRuntimePlace]
 
 /-! ## Section 2: Runtime Location Domain (`RtLoc`) and Runtime State (`RtStateLLBC`) -/
 

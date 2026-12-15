@@ -45,7 +45,7 @@ private theorem wp_mutex3Lock_fSem {hlc : HasLC} {GF : BundledGFunctors}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (mid : Nat) (x : eraseTy (toSymbolicTy τ)) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     let hv := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF}
       mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗
@@ -54,61 +54,66 @@ private theorem wp_mutex3Lock_fSem {hlc : HasLC} {GF : BundledGFunctors}
         mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗
         mutexGuardCinvTok τ mid mgid -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
-        Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), [])) -∗
+        Q (.inl (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), []))) -∗
       wpWith MSpec M Φ_panic
         ((mutex3LockExternOf τ hnb name).toNested.fSem [.adt "Mutex" (.nat mid)]) Q := by
   intro hv
   iintro Hmod Hlf HQ
   have hsem :
       (mutex3LockExternOf τ hnb name).toNested.fSem [.adt "Mutex" (.nat mid)] =
-        ITree.bind (mutex3LockCore τ mid)
-          (fun p => ITree.ret (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)), [])) := by
-    have hsem_unfold :
-        (mutex3LockExternOf τ hnb name).toNested.fSem [.adt "Mutex" (.nat mid)] =
-          ITree.bind (mutex3LockFnOf τ hnb name mid) fun res =>
-            .ret (LLBCSharp.wrapReturnData (mutexLockSigOf τ name).toSymbolicStub res) := rfl
-    rw [hsem_unfold]
-    dsimp only [mutex3LockFnOf]
-    have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
-        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnRetData SpecE)),
-        ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t) f =
-          ITree.bind t (fun r => f (cast h.symm r)) := by
-      intro A B h t f; subst h; rfl
+        ITree.bind (mutex3LockCore τ mid).catchUnwind
+          (fun
+            | .inl p => ITree.ret (.inl (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)), []))
+            | .inr () => ITree.ret (.inr [])) := by
     have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
     have hfalse : (mutexLockSigOf τ name).toSymbolicStub.hasMutSignature = false := by
       simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
         LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
         LLBC.TyList.hasMutBorrowsIn, mutexSpec, mutexGuardSpec, hm_any]
     have hns := hasNonStaticMutSig_false_of_hasMutSig_false hfalse
+    dsimp only [mutex3LockExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+    erw [wrapFnToSem_toDataTuple (fd := (mutexLockSigOf τ name).toSymbolicStub) (args := mid)]
+    rw [ite_eq_right (by simp [hns])]
+    dsimp only [mutex3LockFnOf]
+    have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
+        (f : A ⊕ Unit → ITree (BaseE ⊕ₑ SpecE) (FnOutcome SpecE)),
+        ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t).catchUnwind f =
+          ITree.bind t.catchUnwind (fun
+            | .inl r => f (.inl (cast h.symm r))
+            | .inr () => f (.inr ())) := by
+      intro A B h t f; subst h; congr 1; funext y; cases y <;> rfl
     have her : LLBCSharp.EraseReturn SpecE (mutexLockSigOf τ name).toSymbolicStub = (Nat × Nat) := by
       dsimp only [LLBCSharp.EraseReturn]
       rw [hns]
       simp [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, mutexGuardSpec, LLBCSharp.eraseTy]
     rw [hgen _ _ her]
-    congr 1; funext p
-    dsimp only [wrapReturnData]
-    rw [dite_eq_right (by simp [hns])]
-    have hval : ∀ (A : Type) (h1 : A = eraseTy (mutexLockSigOf τ name).toSymbolicStub.retTy)
-        (h2 : (Nat × Nat) = A) (q : Nat × Nat),
-        toDataVal (mutexLockSigOf τ name).toSymbolicStub.retTy (cast h1 (cast h2 q)) =
-          .adt "MutexGuard" (.prod (.nat q.1) (.nat q.2)) := by
-      intro A h1 h2 q
-      dsimp only [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        mutexGuardSpec, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, eraseTy] at h1 ⊢
-      rw [cast_cast]
-      rfl
-    exact congrArg ITree.ret (Prod.ext (hval _ _ _ p) rfl)
-  rw [hsem, wpWith_bind_eq]
-  have h1 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+    congr 1; funext y; cases y with
+    | inr u => cases u; rfl
+    | inl p =>
+      dsimp only [wrapReturnData]
+      rw [dite_eq_right (by simp [hns])]
+      have hval : ∀ (A : Type) (h1 : A = eraseTy (mutexLockSigOf τ name).toSymbolicStub.retTy)
+          (h2 : (Nat × Nat) = A) (q : Nat × Nat),
+          toDataVal (mutexLockSigOf τ name).toSymbolicStub.retTy (cast h1 (cast h2 q)) =
+            .adt "MutexGuard" (.prod (.nat q.1) (.nat q.2)) := by
+        intro A h1 h2 q
+        dsimp only [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          mutexGuardSpec, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, eraseTy] at h1 ⊢
+        rw [cast_cast]
+        rfl
+      rw [hval _ _ _ p]
+  rw [hsem, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False))
     τ hnb mid x
   ihave H1 := h1 $$ %(LLBCSharp.toDataVal_hasTy (toSymbolicTy τ) x) Hmod Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %p ⟨%hp, Hmg, Htok, Hlf'⟩
-  rcases p with ⟨mid', mgid⟩
-  dsimp only at hp; subst hp
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmg Htok Hlf'
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %p ⟨%hp, Hmg, Htok, Hlf'⟩
+    rcases p with ⟨mid', mgid⟩
+    dsimp only at hp; subst hp
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmg Htok Hlf'
 
 private theorem wp_guardDrop_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
@@ -116,7 +121,7 @@ private theorem wp_guardDrop_fSem {hlc : HasLC} {GF : BundledGFunctors}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (mid mgid : Nat) (x : eraseTy (toSymbolicTy τ)) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     let hv := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗
@@ -124,7 +129,7 @@ private theorem wp_guardDrop_fSem {hlc : HasLC} {GF : BundledGFunctors}
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
       (mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-        Q (.lit .unit, [])) -∗
+        Q (.inl (.lit .unit, []))) -∗
       wpWith MSpec M Φ_panic
         ((guardDropExternOf τ hnb name).toNested.fSem
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
@@ -133,43 +138,47 @@ private theorem wp_guardDrop_fSem {hlc : HasLC} {GF : BundledGFunctors}
   have hsem :
       (guardDropExternOf τ hnb name).toNested.fSem
         [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))] =
-        ITree.bind (guardDropCore τ (mid, mgid))
-          (fun _ => ITree.ret (.lit .unit, [])) := by
-    have hsem_unfold :
-        (guardDropExternOf τ hnb name).toNested.fSem
-          [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))] =
-          ITree.bind (guardDropFnOf τ hnb name (mid, mgid)) fun res =>
-            .ret (LLBCSharp.wrapReturnData (guardDropSigOf τ name).toSymbolicStub res) := rfl
-    rw [hsem_unfold]
-    dsimp only [guardDropFnOf]
-    have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
-        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnRetData SpecE)),
-        ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t) f =
-          ITree.bind t (fun r => f (cast h.symm r)) := by
-      intro A B h t f; subst h; rfl
+        ITree.bind (guardDropCore τ (mid, mgid)).catchUnwind
+          (fun
+            | .inl _ => ITree.ret (.inl (.lit .unit, []))
+            | .inr () => ITree.ret (.inr [])) := by
     have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
     have hfalse : (guardDropSigOf τ name).toSymbolicStub.hasMutSignature = false := by
       simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
         LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
         LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any]
     have hns := hasNonStaticMutSig_false_of_hasMutSig_false hfalse
+    dsimp only [guardDropExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+    erw [wrapFnToSem_toDataTuple (fd := (guardDropSigOf τ name).toSymbolicStub) (args := (mid, mgid))]
+    rw [ite_eq_right (by simp [hns])]
+    dsimp only [guardDropFnOf]
+    have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
+        (f : A ⊕ Unit → ITree (BaseE ⊕ₑ SpecE) (FnOutcome SpecE)),
+        ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t).catchUnwind f =
+          ITree.bind t.catchUnwind (fun
+            | .inl r => f (.inl (cast h.symm r))
+            | .inr () => f (.inr ())) := by
+      intro A B h t f; subst h; congr 1; funext y; cases y <;> rfl
     have her : LLBCSharp.EraseReturn SpecE (guardDropSigOf τ name).toSymbolicStub = Unit := by
       dsimp only [LLBCSharp.EraseReturn]
       rw [hns]
       simp [guardDropSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTy]
     rw [hgen _ _ her]
-    congr 1; funext _
-    dsimp only [wrapReturnData]
-    rw [dite_eq_right (by simp [hns])]
-    rfl
-  rw [hsem, wpWith_bind_eq]
-  have h1 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+    congr 1; funext y; cases y with
+    | inr u => cases u; rfl
+    | inl _ =>
+      dsimp only [wrapReturnData]
+      rw [dite_eq_right (by simp [hns])]
+      rfl
+  rw [hsem, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False))
     τ mid mgid x
   ihave H1 := h1 $$ %(LLBCSharp.toDataVal_hasTy (toSymbolicTy τ) x) Hmg Htok Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %_ ⟨Hmod', Hlf'⟩
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod' Hlf'
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %_ ⟨Hmod', Hlf'⟩
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmod' Hlf'
 
 private theorem wp_guardDerefMut_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
@@ -188,7 +197,7 @@ private theorem wp_guardDerefMut_fSem {hlc : HasLC} {GF : BundledGFunctors}
              LLBCSharp.wrapBackClosure [] [] bp,
              LLBCSharp.wrapBackClosure [] [] bm]))
     (mid mgid : Nat) (x : eraseTy (toSymbolicTy τ))
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     let hv := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗
@@ -199,7 +208,7 @@ private theorem wp_guardDerefMut_fSem {hlc : HasLC} {GF : BundledGFunctors}
           wpWith MSpec M Φ_panic (b_main [toDataVal (toSymbolicTy τ) x_new]) P) -∗
         (∀ P, P [] -∗ wpWith MSpec M Φ_panic (b_pipe []) P) -∗
         (∀ P, P [] -∗ wpWith MSpec M Φ_panic (b_zero []) P) -∗
-        Q (hv, [b_main, b_pipe, b_zero])) -∗
+        Q (.inl (hv, [b_main, b_pipe, b_zero]))) -∗
       wpWith MSpec M Φ_panic
         ((guardDerefMutExternOf τ hnb "guard_deref_mut" ht_hb ht_cr).fSem
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
@@ -209,7 +218,7 @@ private theorem wp_guardDerefMut_fSem {hlc : HasLC} {GF : BundledGFunctors}
       (guardDerefMutExternOf τ hnb "guard_deref_mut" ht_hb ht_cr).fSem
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))] =
         ITree.bind (guardDerefMutFnOf τ hnb "guard_deref_mut" ht_hb ht_cr (mid, mgid)) fun res =>
-          .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub res) := rfl
+          .ret (.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub res)) := rfl
   rw [hsem_unfold]
   dsimp only [guardDerefMutFnOf]
   have hcore_eq :
@@ -218,12 +227,12 @@ private theorem wp_guardDerefMut_fSem {hlc : HasLC} {GF : BundledGFunctors}
               (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr "guard_deref_mut").symm)
             (guardDerefMutCore τ (mid, mgid)))
           (fun res =>
-            .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub res)) =
+            .ret (Sum.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub res) : FnOutcome SpecE)) =
         ITree.bind (guardDerefMutCore τ (mid, mgid)) (fun res =>
-          .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub
-            (cast (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr "guard_deref_mut").symm res))) := by
+          .ret (Sum.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub
+            (cast (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr "guard_deref_mut").symm res)) : FnOutcome SpecE)) := by
     have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
-        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnRetData SpecE)),
+        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnOutcome SpecE)),
         ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t) f =
           ITree.bind t (fun r => f (cast h.symm r)) := by
       intro A B h t f; subst h; rfl
@@ -308,12 +317,13 @@ private theorem svg_wp_spec {hlc : HasLC} {GF : BundledGFunctors}
       mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false -∗
       wpWith MSpec ⊤ iprop(False)
         (svgSynthFnSem τ externs [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-        (fun r => iprop(
+        (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .lit .unit⌝ ∗
           mutex3Model mid1 (1 : _root_.Iris.Qp).half (hv2, 0) ∗
           mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
           mutex3Model mid2 (1 : _root_.Iris.Qp).half (hv1, 0) ∗
-          mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false)) := by
+          mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+          (fun _ => iprop(False))) := by
   intro hv1 hv2
   iintro Hmod1 Hlf1 Hmod2 Hlf2
   rw [svgSynthFnSem_eq τ hnb ht_hb ht_cr externs hsvg_lock hsvg_deref hsvg_swap hsvg_drop
@@ -338,7 +348,7 @@ private theorem svg_wp_spec {hlc : HasLC} {GF : BundledGFunctors}
   rw [wpWith_bind_eq, wpWith_later]; imodintro; inext
   have hswap_eq :
       (memSwapExternOf (Eff := SpecE) τ "mem_swap").toNested.fSem [hv1, hv2] =
-        ITree.ret (.lit .unit, [fun _ => ITree.ret [hv2], fun _ => ITree.ret [hv1]]) := rfl
+        ITree.ret (.inl (.lit .unit, [fun _ => ITree.ret [hv2], fun _ => ITree.ret [hv1]])) := rfl
   rw [hswap_eq, wpWith_ret]; imodintro
   dsimp only []
   rw [ITree.bind_ret, ITree.bind_ret]
@@ -425,12 +435,13 @@ private theorem svg_wp_mgCell_spec
         (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
         ⊤ iprop(False)
         (svgSynthFnSem τ externs [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-        (fun r => iprop(
+        (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .lit .unit⌝ ∗
           mutex3Model mid1 (1 : _root_.Iris.Qp).half (hv2, 0) ∗
           mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
           mutex3Model mid2 (1 : _root_.Iris.Qp).half (hv1, 0) ∗
-          mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false)) := by
+          mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+          (fun _ => iprop(False))) := by
   let hMC : Nonempty (MutexGuardGpreS MgCellS × CellGpreS MgCellS) :=
     ⟨⟨instMutexGuardGpreS_MgCellS, instCellGpreS_MgCellS⟩⟩
   letI : MutexGuardGpreS MgCellS := (Classical.choice hMC).1

@@ -2049,6 +2049,135 @@ theorem InstSigDag.preserves_borrowsHaveLoan {Ω : State} {regions : List Region
           dsimp only; simp only [hni, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self⟩)),
           List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩⟩
 
+theorem InstSigPanic.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As)
+    (hno : Ω.EnvBorrowsHaveLoan) (hshr : Ω.SharedLoansBorrowsHaveLoan) :
+    (Ω.pushAbsList As).EnvBorrowsHaveLoan ∧
+      (Ω.pushAbsList As).SharedLoansBorrowsHaveLoan ∧
+      (∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ) := by
+  have hkeep : ∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ := by
+    rintro ℓ (⟨id, z, hid, hz⟩ | ⟨B, hB, hz⟩)
+    · exact .inl ⟨id, z, hid, hz⟩
+    · exact .inr ⟨B, List.mem_append_left _ hB, hz⟩
+  refine ⟨fun id v ℓ hid hb => hkeep ℓ (hno id v ℓ hid hb), ?_, hkeep⟩
+  cases hinst with
+  | mk _ _ _ _ hin _ _ _ _ _ _ _ _ =>
+    intro ℓ_s w_s ℓ hf hb
+    dsimp only [State.findSharedLoanVal?, State.pushAbsList, HOrElse.hOrElse, OrElse.orElse] at hf
+    cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome?
+        (fun (_, v) => v.findSharedLoan? ℓ_s) with
+    | some w' =>
+      rw [henv] at hf; cases hf
+      exact hkeep ℓ (hshr ℓ_s w_s ℓ
+        (by simp [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse, henv]) hb)
+    | none =>
+      rw [henv] at hf
+      rcases list_findSome?_append_or hf with hold | ⟨_, hnew⟩
+      · exact hkeep ℓ (hshr ℓ_s w_s ℓ
+          (by simp [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse, henv, hold]) hb)
+      · obtain ⟨w₁, A, w₂, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hnew
+        obtain ⟨_, z, _, hEqz, hfz, _⟩ := List.findSome?_eq_some_iff.mp ha
+        have hAm : A ∈ w₁ ++ A :: w₂ := by simp
+        rw [← hEqA] at hAm
+        have hzm : z ∈ A.vals := by rw [hEqz]; simp
+        obtain ⟨⟨_, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hAm
+        rw [((hin ρ (List.of_mem_zip hp_mem).2).no_loanShr hzm).1 ℓ_s] at hfz; cases hfz
+  | mkNested _ _ _ _ _ _ _ _ hin hA_in_vals _ _ _ _ _ _ _ _ _ =>
+    intro ℓ_s w_s ℓ hf hb
+    dsimp only [State.findSharedLoanVal?, State.pushAbsList, HOrElse.hOrElse, OrElse.orElse] at hf
+    cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome?
+        (fun (_, v) => v.findSharedLoan? ℓ_s) with
+    | some w' =>
+      rw [henv] at hf; cases hf
+      exact hkeep ℓ (hshr ℓ_s w_s ℓ
+        (by simp [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse, henv]) hb)
+    | none =>
+      rw [henv] at hf
+      rcases list_findSome?_append_or hf with hold | ⟨_, hnew⟩
+      · exact hkeep ℓ (hshr ℓ_s w_s ℓ
+          (by simp [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse, henv, hold]) hb)
+      · obtain ⟨w₁, A, w₂, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hnew
+        obtain ⟨_, z, _, hEqz, hfz, _⟩ := List.findSome?_eq_some_iff.mp ha
+        have hAm : A ∈ w₁ ++ A :: w₂ := by simp
+        rw [← hEqA] at hAm
+        have hzm : z ∈ A.vals := by rw [hEqz]; simp
+        dsimp only [buildNestedAbsList] at hAm
+        obtain ⟨ρ, hρ, hmem⟩ := List.mem_flatMap.mp hAm
+        split at hmem
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+          rcases hmem with rfl | rfl
+          · cases hzm
+          · rw [hA_in_vals ρ hρ] at hzm
+            rw [((hin ρ hρ).no_loanShr hzm).1 ℓ_s] at hfz; cases hfz
+        · simp only [List.mem_singleton] at hmem; subst hmem
+          rw [hA_in_vals ρ hρ] at hzm
+          rw [((hin ρ hρ).no_loanShr hzm).1 ℓ_s] at hfz; cases hfz
+
+theorem InstSigPanic.preserves_borrowsHaveLoan {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs}
+    (hinst : InstSigPanic Ω regions paramTys argVals retTy As)
+    (hno : Ω.EnvBorrowsHaveLoan) (hshr : Ω.SharedLoansBorrowsHaveLoan) :
+    (Ω.pushAbsList As).EnvBorrowsHaveLoan ∧
+      (Ω.pushAbsList As).SharedLoansBorrowsHaveLoan ∧
+      (∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ) :=
+  hinst.pushAbsList_borrowsHaveLoan hno hshr
+
+theorem InstSigDagPanic.pushAbsList_borrowsHaveLoan {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (hinst : InstSigDagPanic Ω regions paramTys argVals retTy outlives As)
+    (hno : Ω.EnvBorrowsHaveLoan) (hshr : Ω.SharedLoansBorrowsHaveLoan) :
+    (Ω.pushAbsList As).EnvBorrowsHaveLoan ∧
+      (Ω.pushAbsList As).SharedLoansBorrowsHaveLoan ∧
+      (∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ) := by
+  have hkeep : ∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ := by
+    rintro ℓ (⟨id, z, hid, hz⟩ | ⟨B, hB, hz⟩)
+    · exact .inl ⟨id, z, hid, hz⟩
+    · exact .inr ⟨B, List.mem_append_left _ hB, hz⟩
+  refine ⟨fun id v ℓ hid hb => hkeep ℓ (hno id v ℓ hid hb), ?_, hkeep⟩
+  cases hinst with
+  | mk _ _ _ _ _ _ _ _ hin hA_in_vals _ _ _ _ _ _ _ _ _ _ =>
+    intro ℓ_s w_s ℓ hf hb
+    dsimp only [State.findSharedLoanVal?, State.pushAbsList, HOrElse.hOrElse, OrElse.orElse] at hf
+    cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome?
+        (fun (_, v) => v.findSharedLoan? ℓ_s) with
+    | some w' =>
+      rw [henv] at hf; cases hf
+      exact hkeep ℓ (hshr ℓ_s w_s ℓ
+        (by simp [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse, henv]) hb)
+    | none =>
+      rw [henv] at hf
+      rcases list_findSome?_append_or hf with hold | ⟨_, hnew⟩
+      · exact hkeep ℓ (hshr ℓ_s w_s ℓ
+          (by simp [State.findSharedLoanVal?, HOrElse.hOrElse, OrElse.orElse, henv, hold]) hb)
+      · obtain ⟨w₁, A, w₂, hEqA, ha, _⟩ := List.findSome?_eq_some_iff.mp hnew
+        obtain ⟨_, z, _, hEqz, hfz, _⟩ := List.findSome?_eq_some_iff.mp ha
+        have hAm : A ∈ w₁ ++ A :: w₂ := by simp
+        rw [← hEqA] at hAm
+        have hzm : z ∈ A.vals := by rw [hEqz]; simp
+        dsimp only [buildDagAbsList] at hAm
+        obtain ⟨ρ, hρ, hmem⟩ := List.mem_flatMap.mp hAm
+        split at hmem
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+          rcases hmem with rfl | rfl
+          · cases hzm
+          · rw [hA_in_vals ρ hρ] at hzm
+            rw [((hin ρ hρ).no_loanShr hzm).1 ℓ_s] at hfz; cases hfz
+        · simp only [List.mem_singleton] at hmem; subst hmem
+          rw [hA_in_vals ρ hρ] at hzm
+          rw [((hin ρ hρ).no_loanShr hzm).1 ℓ_s] at hfz; cases hfz
+
+theorem InstSigDagPanic.preserves_borrowsHaveLoan {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (hinst : InstSigDagPanic Ω regions paramTys argVals retTy outlives As)
+    (hno : Ω.EnvBorrowsHaveLoan) (hshr : Ω.SharedLoansBorrowsHaveLoan) :
+    (Ω.pushAbsList As).EnvBorrowsHaveLoan ∧
+      (Ω.pushAbsList As).SharedLoansBorrowsHaveLoan ∧
+      (∀ ℓ, Ω.containsLoanShr ℓ → (Ω.pushAbsList As).containsLoanShr ℓ) :=
+  hinst.pushAbsList_borrowsHaveLoan hno hshr
+
 theorem assign_write_borrowsHaveLoan_of_all {Ω' Ω'' : State} {h : Hole} {v v_p : Val}
     {u : Unnamed}
     (hno : Ω'.EnvBorrowsHaveLoan) (hshr : Ω'.AllSharedLoansBorrowsHaveLoan)

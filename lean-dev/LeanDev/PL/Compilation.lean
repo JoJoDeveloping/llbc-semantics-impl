@@ -71,11 +71,12 @@ def compileStmt : LLBC.Stmt → PL.Stmt
   | .output p => .output (compilePlace p)
   | .ret => .ret
   | .panic => .panic
+  | .abort => .abort
   | .loop s => .loop (compileStmt s)
   | .brk i => .brk i
   | .cont i => .cont i
-  | .call dest fnName args =>
-    .call (compilePlace dest) fnName (args.map compileOperand)
+  | .call dest fnName args onUnwind =>
+    .call (compilePlace dest) fnName (args.map compileOperand) (compileStmt onUnwind)
 
 /-- Compile an `HLPL` function declaration to a `PL` function declaration. -/
 def compileFunDecl (d : LLBC.FunDecl) : PL.FunDecl where

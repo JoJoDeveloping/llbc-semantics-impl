@@ -50,7 +50,7 @@ private theorem wellTypedArgDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ :
   | staticShared hnb hinStatic hl hp hsz hty hnr => exact .staticShared hnb hinStatic hl hp hsz hty hnr
   | staticMut hnb hA hst hl hp hsz hty hnr => exact .staticMut hnb hA hst hl hp hsz hty hnr
 
-private theorem wellTypedArgsDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ : List LLBC.RegionVar}
+theorem wellTypedArgsDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ : List LLBC.RegionVar}
     (hsub : ∀ r ∈ R₁, r ∈ R₂) :
     ∀ {vs : List LLBCSharp.Val} {τs : List LLBCSharp.Ty},
       LLBCSharp.WellTypedArgsDag Ω R₁ vs τs →
@@ -59,7 +59,7 @@ private theorem wellTypedArgsDag_mono_regions {Ω : LLBCSharp.State} {R₁ R₂ 
   | _, _, .cons hh ht =>
     .cons (wellTypedArgDag_mono_regions hsub hh) (wellTypedArgsDag_mono_regions hsub ht)
 
-private theorem nestedArgMutOrderOkDag_mono_regions {R₁ R₂ : List LLBC.RegionVar}
+theorem nestedArgMutOrderOkDag_mono_regions {R₁ R₂ : List LLBC.RegionVar}
     (hsub : ∀ c ∈ R₂, c ∈ R₁) {vs : List LLBCSharp.Val} {τs : List LLBCSharp.Ty}
     (h : LLBCSharp.nestedArgMutOrderOkDag R₁ vs τs = true) :
     LLBCSharp.nestedArgMutOrderOkDag R₂ vs τs = true := by
@@ -121,7 +121,7 @@ private theorem projInputGen_mapRegion_nil_empty {tps : List TyParamDecl} {θ : 
         rw [List.mem_singleton] at hp; subst hp; simp [substGAbsProj?, hnil],
       fun _ h => False.elim (List.not_mem_nil h)⟩
 
-private theorem projInputsGen_mapRegion_nil_empty {tps : List TyParamDecl} {θ : TySubst}
+theorem projInputsGen_mapRegion_nil_empty {tps : List TyParamDecl} {θ : TySubst}
     {r : LLBC.RegionVar} (hnil : mapRegion tps θ r = []) :
     ∀ {vs : List GVal} {τs : List GTy} {vs_out : List GVal} {ms ps : List GAbsProj},
       ProjInputsGen tps r vs τs vs_out ms ps →
@@ -294,7 +294,7 @@ private theorem find?_zip_main_some {tps : List TyParamDecl} {regions : List LLB
   rw [hzip, hfind]
   rfl
 
-private theorem buildCallAbsList_absIds_mem (tps : List TyParamDecl)
+theorem buildCallAbsList_absIds_mem (tps : List TyParamDecl)
     (regions : List LLBC.RegionVar) (absIds pipeIds mainImpIds : List LLBCSharp.AbsId)
     (paramTys : List GTy) (retTy : GTy)
     (A_in_vals : LLBC.RegionVar → List GVal) (A_in_projs P_in : LLBC.RegionVar → List GAbsProj)
@@ -338,7 +338,7 @@ private theorem buildCallAbsList_absIds_mem (tps : List TyParamDecl)
     · exact ⟨hid_pipe, rfl⟩
     · exact ⟨hid_main, rfl⟩
 
-private theorem buildCallAbsList_waits_edges_mem (tps : List TyParamDecl)
+theorem buildCallAbsList_waits_edges_mem (tps : List TyParamDecl)
     (regions : List LLBC.RegionVar) (absIds pipeIds mainImpIds : List LLBCSharp.AbsId)
     (paramTys : List GTy) (retTy : GTy)
     (A_in_vals : LLBC.RegionVar → List GVal) (A_in_projs P_in : LLBC.RegionVar → List GAbsProj)
@@ -409,7 +409,7 @@ private theorem buildCallAbsList_waits_edges_mem (tps : List TyParamDecl)
       · rw [List.mem_singleton] at h; subst h; exact hid_pipe
       · cases h
 
-private theorem gInstSig_substGStateFanout_pushAbsList {tps : List TyParamDecl} {θ : TySubst}
+theorem gInstSig_substGStateFanout_pushAbsList {tps : List TyParamDecl} {θ : TySubst}
     {Ω : GState}
     (hfreshEdges : ∀ A ∈ Ω.abs, ∀ id ∈ A.waitsOn ++ A.edgeOutIds, ¬ Ω.FreshAbsId id)
     {regions : List LLBC.RegionVar} {absIds pipeIds mainImpIds : List LLBCSharp.AbsId}
@@ -486,7 +486,7 @@ private theorem gInstSig_substGStateFanout_pushAbsList {tps : List TyParamDecl} 
 
 /-! ## Section 2: Preimage, Implicit Empty-Vals, Projection Equivalence, & Fan-Out IDs -/
 
-private theorem preimage_some_of_mem_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem preimage_some_of_mem_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
@@ -538,7 +538,7 @@ private theorem projInputGen_implicit_vals_nil {tps : List TyParamDecl} {θ : Ty
       projInputGen_implicit_vals_nil hr_imp hinner (fun ρ hρ => hexp ρ (Or.inr hρ))]
   | _, _, _, _, _, .symProj _ _ _ _, _ => rfl
 
-private theorem projInputsGen_implicit_vals_nil {tps : List TyParamDecl} {θ : TySubst}
+theorem projInputsGen_implicit_vals_nil {tps : List TyParamDecl} {θ : TySubst}
     {r : LLBC.RegionVar} (hr_imp : ¬ ExplicitRegScoped tps θ r) :
     ∀ {vs : List GVal} {τs : List GTy} {vs_out : List GVal} {ms ps : List GAbsProj},
       ProjInputsGen tps r vs τs vs_out ms ps →
@@ -668,7 +668,7 @@ private theorem projInputGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs 
       rw [hmrd, hmr, hcr]; simp
     rw [hhd]
 
-private theorem projInputsGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem projInputsGen_projs_subst_eq_at {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp : ∀ tp ∈ tps, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp)
     (himp_none : ∀ tp ∈ tps, tp.noBorrows = true → tp.implicitRegion = none)
@@ -789,7 +789,7 @@ private theorem projInputGen_projBorrows_scoped_multi {tps : List TyParamDecl}
     refine ⟨hsh, hexp, hregs, fun r' hr' => (List.mem_singleton.mp hr') ▸ hr,
       fun r' hr' => List.mem_singleton.mp hr', hreg⟩
 
-private theorem projInputsGen_projBorrows_scoped_multi {tps : List TyParamDecl}
+theorem projInputsGen_projBorrows_scoped_multi {tps : List TyParamDecl}
     {r : LLBC.RegionVar} {θ : TySubst} (hr : ScopedReg tps θ r) :
     ∀ {vs : List GVal} {τs : List GTy} {vs_out : List GVal} {ms ps : List GAbsProj},
       ProjInputsGen tps r vs τs vs_out ms ps →
@@ -1358,7 +1358,7 @@ private theorem getElem_eq_of_eq_singleton {α : Type _} {l : List α} {a : α}
     (heq : l = [a]) {i : Nat} (hi : i < l.length) : l[i] = a := by
   subst heq; cases i with | zero => rfl | succ j => simp at hi
 
-private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
@@ -2387,7 +2387,7 @@ private theorem buildCallAbsList_substGAbsListFanout_dag {tps : List TyParamDecl
       rw [hpw, hpe, hmw, hne, hpp, hv0, hmp, hf_empty, List.filterMap_nil, List.append_nil]
       rfl
 
-private theorem buildCallAbsList_substGAbsListFanout_flat {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem buildCallAbsList_substGAbsListFanout_flat {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp_uniq : ∀ tp ∈ tps, ∀ tp' ∈ tps, tp'.id ≠ tp.id →
       tp.implicitRegion.isSome → tp'.implicitRegion ≠ tp.implicitRegion)
@@ -2472,7 +2472,7 @@ private theorem buildCallAbsList_substGAbsListFanout_flat {tps : List TyParamDec
     (fun ρ => (A_in_c ρ).1 ++ (A_out_c ρ).1) (fun ρ => (A_in_c ρ).2 ++ (A_out_c ρ).2)
     hdag.2.1 hnd_reg_c noPureShr
 
-private theorem list_eraseDups_eq_nil_iff {α : Type _} [BEq α] [LawfulBEq α] :
+theorem list_eraseDups_eq_nil_iff {α : Type _} [BEq α] [LawfulBEq α] :
     ∀ {xs : List α}, xs.eraseDups = [] → xs = []
   | [], _ => rfl
   | x :: xs, h => by
@@ -2509,7 +2509,7 @@ private theorem collectOuterOf_imp_allExplicitRegions {r : LLBC.RegionVar} {tps 
     · simp only [GTy.allExplicitRegions, List.mem_cons]
       exact Or.inr (collectOuterOf_imp_allExplicitRegions h)
 
-private theorem ws2_outer_facts_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+theorem ws2_outer_facts_multi {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
     {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp : ∀ tp ∈ tps, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp)
     (himp_none : ∀ tp ∈ tps, tp.noBorrows = true → tp.implicitRegion = none)
@@ -2730,7 +2730,7 @@ private theorem collectNestedOuterRegionsDag_nil_imp_noNested_noNestDag (c : LLB
       rcases hdisj with h | h <;> simp [h]
     exact ⟨by simp [noNestedAt, htop, r_in.2.1], by simp [noNestBeforeDirDag, r_in.2.2.2.2]⟩
 
-private theorem collectNestedOuterRegionsDag_nil_imp_noNestBeforeDirDagList (c : LLBC.RegionVar) :
+theorem collectNestedOuterRegionsDag_nil_imp_noNestBeforeDirDagList (c : LLBC.RegionVar) :
     ∀ {τs : List LLBCSharp.Ty},
       (∀ τ ∈ τs, τ.collectNestedOuterRegionsDag c = []) →
       (∀ τ ∈ τs, τ.nestedMutShapeOk = true) →
@@ -2746,7 +2746,7 @@ private theorem collectNestedOuterRegionsDag_nil_imp_noNestBeforeDirDagList (c :
       (fun τ' hτ' => hself τ' (List.mem_cons_of_mem _ hτ'))
     simp [noNestBeforeDirDagList, r₀.1, r₀.2, ih]
 
-private theorem nestedInnerRegionsDagOf_nil_imp_collectOuter_nil
+theorem nestedInnerRegionsDagOf_nil_imp_collectOuter_nil
     {regions_c : List LLBC.RegionVar} {paramTys_c : List LLBCSharp.Ty} {retTy_c : LLBCSharp.Ty}
     (hni : LLBCSharp.nestedInnerRegionsDagOf regions_c paramTys_c retTy_c = []) :
     ∀ c ∈ regions_c,
@@ -2771,7 +2771,7 @@ private theorem nestedInnerRegionsDagOf_nil_imp_collectOuter_nil
   have happ := List.append_eq_nil_iff.mp (list_eraseDups_eq_nil_iff he_nil)
   exact ⟨fun τ_c hτ_c => List.flatMap_eq_nil_iff.mp happ.1 τ_c hτ_c, happ.2⟩
 
-private theorem mem_substGAbsListFanout_noPureShr_childOutTys
+theorem mem_substGAbsListFanout_noPureShr_childOutTys
     (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
     (tps : List TyParamDecl) (θ : TySubst) (As : List GRegionAbs) (noPureShr : Bool)
     (hnp : ∀ B ∈ As, B.noPureShr = noPureShr) :
@@ -2786,7 +2786,7 @@ private theorem mem_substGAbsListFanout_noPureShr_childOutTys
   rw [List.flatMap_map]
   exact List.flatMap_eq_nil_iff.mpr (fun _ _ => rfl)
 
-private theorem snd_mem_of_mem_zip {α β : Type _} :
+theorem snd_mem_of_mem_zip {α β : Type _} :
     ∀ {xs : List α} {ys : List β} {a : α} {b : β}, (a, b) ∈ xs.zip ys → b ∈ ys
   | [], _, _, _, h | _ :: _, [], _, _, h => by cases h
   | _ :: _, _ :: _, _, _, h => by
@@ -2902,7 +2902,7 @@ theorem instSigDag_liftNoPureShr {Ω : LLBCSharp.State} {regions : List LLBC.Reg
     exact LLBCSharp.InstSigDag.mk h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17
       pCT oET olET (b || nps) staticId hsd hsf hns hps hrs
 
-private theorem substGTySym_containsRegion_in_regions_c {tps : List TyParamDecl}
+theorem substGTySym_containsRegion_in_regions_c {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     (himp : ∀ tp ∈ tps, tp.noBorrows = false → ∃ r_tp, tp.implicitRegion = some r_tp)
     (himp_none : ∀ tp ∈ tps, tp.noBorrows = true → tp.implicitRegion = none)
@@ -3136,7 +3136,7 @@ private theorem gInstSig_substFanout_common {tps : List TyParamDecl} {fnRegs : L
   · intro r hr c hc
     exact (hmatch_out r c (hall_sc r hr) hc).2.2
 
-private theorem flatMap_mapRegionDedup_containsStatic_false {tps : List TyParamDecl}
+theorem flatMap_mapRegionDedup_containsStatic_false {tps : List TyParamDecl}
     {fnRegs : List LLBC.RegionVar} {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ)
     {regions : List LLBC.RegionVar}
     (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false)
@@ -3163,7 +3163,7 @@ private theorem flatMap_mapRegionDedup_containsStatic_false {tps : List TyParamD
       rw [bne_iff_ne] at hne
       exact hne himp_eq
 
-private theorem mem_buildDagAbsList_regions
+theorem mem_buildDagAbsList_regions
     {regions nestedInner : List LLBC.RegionVar}
     {absIds pipeIds : List LLBCSharp.AbsId}
     {outerOf : LLBC.RegionVar → List LLBC.RegionVar}

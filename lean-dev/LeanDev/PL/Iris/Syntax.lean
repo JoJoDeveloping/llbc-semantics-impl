@@ -110,13 +110,17 @@ theorem Prog.get?_toFnEnv (prog : Prog) (f : FunName) :
 /-! ## Runtime Values (`Effect` and `RtVal`) -/
 
 /-- Control-flow and error effects that behave as values and bubble upwards through
-    evaluation contexts until caught by `loop` or `callWrap`. -/
+    evaluation contexts until caught by `loop`, `callWrap`, `onUnwind`, or `threadRoot`. -/
 inductive Effect where
-  | panic
+  | panic   -- unwinding panic (intercepted by `Expr.onUnwind` and `threadRoot`)
+  | abort   -- non-unwinding process/thread abort (never caught)
   | ret
   | brk (i : Nat)
   | cont (i : Nat)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Alias for unwinding panic (`Effect.panic`). -/
+@[match_pattern] abbrev Effect.unwind : Effect := .panic
 
 /-- Runtime values in `PL.Iris`: either a normal flat-array value `v : PLVal`
     or an effectful value `eff : Effect`. -/
@@ -135,6 +139,12 @@ namespace RtVal
 
 /-- The panic effect value `.eff .panic`. -/
 @[match_pattern] abbrev panic : RtVal := .eff .panic
+
+/-- Alias for the unwinding panic effect value `.eff .panic`. -/
+@[match_pattern] abbrev unwind : RtVal := .eff .panic
+
+/-- The non-unwinding abort effect value `.eff .abort`. -/
+@[match_pattern] abbrev abort : RtVal := .eff .abort
 
 /-- The break effect value `.eff (.brk i)`. -/
 @[match_pattern] abbrev brk (i : Nat) : RtVal := .eff (.brk i)
@@ -217,6 +227,10 @@ inductive Expr where
   /-- Channel-backed child thread root (`threadRoot a_chan e`): catches normal return values
       or `.eff .panic` (non-bubbling!) and writes the outcome + completion flag to `a_chan`. -/
   | threadRoot (a_chan : Addr) (e : Expr)
+  /-- Call-unwind handler (`onUnwind e_call e_unwind`): evaluates `e_call`; on `.val (.val v)`
+      returns `.val (.val v)`, on `.val (.eff .panic)` steps to `e_unwind`, and on any other
+      `.val (.eff eff)` (`eff ≠ .panic`, e.g. `.abort`) bubbles `.val (.eff eff)`. -/
+  | onUnwind (e_call e_unwind : Expr)
   deriving Inhabited
 
 namespace Expr
@@ -285,6 +299,8 @@ instance : Iris.ProgramLogic.ToVal Expr RtVal where
     (Iris.ProgramLogic.toVal (Expr.forkChan e_chan fnName args) : Option RtVal) = none := rfl
 @[simp] theorem toVal_threadRoot (a_chan : Addr) (e : Expr) :
     (Iris.ProgramLogic.toVal (Expr.threadRoot a_chan e) : Option RtVal) = none := rfl
+@[simp] theorem toVal_onUnwind (e_call e_unwind : Expr) :
+    (Iris.ProgramLogic.toVal (Expr.onUnwind e_call e_unwind) : Option RtVal) = none := rfl
 
 end Expr
 
@@ -326,6 +342,7 @@ inductive EctxItem where
   | forkChanChanCtx (fnName : FunName) (args : List Expr)
   | forkChanArgCtx (v_chan : PLVal) (fnName : FunName) (before : List PLVal) (after : List Expr)
   | threadRootCtx (a_chan : Addr)
+  | onUnwind (e_unwind : Expr)
   deriving Inhabited
 
 namespace EctxItem
@@ -381,6 +398,7 @@ def fillItem (Ki : EctxItem) (e : Expr) : Expr :=
   | .forkChanArgCtx v_chan fnName before after =>
     .forkChan (.val (.val v_chan)) fnName (valExprs before ++ e :: after)
   | .threadRootCtx a_chan => .threadRoot a_chan e
+  | .onUnwind e_unwind => .onUnwind e e_unwind
 
 end EctxItem
 
@@ -444,13 +462,17 @@ def toRuntimeStmt (env : VarEnv) : Stmt → Expr
   | .output p => .output (toRuntimePlace env p)
   | .ret => .val (.eff .ret)
   | .panic => .val (.eff .panic)
+  | .abort => .val (.eff .abort)
   | .loop s =>
     let body := toRuntimeStmt env s
     .loop body body
   | .brk i => .val (.eff (.brk i))
   | .cont i => .val (.eff (.cont i))
-  | .call dest fnName args =>
-    .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))
+  | .call dest fnName args onUnwind =>
+    let e_call := .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))
+    match onUnwind with
+    | .panic => e_call
+    | _ => .onUnwind e_call (toRuntimeStmt env onUnwind)
   | .alloc dest sz =>
     .store (toRuntimePlace env dest) (.alloc sz)
   | .allocDyn dest sz =>

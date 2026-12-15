@@ -250,6 +250,90 @@ theorem wp_seq {e₀ e₁ : Expr} :
   | eff eff =>
     iapply (wp_bubble_eff (Ki := .seq e₁) rfl) $$ Hw
 
+/-- `onUnwind` on a normal value `.val v` (`TWP`): discards `e_unwind` and returns `.val v`. -/
+theorem twp_onUnwind_val {v : PLVal} {e_unwind : Expr} :
+    Φ (.val v) ⊢
+      WP (Expr.onUnwind (.val (.val v)) e_unwind) @ s; E [{ Φ }] :=
+  twp_val.trans (twp_pure_step trivial)
+
+/-- `onUnwind` on a normal value `.val v` (`WP`): discards `e_unwind` and returns `.val v`. -/
+theorem wp_onUnwind_val {v : PLVal} {e_unwind : Expr} :
+    ▷ Φ (.val v) ⊢
+      WP (Expr.onUnwind (.val (.val v)) e_unwind) @ s; E {{ Φ }} :=
+  (later_mono wp_val).trans (wp_pure_step trivial)
+
+/-- `onUnwind` on unwinding `.eff .panic` (`TWP`): steps to `e_unwind`. -/
+theorem twp_onUnwind_panic {e_unwind : Expr} :
+    WP e_unwind @ s; E [{ Φ }] ⊢
+      WP (Expr.onUnwind (.val (.eff .panic)) e_unwind) @ s; E [{ Φ }] :=
+  twp_pure_step trivial
+
+/-- `onUnwind` on unwinding `.eff .panic` (`WP`): steps to `e_unwind`. -/
+theorem wp_onUnwind_panic {e_unwind : Expr} :
+    ▷ WP e_unwind @ s; E {{ Φ }} ⊢
+      WP (Expr.onUnwind (.val (.eff .panic)) e_unwind) @ s; E {{ Φ }} :=
+  wp_pure_step trivial
+
+/-- `onUnwind` on any non-panic effect `eff ≠ .panic` (`TWP`): bubbles `.eff eff`. -/
+theorem twp_onUnwind_bubble {eff : Effect} {e_unwind : Expr} (hne : eff ≠ .panic) :
+    Φ (.eff eff) ⊢
+      WP (Expr.onUnwind (.val (.eff eff)) e_unwind) @ s; E [{ Φ }] :=
+  twp_val.trans (twp_pure_step hne)
+
+/-- `onUnwind` on any non-panic effect `eff ≠ .panic` (`WP`): bubbles `.eff eff`. -/
+theorem wp_onUnwind_bubble {eff : Effect} {e_unwind : Expr} (hne : eff ≠ .panic) :
+    ▷ Φ (.eff eff) ⊢
+      WP (Expr.onUnwind (.val (.eff eff)) e_unwind) @ s; E {{ Φ }} :=
+  (later_mono wp_val).trans (wp_pure_step hne)
+
+/-- Compositional bind rule for `Expr.onUnwind e_call e_unwind` (`TWP`). -/
+theorem twp_onUnwind_bind {e_call e_unwind : Expr} :
+    WP e_call @ s; E [{ w,
+      match w with
+      | .val v      => Φ (.val v)
+      | .eff .panic => WP e_unwind @ s; E [{ Φ }]
+      | .eff eff    => Φ (.eff eff) }] ⊢
+      WP (Expr.onUnwind e_call e_unwind) @ s; E [{ Φ }] := by
+  change _ ⊢ WP ((EctxItem.onUnwind e_unwind).fillItem e_call) @ s; E [{ Φ }]
+  iintro Hcall
+  iapply (twp_bind_fillItem (.onUnwind e_unwind) e_call)
+  iapply twp.wand $$ Hcall
+  iintro %w Hw
+  dsimp only [EctxItem.fillItem]
+  cases w with
+  | val v =>
+    iapply twp_onUnwind_val $$ Hw
+  | eff eff =>
+    by_cases hne : eff = .panic
+    · subst hne
+      iapply twp_onUnwind_panic $$ Hw
+    · cases eff <;> try exact False.elim (hne rfl)
+      all_goals iapply (twp_onUnwind_bubble (by nofun)) $$ Hw
+
+/-- Compositional bind rule for `Expr.onUnwind e_call e_unwind` (`WP`). -/
+theorem wp_onUnwind_bind {e_call e_unwind : Expr} :
+    WP e_call @ s; E {{ w,
+      match w with
+      | .val v      => ▷ Φ (.val v)
+      | .eff .panic => ▷ WP e_unwind @ s; E {{ Φ }}
+      | .eff eff    => ▷ Φ (.eff eff) }} ⊢
+      WP (Expr.onUnwind e_call e_unwind) @ s; E {{ Φ }} := by
+  change _ ⊢ WP ((EctxItem.onUnwind e_unwind).fillItem e_call) @ s; E {{ Φ }}
+  iintro Hcall
+  iapply (wp_bind_fillItem (.onUnwind e_unwind) e_call)
+  iapply wp_wand $$ Hcall
+  iintro %w Hw
+  dsimp only [EctxItem.fillItem]
+  cases w with
+  | val v =>
+    iapply wp_onUnwind_val $$ Hw
+  | eff eff =>
+    by_cases hne : eff = .panic
+    · subst hne
+      iapply wp_onUnwind_panic $$ Hw
+    · cases eff <;> try exact False.elim (hne rfl)
+      all_goals iapply (wp_onUnwind_bubble (by nofun)) $$ Hw
+
 /-- Loop catches `break 0` and terminates with `.unit` (`TWP`). -/
 theorem twp_loop_brk_zero {body : Expr} :
     Φ .unit ⊢
@@ -310,6 +394,18 @@ theorem wp_loop_panic {body : Expr} :
       WP (Expr.loop (.val (.eff .panic)) body) @ s; E {{ Φ }} :=
   (later_mono wp_val).trans (wp_pure_step trivial)
 
+/-- Loop bubbles `abort` (`TWP`). -/
+theorem twp_loop_abort {body : Expr} :
+    Φ (.eff .abort) ⊢
+      WP (Expr.loop (.val (.eff .abort)) body) @ s; E [{ Φ }] :=
+  twp_val.trans (twp_pure_step trivial)
+
+/-- Loop bubbles `abort` (`WP`). -/
+theorem wp_loop_abort {body : Expr} :
+    ▷ Φ (.eff .abort) ⊢
+      WP (Expr.loop (.val (.eff .abort)) body) @ s; E {{ Φ }} :=
+  (later_mono wp_val).trans (wp_pure_step trivial)
+
 /-- Loop bubbles `return` (`TWP`). -/
 theorem twp_loop_ret {body : Expr} :
     Φ (.eff .ret) ⊢
@@ -332,6 +428,18 @@ theorem twp_callWrap_panic {localBlocks : List BlockId} {retBlock : BlockId} {re
 theorem wp_callWrap_panic {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat} :
     ▷ Φ (.eff .panic) ⊢
       WP (Expr.callWrap localBlocks retBlock retSz (.val (.eff .panic))) @ s; E {{ Φ }} :=
+  (later_mono wp_val).trans (wp_pure_step trivial)
+
+/-- `callWrap` bubbles `abort` (`TWP`). -/
+theorem twp_callWrap_abort {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat} :
+    Φ (.eff .abort) ⊢
+      WP (Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort))) @ s; E [{ Φ }] :=
+  twp_val.trans (twp_pure_step trivial)
+
+/-- `callWrap` bubbles `abort` (`WP`). -/
+theorem wp_callWrap_abort {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat} :
+    ▷ Φ (.eff .abort) ⊢
+      WP (Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort))) @ s; E {{ Φ }} :=
   (later_mono wp_val).trans (wp_pure_step trivial)
 
 end PureRules
@@ -1649,6 +1757,18 @@ theorem wp_threadRoot_panic {a_chan : Addr} :
       @ s; E {{ Φ }} ⊢
       WP (Expr.threadRoot a_chan (.val (.eff .panic))) @ s; E {{ Φ }} :=
   wp_pure_step trivial
+
+/-- `threadRoot` on `.eff .abort` (`TWP`): bubbles `.eff .abort` without writing to `a_chan`. -/
+theorem twp_threadRoot_abort {a_chan : Addr} :
+    Φ (.eff .abort) ⊢
+      WP (Expr.threadRoot a_chan (.val (.eff .abort))) @ s; E [{ Φ }] :=
+  twp_val.trans (twp_pure_step trivial)
+
+/-- `threadRoot` on `.eff .abort` (`WP`): bubbles `.eff .abort` without writing to `a_chan`. -/
+theorem wp_threadRoot_abort {a_chan : Addr} :
+    ▷ Φ (.eff .abort) ⊢
+      WP (Expr.threadRoot a_chan (.val (.eff .abort))) @ s; E {{ Φ }} :=
+  (later_mono wp_val).trans (wp_pure_step trivial)
 
 end ForkRules
 

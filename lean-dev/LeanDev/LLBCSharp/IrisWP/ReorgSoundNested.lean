@@ -137,9 +137,9 @@ theorem abs_eq_of_nodup {As : List RegionAbs} (hnodup : (As.map RegionAbs.absId)
     · exact False.elim (hnodup.1 ⟨A₁, h₁', hid⟩)
     · exact ih hnodup.2 h₁' h₂'
 
-theorem wpWith_applyReorgEndAbsNestedITree {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_applyReorgEndAbsNestedITree {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : LeanDev.ITree.Effect} {R : Type}
-    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E) (M : CoPset) (Φ_fail : LeanDev.ITree.Iris.FailPost GF)
     (A : RegionAbs) (absPreResolve : List RegionAbs) (Ω_rem_afterProjs : State)
     (links : List ProjReleaseLink) (pairs : List (Unnamed × SymId × Ty))
     (nestedPairs : List (Unnamed × Loan × SymId × Ty))
@@ -147,9 +147,9 @@ theorem wpWith_applyReorgEndAbsNestedITree {hlc : HasLC} {GF : BundledGFunctors}
     {back : BackClosure E} (hback : ρ.getBack A.absId = some back) (Φ : R → IProp GF) :
     let edgeChildTys : AbsId → AbsId → List DataTy := fun pid cid =>
       if pid == A.absId then A.edgeOutTysFor cid else Ω_rem_afterProjs.edgeChildTysOf pid cid
-    LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic
+    LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail
         (applyReorgEndAbsNestedITree A absPreResolve Ω_rem_afterProjs links pairs nestedPairs k_shr ρ) Φ =
-      LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (back []) (fun allOuts =>
+      LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail (back []) (fun allOuts =>
         let outVals := allOuts.take A.allOutSlotData.length
         let childVals := allOuts.drop A.allOutSlotData.length
         let slices := sliceEdgeVals A.edgeOutTys childVals
@@ -160,23 +160,23 @@ theorem wpWith_applyReorgEndAbsNestedITree {hlc : HasLC} {GF : BundledGFunctors}
         match applyProjLinksNestedITree edgeChildTys Ω_rem_afterProjs.abs (A.allOutSlotData.zip outVals) links ρ₂ with
         | some ρ₃ =>
           let ρ₄ := applyChildOutsITree A.absId edgeSlices edgeChildTys Ω_rem_afterProjs.abs ρ₃
-          LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (k_shr ρ₄) Φ
-        | none => iprop(|={M}=> Φ_panic)) := by
+          LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail (k_shr ρ₄) Φ
+        | none => iprop(|={M}=> False)) := by
   intro edgeChildTys
   unfold applyReorgEndAbsNestedITree
   rw [hback]; dsimp only
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+  rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
   congr 1; funext allOuts
   cases h : applyProjLinksNestedITree edgeChildTys Ω_rem_afterProjs.abs
       (A.allOutSlotData.zip (allOuts.take A.allOutSlotData.length)) links
       (applyPendingLoanWrapsITree edgeChildTys absPreResolve nestedPairs
         (bindEndAbsPairs (allOuts.take A.allOutSlotData.length) pairs 0 ρ)) with
-  | none => simp only [LeanDev.ITree.Iris.wpWith_panic]
+  | none => simp only [LeanDev.ITree.Iris.wpWithFail_ub]
   | some ρ₃ => rfl
 
-theorem wpWith_applyReorgSplitPendingMutITree {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_applyReorgSplitPendingMutITree {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : LeanDev.ITree.Effect} {R_eff : Type}
-    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E) (M : CoPset) (Φ_fail : LeanDev.ITree.Iris.FailPost GF)
     {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole} {pipeId absId : AbsId} {idx : Nat}
     {A_pipe A_outer A_outer' : RegionAbs}
     {ℓ ℓ_b : Loan} {τ_in : Ty} {v_gb : Val} {R_reg : List RegionVar}
@@ -216,9 +216,9 @@ theorem wpWith_applyReorgSplitPendingMutITree {hlc : HasLC} {GF : BundledGFuncto
         let extraOut := pipeResolvedOutTable R_reg dv_pending v_gb τ_in
         .ret (A_pipe'.allOutSlotData.map (lookupSlotDataVal (extraOut ++ oldOutTable)) ++
           pipeOutVals.drop A_pipe.allOutSlotData.length)
-    LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic
+    LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail
         (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k ρ) Φ =
-      LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic
+      LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail
         (k ((ρ.setBack absId backOuter').setBack pipeId backPipe')) Φ := by
   intro edgeChildTys v_outer pipe_vals pipe_projs A_pipe' backOuter' backPipe'
   unfold applyReorgSplitPendingMutITree
@@ -4114,10 +4114,10 @@ theorem OwnAbsEntryNested.resolvePendingLoan {γt : LLBC.ThreadId} {M : CoPset}
       (B.allInSlotData ctx.edgeChildTys).map (lookupSlotDataVal (remapTable ++ newTable))
     have horig_len : origIns.length = (B.allInSlotData ctx.edgeChildTys).length := by simp [origIns]
     have hwp_orig :
-        LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_panic
           ((if B.projs.any (fun p => p.isPendingProjLoans && p.containsLoan ℓ) then
               wrapBackResolvePendingLoan ℓ σ_new B ctx.edgeChildTys v_back else v_back) allIns) Ψ ⊢
-        LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back origIns) Ψ := by
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_panic (v_back origIns) Ψ := by
       by_cases hcond : (B.projs.any fun p => p.isPendingProjLoans && p.containsLoan ℓ) = Bool.true
       · simp only [hcond, ↓reduceIte]; exact .rfl
       · simp only [Bool.not_eq_true] at hcond

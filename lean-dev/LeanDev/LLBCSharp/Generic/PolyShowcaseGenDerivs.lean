@@ -314,7 +314,8 @@ def gUseShrPairSig : GFunSig :=
     retTy := .int
     outlives := []
     emitBack := false
-    pureShrOk := true }
+    pureShrOk := true
+    noUnwind := true }
 
 theorem substGFunSig_gUseShrPairSig_eq (τ : LLBC.Ty) (hnb : τ.hasBorrows = false) :
     substGFunSig (fun _ => τ) gUseShrPairSig =
@@ -1332,7 +1333,8 @@ theorem stateRelValidBool_sound (tps : List TyParamDecl) (fnRegs : List LLBC.Reg
   | mergeAbs =>
     exact mergeConcreteValidBool_sound tps θ _ _ _ _ h
   | toAbsSymB | substLoan | mergeAbsWaits | mergeParentChildWaits
-  | dropStaticMut | dropStaticLoanMut | dropStaticShr | introEmptyAbs =>
+  | dropStaticMut | dropStaticLoanMut | dropStaticShr | dropStaticLoanShr
+  | clearStaticAbs | introEmptyAbs =>
     simp [stateRelValidBool] at h
   | absPermProjs =>
     intro A_c hA_c

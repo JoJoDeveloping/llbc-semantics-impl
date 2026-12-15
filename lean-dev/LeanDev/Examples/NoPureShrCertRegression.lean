@@ -480,12 +480,12 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   dsimp only [main_mutex_impure_region]
   -- 1. `mutex_new(10)`
   itree_steps
-  wp_bind
-  wp_apply (wp_mutex3_new_trigger hm .int (10 : Int)) $$ %(hdt_int 10)
+  iapply wpWith_bind
+  wp_apply (wp_mutex3_new_trigger hm .int (show eraseTy (toSymbolicTy .int) from (10 : Int))) $$ %(hdt_int 10)
   iintro %mid ⟨Hmod10, Hlf10⟩
   -- 2. `v1 = add_via_mutex(&m, &d1)` (`10 + 15 = 25`)
   itree_steps
-  rw [← ITree.bind_assoc, wpWith_bind_eq]
+  rw [← ITree.bind_assoc]; iapply wpWith_bind
   have h1 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     .int rfl mid (show eraseTy (toSymbolicTy .int) from (10 : Int))
   dsimp only [mutex3LockCore, SpecE.call] at h1
@@ -495,7 +495,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   rcases p1 with ⟨mid1, mgid1⟩
   dsimp only at hp1; subst hp1
   itree_steps
-  rw [wpWith_bind_eq]
+  iapply wpWith_bind
   have hme1 := wp_guard_mut_enter_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     .int mid1 mgid1 (LLBCSharp.toDataVal (toSymbolicTy .int) (10 : Int))
   dsimp only [SpecE.call] at hme1
@@ -508,7 +508,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
     rw [hz1_val]; rfl
   have hdv1 : toDataValD (eraseTyData (toSymbolicTy .int)) (25 : Int) =
       LLBCSharp.toDataVal (toSymbolicTy .int) (25 : Int) := rfl
-  rw [hsum1, hdv1, wpWith_bind_eq]
+  rw [hsum1, hdv1]; iapply wpWith_bind
   have hmx1 := wp_guard_mut_exit_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     mid1 mgid1 (LLBCSharp.toDataVal (toSymbolicTy .int) (25 : Int))
   dsimp only [SpecE.call] at hmx1
@@ -516,7 +516,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := ⊤)) $$ [Htok1 Hlf1] Hmx1
   iintro %_ Hmg1'
   itree_steps
-  rw [← ITree.bind_assoc, wpWith_bind_eq]
+  rw [← ITree.bind_assoc]; iapply wpWith_bind
   have hdrop1 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     .int mid1 mgid1 (show eraseTy (toSymbolicTy .int) from (25 : Int))
   dsimp only [guardDropCore, SpecE.call] at hdrop1
@@ -525,7 +525,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   iintro %_ ⟨Hmod25, Hlf25⟩
   -- 3. `v2 = add_via_mutex(&m, &d2)` (`25 + 27 = 52`)
   itree_steps
-  rw [← ITree.bind_assoc, wpWith_bind_eq]
+  rw [← ITree.bind_assoc]; iapply wpWith_bind
   have h2 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     .int rfl mid1 (show eraseTy (toSymbolicTy .int) from (25 : Int))
   dsimp only [mutex3LockCore, SpecE.call] at h2
@@ -535,7 +535,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   rcases p2 with ⟨mid2, mgid2⟩
   dsimp only at hp2; subst hp2
   itree_steps
-  rw [wpWith_bind_eq]
+  iapply wpWith_bind
   have hme2 := wp_guard_mut_enter_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     .int mid2 mgid2 (LLBCSharp.toDataVal (toSymbolicTy .int) (25 : Int))
   dsimp only [SpecE.call] at hme2
@@ -548,7 +548,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
     rw [hz2_val]; rfl
   have hdv2 : toDataValD (eraseTyData (toSymbolicTy .int)) (52 : Int) =
       LLBCSharp.toDataVal (toSymbolicTy .int) (52 : Int) := rfl
-  rw [hsum2, hdv2, wpWith_bind_eq]
+  rw [hsum2, hdv2]; iapply wpWith_bind
   have hmx2 := wp_guard_mut_exit_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     mid2 mgid2 (LLBCSharp.toDataVal (toSymbolicTy .int) (52 : Int))
   dsimp only [SpecE.call] at hmx2
@@ -556,7 +556,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   iapply (wpWith_wand (MSpecs := mutexGuardAllMagicSpecs γt) (M := ⊤)) $$ [Htok2 Hlf2] Hmx2
   iintro %_ Hmg2'
   itree_steps
-  rw [← ITree.bind_assoc, wpWith_bind_eq]
+  rw [← ITree.bind_assoc]; iapply wpWith_bind
   have hdrop2 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := ⊤) (Φ_panic := iprop(False))
     .int mid2 mgid2 (show eraseTy (toSymbolicTy .int) from (52 : Int))
   dsimp only [guardDropCore, SpecE.call] at hdrop2
@@ -566,7 +566,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
   -- 4. `assert!(v1 == 25)`, `final = mutex_into_inner(m)`, `assert!(final == 52)`, `return v2`
   simp only [↓reduceIte]
   itree_steps
-  wp_bind
+  iapply wpWith_bind
   wp_apply (wp_mutex3_into_inner_unlocked_trigger hm .int mid2
     (LLBCSharp.toDataVal (toSymbolicTy .int) (52 : Int))) $$ %(hdt_int 52) Hmod52 Hlf52
   iintro %z_fin %hz_fin
@@ -574,7 +574,7 @@ private theorem wp_main_mutex_impure_region {hlc : HasLC} {GF : BundledGFunctors
     int_eq_of_toDataValD_eq hz_fin
   rw [hz_fin_val]
   simp only [↓reduceIte]
-  rw [wpWith_ret]
+  iapply wpWith_ret
   imodintro; ipureintro; rfl
 
 private theorem mutexImpureLinkedProg_externs_sound :
@@ -643,14 +643,14 @@ theorem main_mutex_impure_region_adequate :
   · have hwrap :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainMutexImpureRegionDecl)
           main_mutex_impure_region [] =
-          ITree.bind (main_mutex_impure_region ()) (fun r => .ret (.lit (.int r), [])) :=
+          ITree.bind (main_mutex_impure_region ()).catchUnwind (fun
+            | .inl r => .ret (.inl (.lit (.int r), []))
+            | .inr () => .ret (.inr [])) :=
       wrapFnToSem_nil_int_eq rfl rfl HEq.rfl
-    rw [hwrap]; unfold LeanDev.ITree.Iris.wp; rw [wpWith_bind_eq]
-    simp only [wpWith_ret]
-    ihave Hwp := @wp_main_mutex_impure_region .hasLC MutexGuardS
-      (lpNestedGS mutexImpureLinkedProg) instMG γt
-    iapply (wpWith_wand (MSpecs := MSpecs γt) (M := ⊤)) $$ [] Hwp
-    iintro %r %hr; subst hr; imodintro; ipureintro; trivial
+    rw [hwrap]
+    iapply (wp_bind_catchUnwind_lit_of_wp .int 52 (MSpecs γt) ⊤ (main_mutex_impure_region ()) (fun _ => rfl))
+    iapply (@wp_main_mutex_impure_region .hasLC MutexGuardS
+      (lpNestedGS mutexImpureLinkedProg) instMG γt)
 
 /-! ## Section 3: `[P2 / S2]` `ValidTyInstGen` `tp.outlivesRegions` (`T : 'a`) Regressions -/
 

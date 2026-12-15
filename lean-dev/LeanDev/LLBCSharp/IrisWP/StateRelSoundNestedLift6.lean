@@ -2711,7 +2711,7 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
     {absId : AbsId} {regions : List RegionVar} {As : List RegionAbs}
     {f_v : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
     {k_r : ContITree Eff R}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ)
     (hlook : Ω_l.lookup h = some v) (hmove : v.canMove = Bool.true)
     (hmutPlain : v.mutBorrowPayloadsPlain = Bool.true)
@@ -2738,11 +2738,11 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
         vals := As.flatMap RegionAbs.vals
         projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) };
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions ρ) Φ -∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω_mid.pushAbs A_helper) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx (Ω_mid.pushAbs A_helper) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   intro A_helper
   let backHelper : BackClosure Eff := fun inVals =>
     let inTable := A_helper.inSlotData.zip inVals
@@ -2752,7 +2752,7 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
       | none => none
     match collectHelperOutTable regVals v τ with
     | some outTable => LeanDev.ITree.ITree.ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
-    | none => LeanDev.ITree.ITree.panic
+    | none => LeanDev.ITree.ITree.ub
   have heq_vty : EqUpToRegions v.ty τ := eqUpToRegions_eraseRegions_left_iff.mp hty
   obtain ⟨id_r, v_r, v_r', hr_eq, hget_r, hvl_r, hup_r, heq_mid⟩ :=
     state_update_nonAbs_spec_tsb hnotInAbs hlook hupd
@@ -3215,10 +3215,10 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
         rw [hcol]
         dsimp only
         rw [hout_eq, map_lookupSlotDataVal_of_nodup_tsb hout_nodup]
-      ihave Hwp_ret : LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (LeanDev.ITree.ITree.ret retHVs) Ψ $$ [Hwp_back]
+      ihave Hwp_ret : LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_panic (LeanDev.ITree.ITree.ret retHVs) Ψ $$ [Hwp_back]
       · rw [← hback_eq]; iexact Hwp_back
-      have hret_fupd : LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (LeanDev.ITree.ITree.ret retHVs) Ψ ⊢ |={M}=> Ψ retHVs := by
-        dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]
+      have hret_fupd : LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_panic (LeanDev.ITree.ITree.ret retHVs) Ψ ⊢ |={M}=> Ψ retHVs := by
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]
       ihave HΨ' := hret_fupd $$ Hwp_ret
       imod HΨ' with HΨ_ret
       ihave Hprs := absProjShrInputs_projLoans_regions_tsb hS_sym'_σ τ.distinctRegions $$ Hpsi'
@@ -3460,11 +3460,11 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
       | none => EvalValDefaultData Ω_l ρ.vars v (some hu)) := by
     rw [hstate_ne]; exact hread_hu
   irevert Hwp
-  dsimp only [LeanDev.ITree.Iris.wpMWith]
-  rw [wpWith_synthesizeToAbsWithBorrowsITree_of_holeOrVal _ M Φ_panic σ τ absId v As
+  dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+  rw [wpWithFail_synthesizeToAbsWithBorrowsITree_of_holeOrVal _ M Φ_fail σ τ absId v As
     Φ he h_read_match regions]
   have hwp_k_eq :
-      LeanDev.ITree.Iris.wpWith (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff)) M Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff)) M Φ_fail
         (k_r ((ρ.setVar (.sym σ) hu).setBack absId fun inVals =>
           let inTable := A_helper.inSlotData.zip inVals
           let regVals := τ.distinctRegions.filterMap fun r =>
@@ -3473,9 +3473,9 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
             | none => none
           match collectHelperOutTable regVals v τ with
           | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
-          | none => LeanDev.ITree.ITree.panic))
+          | none => LeanDev.ITree.ITree.ub))
         Φ =
-      LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (k_r ρ') Φ := rfl
+      LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (k_r ρ') Φ := rfl
   erw [hwp_k_eq]
   iintro Hwp
   have hpin_new : ExtSymCtxPin S_sym_ext S_sym' Ω_new := by

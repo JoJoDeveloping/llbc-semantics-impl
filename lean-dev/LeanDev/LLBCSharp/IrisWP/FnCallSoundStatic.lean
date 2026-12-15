@@ -746,12 +746,6 @@ theorem getBack_bindCallBacksFor_static_isSome {fd : FunDecl} {As : List RegionA
   · rw [getBack_bindCallBacksNestedAux_of_not_mem h hnot_ns,
       getBack_bindStaticCallBacks_of_isStatic As ρ hnd hA hs]; rfl
 
-theorem getVar_bindCallBacksDagFor {fd : FunDecl} {As : List RegionAbs}
-    {backs : List (BackClosure Eff)} {ρ ρ' : SemEnv Eff}
-    (h : bindCallBacksDagFor fd As backs ρ = some ρ') (key : VarKey) :
-    ρ'.getVar key = ρ.getVar key :=
-  (bindCallBacksDagAux_getVar h key).trans (getVar_bindStaticCallBacks As ρ key)
-
 theorem getBack_bindCallBacksDagFor_of_not_mem {fd : FunDecl} {As : List RegionAbs}
     {backs : List (BackClosure Eff)} {ρ ρ' : SemEnv Eff}
     (h : bindCallBacksDagFor fd As backs ρ = some ρ') {a : AbsId}

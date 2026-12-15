@@ -83,6 +83,7 @@ private theorem symEvalStmtITree_congr_prog {E : Effect} {prog₀ prog₁ : LLBC
     .assign hrv hres hlook hover hupd hfresh hszp hszv htyrv htyv htyp htyb
   | .ret Ω k => .ret Ω k
   | .panic Ω k => .panic Ω k
+  | .abort Ω => .abort Ω
   | .brk Ω i k => .brk Ω i k
   | .cont Ω i k => .cont Ω i k
   | .loop hbody hcont =>
@@ -95,6 +96,14 @@ private theorem symEvalStmtITree_congr_prog {E : Effect} {prog₀ prog₁ : LLBC
   | .callSymbolicDag (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr =>
     .callSymbolicDag ((hcongr fnName (by simp [Stmt.callsFun?])).symm ▸ hfd)
       hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr
+  | .callSymbolicWithPanic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hnoPureShr houtlives hinst_p hchild_p hnoPureShr_p hunw =>
+    .callSymbolicWithPanic ((hcongr fnName (by simp [Stmt.callsFun?])).symm ▸ hfd)
+      hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hnoPureShr houtlives hinst_p hchild_p hnoPureShr_p
+      (symEvalStmtITree_congr_prog (fun fn hc => hcongr fn (by simp [Stmt.callsFun?, hc])) hunw)
+  | .callSymbolicDagWithPanic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr hinst_p hchild_p hedge_p hnoPureShr_p hunw =>
+    .callSymbolicDagWithPanic ((hcongr fnName (by simp [Stmt.callsFun?])).symm ▸ hfd)
+      hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr hinst_p hchild_p hedge_p hnoPureShr_p
+      (symEvalStmtITree_congr_prog (fun fn hc => hcongr fn (by simp [Stmt.callsFun?, hc])) hunw)
   | .join heval' hlen₀ hlen hjoin hback =>
     .join (symEvalStmtITree_congr_prog hcongr heval') hlen₀ hlen hjoin hback
   | .loopFixpoint hinit hbody hlen hinv hexit hcont =>

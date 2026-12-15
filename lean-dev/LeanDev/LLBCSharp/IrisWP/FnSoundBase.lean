@@ -80,7 +80,7 @@ abbrev entryBMap (fd_sym : FunDecl) (paramBlocks localBlocks' : List PL.BlockId)
       ((fd_sym.locals.map Prod.fst).zip localBlocks') x'
 
 /-- Body-level function precondition matching `StmtSound.funSpecPre` without the outer `▷`
-    on the semantic `wpMWith` (stripped by `lwp_call_invoke` in `prog_fnSpecs_sound`). -/
+    on the semantic `wpMWithFail` (stripped by `lwp_call_invoke` in `prog_fnSpecs_sound`). -/
 def funSpecPreBody {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {prog : Prog} (fnEnv : FnEnv Eff)
@@ -95,7 +95,7 @@ def funSpecPreBody {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : Bundle
     ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
       ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) ∗
     rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-    LeanDev.ITree.Iris.wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree)
+    LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (f_sem i.arg_hvs) i.Ψ_itree)
 
 theorem concreteAbsInterpG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
@@ -105,7 +105,7 @@ theorem concreteAbsInterpG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
     (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : BackClosure Eff) (pureShr : Bool) :
     @ConcreteAbsInterpG hlc GF _ Eff inst₁ γt E loansIn borrowsOut shrIn shrOut v_back pureShr =
     @ConcreteAbsInterpG hlc GF _ Eff inst₂ γt E loansIn borrowsOut shrIn shrOut v_back pureShr := by
-  unfold ConcreteAbsInterpG LeanDev.ITree.Iris.wpMWith
+  unfold ConcreteAbsInterpG LeanDev.ITree.Iris.wpMWithFail
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
 theorem concreteAbsInterpProjG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
@@ -121,7 +121,7 @@ theorem concreteAbsInterpProjG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors
       projMutOut projShrOut shrIn shrOut v_back pureShr =
     @ConcreteAbsInterpProjG hlc GF _ Eff inst₂ γt E r loansIn projMutIn projShrIn borrowsOut
       projMutOut projShrOut shrIn shrOut v_back pureShr := by
-  unfold ConcreteAbsInterpProjG LeanDev.ITree.Iris.wpMWith
+  unfold ConcreteAbsInterpProjG LeanDev.ITree.Iris.wpMWithFail
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
 theorem funSpecPre_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
@@ -129,7 +129,7 @@ theorem funSpecPre_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
     (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
     (hm : inst₁.mspecs = inst₂.mspecs) (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog} (fnEnv : FnEnv Eff) :
     @funSpecPre hlc γt E GF _ Eff inst₁ prog fnEnv = @funSpecPre hlc γt E GF _ Eff inst₂ prog fnEnv := by
-  funext i; unfold funSpecPre LeanDev.ITree.Iris.wpMWith
+  funext i; unfold funSpecPre LeanDev.ITree.Iris.wpMWithFail
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
 theorem funSpecPreBody_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
@@ -137,7 +137,7 @@ theorem funSpecPreBody_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
     (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
     (hm : inst₁.mspecs = inst₂.mspecs) (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog} (fnEnv : FnEnv Eff) :
     @funSpecPreBody hlc γt E GF _ Eff inst₁ prog fnEnv = @funSpecPreBody hlc γt E GF _ Eff inst₂ prog fnEnv := by
-  funext i; unfold funSpecPreBody LeanDev.ITree.Iris.wpMWith
+  funext i; unfold funSpecPreBody LeanDev.ITree.Iris.wpMWithFail
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
 theorem funSpecPost_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
@@ -150,7 +150,10 @@ theorem funSpecPost_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
   | val vs =>
     simp only [funSpecPost, concreteAbsInterpG_congr_mspecs inst₁ inst₂ hm,
       concreteAbsInterpProjG_congr_mspecs inst₁ inst₂ hm]
-  | eff e => cases e <;> rfl
+  | eff e =>
+    cases e <;>
+      simp only [funSpecPost, concreteAbsInterpG_congr_mspecs inst₁ inst₂ hm,
+        concreteAbsInterpProjG_congr_mspecs inst₁ inst₂ hm]
 
 theorem progFnSpecs_congr_mspecs {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}

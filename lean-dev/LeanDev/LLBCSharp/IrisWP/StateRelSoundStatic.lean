@@ -1082,8 +1082,8 @@ private theorem empty_ownAbsEntryNested {γt : LLBC.ThreadId} {M : CoPset}
       · dsimp only [A_new, absProjShrOutputs]; ipureintro; trivial
     · iintro %allIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnd_in, _⟩ Hwp _ _ _ _ _ _ _
       irevert Hwp
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro Hwp; imod Hwp with HΨ; imodintro
       iexists [], ls_in
       isplitl []; · ipureintro; exact ⟨rfl, hnd_in, fun _ h => by simp [FracMap.empty] at h⟩

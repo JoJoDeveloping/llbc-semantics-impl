@@ -3271,13 +3271,13 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
       (hwf.uniqueBorrowMut ℓ'))
   have hAp_pending_mem : AbsProj.pendingProjBorrows ℓ τ_in R_reg ∈ A_pipe.projs := by
     rw [hpending]; simp
-  have hreorg_core : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω_out (fun _ => .panic)
-      (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p (fun _ => .panic)) :=
+  have hreorg_core : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω_out (fun _ => .ub)
+      (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p (fun _ => .ub)) :=
     .splitPendingMutBorrow hloan hia_loan hbor hnotInBor hnotInAbs hborTy
       hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwaitsPipe
   obtain ⟨_, hls_out, hclean_out⟩ := ReorgITreeM.preserves_loanShr hreorg_core hwf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   have hebl_out := hreorg_core.preserves_envBorrowsHaveLoan hwf.envBorrowsHaveLoan
-  have hpp_out := ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF (E := Eff) (R := PUnit) (_k := fun _ => .panic)
+  have hpp_out := ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF (E := Eff) (R := PUnit) (_k := fun _ => .ub)
     hloan hia_loan hbor hnotInAbs hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hwf.pendingProjWF
   have hwo_out := ReorgITreeM.preserves_waitsOnWF hreorg_core
     ⟨hwf.waitsTargetsExist, hwf.waitsIrrefl, hwf.waitsNodup, hwf.waitsAcyclic⟩

@@ -700,13 +700,15 @@ theorem joinMagicSpecs_run (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IP
     calls `cb_sem [hv_env]` and, if `hasMut = true`, eagerly invokes the `'r_env` backward closure. -/
 def scopeBranchITree (hasMut : Bool) (cb_sem : LLBCSharp.FnSem SpecE) (hv_env : LLBC.DataVal) :
     ITree (BaseE ⊕ₑ SpecE) (LLBC.DataVal × List LLBC.DataVal) :=
-  ITree.bind (cb_sem [hv_env]) fun (r, backs) =>
-    if hasMut then
-      match backs with
-      | [back] => ITree.bind (back []) fun retHVs => .ret (r, retHVs)
-      | _ => ITree.panic
-    else
-      .ret (r, [])
+  ITree.bind (cb_sem [hv_env]) fun
+    | .inl (r, backs) =>
+      if hasMut then
+        match backs with
+        | [back] => ITree.bind (back []) fun retHVs => .ret (r, retHVs)
+        | _ => ITree.ub
+      else
+        .ret (r, [])
+    | .inr _ => ITree.unwind
 
 def spawnDetachedContSpec (cb_sem : LLBCSharp.FnSem SpecE) (hv_env : LLBC.DataVal)
     (self : ThreadMagicSpecs GF SpecE) (dom op : String) (args : List LLBC.DataVal)
@@ -735,7 +737,9 @@ def spawnJoinableContSpec (τ_R : LLBC.Ty) (aname : String)
     iprop(|={M}=> ∃ (Φ_child : Option LLBC.DataVal → IProp GF),
       (∀ γt_child : LLBC.ThreadId,
         ▷ wpWith (self γt_child) ⊤ (Φ_child none) (cb_sem [hv_env])
-          (fun (r_hv, _) => Φ_child (some r_hv))) ∗
+          (fun
+            | .inl (r_hv, _) => Φ_child (some r_hv)
+            | .inr _         => Φ_child none)) ∗
       (∀ jid : Nat, joinToken jid τ_R Φ_child ={M}=∗ Ψ jid))
   ne M n _ _ hΨ := by
     refine BIFUpdate.ne.ne (exists_ne fun Φ_child => sep_ne.ne .rfl ?_)
@@ -983,7 +987,7 @@ theorem spawnExtraSpecs_distLater_dist (fnEnv : LLBCSharp.FnEnv SpecE)
                       sep_ne.ne (forall_ne fun γt_child => ?_) .rfl)
                     exact (ThreadMagicSpecs.instContractiveLaterWpWithThread γt_child ⊤
                       (Φ_child none) (cb_sem [hv_env])
-                      (fun (r_hv, _) => Φ_child (some r_hv))).distLater_dist h
+                      (fun | .inl (r_hv, _) => Φ_child (some r_hv) | .inr _ => Φ_child none)).distLater_dist h
               | _ => dsimp only; exact .rfl
             | _ => dsimp only; exact .rfl
           · dsimp only; exact .rfl

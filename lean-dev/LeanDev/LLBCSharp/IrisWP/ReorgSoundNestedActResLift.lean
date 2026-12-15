@@ -195,7 +195,7 @@ private theorem NestedReorgBaseWF.preserves_endSharedReservedBorrow {Ω Ω' : St
     (hnotInBor : h.insideBorrowedValue = Bool.false) (hnotInAbs : h.insideAbs = Bool.false)
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ v')) (hupd : Ω.update h (.bot v.ty) = some Ω') :
     NestedReorgBaseWF Ω' ρ := by
-  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .panic) (fun _ => .panic) :=
+  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .ub) (fun _ => .ub) :=
     .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd
   have hnn : hreorg.IsNonNested := .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd
   have hp := ReorgITreeM.preserves_partialWF hwf.wf hnn
@@ -508,7 +508,7 @@ private theorem NestedReorgBaseWF.preserves_activateReserved {Ω Ω₁ Ω₂ Ω�
     (hupd₂ : Ω₃.update h_loan (.loanMut ℓ τ) = some Ω')
     (hsize : v.sizeof = τ.sizeof) (hty : EqUpToRegions (stateValTy Ω v) τ) :
     NestedReorgBaseWF Ω' ρ := by
-  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .panic) (fun _ => .panic) :=
+  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .ub) (fun _ => .ub) :=
     .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
   have hnn : hreorg.IsNonNested :=
     .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty

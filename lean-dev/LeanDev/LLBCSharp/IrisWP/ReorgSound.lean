@@ -10,7 +10,7 @@ import LeanDev.LLBCSharp.StateWF.SemanticsLoanShr
 # Reorganization Soundness (`ReorgSound`)
 
 Bridges `ReorgITreeM` transitions to Iris view shifts (`|={M}=>`) over `OwnStateFrame` / `OwnState`
-and `ITree.Iris.wpMWith` rewriting on the ITree continuation, while preserving `State.WF`,
+and `ITree.Iris.wpMWithFail` rewriting on the ITree continuation, while preserving `State.WF`,
 `State.UniqueLoanShr`, `State.LoanShrClean`, `StateSymWT`, and `StateNoNestedRef`.
 -/
 

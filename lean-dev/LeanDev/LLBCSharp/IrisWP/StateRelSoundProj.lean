@@ -4236,7 +4236,7 @@ theorem toAbs_symB_ownAbsEntry {Eff : LeanDev.ITree.Effect}
     isplitl []
     · dsimp only [shrTokBag]; itrivial
     · iexact Hpsh'
-  · iintro %loanHVs %Φ_panic %Ψ %ls_in %hpre Hwp Hmut Hpmut Hpmh' Hshr _ Hpsh' _
+  · iintro %loanHVs %Φ_fail %Ψ %ls_in %hpre Hwp Hmut Hpmut Hpmh' Hshr _ Hpsh' _
     have hnil_loans : regionAbsLoanMutTys A = [] := rfl
     have hnl : A.numLoansMut = 0 := rfl
     have hnb : A.numBorrowsMut = 0 := rfl
@@ -4266,9 +4266,9 @@ theorem toAbs_symB_ownAbsEntry {Eff : LeanDev.ITree.Effect}
     have hnil_bor : regionAbsBorrowMutTys A = [] := rfl
     have hret_take : outVals.take A.numBorrowsMut = [] := by rw [hnb]; simp
     have hret_drop : outVals.drop A.numBorrowsMut = outVals := by rw [hnb]; simp
-    have hret : LeanDev.ITree.Iris.wpMWith E Φ_panic (back loanHVs) Ψ ⊢ |={E}=> Ψ outVals := by
-      dsimp only [back, LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+    have hret : LeanDev.ITree.Iris.wpMWithFail E Φ_fail (back loanHVs) Ψ ⊢ |={E}=> Ψ outVals := by
+      dsimp only [back, LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
     ihave Hwp' : (|={E}=> Ψ outVals) $$ [Hwp]
     · iapply hret; iexact Hwp
     imod Hwp' with hΨ

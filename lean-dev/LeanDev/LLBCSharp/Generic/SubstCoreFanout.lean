@@ -3994,4 +3994,45 @@ theorem substGAbsListFanout_append_mkStaticOutGAbs (expandRefMut : Bool)
         (A := { absId := staticId, regions := [LLBCSharp.staticRegion], vals := v :: vs }) rfl]
     cases expandRefMut <;> simp
 
+theorem substGValWith_isShrDropVal_multi (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubstMulti tps fnRegs θ) {v : GVal}
+    (h : v.isShrDropVal tps = true) :
+    (substGValWith expandRefMut loanOf θ v).isShrDropVal = true :=
+  substGValWith_isShrDropVal_of_tp expandRefMut loanOf tps θ
+    (fun _ => substGTySym_hasBorrows_false_multi hval) v h
+
+theorem substGStateFanoutWith_containsLoanShr_of_hasLiveLoanShr (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) (tps : List TyParamDecl) (θ : TySubst)
+    {Ω : GState} {ℓ : LLBC.Loan} (h : Ω.hasLiveLoanShr ℓ = true) :
+    (substGStateFanoutWith expandRefMut loanOf tps θ Ω).containsLoanShr ℓ := by
+  simp only [GState.hasLiveLoanShr, Bool.or_eq_true, List.any_eq_true] at h
+  rcases h with ⟨id, _, hlook_ln⟩ | ⟨B, hB, hB_ln⟩
+  · cases hl : Ω.lookupIdent? id with
+    | none => rw [hl] at hlook_ln; cases hlook_ln
+    | some w =>
+      rw [hl] at hlook_ln
+      refine Or.inl ⟨id, substGValWith expandRefMut loanOf θ w, ?_, ?_⟩
+      · change (substGStateFanoutWith expandRefMut loanOf tps θ Ω) id = _
+        rw [substGStateFanoutWith_lookupIdent?, hl]; rfl
+      · rwa [substGValWith_containsLoanShr_eq]
+  · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hB_ln
+    have hner : B.isErased tps θ = false := by simp [GRegionAbs.isErased, hB_ln.1]
+    have hnf : B.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hB_ln.1]
+    let Bc := substGRegionAbsOne expandRefMut loanOf tps θ (mkFanoutMeta tps θ Ω.abs)
+      B 0 (B.fanoutRegions tps θ) none
+    have hBc_mem : Bc ∈ (substGStateFanoutWith expandRefMut loanOf tps θ Ω).abs := by
+      dsimp only [substGStateFanoutWith]
+      rw [mem_substGAbsListFanout_iff]
+      refine ⟨B, hB, ?_⟩
+      simp [substGRegionAbsFanout?, hner, hnf, Bc]
+    refine Or.inr ⟨Bc, hBc_mem, ?_⟩
+    dsimp only [GRegionAbs.containsLoanShr] at hB_ln
+    obtain ⟨vg, hvg, hvg_ln⟩ := List.any_eq_true.mp hB_ln.2
+    dsimp only [Bc, substGRegionAbsOne, LLBCSharp.RegionAbs.containsLoanShr]
+    rw [List.any_eq_true]
+    refine ⟨substGValWith expandRefMut loanOf θ vg, ?_, ?_⟩
+    · exact List.mem_append_left _ (List.mem_map_of_mem hvg)
+    · rwa [substGValWith_containsLoanShr_eq]
+
 end LeanDev.LLBCSharp.Generic

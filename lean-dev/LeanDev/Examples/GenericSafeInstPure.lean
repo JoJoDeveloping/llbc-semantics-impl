@@ -776,6 +776,60 @@ private theorem chooseMutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnE
   refine borrowChecksSafeNested_of_genDeriv_dag_with (fun _ _ => none) chooseRelHint
     prog fnEnv (θ_mutInt 2) hwf chooseGenDeriv chooseFinalHint
     (choose_eval_valid_mutInt prog)
+    ?_
+    (heval_taint := by
+      dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, GenDeriv.SOf, chooseGenDeriv,
+        SymEvalStmtGenTaintOk, SymEvalContGenTaintOk]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro _ A hA; revert A hA; decide)
+        | (intro i hi
+           try simp only [List.length_cons, List.length_nil] at hi
+           rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3) with h | h | h | h <;> subst h
+           all_goals first
+             | omega
+             | (refine stateRelGenTaintOk_pickRelBranch_from_opt _ _ _ ?_
+                try simp [findRelIdx?, List.getElem_cons_zero, List.getElem_cons_succ]
+                try ((conv => arg 1; dsimp only [findRelIdx?]; whnf); dsimp only)
+                repeat' first
+                  | exact True.intro
+                  | (intro _; exact True.intro)
+                  | rfl
+                  | apply And.intro
+                  | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+                  | (simp only [StateRelGenTaintOk];
+                     all_goals try (intro _; first | exact True.intro | decide))
+                  | ((conv => arg 3; whnf);
+                     first
+                     | exact True.intro
+                     | apply And.intro
+                     | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+                     | (simp only [StateRelGenTaintOk];
+                        all_goals try (intro _; first | exact True.intro | decide)))
+                  | decide))
+        | (intro q hq
+           simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hq
+           subst hq
+           refine stateRelGenTaintOk_pickRelBack_from_opt _ _ _ ?_
+           try simp [findRelBack?]
+           try ((conv => arg 1; dsimp only [findRelBack?]; whnf); dsimp only)
+           repeat' first
+             | exact True.intro
+             | (intro _; exact True.intro)
+             | rfl
+             | apply And.intro
+             | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+             | (simp only [StateRelGenTaintOk];
+                all_goals try (intro _; first | exact True.intro | decide))
+             | ((conv => arg 3; whnf);
+                first
+                | exact True.intro
+                | apply And.intro
+                | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+                | (simp only [StateRelGenTaintOk];
+                   all_goals try (intro _; first | exact True.intro | decide)))
+             | decide))
     (hsplit_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, chooseGenDeriv,
         SymEvalStmtGenSplitTaintOk, SymEvalContGenSplitTaintOk]
@@ -789,7 +843,6 @@ private theorem chooseMutInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnE
              decide
            · intro hf
              (conv at hf => lhs; whnf); cases hf))
-    ?_
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, chooseGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp

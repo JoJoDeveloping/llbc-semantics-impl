@@ -599,7 +599,7 @@ theorem stateRel_reborrowLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R
     {Ω_l Ω₁ Ω₂ Ω₃ : State} {ρ : SemEnv Eff} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan}
     {v v_keep v_fresh : Val} {splits : List (Loan × Loan)} {absId : AbsId} {regions : List RegionVar}
     {f_v : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
-    {k_r : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {k_r : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
     (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits) (hfreshLoan : Ω_l.FreshLoan ℓ₁)
     (hfreshAbs : Ω_l.FreshAbsId absId)
@@ -614,13 +614,13 @@ theorem stateRel_reborrowLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
     (hnoStaticReg : regions.contains staticRegion = Bool.false) {S_sym_ext : SymCtx} :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (bindValSymsITree v_fresh f_v (fun ρ => k_r (ρ.setBack absId (fun _ => LeanDev.ITree.ITree.ret []))) ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF (Ω₃.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep], projs := [] }) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext (rbFreshCtx ctx absId) (Ω₃.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep], projs := [] }) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ) := by
   let A_new : RegionAbs :=
     { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep], projs := [] }
   let ctx' : NestedResCtx GF := rbFreshCtx ctx absId
@@ -725,7 +725,7 @@ theorem stateRel_reborrowLoan_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R
   have hwp_eq : bindValSymsITree v_fresh f_v
       (fun ρ => k_r (ρ.setBack absId (fun _ => LeanDev.ITree.ITree.ret []))) ρ = k_r ρ' :=
     bindValSymsITree_eq_semEnv hf_ret (rb_srv_valLiveAgree_fresh hpart hev_v)
-  ihave Hwp' : LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ $$ [Hwp]
+  ihave Hwp' : LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ $$ [Hwp]
   · rw [← hwp_eq]; iexact Hwp
   have hfreshP : ∀ ℓ, (ℓ = ℓ₁ ∨ ℓ ∈ splits.map Prod.snd) → ¬ Ω_l.containsLoan ℓ := fun ℓ hℓ => by
     rcases hℓ with rfl | hm

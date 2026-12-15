@@ -187,7 +187,7 @@ theorem mutex3New_externFnBodySound {hlc : HasLC} {st : Stuckness}
       LLBCSharp.EraseReturn (E := SpecE) (mutexNewSigOf τ name).toSymbolicStub := by
     simp [LLBCSharp.EraseReturn, mutexNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       LLBCSharp.eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, mutexSpec]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [mutex3NewCore]
   iintro Hwp
   imod (wpWith_mutex3_unpack hm'
@@ -344,9 +344,9 @@ theorem mutex3IntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
   irevert Hwp
   erw [cast_eq]
   dsimp only [mutex3IntoInnerFnOf]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [mutex3IntoInnerCore]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
   imod (wpWith_mutex3_unpack hm'
       (SpecCall.mk "mutex3" "into_inner" [.adt "Mutex" (.nat mid_x)] (some (1, .bot τ))
@@ -409,7 +409,7 @@ theorem mutex3IntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
       | inl hv_s => dsimp only at hhv_eq'; rw [← hhv_eq']; ipureintro; exact hz_out
       | inr p => rcases p with ⟨mgid_s, hv_s⟩; dsimp only at hhv_eq'; rw [← hhv_eq']; ipureintro; exact hz_out
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     irevert Hret_sz Hret_sl
@@ -485,7 +485,7 @@ theorem mutex3IntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
       | inl hv_s => dsimp only at hhv_eq'; rw [← hhv_eq']; ipureintro; exact hz_out
       | inr p => rcases p with ⟨mgid_s, hv_s⟩; dsimp only at hhv_eq'; rw [← hhv_eq']; ipureintro; exact hz_out
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     irevert Hret_sz Hret_sl
@@ -867,8 +867,6 @@ private theorem wp_mutex3_spin_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
       imod HΦ
       imodintro
       pl_steps
-      iapply PL.Iris.wp_loop_brk_zero
-      iintro !>
       iexists r_raw, v, hv, γt_src, vs_v, mgid
       isplit; · ipureintro; exact ⟨rfl, hlen_v, hplain, hr_eq⟩
       iframe Hbm_c Hbcas_c Hsl_v HI_v Ho_lk_acc' Ho_m_acc Hmod_own' Hreg Hmg1 Hmg2 Hrd1 Hrd2 Hpk_own HΦ
@@ -916,8 +914,6 @@ private theorem wp_mutex3_spin_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
         imod HΦ
         imodintro
         pl_steps
-        iapply PL.Iris.wp_loop_brk_zero
-        iintro !>
         iexists r_raw, v, hv, γt_src, vs_v, mgid
         isplit; · ipureintro; exact ⟨rfl, hlen_v, hplain, hr_eq⟩
         irevert Hmod_own'; rw [← hr_eq]; iintro Hmod_own'
@@ -942,7 +938,7 @@ private theorem wp_mutex3_spin_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
     icombine_half Ho_lk_acc' Ho_lk_park as Ho_lk'
     icombine_half Ho_m_acc Ho_m_park as Ho_m'
     imodintro
-    pl_steps
+    pl_step; pl_step; pl_step; pl_step; pl_step; pl_step
     iapply PL.Iris.wp_loop_cont_zero
     iintro !>
     iapply IH $$ Hbm_c [Hbcas_c] Ho_lk' Ho_m' Hreq
@@ -1190,9 +1186,9 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
       LLBCSharp.Ty.hasNonStaticMutBorrows,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
       LLBC.ModelTy.LeanTy, mutexGuardSpec, mutexSpec, hm_any, LLBCSharp.eraseTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [mutex3LockCore]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
   imod (wpWith_mutex3_lock_unpack hm'
       (SpecCall.mk "mutex3" "lock_enter" [.adt "Mutex" (.nat mid_x)] (some (1, .bot τ))
@@ -1216,16 +1212,17 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
   iapply PL.Iris.wp_seq
   let Φ_after : eraseDataTy (eraseTyData (toSymbolicTy τ)) → IProp GF :=
     fun r =>
-      LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E
+        ((mutex3LockExternOf τ hnb name).fnLeanFailPost i.Φ_fail i.Ψ_itree)
         (SpecE.call "mutexguard" "new"
           [.adt "Mutex" (.nat mid_x), toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) r)]
           (.data (.adt "MutexGuard" (.prod .nat .nat))) (some (1, .bot τ)))
-        (fun res => i.Ψ_itree (LLBCSharp.wrapReturnData (mutexLockSigOf τ name).toSymbolicStub
+        (fun res => i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (mutexLockSigOf τ name).toSymbolicStub
           (cast (by simp [LLBCSharp.EraseReturn, mutexLockSigOf, LLBC.FunSig.toSymbolicStub,
             LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
             LLBCSharp.Ty.hasNonStaticMutBorrows,
             LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
-            LLBC.ModelTy.LeanTy, mutexGuardSpec, mutexSpec, hm_any, LLBCSharp.eraseTy]) res)))
+            LLBC.ModelTy.LeanTy, mutexGuardSpec, mutexSpec, hm_any, LLBCSharp.eraseTy]) res))))
   ihave Hspin : WP (PL.Iris.Expr.loop
       (.seq (.store (.val (.val [.ptr ⟨b_cas, 0⟩]))
           (.cas (.load (.val (.val [.ptr ⟨b_m, 0⟩])) 1)
@@ -1277,7 +1274,8 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
         imod Hclose_log $$ %r [Hlf_done] with Hwp_new
         · isplitl []; · ipureintro; exact hr
           · iexact Hlf_done
-        dsimp only [Φ_after]
+        dsimp only [Φ_after, mutex3LockExternOf, ExternFun.ofFnLean, mid_x]
+        imodintro
         iexact Hwp_new
       · iright
         icases Hsc with ⟨%idx, ⟨%_, #Hcu, Hou, HL⟩, Hpost_sc⟩
@@ -1289,7 +1287,7 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
         imod Hpost_sc $$ %r [Hou' HP] with Hwp_new
         · isplitl []; · ipureintro; exact hdt_r
           · iframe Hou' HP
-        dsimp only [Φ_after]
+        dsimp only [Φ_after, mutex3LockExternOf, ExternFun.ofFnLean, mid_x]
         imodintro
         iexact Hwp_new
   iapply _root_.Iris.wp_wand_r
@@ -1423,13 +1421,13 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
       imod Hrec_wand $$ Hproj_in with Hbag
       imodintro; isplitl [Hbag]; · iexact Hbag
       · unfold LLBCSharp.IrisWP.concreteProjShr; ipureintro; trivial
-    · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u ⟨_, _, _, Hproj_in⟩
+    · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u ⟨_, _, _, Hproj_in⟩
       have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
       subst hnil
       irevert Hwp_u
       dsimp only [LLBCSharp.IrisWP.unitBackITree]
-      unfold wpMWith
-      rw [wpWith_ret]
+      unfold wpMWithFail
+      rw [wpWithFail_ret]
       iintro Hfupd_Ψ
       imod Hfupd_Ψ with HΨ_u
       imod Hrec_wand $$ Hproj_in with Hbag
@@ -1602,9 +1600,9 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
         LLBCSharp.Ty.hasNonStaticMutBorrows,
         LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [guardDropCore]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_mutexguard_unpack hm'
         (SpecCall.mk "mutexguard" "drop" [.adt "MutexGuard" (.prod (.nat x.1) (.nat x.2))]
@@ -1659,11 +1657,11 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       ⌜w = .val [.lit .unit]⌝ ∗
       _root_.Iris.CancelableInvariant.own γ_sh_lk q_m ∗
       _root_.Iris.CancelableInvariant.own γ_m q_m ∗
-      i.Ψ_itree (LLBCSharp.wrapReturnData (guardDropSigOf τ name).toSymbolicStub
+      i.Ψ_itree (.inl (LLBCSharp.wrapReturnData (guardDropSigOf τ name).toSymbolicStub
         (cast (by simp [LLBCSharp.EraseReturn, guardDropSigOf, LLBC.FunSig.toSymbolicStub,
           LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
           LLBCSharp.Ty.hasNonStaticMutBorrows,
-          LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any]) ())))
+          LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, mutexGuardSpec, hm_any]) ()))))
     iapply (_root_.Iris.wp_wand_r (Φ := Φ_exit))
     isplitr [Hbg_sz Hbg_c Hret_sz Hret_c]
     · iapply (_root_.Iris.wp_atomic (E1 := E)
@@ -1876,13 +1874,13 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
           imodintro
           isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
           · iexact Hproj_dropped
-        · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u _
+        · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u _
           have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
           subst hnil
           irevert Hwp_u
           dsimp only [LLBCSharp.IrisWP.unitBackITree]
-          unfold wpMWith
-          rw [wpWith_ret]
+          unfold wpMWithFail
+          rw [wpWithFail_ret]
           iintro Hfupd_Ψ
           imod Hfupd_Ψ with HΨ_u
           imodintro
@@ -2417,9 +2415,12 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       LLBCSharp.wrapFnToSemNested (guardDerefMutSigOf τ name).toSymbolicStub
           (guardDerefMutFnOf τ hnb name ht_hb ht_cr) i.arg_hvs =
         ITree.bind (guardDerefMutFnOf τ hnb name ht_hb ht_cr x) fun res =>
-          .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ name).toSymbolicStub res) := by
+          .ret (.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ name).toSymbolicStub res)) := by
     rw [hhv_in]
     dsimp only [LLBCSharp.wrapFnToSemNested]
+    have hmut_sig0 : (guardDerefMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.true := by
+      simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasNonStaticMutSignature, toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows]
     have h_tys : (guardDerefMutSigOf τ name).toSymbolicStub.params.map Prod.snd =
         [.refMut 1 (.adt (mutexGuardSpec 0 τ))] := by
       simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, mutexGuardSpec]
@@ -2432,9 +2433,11 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             some (cast (congrArg LLBCSharp.EraseTuple hts).symm x') := by
         intro ts hts x'; subst hts; rfl
       exact hx _ h_tys x
-    rw [hof]; erw [cast_eq]
+    rw [hof]
+    simp only [hmut_sig0, ↓reduceIte]
+    erw [cast_eq]
   irevert Hwp
-  unfold wpMWith
+  unfold wpMWithFail
   rw [hsem_unfold]
   dsimp only [guardDerefMutFnOf]
   have hcore_eq :
@@ -2442,19 +2445,19 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr name).symm)
             (guardDerefMutCore τ x))
           (fun res =>
-            .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ name).toSymbolicStub res)) =
+            .ret (Sum.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ name).toSymbolicStub res) : FnOutcome SpecE)) =
         ITree.bind (guardDerefMutCore τ x) (fun res =>
-          .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ name).toSymbolicStub
-            (cast (congrArg (fun T => T) (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr name).symm) res))) := by
+          .ret (Sum.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf τ name).toSymbolicStub
+            (cast (congrArg (fun T => T) (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr name).symm) res)) : FnOutcome SpecE)) := by
     have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
-        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnRetData SpecE)),
+        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnOutcome SpecE)),
         ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t) f =
           ITree.bind t (fun r => f (cast h.symm r)) := by
       intro A B h t f; subst h; rfl
     exact hgen _ _ (eraseReturnNested_guardDerefMut τ hnb ht_hb ht_cr name) _ _
   rw [hcore_eq]
   dsimp only [guardDerefMutCore]
-  rw [ITree.bind_assoc, wpWith_bind_eq]
+  rw [ITree.bind_assoc, wpWithFail_bind_eq]
   iintro Hwp
   imod (wpWith_mutexguard_unpack hm'
       (SpecCall.mk "mutexguard" "mut_enter" [.adt "MutexGuard" (.prod (.nat x.1) (.nat x.2))]
@@ -2474,7 +2477,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   · ipureintro; exact hz_cur
   imod Hpost_enter with Hwp_ret
   irevert Hwp_ret
-  rw [ITree.bind_ret, wpWith_ret]
+  rw [ITree.bind_ret, wpWithFail_ret]
   iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
@@ -2631,7 +2634,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       unfold LLBCSharp.IrisWP.ConcreteAbsInterpOuterNestedG
       isplit
       · iintro %hfalse; exact absurd hfalse Bool.false_ne_true
-      · iintro %loanHVs %nestedIns %Φ_panic %Ψ %hlen_lh Hwp_b Hloan_in _Hpmut _Hshr _Hpshr
+      · iintro %loanHVs %nestedIns %Φ_fail %Ψ %hlen_lh Hwp_b Hloan_in _Hpmut _Hshr _Hpshr
         obtain ⟨hv_new, rfl⟩ := UnsafeAutomation.list_exists_1_of_len_eq (by simpa using hlen_lh)
         have hnis_empty : ∀ (x_ni : LLBC.Val × LLBCSharp.IrisWP.ShrList)
             (xs_ni : List (LLBC.Val × LLBCSharp.IrisWP.ShrList)),
@@ -2662,8 +2665,8 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
               LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_assoc]
             congr 1; funext _; rw [ITree.bind_ret]; rfl
           irevert Hwp_b
-          unfold wpMWith
-          rw [hb1, wpWith_bind_eq]
+          unfold wpMWithFail
+          rw [hb1, wpWithFail_bind_eq]
           iintro Hwp_b
           imod (wpWith_mutexguard_unpack hm'
               (SpecCall.mk "mutexguard" "mut_exit"
@@ -2677,7 +2680,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             Hmg_g Hmg_cli with ⟨Hmg_g', Hmg_cli'⟩
           ispecialize Hpost_exit $$ %() Hmg_cli'
           imod Hpost_exit with Hwp_ret_b
-          irevert Hwp_ret_b; rw [wpWith_ret]; iintro Hfupd_Ψ
+          irevert Hwp_ret_b; rw [wpWithFail_ret]; iintro Hfupd_Ψ
           imod Hfupd_Ψ with HΨ_b
           irevert Hmut_new; unfold LLBC.Iris.mutLoanTok
           iintro ⟨%a_v, #Haddr_v, Hcells_v⟩
@@ -2842,7 +2845,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             dsimp only [v_back0_pipe, bp_lean]
             rw [show ([] : List DataVal) = LLBCSharp.toDataTupleD [] () from rfl,
               LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_ret]
-          irevert Hwp_p; unfold wpMWith; rw [hbp, wpWith_ret]; iintro Hfupd_Ψ
+          irevert Hwp_p; unfold wpMWithFail; rw [hbp, wpWithFail_ret]; iintro Hfupd_Ψ
           imod Hfupd_Ψ with HΨ_p
           dsimp only [LLBCSharp.IrisWP.concretePendingProjInputs, LLBCSharp.giveBackDataTy?,
             List.take, List.drop]
@@ -2884,7 +2887,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             dsimp only [v_back0_main, bm_lean]
             rw [show ([] : List DataVal) = LLBCSharp.toDataTupleD [] () from rfl,
               LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_ret]
-          irevert Hwp_m; unfold wpMWith; rw [hbm, wpWith_ret]; iintro Hfupd_Ψ
+          irevert Hwp_m; unfold wpMWithFail; rw [hbm, wpWithFail_ret]; iintro Hfupd_Ψ
           imod Hfupd_Ψ with HΨ_m
           imodintro
           iexists []
@@ -3044,9 +3047,9 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
         LLBCSharp.EraseReturn (E := SpecE) (guardDerefSigOf τ name).toSymbolicStub := by
       rw [LLBCSharp.EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false hno_mut_sig]
       simp [guardDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [guardDerefCore]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_mutexguard_unpack hm'
         (SpecCall.mk "mutexguard" "deref" [.adt "MutexGuard" (.prod (.nat x.1) (.nat x.2))]
@@ -3082,7 +3085,7 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     · isplitl []; · ipureintro; exact hz_cur
       · iexact Hmg_cli
     imod Hpost_deref with Hwp_ret
-    irevert Hwp_ret; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hwp_ret; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     iapply LLBC.Iris.lwp_of_wp
@@ -3227,13 +3230,13 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           imodintro
           isplitl [Hbag_out]; · iexact Hbag_out
           · unfold LLBCSharp.IrisWP.concreteProjShr; exact BI.true_intro
-        · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u ⟨_, _, Hbag_in, _⟩
+        · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u ⟨_, _, Hbag_in, _⟩
           have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
           subst hnil
           irevert Hwp_u
           dsimp only [LLBCSharp.IrisWP.unitBackITree]
-          unfold wpMWith
-          rw [wpWith_ret]
+          unfold wpMWithFail
+          rw [wpWithFail_ret]
           iintro Hfupd_Ψ; imod Hfupd_Ψ with HΨ_u
           imod h_reclaim $$ Hbag_in with Hbag_out
           imodintro
@@ -3257,13 +3260,13 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
         · iintro _ _; imodintro
           isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
           · unfold LLBCSharp.IrisWP.concreteProjShr; exact BI.true_intro
-        · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u _
+        · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u _
           have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
           subst hnil
           irevert Hwp_u
           dsimp only [LLBCSharp.IrisWP.unitBackITree]
-          unfold wpMWith
-          rw [wpWith_ret]
+          unfold wpMWithFail
+          rw [wpWithFail_ret]
           iintro Hfupd_Ψ; imod Hfupd_Ψ with HΨ_u; imodintro
           iexists []; isplitl []; · ipureintro; rfl
           iframe HΨ_u

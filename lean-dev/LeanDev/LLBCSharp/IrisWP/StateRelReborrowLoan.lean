@@ -421,8 +421,8 @@ theorem rblg_newAbs_entry {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMa
   subst hnil
   iexists []
   isplitl []
-  · ipureintro; exact ⟨by rw [hnb']; rfl, fun Φ_panic Ψ => by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]⟩
+  · ipureintro; exact ⟨by rw [hnb']; rfl, fun Φ_fail Ψ => by
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]⟩
   iintro %ls_in ⟨%hls_in, %hcov_in⟩ _ Hbag _
   icases (shrTokBag_add γt L S (FracMap.single ℓ₀ r) Gk ls_in).mp $$ Hbag with ⟨H0, HG⟩
   have hmem : ℓ₀ ∈ ls_in := hcov_in ℓ₀ (by

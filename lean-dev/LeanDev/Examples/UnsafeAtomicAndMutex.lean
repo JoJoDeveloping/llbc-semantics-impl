@@ -593,8 +593,10 @@ private theorem wp_with_lock_bump_step {hlc : HasLC} {GF : BundledGFunctors}
         (mutexWithLockExtern .int [] .int .int "bump_locked" "mutex_with_lock_bump"
             (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpLockedDecl) bump_locked)
           |>.fSem [.adt "Mutex" (.nat mid), .lit (.int delta)])
-        (fun (hv_ret, _) =>
-          iprop(⌜hv_ret = .lit (.int (cur + delta))⌝ ∗ mutexModel mid (.lit (.int (cur + delta))))) := by
+        (fun
+          | .inl (hv_ret, _) =>
+            iprop(⌜hv_ret = .lit (.int (cur + delta))⌝ ∗ mutexModel mid (.lit (.int (cur + delta))))
+          | .inr _ => iprop(False)) := by
   iintro Hmod
   dsimp only [mutexWithLockExtern, mutexWithLockSem]
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
@@ -617,7 +619,8 @@ private theorem wp_with_lock_bump_step {hlc : HasLC} {GF : BundledGFunctors}
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpLockedDecl) bump_locked)
         [LLBC.toDataValD .int cur, .lit (.int delta)] =
       ITree.bind (bump_locked (cur, delta))
-        (fun res => .ret (.lit (.int res.1), [fun _ => ITree.bind (res.2 ()) (fun v' => .ret [.lit (.int v')])])) :=
+        (fun res => .ret (.inl (.lit (.int res.1),
+          [fun _ => ITree.bind (res.2 ()) (fun v' => .ret [.lit (.int v')])]))) :=
     rfl
   rw [hwrap, ITree.bind_assoc]
   iapply LeanDev.ITree.Iris.wpWith_bind

@@ -271,10 +271,12 @@ theorem mainIdMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) :
 def mainSwapMutPairProg : LLBCSharp.Prog :=
   SafeProg.toSymbolicProg [swapMutPairSafeDecl, SafeFunDecl.ofDecl mainSwapMutPairDecl]
 
+set_option maxRecDepth 2048 in
 def mainSwapMutPairSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
   (synthesizeFunSemITree? noPol mainSwapMutPairProg fnEnv
     (SafeFunDecl.ofDecl mainSwapMutPairDecl).toSymbolicFunDecl 200).get rfl
 
+set_option maxRecDepth 2048 in
 theorem mainSwapMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) :
     BorrowChecksSafeNested mainSwapMutPairProg fnEnv
       (SafeFunDecl.ofDecl mainSwapMutPairDecl).toSymbolicFunDecl (mainSwapMutPairSem fnEnv) :=
@@ -295,10 +297,12 @@ theorem mainChooseMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) 
 def mainFMut2MutPairProg : LLBCSharp.Prog :=
   SafeProg.toSymbolicProg [fMut2MutPairSafeDecl, SafeFunDecl.ofDecl mainFMut2MutPairDecl]
 
+set_option maxRecDepth 2048 in
 def mainFMut2MutPairSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
   (synthesizeFunSemITree? noPol mainFMut2MutPairProg fnEnv
     (SafeFunDecl.ofDecl mainFMut2MutPairDecl).toSymbolicFunDecl 200).get rfl
 
+set_option maxRecDepth 2048 in
 theorem mainFMut2MutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) :
     BorrowChecksSafeNested mainFMut2MutPairProg fnEnv
       (SafeFunDecl.ofDecl mainFMut2MutPairDecl).toSymbolicFunDecl (mainFMut2MutPairSem fnEnv) :=

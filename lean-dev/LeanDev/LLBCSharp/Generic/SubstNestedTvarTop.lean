@@ -425,8 +425,8 @@ def SymEvalStmtGen.validNested2 {tps : List TyParamDecl} {gprog : GProg} {gexter
   | _, _, _, .output _ _ => True
   | _, _, _, .assign hrv hupd _ =>
     hrv.validNested2 outerLoanOf θ ∧ hrv.MoveTyEq ∧ hupd.hole.insideAbs = false
-  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .brk _ _ | _, _, _, .cont _ _ => True
-  | _, _, _, .callSymbolic .. => False
+  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .abort _ | _, _, _, .brk _ _ | _, _, _, .cont _ _ => True
+  | _, _, _, .callSymbolic .. | _, _, _, .callSymbolicWithPanic .. => False
   | _, _, _, .postReorg (S₀ := S₀) he hreorg hback =>
     he.validNested2 outerLoanOf reorgHint relHint θ ∧
     (∀ (i : Nat) (hi : i < S₀.length),
@@ -468,7 +468,7 @@ noncomputable def synthSymEvalStmtGenITreeNested2 {E : Effect} {R : Type}
   | _, _, _, .reorg hreorg heval, ks =>
     lowerReorgGenContNested2 hreorg
       (synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval ks)
-  | _, _, _, .skip _, ks => ks.headD (fun _ => ITree.panic)
+  | _, _, _, .skip _, ks => ks.headD (fun _ => ITree.ub)
   | _, _, _, .seq heval₀ hcont, ks =>
     let K₀ := synthSymEvalContGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ hcont ks
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval₀ K₀
@@ -476,33 +476,34 @@ noncomputable def synthSymEvalStmtGenITreeNested2 {E : Effect} {R : Type}
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval ks
   | _, _, _, .ifFalse _ heval, ks =>
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval ks
-  | _, _, _, .ifSymbolic .., _ => fun _ => ITree.panic
+  | _, _, _, .ifSymbolic .., _ => fun _ => ITree.ub
   | _, _, _, .matchSumLeft _ _ heval, ks =>
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval ks
   | _, _, _, .matchSumRight _ _ heval, ks =>
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval ks
-  | _, _, _, .output _ _, ks => ks.headD (fun _ => ITree.panic)
+  | _, _, _, .output _ _, ks => ks.headD (fun _ => ITree.ub)
   | Ω, _, _, .assign (p := p) (rv := rv) (v := v) (v_p := v_p) (u := u) _ _ _, ks =>
     LLBCSharp.applyAssignITree (substGStateNested2 outerLoanOf tps θ Ω)
       (substGPlaceSym θ p) (substGRvalSym θ rv)
       (substGValNested2 outerLoanOf θ v) (substGValNested2 outerLoanOf θ v_p) u
-      (ks.headD (fun _ => ITree.panic))
-  | _, _, _, .ret _, ks => ks.headD (fun _ => ITree.panic)
-  | _, _, _, .panic _, _ => fun _ => ITree.panic
-  | _, _, _, .brk _ _, ks => ks.headD (fun _ => ITree.panic)
-  | _, _, _, .cont _ _, ks => ks.headD (fun _ => ITree.panic)
-  | _, _, _, .callSymbolic .., _ => fun _ => ITree.panic
+      (ks.headD (fun _ => ITree.ub))
+  | _, _, _, .ret _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .panic _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .abort _, _ => fun _ => ITree.abort
+  | _, _, _, .brk _ _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .cont _ _, ks => ks.headD (fun _ => ITree.ub)
+  | _, _, _, .callSymbolic .., _ | _, _, _, .callSymbolicWithPanic .., _ => fun _ => ITree.ub
   | _, _, _, .postReorg (S₀ := S₀) heval hreorg _, ks =>
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval K₀
   | _, _, _, .join (S₀ := S₀) heval hjoin _, ks =>
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval K₀
-  | _, _, _, .postSplitPendingAndClear .., _ => fun _ => ITree.panic
+  | _, _, _, .postSplitPendingAndClear .., _ => fun _ => ITree.ub
 
 /-- Synthesize concrete ITree continuations for a `SymEvalContGen` derivation under
     2-tier nested `tvar` lowering. -/
@@ -522,7 +523,7 @@ noncomputable def synthSymEvalContGenITreeNested2 {E : Effect} {R : Type}
       hrest (ks.drop S₁.length)
     k_unit :: K₀_rest
   | _, _, _, .consOther _ hrest, ks =>
-    ks.headD (fun _ => ITree.panic) ::
+    ks.headD (fun _ => ITree.ub) ::
       synthSymEvalContGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ
         hrest (ks.drop 1)
 end
@@ -640,8 +641,10 @@ theorem symEvalStmtGen_preserves_invariants_n2
       stateRelGen_preserves_invariants_n2 w.2.2.2 (hval.2.2 q hq)
         hinv_w.1 hinv_w.2.1 hinv_w.2.2.1
     exact ⟨hvs_q, hdisj_q, hnodup_q, habs_q.trans hinv_w.2.2.2⟩
+  | _, _, _, .abort _, _, _, _, _, _, hp => by cases hp
   | _, _, _, .ifSymbolic .., hval, _, _, _, _, _
   | _, _, _, .callSymbolic .., hval, _, _, _, _, _
+  | _, _, _, .callSymbolicWithPanic .., hval, _, _, _, _, _
   | _, _, _, .postSplitPendingAndClear .., hval, _, _, _, _, _ => by cases hval
 
 theorem symEvalContGen_preserves_invariants_n2
@@ -811,9 +814,9 @@ private theorem symEvalStmtGen_output_taintOk {E : Effect} {R : Type}
     ∃ h_c : LLBCSharp.SymEvalStmtITree prog fnEnv (substGStateNested2 outerLoanOf tps θ Ω)
         (substGStmtSym θ (.output p))
         [(LLBCSharp.Outcome.unit, substGStateNested2 outerLoanOf tps θ Ω)] ks
-        (ks.headD (fun _ => ITree.panic)),
+        (ks.headD (fun _ => ITree.ub)),
       SymEvalStmtTaintOk ids true h_c := by
-  rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+  rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
   have hread_c := readPlaceGen_substNested2 outerLoanOf tps θ hvs hread
   have hcopy_c := copyValGen_substNested2 outerLoanOf hval hcopy
   refine ⟨LLBCSharp.SymEvalStmtITree.output hread_c hcopy_c, ?_⟩
@@ -839,9 +842,9 @@ private theorem symEvalStmtGen_assign_taintOk {E : Effect} {R : Type}
         (LLBCSharp.applyAssignITree (substGStateNested2 outerLoanOf tps θ Ω)
           (substGPlaceSym θ p) (substGRvalSym θ rv)
           (substGValNested2 outerLoanOf θ v) (substGValNested2 outerLoanOf θ v_p) u
-          (ks.headD (fun _ => ITree.panic))),
+          (ks.headD (fun _ => ITree.ub))),
       SymEvalStmtTaintOk ids true h_c := by
-  rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+  rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
   have hrv_c := (evalRvalGen_substNested2 outerLoanOf hval hrv hvs hv_rv).1
   have htys_rv :=
     (evalRvalGen_envTypesPreservedStrong_n2 outerLoanOf tps θ hrv hvs hv_rv hv_mt).to_envTypesPreserved
@@ -888,7 +891,7 @@ private theorem symEvalStmtGen_postReorg_taintOk {E : Effect} {R : Type}
     (K₀ : List (LLBCSharp.ContITree E R))
     (hK₀ : K₀ = (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))
+      lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))
     (hv_reorg : ∀ (i : Nat) (hi : i < S₀.length),
       (pickReorgBranch reorgHint (hreorg (S₀[i]'hi) (List.getElem_mem hi))).2.2.isReflTrans = true)
     (hv_back : ∀ q (hq : q ∈ S),
@@ -906,7 +909,7 @@ private theorem symEvalStmtGen_postReorg_taintOk {E : Effect} {R : Type}
   have hlen₀ : (S₀.map fun p => (p.1, substGStateNested2 outerLoanOf tps θ p.2)).length =
       ((List.finRange S₀.length).map fun i =>
         let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-        lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))).length := by simp
+        lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))).length := by simp
   have hlen_c : (S.map fun p => (p.1, substGStateNested2 outerLoanOf tps θ p.2)).length = ks.length := by
     simp [hlen]
   have hreorg_c : ∀ (i : Nat) (hi : i < (S₀.map fun p => (p.1, substGStateNested2 outerLoanOf tps θ p.2)).length),
@@ -919,18 +922,18 @@ private theorem symEvalStmtGen_postReorg_taintOk {E : Effect} {R : Type}
           (ks[j]'(by simp only [List.length_map] at hj; omega))
           (((List.finRange S₀.length).map fun i =>
             let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-            lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))[i]'(by
+            lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))[i]'(by
               simp only [List.length_map] at hi; simp [hi])) := by
     intro i hi
     have hi₀ : i < S₀.length := by simpa using hi
     let w := pickReorgBranch reorgHint (hreorg (S₀[i]'hi₀) (List.getElem_mem hi₀))
     have hw_lt : w.1.1 < S.length := w.1.2
-    have hget_ks : ks.getD w.1.1 (fun _ => ITree.panic) = ks[w.1.1]'(by omega) := by
+    have hget_ks : ks.getD w.1.1 (fun _ => ITree.ub) = ks[w.1.1]'(by omega) := by
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : w.1.1 < ks.length)]; rfl
     have hr := reorgGen_substNested2 outerLoanOf tps θ w.2.2 (hv_reorg i hi₀) (ks[w.1.1]'(by omega))
     have hget_K₀ : ((List.finRange S₀.length).map fun i =>
         let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-        lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))[i]'(by simp [hi₀]) =
+        lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))[i]'(by simp [hi₀]) =
         lowerReorgGenContNested2 w.2.2 (ks[w.1.1]'(by omega)) := by
       rw [List.getElem_map, List.getElem_finRange]
       exact congrArg (lowerReorgGenContNested2 w.2.2) hget_ks
@@ -949,7 +952,7 @@ private theorem symEvalStmtGen_postReorg_taintOk {E : Effect} {R : Type}
     have hp_eq : (r', w.1.2) = w.1 := Prod.ext w.2.2.1.down.symm rfl
     have hp_mem : (r', w.1.2) ∈ S₀ := hp_eq ▸ w.2.1.down
     have hr := reorgGen_substNested2 (E := E) (R := R) outerLoanOf tps θ w.2.2.2
-      (hv_back (r', Ω₁) hq_mem) (fun _ => ITree.panic)
+      (hv_back (r', Ω₁) hq_mem) (fun _ => ITree.ub)
     exact ⟨substGStateNested2 outerLoanOf tps θ w.1.2, _, _,
       List.mem_map.mpr ⟨(r', w.1.2), hp_mem, rfl⟩, hr⟩
   exact ⟨LLBCSharp.SymEvalStmtITree.postReorg he_c hlen₀ hlen_c hreorg_c hback_c,
@@ -969,7 +972,7 @@ private theorem symEvalStmtGen_join_taintOk {E : Effect} {R : Type}
     (K₀ : List (LLBCSharp.ContITree E R))
     (hK₀ : K₀ = (List.finRange S₀.length).map fun i =>
       let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))
+      synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))
     (hinv₀ : ∀ p ∈ S₀, ValidAbsShapeNested2 tps p.2 ∧ ExplicitLoansDisjoint outerLoanOf p.2 ∧
       ImplicitProjSymsNodup p.2)
     (hv_join : ∀ (i : Nat) (hi : i < S₀.length),
@@ -996,7 +999,7 @@ private theorem symEvalStmtGen_join_taintOk {E : Effect} {R : Type}
             (ks[j]'(by simp only [List.length_map] at hj; omega))
             (((List.finRange S₀.length).map fun i =>
               let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-              synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))[i]'(by
+              synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))[i]'(by
                 simp only [List.length_map] at hi; simp [hi])),
           StateRelTaintOk ids true hrel := by
     intro i hi
@@ -1006,11 +1009,11 @@ private theorem symEvalStmtGen_join_taintOk {E : Effect} {R : Type}
     have hinv_i := hinv₀ (S₀[i]'hi₀) (List.getElem_mem hi₀)
     obtain ⟨hsr, hsr_ok⟩ := stateRelGen_substNested2_taintOk outerLoanOf hinj hval w.2.2
       (hv_join i hi₀) hinv_i.1 hinv_i.2.1 hinv_i.2.2 (ks[w.1.1]'(by omega)) ids
-    have hget_ks : ks.getD w.1.1 (fun _ => ITree.panic) = ks[w.1.1]'(by omega) := by
+    have hget_ks : ks.getD w.1.1 (fun _ => ITree.ub) = ks[w.1.1]'(by omega) := by
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : w.1.1 < ks.length)]; rfl
     have hget_K₀ : ((List.finRange S₀.length).map fun i =>
         let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-        synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))[i]'(by simp [hi₀]) =
+        synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))[i]'(by simp [hi₀]) =
         synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks[w.1.1]'(by omega)) := by
       rw [List.getElem_map, List.getElem_finRange]
       exact congrArg (synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2) hget_ks
@@ -1030,13 +1033,13 @@ private theorem symEvalStmtGen_join_taintOk {E : Effect} {R : Type}
     have hp_mem : (r', w.1.2) ∈ S₀ := hp_eq ▸ w.2.1.down
     have hinv_p := hinv₀ w.1 w.2.1.down
     obtain ⟨hsr, hsr_ok⟩ := stateRelGen_substNested2_taintOk outerLoanOf hinj hval w.2.2.2
-      (hv_back (r', Ω₁) hq_mem) hinv_p.1 hinv_p.2.1 hinv_p.2.2 (fun _ => ITree.panic) ids
+      (hv_back (r', Ω₁) hq_mem) hinv_p.1 hinv_p.2.1 hinv_p.2.2 (fun _ => ITree.ub) ids
     exact ⟨substGStateNested2 outerLoanOf tps θ w.1.2, _, _,
       List.mem_map.mpr ⟨(r', w.1.2), hp_mem, rfl⟩, hsr, hsr_ok⟩
   have hlen₀ : (S₀.map fun p => (p.1, substGStateNested2 outerLoanOf tps θ p.2)).length =
       ((List.finRange S₀.length).map fun i =>
         let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-        synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))).length := by simp
+        synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))).length := by simp
   have hlen_c : (S.map fun p => (p.1, substGStateNested2 outerLoanOf tps θ p.2)).length = ks.length := by
     simp [hlen]
   have hjoin_c : ∀ (i : Nat) (hi : i < (S₀.map fun p => (p.1, substGStateNested2 outerLoanOf tps θ p.2)).length),
@@ -1049,7 +1052,7 @@ private theorem symEvalStmtGen_join_taintOk {E : Effect} {R : Type}
           (ks[j]'(by simp only [List.length_map] at hj; omega))
           (((List.finRange S₀.length).map fun i =>
             let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-            synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic)))[i]'(by
+            synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub)))[i]'(by
               simp only [List.length_map] at hi; simp [hi])) := fun i hi =>
     let h := hjoin_ok i hi; ⟨h.choose, h.choose_spec.1, h.choose_spec.2.1, h.choose_spec.2.2.choose⟩
   have hback_c : ∀ (r : LLBCSharp.Outcome) (Ω₁_c : LLBCSharp.State),
@@ -1092,7 +1095,7 @@ theorem symEvalStmtGen_substNested2_taintOk {E : Effect} {R : Type}
       prog fnEnv θ hval ids heval ks hlen hv.2 hvs₁ hdisj₁ hnodup₁
     exact symEvalStmtGen_reorg_taintOk outerLoanOf θ ids ks hreorg hv.1 he_c hok_c
   | Ω, _, _, .skip _, ks, hlen, _, _, _, _ => by
-    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
     exact ⟨LLBCSharp.SymEvalStmtITree.skip _ _, .skip _ _⟩
   | _, _, _, .seq heval₀ hcont, ks, hlen, hv, hvs, hdisj, hnodup => by
     have hinv₀ := symEvalStmtGen_preserves_invariants_n2 outerLoanOf reorgHint relHint θ
@@ -1131,21 +1134,25 @@ theorem symEvalStmtGen_substNested2_taintOk {E : Effect} {R : Type}
     symEvalStmtGen_assign_taintOk outerLoanOf θ hval ids hrv hupd hfresh hv.1 hv.2.1 hv.2.2
       hvs hdisj hnodup ks (by simpa using hlen)
   | _, _, _, .ret _, ks, hlen, _, _, _, _ => by
-    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
     exact ⟨LLBCSharp.SymEvalStmtITree.ret _ _, .ret _ _⟩
   | _, _, _, .panic _, ks, hlen, _, _, _, _ => by
-    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
     exact ⟨LLBCSharp.SymEvalStmtITree.panic _ _, .panic _ _⟩
+  | _, _, _, .abort _, ks, hlen, _, _, _, _ => by
+    cases ks with
+    | nil => exact ⟨LLBCSharp.SymEvalStmtITree.abort _, .abort _⟩
+    | cons _ _ => simp at hlen
   | _, _, _, .brk _ i, ks, hlen, _, _, _, _ => by
-    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
     exact ⟨LLBCSharp.SymEvalStmtITree.brk _ i _, .brk _ i _⟩
   | _, _, _, .cont _ i, ks, hlen, _, _, _, _ => by
-    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.panic) hlen]
+    rw [← list_eq_singleton_headD_n2 ks (fun _ => ITree.ub) hlen]
     exact ⟨LLBCSharp.SymEvalStmtITree.cont _ i _, .cont _ i _⟩
   | _, _, _, .postReorg (S₀ := S₀) heval hreorg hback, ks, hlen, hv, hvs, hdisj, hnodup => by
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickReorgBranch reorgHint (hreorg (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      lowerReorgGenContNested2 w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     obtain ⟨he_c, hok_c⟩ := symEvalStmtGen_substNested2_taintOk outerLoanOf hinj
       reorgHint relHint prog fnEnv θ hval ids heval K₀ (by simp [K₀]) hv.1 hvs hdisj hnodup
     exact symEvalStmtGen_postReorg_taintOk outerLoanOf reorgHint θ ids hreorg hback ks hlen
@@ -1153,7 +1160,7 @@ theorem symEvalStmtGen_substNested2_taintOk {E : Effect} {R : Type}
   | _, _, _, .join (S₀ := S₀) heval hjoin hback, ks, hlen, hv, hvs, hdisj, hnodup => by
     let K₀ := (List.finRange S₀.length).map fun i =>
       let w := pickRelBranch relHint (hjoin (S₀[i.1]'i.2) (List.getElem_mem i.2))
-      synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.panic))
+      synthStateRelGenITreeNested2 outerLoanOf tps θ w.2.2 (ks.getD w.1.1 (fun _ => ITree.ub))
     obtain ⟨he_c, hok_c⟩ := symEvalStmtGen_substNested2_taintOk outerLoanOf hinj
       reorgHint relHint prog fnEnv θ hval ids heval K₀ (by simp [K₀]) hv.1 hvs hdisj hnodup
     have hinv₀ := symEvalStmtGen_preserves_invariants_n2 outerLoanOf reorgHint relHint θ
@@ -1162,6 +1169,7 @@ theorem symEvalStmtGen_substNested2_taintOk {E : Effect} {R : Type}
       K₀ rfl (fun p hp => let h := hinv₀ p hp; ⟨h.1, h.2.1, h.2.2.1⟩) hv.2.1 hv.2.2 he_c hok_c
   | _, _, _, .ifSymbolic .., _, _, hv, _, _, _
   | _, _, _, .callSymbolic .., _, _, hv, _, _, _
+  | _, _, _, .callSymbolicWithPanic .., _, _, hv, _, _, _
   | _, _, _, .postSplitPendingAndClear .., _, _, hv, _, _, _ => by cases hv
 
 theorem symEvalContGen_substNested2_taintOk {E : Effect} {R : Type}
@@ -1287,7 +1295,7 @@ private theorem val_expandShrLoans_map_taintAbsOf_n2 (ids : List LLBCSharp.AbsId
 
 private theorem initSymWrapITree_taintAbsIds_n2 {E : Effect} (ids : List LLBCSharp.AbsId) (b : Bool)
     (fd : LLBCSharp.FunDecl) (paramVals : List LLBCSharp.Val) (Ω₀ : LLBCSharp.State)
-    (e_body : LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :
+    (e_body : LLBCSharp.ContITree E (LLBCSharp.FnOutcome E)) :
     LLBCSharp.initSymWrapITree fd ((taintAbsIds ids b Ω₀).abs.map LLBCSharp.RegionAbs.absId)
         paramVals (taintAbsIds ids b Ω₀).abs e_body =
       LLBCSharp.initSymWrapITree fd (Ω₀.abs.map LLBCSharp.RegionAbs.absId) paramVals Ω₀.abs e_body := by
@@ -1295,7 +1303,7 @@ private theorem initSymWrapITree_taintAbsIds_n2 {E : Effect} (ids : List LLBCSha
   · rfl
   · funext argVals
     have hfold : ∀ (l : List (LLBCSharp.Val × LLBCSharp.DataVal))
-        (k : LLBCSharp.ContITree E (LLBCSharp.FnRetData E)),
+        (k : LLBCSharp.ContITree E (LLBCSharp.FnOutcome E)),
         l.foldr (fun x acc =>
           LLBCSharp.bindValSymsValITree (x.1.expandShrLoans (Ω₀.abs.map (taintAbsOf ids true))) x.2 acc) k =
         l.foldr (fun x acc =>
@@ -1381,6 +1389,22 @@ private theorem finalContNestedITree_taintAbsIds_n2 {E : Effect}
   simp only [LLBCSharp.finalContNestedITree, LLBCSharp.adaptFinalBacksNested,
     adaptFinalBacksNestedAux_taintAbsIds_n2]
 
+private theorem finalContNestedPanicITree_taintAbsIds_n2 {E : Effect}
+    (ids : List LLBCSharp.AbsId) (b : Bool) (fd : LLBCSharp.FunDecl) (Ω₀ Ω₁ : LLBCSharp.State) :
+    LLBCSharp.finalContNestedPanicITree (E := E) fd
+        (((taintAbsIds ids b Ω₀).abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
+        (taintAbsIds ids b Ω₁) =
+      LLBCSharp.finalContNestedPanicITree (E := E) fd
+        ((Ω₀.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId) Ω₁ := by
+  simp only [nonStaticAbsIds_taintAbsIds, finalContNestedPanicITree_taintAbsIds_right]
+
+def finalPanicSymRelOfNested2 {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {Ω₀ Ω' Ω₁_p : GState} :
+    FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p → StateRelGen gfd.tyParams Ω' Ω₁_p
+  | .mk (hrel := hrel) .. => hrel
+
 /-- Return values and projection maps of `FinalSymGen` avoid loans in the image of `outerLoanOf`. -/
 def FinalSymGen.noOuterLoanRet (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
     {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
@@ -1401,13 +1425,32 @@ def GenDerivNested2ExitValid {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) : Prop :=
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧ Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧ Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))) : Prop :=
   ∀ p, ∀ (hp : p ∈ S) (hret : p.1 = .ret),
     let w := pickFinalRet finalHint hexit hp hret
     finMainImpIds w.2 = initMainImpIds hinit ∧
     (finalSymRelOf w.2).validNested2 gfd.tyParams θ ∧
     w.2.noOuterLoanRet outerLoanOf
+
+/-- Panic-exit concrete validity conditions for Stage 1b 2-tier nested `tvar` lowering. -/
+def GenDerivNested2PanicExitValid {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {paramVals : List GVal} {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)}
+    (finalPanicHint : FinalPanicHint gfd absIds A_ext P_ext M_ext Ω₀)
+    (θ : TySubst)
+    (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧ Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧ Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))) : Prop :=
+  ∀ p, ∀ (hp : p ∈ S) (hpan : p.1 = .panic),
+    let wp := pickFinalPanic finalPanicHint hexit hp hpan
+    finPanicMainImpIds wp.2 = initMainImpIds hinit ∧
+    (finalPanicSymRelOfNested2 wp.2).validNested2 gfd.tyParams θ ∧
+    (∀ ρ ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegions,
+      (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTysPanicFor ρ = [])
 
 /-- Synthesize Stage 1b exit continuations for 2-tier nested `tvar` lowering. -/
 noncomputable def synthExitContsNested2 {E : Effect} {gfd : GFunDecl}
@@ -1418,9 +1461,11 @@ noncomputable def synthExitContsNested2 {E : Effect} {gfd : GFunDecl}
     (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
-    (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) :
-    List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧ Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧ Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)))
+    (finalPanicHint : FinalPanicHint gfd absIds A_ext P_ext M_ext Ω₀ := fun _ => none) :
+    List (LLBCSharp.ContITree E (LLBCSharp.FnOutcome E)) :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let Ω₀_c := substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀
   let allAbsIds_c := (Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId
@@ -1431,7 +1476,12 @@ noncomputable def synthExitContsNested2 {E : Effect} {gfd : GFunDecl}
       synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalSymRelOf w.2)
         (LLBCSharp.finalContNestedITree fd allAbsIds_c
           (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))
-    | _ => fun _ => ITree.panic
+    | .panic =>
+      let wp := pickFinalPanic finalPanicHint hexit hp h
+      synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalPanicSymRelOfNested2 wp.2)
+        (LLBCSharp.finalContNestedPanicITree fd allAbsIds_c
+          (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1))
+    | _ => fun _ => ITree.ub
 
 /-- Synthesize the concrete ITree function semantics `FnSem E` for `(gfd, θ)` under
     Stage 1b 2-tier nested `tvar` lowering. -/
@@ -1441,11 +1491,12 @@ noncomputable def synthGenFnSemNested2 {E : Effect} {gprog : GProg} {gexterns : 
     (reorgHint : ReorgHint gfd.tyParams) (relHint : RelHint gfd.tyParams)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
     (d : GenDeriv gprog gexterns gfd)
-    (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of) :
+    (finalHint : FinalHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of)
+    (finalPanicHint : FinalPanicHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of := fun _ => none) :
     LLBCSharp.FnSem E :=
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let Ω₀_c := substGStateNested2 outerLoanOf gfd.tyParams θ d.Ω₀Of
-  let K_exit := synthExitContsNested2 outerLoanOf finalHint θ d.hexitOf
+  let K_exit := synthExitContsNested2 outerLoanOf finalHint θ d.hexitOf finalPanicHint
   let e_body := synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ d.hevalOf K_exit
   LLBCSharp.initSymWrapITree fd (Ω₀_c.abs.map LLBCSharp.RegionAbs.absId)
     (d.paramValsOf.map (substGValNested2 outerLoanOf θ)) Ω₀_c.abs e_body
@@ -1493,6 +1544,47 @@ private theorem finalSymGen_substNested2_of_noOuterLoan
   rw [← hres.1, hΩ₁_eq, hΩ'_eq, ← hΩ₀_eq] at hfin_s
   exact hfin_s
 
+private theorem finalSymGenPanic_substNested2_taint
+    (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
+    {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {paramVals : List GVal} {Ω₀ Ω' Ω₁_p : GState}
+    (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
+    (hfin : FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p)
+    {θ : TySubst} (hwf : FunDeclNested2SubstWF gfd θ)
+    (hmimp_eq : finPanicMainImpIds hfin = initMainImpIds hinit)
+    (hrem_panic : ∀ ρ ∈ (substGFunDecl θ gfd).toSymbolicFunDecl.nestedInnerRegions,
+      (substGFunDecl θ gfd).toSymbolicFunDecl.remSlotTysPanicFor ρ = [])
+    (hΩ₀_eq : taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀) =
+      taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀))
+    (hΩ'_eq : taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ Ω') =
+      taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω'))
+    (hΩ₁_eq : taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₁_p) =
+      taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₁_p)) :
+    LLBCSharp.FinalSymPanic (substGFunDecl θ gfd).toSymbolicFunDecl
+      (nested2AbsIds gfd θ absIds (initMainImpIds hinit))
+      (lowerNested2MainMap outerLoanOf gfd.tyParams θ A_ext M_ext)
+      (taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀))
+      (taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω'))
+      (taintAbsIds (List.map LLBCSharp.RegionAbs.absId
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₀).abs) true
+        (substGStateNested2 outerLoanOf gfd.tyParams θ Ω₁_p)) := by
+  have hres := finalSymGenPanic_substNested2 outerLoanOf hinit hfin hwf hmimp_eq hrem_panic
+  have hfin_s := hres.2
+  rw [← hres.1, hΩ₁_eq, hΩ'_eq, ← hΩ₀_eq] at hfin_s
+  exact hfin_s
+
 /-- Top-level Stage 1b `BorrowChecksSemNested` theorem for 2-tier nested `&mut` inside `T`. -/
 theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
     {gprog : GProg} {gexterns : List GFunSig} {gfd : GFunDecl}
@@ -1511,9 +1603,16 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
       intro _ _ hc
       dsimp only [GenDeriv.A_extOf] at hc
       (conv at hc => lhs; whnf)
-      cases hc) :
+      cases hc)
+    (finalPanicHint : FinalPanicHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of := fun _ => none)
+    (hexit_panic_v : GenDerivNested2PanicExitValid finalPanicHint θ d.hinitOf d.hexitOf := by
+      intro p hp hpan
+      dsimp only [GenDeriv.SOf] at hp hpan
+      (conv at hp => arg 1; whnf)
+      simp only [List.mem_singleton, List.mem_cons, List.not_mem_nil, or_false] at hp
+      first | (subst hp; cases hpan) | (rcases hp with rfl | rfl <;> cases hpan)) :
     LLBCSharp.BorrowChecksSemNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
-      (synthGenFnSemNested2 outerLoanOf reorgHint relHint prog fnEnv θ d finalHint) := by
+      (synthGenFnSemNested2 outerLoanOf reorgHint relHint prog fnEnv θ d finalHint finalPanicHint) := by
   have hwf_copy := hwf
   obtain ⟨hval, _, _, _, _, _, _, _, _, _,
     _, _, _, _, _, _, _, _, _, hout_imp, _⟩ := hwf_copy
@@ -1521,7 +1620,7 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
   rename_i absIds A_ext P_ext M_ext paramVals Ω₀ S
   dsimp only [GenDeriv.absIdsOf, GenDeriv.A_extOf, GenDeriv.P_extOf, GenDeriv.M_extOf,
     GenDeriv.paramValsOf, GenDeriv.Ω₀Of, GenDeriv.SOf, GenDeriv.hinitOf,
-    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint hdisj₀ hvalid hexit_v hfreshExtStatic ⊢
+    GenDeriv.hevalOf, GenDeriv.hexitOf] at finalHint finalPanicHint hdisj₀ hvalid hexit_v hexit_panic_v hfreshExtStatic ⊢
   let fd := (substGFunDecl θ gfd).toSymbolicFunDecl
   let absIds_c := nested2AbsIds gfd θ absIds (initMainImpIds hinit)
   let A_ext_c := lowerNested2MainMap outerLoanOf gfd.tyParams θ A_ext M_ext
@@ -1530,8 +1629,8 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
   let ids := Ω₀_c.abs.map LLBCSharp.RegionAbs.absId
   let Ω₀_t := taintAbsIds ids true Ω₀_c
   let S_t := S.map fun p => (p.1, taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ p.2))
-  let K_c : List (LLBCSharp.ContITree E (LLBCSharp.FnRetData E)) :=
-    synthExitContsNested2 outerLoanOf finalHint θ hexit
+  let K_c : List (LLBCSharp.ContITree E (LLBCSharp.FnOutcome E)) :=
+    synthExitContsNested2 outerLoanOf finalHint θ hexit finalPanicHint
   let e_body := synthSymEvalStmtGenITreeNested2 outerLoanOf reorgHint relHint prog fnEnv θ heval K_c
   have hlenK : K_c.length = S.length := by simp [K_c, synthExitContsNested2]
   have hlen_c : S_t.length = K_c.length := by simp [S_t, hlenK]
@@ -1557,9 +1656,42 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
     have hS_get : S_t[i]'hi =
         ((S[i]'hi_S).1, taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2)) := by
       simp [S_t]
-    rcases hexit (S[i]'hi_S) (List.getElem_mem hi_S) with hpan | ⟨_, hret, _⟩
+    rcases hexit (S[i]'hi_S) (List.getElem_mem hi_S) with ⟨_, hpan, _⟩ | ⟨_, hret, _⟩
     · left
-      refine ⟨taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2), ?_, ?_⟩
+      let wp := pickFinalPanic finalPanicHint hexit (List.getElem_mem hi_S) hpan
+      have hv_pan := hexit_panic_v (S[i]'hi_S) (List.getElem_mem hi_S) hpan
+      have hinv_exit := hinv_S (S[i]'hi_S) (List.getElem_mem hi_S)
+      have hinv_fin := stateRelGen_preserves_invariants_n2 (finalPanicSymRelOfNested2 wp.2) hv_pan.2.1
+        hinv_exit.1 hinv_exit.2.1 hinv_exit.2.2.1
+      have hΩ'_eq : taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2) =
+          taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2) := by
+        symm
+        apply taintAbsIds_eq_taintAllNoPureShr_of_subset
+        intro A hA
+        have hid : A.absId ∈ (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2).abs.map
+            LLBCSharp.RegionAbs.absId := List.mem_map_of_mem hA
+        simpa [ids, hinv_exit.2.2.2] using hid
+      have hΩ₁_eq : taintAllNoPureShr true (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1) =
+          taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1) := by
+        symm
+        apply taintAbsIds_eq_taintAllNoPureShr_of_subset
+        intro A hA
+        have hid : A.absId ∈ (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1).abs.map
+            LLBCSharp.RegionAbs.absId := List.mem_map_of_mem hA
+        rw [hinv_fin.2.2.2, hinv_exit.2.2.2] at hid
+        exact hid
+      have hfin_p := finalSymGenPanic_substNested2_taint outerLoanOf hinit wp.2 hwf hv_pan.1
+        hv_pan.2.2 hΩ₀_eq hΩ'_eq hΩ₁_eq
+      obtain ⟨hsr_raw, hsr_ok⟩ := stateRelGen_substNested2_taintOk outerLoanOf hinj hval
+        (finalPanicSymRelOfNested2 wp.2) hv_pan.2.1 hinv_exit.1 hinv_exit.2.1 hinv_exit.2.2.1
+        (LLBCSharp.finalContNestedPanicITree (E := E) fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
+          (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1)) ids
+      have hsr_taint := stateRelITree_cast_kr_n2
+        (finalContNestedPanicITree_taintAbsIds_n2 (E := E) ids true fd Ω₀_c
+          (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1))
+        (taintAbsIds_stateRelITree ids true hsr_ok)
+      refine ⟨taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ (S[i]'hi_S).2),
+        taintAbsIds ids true (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1), ?_, hfin_p, ?_⟩
       · rw [hS_get, hpan]
       · have hk0 : K_c[i]'(by omega) = (S.attach.map fun ⟨p, hp⟩ =>
             match h : p.1 with
@@ -1568,9 +1700,18 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
               synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalSymRelOf w.2)
                 (LLBCSharp.finalContNestedITree fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
                   (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))
-            | _ => fun _ => ITree.panic)[i]'(by simp [hi_S]) := rfl
+            | .panic =>
+              let wp := pickFinalPanic finalPanicHint hexit hp h
+              synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalPanicSymRelOfNested2 wp.2)
+                (LLBCSharp.finalContNestedPanicITree fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
+                  (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1))
+            | _ => fun _ => ITree.ub)[i]'(by simp [hi_S]) := rfl
         rw [hk0, List.getElem_map, List.getElem_attach]
-        simp [hpan]
+        dsimp only
+        split
+        · next hret' => cases hpan.symm.trans hret'
+        · exact hsr_taint
+        · next _ hne => exact absurd hpan hne
     · right
       let w := pickFinalRet finalHint hexit (List.getElem_mem hi_S) hret
       have hv_ex := hexit_v (S[i]'hi_S) (List.getElem_mem hi_S) hret
@@ -1614,12 +1755,18 @@ theorem borrowChecksSemNested_of_genDeriv_nested2_with {E : Effect}
               synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalSymRelOf w.2)
                 (LLBCSharp.finalContNestedITree fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
                   (substGStateNested2 outerLoanOf gfd.tyParams θ w.1))
-            | _ => fun _ => ITree.panic)[i]'(by simp [hi_S]) := rfl
+            | .panic =>
+              let wp := pickFinalPanic finalPanicHint hexit hp h
+              synthStateRelGenITreeNested2 outerLoanOf gfd.tyParams θ (finalPanicSymRelOfNested2 wp.2)
+                (LLBCSharp.finalContNestedPanicITree fd ((Ω₀_c.abs.filter (!·.isStatic)).map LLBCSharp.RegionAbs.absId)
+                  (substGStateNested2 outerLoanOf gfd.tyParams θ wp.1))
+            | _ => fun _ => ITree.ub)[i]'(by simp [hi_S]) := rfl
         rw [hk0, List.getElem_map, List.getElem_attach]
         dsimp only
         split
         · exact hsr_taint
-        · next hne => exact absurd hret hne
+        · next hpan' => cases hret.symm.trans hpan'
+        · next hne _ => exact absurd hret hne
 
 /-- Top-level `BorrowChecksSafeNested` theorem for Stage 1b 2-tier nested `&mut` inside `T`. -/
 theorem borrowChecksSafeNested_of_genDeriv_nested2_with {E : Effect}
@@ -1639,12 +1786,19 @@ theorem borrowChecksSafeNested_of_genDeriv_nested2_with {E : Effect}
       intro _ _ hc
       dsimp only [GenDeriv.A_extOf] at hc
       (conv at hc => lhs; whnf)
-      cases hc) :
+      cases hc)
+    (finalPanicHint : FinalPanicHint gfd d.absIdsOf d.A_extOf d.P_extOf d.M_extOf d.Ω₀Of := fun _ => none)
+    (hexit_panic_v : GenDerivNested2PanicExitValid finalPanicHint θ d.hinitOf d.hexitOf := by
+      intro p hp hpan
+      dsimp only [GenDeriv.SOf] at hp hpan
+      (conv at hp => arg 1; whnf)
+      simp only [List.mem_singleton, List.mem_cons, List.not_mem_nil, or_false] at hp
+      first | (subst hp; cases hpan) | (rcases hp with rfl | rfl <;> cases hpan)) :
     BorrowChecksSafeNested prog fnEnv (substGFunDecl θ gfd).toSymbolicFunDecl
-      (synthGenFnSemNested2 outerLoanOf reorgHint relHint prog fnEnv θ d finalHint) :=
+      (synthGenFnSemNested2 outerLoanOf reorgHint relHint prog fnEnv θ d finalHint finalPanicHint) :=
   borrowChecksSafeNested_of_nested_compiled
     (borrowChecksSemNested_of_genDeriv_nested2_with outerLoanOf reorgHint relHint prog fnEnv θ
-      hinj hwf d finalHint hdisj₀ hvalid hexit_v hfreshExtStatic)
+      hinj hwf d finalHint hdisj₀ hvalid hexit_v hfreshExtStatic finalPanicHint hexit_panic_v)
 
 end Nested2Top
 

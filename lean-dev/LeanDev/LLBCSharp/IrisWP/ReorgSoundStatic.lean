@@ -334,7 +334,7 @@ theorem NestedReorgBaseWF.preserves_dropStaticMut {Ω Ω' : State} {ρ : SemEnv 
     (hnoBor : τ.hasBorrows = Bool.false) (hnr : τ.noRawPtrRegions = Bool.true)
     (hupd : Ω.update h_bor (.bot (.refMut 0 v_plain.ty)) = some Ω') :
     NestedReorgBaseWF Ω' ρ := by
-  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .panic) (fun _ => .panic) :=
+  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .ub) (fun _ => .ub) :=
     .dropStaticMut hlook hnotInBor hnotInAbs hplain hA hstatic hloan hnoBor hnr hupd
   have hbase := dropStaticBor_preserves_baseWF hlook hnotInBor hnotInAbs hupd
   have hpwf' := PartialStateWF.of_baseWF_bundle hwf.wf hbase
@@ -578,7 +578,7 @@ theorem NestedReorgBaseWF.preserves_dropStaticLoanMut {Ω : State} {ρ : SemEnv 
     (huniq : Ω.UniqueAbsAt A.absId) :
     NestedReorgBaseWF (Ω.updateAbsVals A.absId (pre ++ suf)) ρ := by
   let Ω' := Ω.updateAbsVals A.absId (pre ++ suf)
-  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .panic) (fun _ => .panic) :=
+  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .ub) (fun _ => .ub) :=
     .dropStaticLoanMut hA hstatic hvals hnoBor hfreshLoan huniq
   have hbase := dropStaticLoanMut_preserves_baseWF hA hvals huniq
   have hpwf' := PartialStateWF.of_baseWF_bundle hwf.wf hbase
@@ -838,7 +838,7 @@ theorem NestedReorgBaseWF.preserves_freezeStatic {Ω Ω₁ : State} {ρ : SemEnv
     NestedReorgBaseWF (Ω₁.updateAbsVals A.absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf)) ρ := by
   let Ω' := Ω₁.updateAbsVals A.absId (pre ++ [.loanShr ℓ_s v_plain] ++ suf)
   have hplain : v_plain.isPlainVal = Bool.true := Val.isPlainVal_of_hasPlainTy hplainTy
-  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .panic) (fun _ => .panic) :=
+  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .ub) (fun _ => .ub) :=
     .freezeStatic hlook hnotInBor hnotInAbs hplainTy hupd hnoBorMut hA hstatic
       hvals hnoBor hnr huniq hfreshLeak hnoBorRes
   have hbase := freezeStatic_preserves_baseWF hlook hnotInBor hnotInAbs hplainTy hupd hA hvals huniq
@@ -1422,7 +1422,7 @@ theorem NestedReorgBaseWF.preserves_clearStaticAbs {Ω : State} {ρ : SemEnv Eff
     (huniq : Ω.UniqueAbsAt A.absId) :
     NestedReorgBaseWF (Ω.removeAbs A.absId) ρ := by
   let Ω' := Ω.removeAbs A.absId
-  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .panic) (fun _ => .panic) :=
+  have hreorg : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω' (fun _ => .ub) (fun _ => .ub) :=
     .clearStaticAbs hA hstatic hempty hwaits hnoWaiter huniq
   have hbase := clearStaticAbs_preserves_baseWF (Ω := Ω) A.absId
   have hpwf' := PartialStateWF.of_baseWF_bundle hwf.wf hbase

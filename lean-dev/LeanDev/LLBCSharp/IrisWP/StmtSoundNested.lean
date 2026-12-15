@@ -232,9 +232,9 @@ def ConcreteAbsInterpOuterNestedG (γt : LLBC.ThreadId) (E : CoPset)
         concreteProjShr γt r projShrOut ∗
         ([∗list] ρ_in ∈ waitingInners, outerChildEdgeShr r ρ_in)) ∧
      (∀ (loanHVs : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜loanHVs.length = loansIn.length + projMutIn.length⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back loanHVs) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back loanHVs) Ψ -∗
       absMutLoanInputsNested γt id loansIn (loanHVs.take loansIn.length) nestedIns -∗
       concreteProjMut γt r projMutIn (loanHVs.drop loansIn.length) -∗
       rawShrTokBag γt shrIn -∗
@@ -279,9 +279,9 @@ def ConcreteAbsInterpPipeG (γt : LLBC.ThreadId) (E : CoPset)
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ={E}=∗
         concretePendingProjShrOutputs γt E resLoan r pendingBorrowsOut ∗
         remAbsShr r) ∧
-     (∀ (pipeIns : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+     (∀ (pipeIns : List DataVal) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜pipeIns.length = nPendIn + nChild⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back pipeIns) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back pipeIns) Ψ -∗
       concretePendingProjInputs γt resBor r pendingLoansIn (pipeIns.take nPendIn) -∗
       concreteChildEdgesIn outerChildEdge r outerParents (pipeIns.drop nPendIn) -∗
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ={E}=∗
@@ -315,9 +315,9 @@ def ConcreteAbsInterpMainNestedG (γt : LLBC.ThreadId) (E : CoPset)
       remAbsShr r ={E}=∗
         rawShrTokBag γt shrOut ∗
         concreteProjShr γt r projShrOut) ∧
-     (∀ (mainIns : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+     (∀ (mainIns : List DataVal) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜mainIns.length = nInSlots + remTysLen⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back mainIns) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back mainIns) Ψ -∗
       absMutLoanInputs γt id loansIn (mainIns.take loansIn.length) -∗
       concreteProjMut γt r projMutIn ((mainIns.take nInSlots).drop loansIn.length) -∗
       remAbs r (mainIns.drop nInSlots) -∗
@@ -343,8 +343,8 @@ structure FunSpecIdxNested {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
   arg_hvs : List DataVal
   shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)
   hlen_pls : arg_pls.length = fd.params.length
-  Φ_panic : IProp GF
-  Ψ_itree : FnRetData Eff → IProp GF
+  Φ_fail : LeanDev.ITree.Iris.FailPost GF
+  Ψ_itree : FnOutcome Eff → IProp GF
 
 def funSpecFnNested {prog : Prog} (i : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog) :
     FunName :=
@@ -386,7 +386,7 @@ def funSpecPreNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog} (fnEnv : F
     ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
       ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) ∗
     rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-    ▷ LeanDev.ITree.Iris.wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree)
+    ▷ LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (f_sem i.arg_hvs) i.Ψ_itree)
 
 /-- Unified Stage 1a/1b/2b postcondition for `FunSpecIdxNested`:
     - Branch 1 (`isStage1aFlatSig`): Stage 1a `ConcreteAbsInterpProjG`/`ConcreteAbsInterpG`;
@@ -411,7 +411,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
           ShrTokMatch shrRets (llbcShrLeaves i.fd.retTy v_ret_llbc hv_ret)⌝ ∗
         LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
         rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-        (|={E}=> i.Ψ_itree (hv_ret, if hasMut then backHVs else [])) ∗
+        (|={E}=> i.Ψ_itree (.inl (hv_ret, if hasMut then backHVs else []))) ∗
         ([∗list] p ∈ i.fd.regions.zip (if hasMut then backHVs else i.fd.regions.map fun _ => unitBackITreeNested),
           if i.fd.hasProjSig then
             ConcreteAbsInterpProjG γt E p.1
@@ -449,7 +449,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
           (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
         LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
         rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-        (|={E}=> i.Ψ_itree (hv_ret, if hasMut then backHVs else [])) ∗
+        (|={E}=> i.Ψ_itree (.inl (hv_ret, if hasMut then backHVs else []))) ∗
         ([∗list] entry ∈ pairRegionsWithNestedBacks i.fd.regions nestedInner
             (if hasMut then backHVs else
               i.fd.regions.flatMap fun r =>
@@ -524,7 +524,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
           (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
         LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
         rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-        (|={E}=> i.Ψ_itree (hv_ret, if hasMut then backHVs else [])) ∗
+        (|={E}=> i.Ψ_itree (.inl (hv_ret, if hasMut then backHVs else []))) ∗
         ([∗list] entry ∈ pairRegionsWithDagBacks i.fd.regions nestedInnerDag
             (if hasMut then backHVs else
               i.fd.regions.flatMap fun r =>
@@ -585,7 +585,157 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
                   (shrTokAt r shrRets) (shrTokAt r i.shrArgs)
                   b_main (!i.fd.emitBack && !hasMut)
             | _ => iprop(False)))
-  | .eff .panic => iprop(|={E}=> i.Φ_panic)
+  | .eff .panic =>
+    let paramTys := i.fd.params.map Prod.snd
+    let hasMut := i.fd.hasNonStaticMutSignature
+    if i.fd.isStage1aFlatSig then
+      iprop(∃ (panicBacks : List (BackClosure Eff)),
+        ⌜panicBacks.length = (if hasMut then i.fd.regions.length else 0)⌝ ∗
+        (|={E}=> i.Ψ_itree (.inr (if hasMut then panicBacks else []))) ∗
+        ([∗list] p ∈ i.fd.regions.zip (if hasMut then panicBacks else i.fd.regions.map fun _ => unitBackITreeNested),
+          if i.fd.hasProjSig then
+            ConcreteAbsInterpProjG γt E p.1
+              [] [] []
+              (llbcBorrowsOutListAt p.1 i.fd.params i.arg_llbcs)
+              ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
+              ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
+              [] (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)
+          else
+            ConcreteAbsInterpG γt E
+              []
+              ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+              [] (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)))
+    else if i.fd.isStage1bNested2Sig then
+      let nestedInner := nestedInnerRegionsOf i.fd.regions paramTys i.fd.retTy
+      let outerOf := outerRegionsOfInnerTys paramTys i.fd.retTy
+      iprop(∃ (panicBacks : List (BackClosure Eff))
+          (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
+          (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
+          (remAbs : RegionVar → List DataVal → IProp GF)
+          (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+          (remAbsShr : RegionVar → IProp GF)
+          (outerChildEdgeShr : RegionVar → RegionVar → IProp GF),
+        ⌜panicBacks.length = (if hasMut then i.fd.regions.length + nestedInner.length else 0) ∧
+          (∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂) ∧
+          (∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr) ∧
+          (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
+        (|={E}=> i.Ψ_itree (.inr (if hasMut then panicBacks else []))) ∗
+        ([∗list] entry ∈ pairRegionsWithNestedBacks i.fd.regions nestedInner
+            (if hasMut then panicBacks else
+              i.fd.regions.flatMap fun r =>
+                if nestedInner.contains r then [unitBackITreeNested, unitBackITreeNested]
+                else [unitBackITreeNested]),
+          let r := entry.1
+          if entry.2.1 then
+            match entry.2.2 with
+            | [b_pipe, b_main] =>
+                let outerParents := ((outerOf r).filter (fun ρ' => i.fd.regions.contains ρ')).map
+                  (fun ρ' => (ρ', 0))
+                iprop(ConcreteAbsInterpPipeG γt E resBor resLoan remAbs outerChildEdge
+                  remAbsShr outerChildEdgeShr r
+                  (llbcNestedPendingLoansListAt r i.fd.params i.arg_llbcs)
+                  outerParents
+                  []
+                  (i.fd.remSlotTysPanicFor r).length
+                  b_pipe (!i.fd.emitBack && !hasMut) ∗
+                ConcreteAbsInterpMainNestedG γt E remAbs remAbsShr r
+                  [] [] []
+                  (i.fd.remSlotTysPanicFor r).length
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
+                  (((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+                    ((i.fd.params.zip i.arg_llbcs).flatMap fun q =>
+                      llbcNestedParamMutSlotsAt r q.1.2 q.2))
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
+                    llbcNestedAdtShrSlotsAt r q.1.2 q.2)
+                  [] (shrTokAt r i.shrArgs)
+                  b_main (!i.fd.emitBack && !hasMut))
+            | _ => iprop(False)
+          else
+            match entry.2.2 with
+            | [b_main] =>
+                let waitingInners := nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains r)
+                ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge outerChildEdgeShr r waitingInners
+                  [] [] []
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
+                  [] (shrTokAt r i.shrArgs)
+                  0
+                  b_main (!i.fd.emitBack && !hasMut)
+            | _ => iprop(False)))
+    else
+      let nestedInnerDag := nestedInnerRegionsDagOf i.fd.regions paramTys i.fd.retTy
+      let outerOfDag := outerRegionsOfInnerDagTys paramTys i.fd.retTy
+      let outlChildren := outlivesChildrenFor i.fd.regions nestedInnerDag outerOfDag i.fd.outlives
+      iprop(∃ (panicBacks : List (BackClosure Eff))
+          (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
+          (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
+          (remAbs : RegionVar → List DataVal → IProp GF)
+          (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+          (outlEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+          (remAbsShr : RegionVar → IProp GF)
+          (outerChildEdgeShr : RegionVar → RegionVar → IProp GF)
+          (outlEdgeShr : RegionVar → RegionVar → IProp GF),
+        ⌜panicBacks.length = (if hasMut then i.fd.regions.length + nestedInnerDag.length else 0) ∧
+          (∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂) ∧
+          (∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr) ∧
+          (∀ ℓ v shr hv, resLoan ℓ v shr hv ⊢ resLoan ℓ v shr hv ∗ resLoan ℓ v shr hv)⌝ ∗
+        (|={E}=> i.Ψ_itree (.inr (if hasMut then panicBacks else []))) ∗
+        ([∗list] entry ∈ pairRegionsWithDagBacks i.fd.regions nestedInnerDag
+            (if hasMut then panicBacks else
+              i.fd.regions.flatMap fun r =>
+                if nestedInnerDag.contains r then [unitBackITreeNested, unitBackITreeNested]
+                else [unitBackITreeNested]),
+          let r := entry.1
+          let outlInEdges := (outlChildren r).map
+            (fun rs => (rs, (i.fd.remEdgeSlotTysPanicFor rs r).length))
+          let nestOutTargets := (nestedInnerDag.filter (fun ρ_in => (outerOfDag ρ_in).contains r)).map
+            (fun ρ_in => (ρ_in, 0))
+          let outlOutTargets := (i.fd.regions.filter (fun rl => (outlChildren rl).contains r)).map
+            (fun rl => (rl, (i.fd.remEdgeSlotTysPanicFor r rl).length))
+          if entry.2.1 then
+            match entry.2.2 with
+            | [b_pipe, b_main] =>
+                let outerParents := ((outerOfDag r).filter (fun ρ' => i.fd.regions.contains ρ')).map
+                  (fun ρ' => (ρ', 0))
+                iprop(ConcreteAbsInterpDagPipeG γt E resBor resLoan remAbs outerChildEdge
+                  remAbsShr outerChildEdgeShr r
+                  (llbcDagPendingLoansListAt r i.fd.params i.arg_llbcs)
+                  outerParents
+                  []
+                  (i.fd.remSlotTysPanicFor r).length
+                  b_pipe (!i.fd.emitBack && !hasMut) ∗
+                ConcreteAbsInterpDagMainG γt E resBor resLoan remAbs outerChildEdge outlEdge
+                  remAbsShr outerChildEdgeShr outlEdgeShr r Bool.true
+                  [] [] []
+                  (i.fd.remSlotTysPanicFor r).length
+                  outlInEdges
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
+                  (((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+                    ((i.fd.params.zip i.arg_llbcs).flatMap fun q =>
+                      llbcDagParamMutSlotsAt r q.1.2 q.2))
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
+                    llbcDagAdtShrSlotsAt r q.1.2 q.2)
+                  nestOutTargets outlOutTargets
+                  [] (shrTokAt r i.shrArgs)
+                  b_main (!i.fd.emitBack && !hasMut))
+            | _ => iprop(False)
+          else
+            match entry.2.2 with
+            | [b_main] =>
+                ConcreteAbsInterpDagMainG γt E resBor resLoan remAbs outerChildEdge outlEdge
+                  remAbsShr outerChildEdgeShr outlEdgeShr r Bool.false
+                  [] [] []
+                  0
+                  outlInEdges
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
+                  ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
+                  nestOutTargets outlOutTargets
+                  [] (shrTokAt r i.shrArgs)
+                  b_main (!i.fd.emitBack && !hasMut)
+            | _ => iprop(False)))
+  | .eff .abort => iprop(|={E}=> i.Φ_fail.onAbort)
   | _ => iprop(False)
 
 /-- Program-wide Stage 1b nested function specification table. -/

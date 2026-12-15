@@ -122,7 +122,7 @@ theorem mainMemSwapShrInt_wp_spec
     [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (mainMemSwapShrIntSem memSwapShrIntBaseEnv [])
-        (fun r => iprop(⌜r = (.lit (.int 57), [])⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 57), [])⌝)) := by
   istart
   unfold mainMemSwapShrIntSem
   dsimp only [wpPure]
@@ -194,11 +194,12 @@ theorem mem_swap_shr_int_adequate :
     simp only [mainMemSwapShrIntLinkedProg, memSwapShrIntExterns, List.mem_singleton] at hef
     subst hef
     exact memSwapShrIntExtern_sound .NotStuck (fun _ => MagicSpecs.empty) rfl
-  · iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r = (.lit (.int 57), [])⌝)))
+  · iapply (LeanDev.ITree.Iris.wp_wand (MSpecs := MagicSpecs.empty) (M := ⊤)
+      (Φ₁ := fun r => iprop(⌜r = .inl (.lit (.int 57), [])⌝)))
     · iintro %r %hr
       ipureintro
-      exact congrArg Prod.fst hr
+      subst hr
+      rfl
     · exact mainMemSwapShrInt_wp_spec
 
 end LeanDev.LLBC.GenericSafeMemSwapShr

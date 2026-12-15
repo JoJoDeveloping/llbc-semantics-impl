@@ -1754,7 +1754,7 @@ def holeReaderITree {E : Effect} (Ω : LLBCSharp.State) (h : LLBCSharp.Hole) :
     SemEnv E → ITree (BaseE ⊕ₑ E) DataVal :=
   match LLBCSharp.holeToITreeState Ω h with
   | some f => f
-  | none => fun _ => ITree.panic
+  | none => fun _ => ITree.ub
 
 private theorem holeOrValITree_holeReaderITree {E : Effect} {Ω : LLBCSharp.State}
     {h : LLBCSharp.Hole} {v : LLBCSharp.Val} {f : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
@@ -2585,7 +2585,7 @@ def holeOrFallbackReaderITree {E : Effect} (Ω : LLBCSharp.State) (h : LLBCSharp
   | none =>
     match v with
     | .bot τ => fun _ => .ret (LLBCSharp.defaultDataVal τ)
-    | _ => fun _ => ITree.panic
+    | _ => fun _ => ITree.ub
 
 private theorem holeToITreeState_eq_none_of_lookup_notInAbs {E : Effect} {Ω : LLBCSharp.State}
     {h : LLBCSharp.Hole} {v : LLBCSharp.Val}
@@ -2860,18 +2860,18 @@ def synthToAbsGenITree {E : Effect} {R : Type}
     fun ρ => k (ρ.setBack absId (fun _ => .ret []))
   | _, _, .sumLeft hinner, k =>
     synthToAbsGenITree expandRefMut loanOf tps θ keptIds
-      (fun ρ => ITree.bind (m_u ρ) (fun | .inl dv' => .ret dv' | _ => ITree.panic))
+      (fun ρ => ITree.bind (m_u ρ) (fun | .inl dv' => .ret dv' | _ => ITree.ub))
       hinner k
   | _, _, .sumRight hinner, k =>
     synthToAbsGenITree expandRefMut loanOf tps θ keptIds
-      (fun ρ => ITree.bind (m_u ρ) (fun | .inr dv' => .ret dv' | _ => ITree.panic))
+      (fun ρ => ITree.bind (m_u ρ) (fun | .inr dv' => .ret dv' | _ => ITree.ub))
       hinner k
   | _, _, .pair h₀ h₁ _, k =>
     let k_r := synthToAbsGenITree expandRefMut loanOf tps θ keptIds
-      (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.panic))
+      (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.ub))
       h₁ k
     synthToAbsGenITree expandRefMut loanOf tps θ keptIds
-      (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.panic))
+      (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.ub))
       h₀ k_r
   | _, _, .sharedBorrow absId _ _ _ _, k =>
     fun ρ => k (ρ.setBack absId (fun _ => .ret []))
@@ -3212,9 +3212,11 @@ theorem toAbsGen_toITree {E : Effect} {R : Type}
   | @symB absId regions σ τ hreg hflat hforget hregs hnoStaticReg hnoStaticTy =>
     have hnoStaticReg_c : (regions.flatMap (mapRegion tps θ)).contains LLBCSharp.staticRegion = false :=
       flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg
-    have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
-      substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
-        (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+    have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false := by
+      rcases hnoStaticTy with hnoStaticTy | ⟨tp, htp, rfl⟩
+      · exact substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
+          (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+      · exact hval.not_containsStatic htp
     let A : GRegionAbs :=
       { absId := absId, regions := regions, isImplicit := true,
         projs := regions.map (fun r => .projBorrows σ τ [r]) }
@@ -3782,7 +3784,7 @@ theorem stateRelGen_toAbs_substWith {E : Effect} {R : Type}
     (k_r : ContITree E R) :
     let keptIds := (Ω_l.abs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId
     let m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     LLBCSharp.StateRelITree
       (substGStateWith expandRefMut loanOf tps θ Ω_l)
       (substGStateWith expandRefMut loanOf tps θ ((Ω_l.eraseIdent (.unnamed u)).pushAbsList As))
@@ -3837,14 +3839,14 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
         τ = .tvar tp.id ∧ regions = [r_tp]) ∨
       (τ.hasBorrowsOf [] = true ∧ regions = (τ.allRegionsGen tps).eraseDups))
     (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false)
-    (hnoStaticTy : τ.mayContainStaticOf tps = false)
+    (hnoStaticTy : τ.mayContainStaticOf tps = false ∨ ∃ tp ∈ tps, τ = .tvar tp.id)
     (hnoWaiterChild : ∀ B ∈ Ω_l.abs, absId ∉ B.waitsOn ∧ absId ∉ B.edgeOutIds)
     (hdist : (substGTySym θ τ).hasBorrows = true →
       (substGTySym θ τ).distinctRegions = regions.flatMap (mapRegion tps θ))
     (k_r : ContITree E R) :
     let Ω_c := substGStateWith expandRefMut loanOf tps θ Ω_l
     let m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     let k_l := if (substGTySym θ τ).hasBorrows = false then k_r
       else if expandRefMut then
         match substGTySym θ τ with
@@ -3862,9 +3864,11 @@ theorem stateRelGen_toAbsSymB_substWith {E : Effect} {R : Type}
   intro Ω_c m_u k_l
   have hnoStaticReg_c : (regions.flatMap (mapRegion tps θ)).contains LLBCSharp.staticRegion = false :=
     flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg
-  have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
-    substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
-      (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+  have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false := by
+    rcases hnoStaticTy with hnoStaticTy | ⟨tp, htp, rfl⟩
+    · exact substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
+        (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+    · exact hval.not_containsStatic htp
   let A : GRegionAbs :=
     { absId := absId, regions := regions, isImplicit := true,
       projs := regions.map (fun r => .projBorrows σ τ [r]) }

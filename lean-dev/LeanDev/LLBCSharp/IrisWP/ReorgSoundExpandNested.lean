@@ -779,8 +779,8 @@ private theorem applyReorgExpandSymRefMutNestedITree_eq {E : LeanDev.ITree.Effec
   rw [hwrap]
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem wpWith_applyReorgExpandSymRefMutNestedITree
-    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF Eff) (M : CoPset) (Φ_panic : IProp GF)
+private theorem wpWithFail_applyReorgExpandSymRefMutNestedITree
+    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF Eff) (M : CoPset) (Φ_fail : LeanDev.ITree.Iris.FailPost GF)
     (Ω : State) (h : Hole) (ownerId : AbsId) (ℓ : Loan) (σ σ₀ : SymId) (r : RegionVar)
     (τ₀ : Ty) (k : ContITree Eff R_eff) (ρ : SemEnv Eff)
     {f_h : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
@@ -792,9 +792,9 @@ private theorem wpWith_applyReorgExpandSymRefMutNestedITree
         wrapBackExpandRefMutNested Ω.edgeChildTysOf ownerId ℓ σ σ₀ r A A' backA)
       Ω.abs (ρ.setVar (.sym σ₀) dv) = some ρ₂)
     (Φ : R_eff → IProp GF) :
-    LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic
+    LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail
         (applyReorgExpandSymRefMutNestedITree Ω h ownerId ℓ σ σ₀ r τ₀ k ρ) Φ =
-      LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (k ρ₂) Φ := by
+      LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail (k ρ₂) Φ := by
   rw [applyReorgExpandSymRefMutNestedITree_eq Ω h ownerId ℓ σ σ₀ r τ₀ k ρ hf hfρ hwrap]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -2655,7 +2655,7 @@ theorem reorg_expandSymRefMutNested_sound
     {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty} {R_reg : List RegionVar}
     {pre suf : List AbsProj} {k : ContITree Eff R}
     {ctx : NestedResCtx GF} {ρ : SemEnv Eff}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hlook : Ω.lookup h = some (.symB σ (.refMut r τ₀)))
     (hbor : τ₀.hasBorrows = Bool.true)
@@ -2679,14 +2679,14 @@ theorem reorg_expandSymRefMutNested_sound
     (hwf : NestedReorgBaseWF Ω ρ)
     (hctx : UniversalNestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (applyReorgExpandSymRefMutNestedITree Ω h ownerId ℓ σ σ₀ r τ₀ k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ' ctx',
         ⌜NestedReorgBaseWF (Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀) ρ' ∧
          UniversalNestedCtxWF ctx'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx'
           (Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   let w_new := Val.borrowMut ℓ (.symB σ₀ τ₀)
   let Ω' := Ω₁.expandSymRefMutNestedProjs ownerId ℓ σ σ₀ r τ₀
   let ctx' := resCtxDropLoan ctx ℓ
@@ -2781,8 +2781,8 @@ theorem reorg_expandSymRefMutNested_sound
   have hwf' := expandSymRefMutNested_preserves_nestedReorgBaseWF hwf hm hlook hbor hshape hnoSelf hnoRefInRef
     hnoOwnerRef hfreshLoan hfresh₀ hupd huniq howner huniqOwner hprojs hmemReg hnoOtherOwner hnoOtherR
     hnotAbs hρ_old_cs ⟨hv, hρ₀_get, hwt_hv⟩
-  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]
-  rw [wpWith_applyReorgExpandSymRefMutNestedITree _ M Φ_panic Ω h ownerId ℓ σ σ₀ r τ₀ k ρ
+  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+  rw [wpWithFail_applyReorgExpandSymRefMutNestedITree _ M Φ_fail Ω h ownerId ℓ σ σ₀ r τ₀ k ρ
     hf_h hfρ hwrap]
   iintro Hwp
   icases Hcont $$ %ρ₂ %hρ₂_vars with ⟨Henv', Hsb'⟩

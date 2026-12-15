@@ -1054,8 +1054,16 @@ theorem symEvalStmtGen_panic_fanout_lower {E : Effect} {R : Type} {prog : LLBCSh
     {fnEnv : LLBCSharp.FnEnv E} (tps : List TyParamDecl) (θ : TySubst)
     (Ω : GState) (k : LLBCSharp.ContITree E R) :
     LLBCSharp.SymEvalStmtITree prog fnEnv (substGStateFanout tps θ Ω)
-      (substGStmtSym θ .panic) [(.panic, substGStateFanout tps θ Ω)] [k] (fun _ => ITree.panic) :=
+      (substGStmtSym θ .panic) [(.panic, substGStateFanout tps θ Ω)] [k] k :=
   LLBCSharp.SymEvalStmtITree.panic (substGStateFanout tps θ Ω) k
+
+/-- Lower `SymEvalStmtGen.abort`. -/
+theorem symEvalStmtGen_abort_fanout_lower {E : Effect} {R : Type} {prog : LLBCSharp.Prog}
+    {fnEnv : LLBCSharp.FnEnv E} (tps : List TyParamDecl) (θ : TySubst)
+    (Ω : GState) :
+    LLBCSharp.SymEvalStmtITree prog fnEnv (R := R) (substGStateFanout tps θ Ω)
+      (substGStmtSym θ .abort) [] [] (fun _ => ITree.abort) :=
+  LLBCSharp.SymEvalStmtITree.abort (substGStateFanout tps θ Ω)
 
 /-- Lower `SymEvalStmtGen.brk`. -/
 theorem symEvalStmtGen_brk_fanout_lower {E : Effect} {R : Type} {prog : LLBCSharp.Prog}
@@ -1334,16 +1342,22 @@ def SymEvalStmtGen.invPreservedFanout {tps : List TyParamDecl} {gprog : GProg}
   | _, _, _, .reorg (Ω₀ := Ω₀) (Ω₁ := Ω₁) _ heval =>
     (FanoutStmtInv tps θ Ω₀ → FanoutStmtInv tps θ Ω₁) ∧ heval.invPreservedFanout θ
   | _, _, _, .skip _ | _, _, _, .output _ _ | _, _, _, .assign _ _ _
-  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .brk _ _ | _, _, _, .cont _ _ => True
+  | _, _, _, .ret _ | _, _, _, .panic _ | _, _, _, .abort _
+  | _, _, _, .brk _ _ | _, _, _, .cont _ _ => True
   | _, _, _, .seq heval₀ hcont => heval₀.invPreservedFanout θ ∧ hcont.invPreservedFanout θ
   | _, _, _, .ifTrue _ heval | _, _, _, .ifFalse _ heval
   | _, _, _, .matchSumLeft _ _ heval | _, _, _, .matchSumRight _ _ heval =>
     heval.invPreservedFanout θ
   | _, _, _, .ifSymbolic _ _ heval₀ heval₁ =>
     heval₀.invPreservedFanout θ ∧ heval₁.invPreservedFanout θ
-  | _, _, _, .callSymbolic (Ω_n := Ω_n) (Ω' := Ω') (v_p := v_p) (u := u)
-      _ _ _ _ _ _ _ _ _ _ _ =>
+  | _, _, _, .callSymbolic (Ω_n := Ω_n) (Ω' := Ω') (v_p := v_p) (u := u) .. =>
     FanoutStmtInv tps θ Ω_n → FanoutStmtInv tps θ (Ω'.setIdent (.unnamed u) v_p)
+  | _, _, _, .callSymbolicWithPanic (Ω_n := Ω_n) (Ω_panic_abs := Ω_panic_abs)
+      (Ω' := Ω') (v_p := v_p) (u := u) _ _ _ _ _ _ _ _ _ _ _ _ hunw =>
+    (FanoutStmtInv tps θ Ω_n →
+      FanoutStmtInv tps θ (Ω'.setIdent (.unnamed u) v_p) ∧
+      FanoutStmtInv tps θ Ω_panic_abs) ∧
+    hunw.invPreservedFanout θ
   | _, _, _, .postReorg (S₀ := S₀) (S := S) heval _ _ =>
     heval.invPreservedFanout θ ∧
       (∀ q ∈ S, ∃ p ∈ S₀, FanoutStmtInv tps θ p.2 → FanoutStmtInv tps θ q.2)
@@ -1420,11 +1434,21 @@ theorem symEvalStmtGen_inv_fanout {tps : List TyParamDecl} {gprog : GProg}
   | _, _, _, .ret _, hinv, _ | _, _, _, .panic _, hinv, _
   | _, _, _, .brk _ _, hinv, _ | _, _, _, .cont _ _, hinv, _ => fun p hp => by
     rw [List.mem_singleton] at hp; subst hp; exact hinv
-  | _, _, _, .callSymbolic _ _ _ _ _ _ _ hargs _ _ _, ⟨her, hadj, huniq⟩, hv => fun p hp => by
+  | _, _, _, .abort _, _, _ => fun _ hp => by cases hp
+  | _, _, _, .callSymbolic _ _ _ _ _ _ _ hargs _ _ _ _, ⟨her, hadj, huniq⟩, hv => fun p hp => by
     rw [List.mem_singleton] at hp; subst hp
     exact hv ⟨evalArgsGen_erasedAbsEmptyVals_fanout tps θ her hargs,
       evalArgsGen_pipePairsAdjacent_fanout hadj hargs,
       evalArgsGen_uniqueAbsAt_fanout huniq hargs⟩
+  | _, _, _, .callSymbolicWithPanic _ _ _ _ _ _ _ hargs _ _ _ _ hunw,
+      ⟨her, hadj, huniq⟩, hv => fun p hp => by
+    have hinv_n : FanoutStmtInv tps θ _ :=
+      ⟨evalArgsGen_erasedAbsEmptyVals_fanout tps θ her hargs,
+       evalArgsGen_pipePairsAdjacent_fanout hadj hargs,
+       evalArgsGen_uniqueAbsAt_fanout huniq hargs⟩
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact (hv.1 hinv_n).1
+    · exact symEvalStmtGen_inv_fanout θ hunw (hv.1 hinv_n).2 hv.2 p hp
   | _, _, _, .postReorg heval _ _, hinv, hv => fun q hq => by
     have hS₀ := symEvalStmtGen_inv_fanout θ heval hinv hv.1
     obtain ⟨p, hp, himp⟩ := hv.2 q hq

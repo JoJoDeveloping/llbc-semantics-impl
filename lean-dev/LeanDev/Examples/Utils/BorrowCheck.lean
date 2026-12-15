@@ -365,4 +365,298 @@ theorem finalSym_of_finalNestedStateAuto? {fd : FunDecl} {Ω₀ Ω' : State} {v_
   · intro ρ hρ
     exact (hlinks ρ hρ).2
 
+/-! ### Panic-Edge `FinalSymPanic` & `InstSigPanic` Verifiers -/
+
+/-- Compute the flat Stage-1a target symbolic state `Ω₁_p` for a `.panic` branch `Ω'`. -/
+def FunDecl.finalFlatPanicStateAuto? (fd : FunDecl) (_Ω₀ _Ω' : State) : Option State :=
+  if fd.nestedInnerRegions.isEmpty &&
+     fd.outlives.isEmpty &&
+     !fd.regions.contains staticRegion &&
+     fd.retTy.staticShapeOk then
+    let A_sig : List RegionAbs :=
+      (fd.regions.zip fd.regions).map (fun (id, ρ) =>
+        { absId := id
+          regions := [ρ]
+          vals := (fd.extAbs ρ).1
+          projs := (fd.extAbs ρ).2
+          noPureShr := !fd.isPureShrCallee })
+    some (fd.finalSymState (.bot fd.retTy) A_sig)
+  else none
+
+abbrev finalFlatPanicStateAuto? := FunDecl.finalFlatPanicStateAuto?
+
+theorem finalSymPanic_of_finalFlatPanicStateAuto? {fd : FunDecl} {Ω₀ Ω' Ω₁_p : State}
+    (h : fd.finalFlatPanicStateAuto? Ω₀ Ω' = some Ω₁_p) :
+    FinalSymPanic fd fd.regions fd.extAbs Ω₀ Ω' Ω₁_p := by
+  simp only [FunDecl.finalFlatPanicStateAuto?] at h
+  split at h <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at hcond
+  rcases hcond with ⟨⟨⟨hnested, houtlives⟩, hnoSt⟩, hretShape⟩
+  injection h with hEq; subst hEq
+  exact .mk rfl hnested houtlives hnoSt hretShape
+
+/-- Construct the target `FinalSymPanic.mkNested` post-state `Ω₁_p` for a Stage 1b `.panic` branch `Ω'`. -/
+def FunDecl.finalNestedPanicStateAuto? (fd : FunDecl) (Ω₀ Ω' : State) : Option State :=
+  if !fd.nestedInnerRegions.isEmpty &&
+     !hasSelfNestedMut fd.params fd.retTy &&
+     decide ((fd.regions ++ fd.pipeIds).Nodup) &&
+     !fd.regions.contains staticRegion &&
+     fd.retTy.staticShapeOk &&
+     (fd.pipeIds.zip fd.nestedInnerRegions).all (fun (pid, ρ) =>
+       Ω₀.abs.any (fun A => A.absId == pid && A.regions == [ρ] &&
+         A.projs.filter AbsProj.isPendingProjLoans == fd.extPipeNested ρ)) then
+    let linkMap : List (RegionVar × List InternalLink) :=
+      (fd.pipeIds.zip fd.nestedInnerRegions).map fun (pid, ρ) =>
+        match Ω'.findAbs? pid with
+        | some A_pipe =>
+          let raw := extractRawLinksFor ρ A_pipe
+          (ρ, reorderLinksByTys ρ raw (fd.remSlotTysPanicFor ρ))
+        | none => (ρ, [])
+    let links := fun ρ =>
+      if fd.nestedInnerRegions.contains ρ then lookupLinks linkMap ρ else []
+    if fd.nestedInnerRegions.all (fun ρ =>
+         (links ρ).all (fun l => (l.dataTy ρ).isSome) &&
+         ((links ρ).filterMap (InternalLink.dataTy ρ) == fd.remSlotTysPanicFor ρ) &&
+         InternalLink.mutBeforeSymProj (links ρ)) then
+      let A_sig := buildNestedAbsList fd.regions fd.nestedInnerRegions fd.regions fd.pipeIds
+        fd.outerRegionsOfInner
+        (fun ρ => (links ρ).flatMap InternalLink.pipeVals)
+        (fun ρ => fd.extPipeNested ρ ++ (links ρ).flatMap (InternalLink.pipeProjs ρ))
+        (fun ρ => (fd.extAbsNested ρ).1 ++ (links ρ).flatMap InternalLink.mainVals)
+        (fun ρ => (fd.extAbsNested ρ).2 ++ (links ρ).flatMap (InternalLink.mainProjs ρ))
+        (fun _ => []) (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+      some (fd.finalSymState (.bot fd.retTy) A_sig)
+    else none
+  else none
+
+abbrev finalNestedPanicStateAuto? := FunDecl.finalNestedPanicStateAuto?
+
+theorem finalSymPanic_of_finalNestedPanicStateAuto? {fd : FunDecl} {Ω₀ Ω' Ω₁_p : State}
+    (h : fd.finalNestedPanicStateAuto? Ω₀ Ω' = some Ω₁_p) :
+    FinalSymPanic fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁_p := by
+  simp only [FunDecl.finalNestedPanicStateAuto?] at h
+  split at h <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hcond
+  rcases hcond with ⟨⟨⟨⟨⟨hnested, hself⟩, hnodupAll⟩, hnoSt⟩, hretShape⟩, hpipe₀⟩
+  split at h <;> try contradiction
+  rename_i hlinks
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hlinks
+  injection h with hEq; subst hEq
+  refine .mkNested (fun hne => by simp [hne] at hnested) hself fd.pipeIds_length hnodupAll ?_
+    ?_ ?_ ?_ ?_ rfl hnoSt hretShape
+  · intro p hp
+    have hA := hpipe₀ p hp
+    simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hA
+    obtain ⟨A, hAmem, ⟨⟨hid, hreg⟩, hfilt⟩⟩ := hA
+    exact ⟨A, hAmem, hid, hreg, hfilt⟩
+  · intro ρ hρ l hl
+    exact (hlinks ρ hρ).1.1 l hl
+  · intro ρ hρ
+    exact (hlinks ρ hρ).1.2
+  · intro ρ hρ
+    simp [hρ]
+  · intro ρ hρ
+    exact (hlinks ρ hρ).2
+
+private theorem nestedInnerRegionsOf_eq_fd (fd : FunDecl) :
+    nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = fd.nestedInnerRegions := by
+  simp only [nestedInnerRegionsOf, FunDecl.nestedInnerRegions, isNestedInnerRegion,
+    outerRegionsOfInner, List.map_map, List.flatMap_map]
+  rfl
+
+private def projStateForPanicIfNeeded (paramTys : List Ty) (Ω : State) : State :=
+  if paramTys.any Ty.hasUnfoldableRef then Ω else State.empty
+
+/-- Synthesize panic-edge call abstractions `As_panic` for Stage 1a/1b `InstSigPanic`. -/
+def instSigPanicAuto? (fd : FunDecl) (Ω_n : State) (argVals : List Val) :
+    Option (List RegionAbs) :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+  let nestedInnerDag := nestedInnerRegionsDagOf fd.regions paramTys fd.retTy
+  withNat Ω_n.nextAbsId fun baseAbsId =>
+  let absIds := List.range' baseAbsId fd.regions.length
+  let Ω_proj := projStateForPanicIfNeeded paramTys Ω_n
+  if nestedInner.isEmpty && nestedInnerDag.isEmpty && fd.outlives.isEmpty then
+    let A_in := projInputsMap Ω_proj argVals paramTys
+    let As_panic : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
+      { absId := id
+        regions := [ρ]
+        vals := (A_in ρ).1
+        projs := (A_in ρ).2
+        noPureShr := !fd.isPureShrCallee })
+    if !hasSelfNestedMutTys paramTys fd.retTy &&
+       absIds.all (fun id => !Ω_n.hasAbsId id) &&
+       !fd.regions.contains staticRegion &&
+       paramTys.all Ty.staticShapeOk &&
+       fd.retTy.staticShapeOk &&
+       wellTypedArgs? Ω_n fd.regions argVals paramTys &&
+       fd.regions.all (fun ρ => (projInputs? Ω_proj ρ argVals paramTys).isSome) &&
+       argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
+       InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) then
+      some As_panic
+    else none
+  else if !nestedInner.isEmpty && fd.outlives.isEmpty &&
+          wellShapedNested2Sig fd.regions paramTys fd.retTy &&
+          nestedInnerDag == nestedInner then
+    let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInner.length
+    let A_in := projInputsNestedMain Ω_proj argVals paramTys
+    let P_in := projInputsNestedPipe Ω_proj argVals paramTys
+    let As_panic : List RegionAbs := buildNestedAbsList fd.regions nestedInner absIds pipeIds
+      (outerRegionsOfInnerTys paramTys fd.retTy)
+      (fun _ => []) P_in
+      (fun ρ => (A_in ρ).1) (fun ρ => (A_in ρ).2)
+      fd.remSlotTysPanicFor (fun _ _ => []) (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+    if !hasSelfNestedMutTys paramTys fd.retTy &&
+       decide fd.regions.Nodup &&
+       decide ((absIds ++ pipeIds).Nodup) &&
+       (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
+       !fd.regions.contains staticRegion &&
+       paramTys.all Ty.staticShapeOk &&
+       fd.retTy.staticShapeOk &&
+       wellTypedArgsNested? Ω_n fd.regions argVals paramTys &&
+       fd.regions.all (fun ρ => (projInputsNested? Ω_proj ρ argVals paramTys).isSome) &&
+       argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
+       InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
+       wellShapedNested2Sig fd.regions paramTys fd.retTy &&
+       nestedArgMutOrderOk fd.regions argVals paramTys then
+      some As_panic
+    else none
+  else none
+
+theorem instSigPanic_of_instSigPanicAuto? {fd : FunDecl} {Ω_n : State} {argVals : List Val}
+    {As_panic : List RegionAbs}
+    (h : instSigPanicAuto? fd Ω_n argVals = some As_panic) :
+    InstSigPanic Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As_panic ∧
+    As_panic.map RegionAbs.childOutTys = fd.callExpectedChildTysPanic ∧
+    ∀ A ∈ As_panic, A.noPureShr =
+      (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+       else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by
+  simp only [instSigPanicAuto?, withNat_eq] at h
+  split at h
+  · rename_i hEmpty
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hEmpty
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨hself, hfAbs⟩, hnoStReg⟩, hpShape⟩, hrShape⟩, htyped⟩, hinSome⟩, hshrOk⟩, hprojPart⟩
+    have hpShape' : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true :=
+      List.all_eq_true.mpr hpShape
+    injection h with hEq; subst hEq
+    have hnil : fd.nestedInnerRegions = [] :=
+      (nestedInnerRegionsOf_eq_fd fd).symm.trans hEmpty.1.1
+    refine ⟨?_, ?_, ?_⟩
+    · refine .mk List.length_range' List.nodup_range'
+        (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
+        (wellTypedArgs_of_wellTypedArgs? htyped) (fun ρ hρ => ?_)
+        (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+        hprojPart hEmpty.1.1 hself (!fd.isPureShrCallee)
+        hnoStReg hpShape' hrShape
+      obtain ⟨⟨vals', projs'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
+      have hvs_n : projInputs? Ω_n ρ argVals (fd.params.map Prod.snd) = some (vals', projs') := by
+        by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
+        · simpa [projStateForPanicIfNeeded, hu] using hvs'
+        · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
+            Bool.eq_false_iff.mpr hu
+          have hproj_eq : projInputs? Ω_n ρ argVals (fd.params.map Prod.snd) =
+              projInputs? (projStateForPanicIfNeeded (fd.params.map Prod.snd) Ω_n)
+                ρ argVals (fd.params.map Prod.snd) := by
+            simp only [projStateForPanicIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
+            exact projInputs?_eq_of_any_hasUnfoldableRef_false huf
+          exact hproj_eq.trans hvs'
+      change ProjInputs Ω_n ρ argVals (fd.params.map Prod.snd)
+        ((projInputs? _ ρ argVals (fd.params.map Prod.snd)).getD ([], [])).1
+        ((projInputs? _ ρ argVals (fd.params.map Prod.snd)).getD ([], [])).2
+      rw [hvs']
+      exact projInputs_of_projInputs? hvs_n
+    · have aux : ∀ (regs : List RegionVar) (ids : List AbsId), ids.length = regs.length →
+          ((ids.zip regs).map (fun (id, ρ) =>
+            ({ absId := id, regions := [ρ],
+               vals := (projInputsMap (projStateForPanicIfNeeded (fd.params.map Prod.snd) Ω_n) argVals (fd.params.map Prod.snd) ρ).1,
+               projs := (projInputsMap (projStateForPanicIfNeeded (fd.params.map Prod.snd) Ω_n) argVals (fd.params.map Prod.snd) ρ).2,
+               noPureShr := !fd.isPureShrCallee } : RegionAbs))).map RegionAbs.childOutTys =
+          regs.flatMap (fun _ => [[]]) := by
+        intro regs ids hlen
+        induction regs generalizing ids with
+        | nil => simp
+        | cons ρ rs ih =>
+          cases ids with
+          | nil => simp at hlen
+          | cons id ids' =>
+            simp only [List.zip_cons_cons, List.map_cons, List.flatMap_cons, List.singleton_append,
+              List.cons.injEq, RegionAbs.childOutTys, List.flatMap_nil, true_and]
+            exact ih _ (by simpa using hlen)
+      refine (aux fd.regions _ List.length_range').trans ?_
+      simp [FunDecl.callExpectedChildTysPanic, hnil]
+    · intro A hA
+      obtain ⟨⟨id, ρ⟩, _, rfl⟩ := List.mem_map.mp hA
+      simp [hnil]
+  · split at h <;> try contradiction
+    rename_i hnestedCond
+    have hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
+      intro hnil; simp [hnil] at hnestedCond
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, hnoStReg⟩, hpShape⟩, hrShape⟩, htyped⟩, hinSome⟩, hshrOk⟩, hprojPart⟩, hws2⟩, hord⟩
+    have hpShape' : (fd.params.map Prod.snd).all Ty.staticShapeOk = Bool.true :=
+      List.all_eq_true.mpr hpShape
+    injection h with hEq; subst hEq
+    refine ⟨?_, ?_, ?_⟩
+    · refine .mkNested
+        (A_in_dir := projInputsNestedDir (projStateForPanicIfNeeded (fd.params.map Prod.snd) Ω_n) argVals (fd.params.map Prod.snd))
+        (A_in_nest := projInputsNestedNest (projStateForPanicIfNeeded (fd.params.map Prod.snd) Ω_n) argVals (fd.params.map Prod.snd))
+        hnested hself hnodupReg List.length_range' List.length_range' hnodupAll
+        (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
+        (wellTypedArgsNested_of_wellTypedArgsNested? htyped) (fun ρ hρ => ?_)
+        (fun ρ _ => by
+          unfold projInputsNestedMain projInputsNestedDir projInputsNestedNest
+          cases projInputsNested? _ ρ argVals (fd.params.map Prod.snd) <;> rfl)
+        (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+        hprojPart hws2 hord fd.remSlotTysPanicFor
+        (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)
+        hnoStReg hpShape' hrShape
+      obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
+      have hvs_n : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
+          some (dir', nest', projs', pipe') := by
+        by_cases hu : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.true
+        · simpa [projStateForPanicIfNeeded, hu] using hvs'
+        · have huf : (fd.params.map Prod.snd).any Ty.hasUnfoldableRef = Bool.false :=
+            Bool.eq_false_iff.mpr hu
+          have hproj_eq : projInputsNested? Ω_n ρ argVals (fd.params.map Prod.snd) =
+              projInputsNested? (projStateForPanicIfNeeded (fd.params.map Prod.snd) Ω_n)
+                ρ argVals (fd.params.map Prod.snd) := by
+            simp only [projStateForPanicIfNeeded, huf, Bool.false_eq_true, ↓reduceIte]
+            exact projInputsNested?_eq_of_any_hasUnfoldableRef_false huf
+          exact hproj_eq.trans hvs'
+      change ProjInputsNested Ω_n ρ argVals (fd.params.map Prod.snd)
+        (projInputsNestedDir _ argVals (fd.params.map Prod.snd) ρ)
+        (projInputsNestedNest _ argVals (fd.params.map Prod.snd) ρ)
+        (projInputsNestedMain _ argVals (fd.params.map Prod.snd) ρ).2
+        (projInputsNestedPipe _ argVals (fd.params.map Prod.snd) ρ)
+      simp only [projInputsNestedDir, projInputsNestedNest, projInputsNestedMain, projInputsNestedPipe, hvs']
+      exact projInputsNested_of_projInputsNested? hvs_n
+    · have hni := nestedInnerRegionsOf_eq_fd fd
+      simp only [buildNestedAbsList, FunDecl.callExpectedChildTysPanic, hni, List.map_flatMap,
+        List.contains_iff_mem]
+      congr 1; funext ρ
+      by_cases hρ : ρ ∈ fd.nestedInnerRegions
+      · simp [hρ, RegionAbs.childOutTys]
+      · simp only [hρ, ↓reduceIte, List.map_cons, List.map_nil, List.cons.injEq, and_true,
+          RegionAbs.childOutTys]
+        rw [List.flatMap_eq_nil_iff]
+        intro p hp
+        obtain ⟨r_in, _, hmap⟩ := List.mem_filterMap.mp hp
+        simp only [Option.map_eq_some_iff] at hmap
+        obtain ⟨_, _, rfl⟩ := hmap
+        rfl
+    · intro A hA
+      have hne : fd.nestedInnerRegions.isEmpty = Bool.false := by
+        rw [← nestedInnerRegionsOf_eq_fd fd]
+        exact Bool.eq_false_iff.mpr (mt List.isEmpty_iff.mp hnested)
+      rw [hne]
+      exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _
+        (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) A hA
+
 end LeanDev.LLBCSharp

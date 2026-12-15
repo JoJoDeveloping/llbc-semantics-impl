@@ -250,12 +250,12 @@ private theorem concreteAbsInterpG_shr_in_trivial {hlc : HasLC} {E : CoPset}
   dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
   isplit
   · iintro _ _; imodintro; iexact Hshr_back
-  · iintro %loanHVs %Φ_panic %Ψ %hlen_l Hwp_b _ _
+  · iintro %loanHVs %Φ_fail %Ψ %hlen_l Hwp_b _ _
     have hnil_l : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
     subst hnil_l
     irevert Hwp_b
-    dsimp only [LLBCSharp.IrisWP.unitBackITree, wpMWith]
-    rw [wpWith_ret]
+    dsimp only [LLBCSharp.IrisWP.unitBackITree, wpMWithFail, wpWithFail]
+    rw [wpWithAbort_ret]
     iintro Hwp_b
     imod Hwp_b; imodintro
     iexists []
@@ -409,7 +409,8 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     pl_steps
     rw [show (if True then (1 : Int) else 0) = 1 from rfl] at *
     dsimp only [PL.PLVal.int] at *
-    pl_steps
+    pl_step; pl_step; pl_step; pl_step; pl_step
+    iapply PL.Iris.wp_val
     iapply PL.Iris.wp_loop_cont_zero
     iapply IH $$ Ho_phys Hch [Htag] [Hcond]
     · iexists (.lit (.int 0)); iexact Htag
@@ -433,8 +434,6 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     rw [show (if (1 : Int) = 0 then (1 : Int) else 0) = 0 from rfl] at *
     dsimp only [PL.PLVal.int] at *
     pl_steps
-    iapply PL.Iris.wp_loop_brk_zero
-    iintro !>
     iexists 1, vs_ret, PL.Cell.false
     isplit; · ipureintro; exact ⟨rfl, Or.inl rfl, hlen_ret⟩
     iframe Hch Htag Hcond Hcell1' Hsl_ret Htok
@@ -460,8 +459,6 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     rw [show (if (-1 : Int) = 0 then (1 : Int) else 0) = 0 from rfl] at *
     dsimp only [PL.PLVal.int] at *
     pl_steps
-    iapply PL.Iris.wp_loop_brk_zero
-    iintro !>
     iexists (-1), vs_pad, PL.Cell.false
     isplit; · ipureintro; exact ⟨rfl, Or.inr rfl, hlen_pad⟩
     iframe Hch Htag Hcond Hcellm1' Hsl_pad Htok
@@ -678,7 +675,9 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
     chanPending γ_ch -∗
     ▷ LeanDev.ITree.Iris.wpMWith ⊤ (Φ_child none)
         (if regions.isEmpty then
-          ITree.bind (cb_sem [hv_env]) fun (r, _) => .ret (r, [])
+          ITree.bind (cb_sem [hv_env]) fun
+            | .inl (r, _) => .ret (r, [])
+            | .inr _      => ITree.unwind
          else
           scopeBranchITree hm cb_sem hv_env)
         (fun res => Φ_child (some res)) -∗
@@ -706,15 +705,18 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
       arg_hvs := [hv_env]
       shrArgs := shrArgs
       hlen_pls := hlen_pls_cb
-      Φ_panic := Φ_child none
-      Ψ_itree := fun (r, backs) =>
+      Φ_fail := FailPost.unwindOnly (Φ_child none)
+      Ψ_itree := fun out =>
         wpWith (MSpecs γt_child) ⊤ (Φ_child none)
-          (if regions.isEmpty then .ret (r, [])
-           else if hm then
-             match backs with
-             | [back] => ITree.bind (back []) fun retHVs => .ret (r, retHVs)
-             | _ => ITree.panic
-           else .ret (r, []))
+          (match out with
+           | .inl (r, backs) =>
+             if regions.isEmpty then .ret (r, [])
+             else if hm then
+               match backs with
+               | [back] => ITree.bind (back []) fun retHVs => .ret (r, retHVs)
+               | _ => ITree.ub
+             else .ret (r, [])
+           | .inr _ => ITree.unwind)
           (fun res => Φ_child (some res)) }
   iapply PL.Iris.wp_threadRoot_bind
   ihave HProg := HAll $$ %γt_child %⊤ []
@@ -753,15 +755,15 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
     · dsimp only [idx_cb]; iexact Hshr_env_c
     · iintro !>
       irevert Hwp_cb
-      dsimp only [idx_cb]
+      dsimp only [idx_cb, wpMWithFail, wpWithFail, FailPost.unwindOnly]
       cases hre : regions.isEmpty
       · simp only [Bool.false_eq_true, ↓reduceIte]
-        dsimp only [scopeBranchITree, wpMWith]
-        erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+        dsimp only [scopeBranchITree, wpMWith, wpWith]
+        erw [LeanDev.ITree.Iris.wpWithAbort_bind_eq]
         iintro H; iexact H
       · simp only [↓reduceIte]
-        dsimp only [wpMWith]
-        erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+        dsimp only [wpMWith, wpWith]
+        erw [LeanDev.ITree.Iris.wpWithAbort_bind_eq]
         iintro H; iexact H
   irevert Hcb_call
   dsimp only [LLBCSharp.IrisWP.funSpecFn, LLBCSharp.IrisWP.funSpecArgs, idx_cb]
@@ -774,15 +776,23 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
     | panic =>
       irevert Hpost
       dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb]
-      iintro Hpanic
+      iintro ⟨%_, %_, Hpanic_fupd, -⟩
       iapply PL.Iris.wp_threadRoot_panic
       iintro !>
       iapply _root_.Iris.fupd_wp
+      imod Hpanic_fupd with Hpanic
+      irevert Hpanic
+      rw [LeanDev.ITree.Iris.wpWith_unwind]
+      iintro Hpanic
       imod Hpanic
       imodintro
       ihave HΨ := Hpack_none $$ Hpanic
       iapply (wp_chan_finish_panic List.length_replicate) $$
         Hcinv0 Ho_chan Hcinv1 Ho_res Hpend Hsl_pad HΨ
+    | abort =>
+      iapply PL.Iris.wp_threadRoot_abort
+      iintro !>
+      itrivial
     | ret | brk _ | cont _ =>
       irevert Hpost; dsimp only [LLBCSharp.IrisWP.funSpecPost]; iintro Hbad; iexfalso; iexact Hbad
   | val vs_ret =>
@@ -977,10 +987,14 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
         irevert Hfupd_k
         erw [LeanDev.ITree.Iris.wpWith_bind_eq]
         iintro Hwp_b
-        imod Hconc_b $$ %(@List.nil LLBC.DataVal) %(Φ_child none)
+        ihave Hconc_b' := Hconc_b $$ %(@List.nil LLBC.DataVal) %(FailPost.unwindOnly (Φ_child none))
           %(fun retHVs => wpWith (MSpecs γt_child) ⊤ (Φ_child none)
             (.ret (hv_ret, retHVs)) (fun res => Φ_child (some res)))
-          %rfl Hwp_b [] []
+          %rfl
+        irevert Hconc_b' Hwp_b
+        dsimp only [wpMWithFail, wpWithFail, FailPost.unwindOnly, wpWith]
+        iintro Hconc_b' Hwp_b
+        imod Hconc_b' $$ Hwp_b [] []
           with ⟨%retHVs, %_, Hwp_ret, Hborr_c, Hshr_c⟩
         · unfold LLBCSharp.IrisWP.absMutLoanInputs; ipureintro; trivial
         · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
@@ -992,9 +1006,7 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
             LLBCSharp.IrisWP.llbcLoansAt r_env (LLBCSharp.toSymbolicTy τ_Env) v_env := by
           simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
         irevert Hwp_ret Hborr_c
-        rw [hfm_borr]
-        dsimp only
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+        rw [hfm_borr, LeanDev.ITree.Iris.wpWithAbort_ret]
         iintro HΦ_k Hborr_c
         imod HΦ_k
         ihave Hborr_p : LLBCSharp.IrisWP.absMutBorrowOutputs γt_parent id
@@ -1054,8 +1066,8 @@ def spawnDetachedSem (cbName : LLBC.FunName) : LLBCSharp.FnSem SpecE
   | [hv_env] =>
     ITree.bind
       (SpecE.call "spawn" "detached" [.adt cbName .unit, hv_env] (.data .unit))
-      (fun _ => .ret (.unit, []))
-  | _ => ITree.panic
+      (fun _ => .ret (.inl (.unit, [])))
+  | _ => ITree.ub
 
 /-- Packaged `ExternFun` for detached thread spawning (`spawn_detached`). -/
 @[reducible] def spawnDetachedExtern (cbName : LLBC.FunName) (τ_Env : LLBC.Ty)
@@ -1130,7 +1142,7 @@ theorem spawnDetached_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
     intro hnil; rw [hnil, List.length_nil] at hlen_env; omega
   irevert Hwp
   dsimp only [spawnDetachedExtern, spawnDetachedSem]
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
   iintro Hwp
   ihave Hspec := (hspawn γt
     (SpecCall.mk "spawn" "detached" [.adt cbName .unit, hv_env] none (.data .unit))
@@ -1163,7 +1175,7 @@ theorem spawnDetached_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
   · iapply (LLBCSharp.IrisWP.tyMatchesLLBC_send henv_send_sym htm_env)
     iexact Hown_env
   irevert Hwp_ret
-  rw [LeanDev.ITree.Iris.wpWith_ret]
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
   iintro HΨ
   imod HΨ
   imodintro
@@ -1202,7 +1214,7 @@ theorem spawnDetached_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
         arg_hvs := [hv_env]
         shrArgs := []
         hlen_pls := by rw [hsig_eq]; rfl
-        Φ_panic := iprop(True)
+        Φ_fail := FailPost.unwindOnly iprop(True)
         Ψ_itree := fun _ => iprop(True) }
     ihave HProg := HAll $$ %γt_child %⊤ []
     · ipureintro; exact syncN_sub_top
@@ -1240,7 +1252,9 @@ theorem spawnDetached_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
       isplitl []
       · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [idx_cb, List.map]; itrivial
       · iintro !>
-        dsimp only [idx_cb]
+        irevert Hchild_it_c
+        dsimp only [idx_cb, wpMWithFail, wpWithFail, FailPost.unwindOnly, wpWith]
+        iintro Hchild_it_c
         iexact Hchild_it_c
     irevert Hcb_call
     dsimp only [LLBCSharp.IrisWP.funSpecFn, LLBCSharp.IrisWP.funSpecArgs, idx_cb]
@@ -1290,8 +1304,8 @@ def spawnJoinableSem (cbName : LLBC.FunName) (τ_R : LLBC.Ty) : LLBCSharp.FnSem 
     ITree.bind
       (SpecE.call "spawn" "joinable"
         [.adt cbName .unit, hv_env, encodeTy τ_R] (.data (.adt "JoinHandle" .nat)))
-      (fun jid => .ret (.adt "JoinHandle" (.nat jid), []))
-  | _ => ITree.panic
+      (fun jid => .ret (.inl (.adt "JoinHandle" (.nat jid), [])))
+  | _ => ITree.ub
 
 /-- Packaged `ExternFun` for `spawn_joinable_<cb>`. -/
 @[reducible] def spawnJoinableExtern (cbName : LLBC.FunName) (τ_Env τ_R : LLBC.Ty)
@@ -1316,7 +1330,7 @@ theorem spawnJoinableExtern_wf (cbName : LLBC.FunName) (τ_Env τ_R : LLBC.Ty)
     emitBack := Bool.false }
 
 /-- `PL` body for `join(h : JoinHandle<τ_R>) -> τ_R`: spin-polls `tag` via `chanPollLoopStmt`,
-    reads payload `vs_ret` on `tag = 1` (or frees + panics on `tag = -1`), and frees `bi_chan`. -/
+    reads payload `vs_ret` on `tag = 1` (or frees + aborts on `tag = -1`), and frees `bi_chan`. -/
 def joinPLDecl (τ_R : LLBC.Ty) (name : String := "join") : PL.FunDecl :=
   { name := name
     params := ["h"]
@@ -1329,7 +1343,7 @@ def joinPLDecl (τ_R : LLBC.Ty) (name : String := "join") : PL.FunDecl :=
           (.ite (.copy (.var "ok") 1)
             (.seq (.assign (.var "ret") (.op (.copy (.proj (.deref (.var "h")) 1) τ_R.sizeof)))
               (.seq (.free (.copy (.var "h") 1)) .ret))
-            (.seq (.free (.copy (.var "h") 1)) .panic))) }
+            (.seq (.free (.copy (.var "h") 1)) .abort))) }
 
 /-- Monadic ITree semantics for `join(h : JoinHandle<τ_R>) -> τ_R`. -/
 def joinSem (τ_R : LLBC.Ty) : LLBCSharp.FnSem SpecE
@@ -1338,9 +1352,9 @@ def joinSem (τ_R : LLBC.Ty) : LLBCSharp.FnSem SpecE
     ITree.bind
       (SpecE.call "join" "join" [.adt "JoinHandle" (.nat jid), encodeTy τ_R] (.optData τ_D))
       (fun
-        | some r => .ret (LLBC.toDataValD τ_D r, [])
-        | none => ITree.panic)
-  | _ => ITree.panic
+        | some r => .ret (.inl (LLBC.toDataValD τ_D r, []))
+        | none => ITree.abort)
+  | _ => ITree.ub
 
 /-- Packaged `ExternFun` for `join`. -/
 @[reducible] def joinExtern (τ_R : LLBC.Ty) (name : String := "join") : ExternFun SpecE :=
@@ -1423,7 +1437,7 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
     intro hnil; rw [hnil, List.length_nil] at hlen_env; omega
   irevert Hwp
   dsimp only [spawnJoinableExtern, spawnJoinableSem]
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
   iintro Hwp
   ihave Hspec := (hspawn γt
     (SpecCall.mk "spawn" "joinable" [.adt cbName .unit, hv_env, encodeTy τ_R]
@@ -1485,7 +1499,7 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
     iframe Hreg Hcinv0 Ho_chan_p Hcinv1 Ho_res_p
   imod Hk $$ %jid Htok_join with Hwp_ret
   irevert Hwp_ret
-  rw [LeanDev.ITree.Iris.wpWith_ret]
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
   iintro HΨ
   imod HΨ
   imodintro
@@ -1537,7 +1551,8 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
   · iintro !>
     ihave Hchild_it_c :
         LeanDev.ITree.Iris.wpWith (MSpecs γt_child) ⊤ (Φ_child none)
-          (cb_sem [hv_env]) (fun (r_hv, _) => Φ_child (some r_hv)) $$ [Hchild_it]
+          (cb_sem [hv_env])
+          (fun | .inl (r_hv, _) => Φ_child (some r_hv) | .inr _ => Φ_child none) $$ [Hchild_it]
     · iapply Hchild_it
     iapply (wp_threadRoot_chan_child_with MSpecs (lp := lp) (cbName := cbName) (cb_sig := cb_sig)
         (cb_sem := cb_sem) (τ_Env := τ_Env) (τ_R := τ_R) (regions := [])
@@ -1558,10 +1573,12 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
       iapply (LeanDev.ITree.Iris.wpWith_wand_fupd (MSpecs := MSpecs γt_child) (M := ⊤))
         $$ [] [] Hchild_it_c
       · iintro Hpn; imodintro; iexact Hpn
-      · iintro %res Hr
-        rcases res with ⟨r, backs⟩
-        rw [LeanDev.ITree.Iris.wpWith_ret]
-        imodintro; iexact Hr
+      · iintro %out Hr
+        rcases out with ⟨r, backs⟩ | _
+        · rw [LeanDev.ITree.Iris.wpWith_ret]
+          imodintro; iexact Hr
+        · rw [LeanDev.ITree.Iris.wpWith_unwind]
+          imodintro; iexact Hr
 
 /-- Soundness of `join(h : JoinHandle<τ_R>) -> τ_R`: spin-polls `tag` via `wp_chan_poll_loop`,
     cancels `γ_res` via `chan_cancel_res`, transfers `ownVal γt_src v_ret vs_pad` to `γt` via
@@ -1624,7 +1641,7 @@ theorem join_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
   icases Hown_h with ⟨%hvs_h_eq, #Hreg_h, Hbi_sz, Ho_chan_jh⟩
   irevert Hwp
   dsimp only [joinExtern, joinSem]
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
   iintro Hwp
   ihave Hspec := (hjoin γt
     (SpecCall.mk "join" "join" [.adt "JoinHandle" (.nat jid), encodeTy τ_R]
@@ -1714,7 +1731,7 @@ theorem join_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     imod Hk $$ %(some r_raw) HΦ_child with Hwp_ret
     irevert Hwp_ret
     dsimp only
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro HΨ
     imod HΨ
     imodintro
@@ -1776,15 +1793,19 @@ theorem join_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     irevert Hk HΦ_none
     dsimp only [Option.map]
     iintro Hk HΦ_none
-    imod Hk $$ %none HΦ_none with Hwp_pan
-    irevert Hwp_pan
+    imod Hk $$ %none HΦ_none with Hwp_ab
+    irevert Hwp_ab
     dsimp only
-    rw [LeanDev.ITree.Iris.wpWith_panic]
-    iintro Hpan
+    rw [LeanDev.ITree.Iris.wpWithFail_abort]
+    iintro Hab
+    imod Hab
     imodintro
-    pl_steps
-    unfold LLBCSharp.IrisWP.funSpecPost
-    iexact Hpan
+    iapply PL.Iris.wp_val
+    iapply PL.Iris.wp_callWrap_abort
+    iintro !>
+    iapply extern_post_abort
+    imodintro
+    iexact Hab
 
 end JoinHandleSpawnAndJoin
 
@@ -1831,7 +1852,7 @@ private theorem rawShrTokBag_split_append {hlc : HasLC} {GF : BundledGFunctors}
 
 local macro "pl_s" : tactic => `(tactic| ((repeat iapply _root_.Iris.BI.later_intro); pl_step))
 
-private theorem wp_free_two_channels_panic {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
+private theorem wp_free_two_channels_abort {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] {E : CoPset}
     {lbs : List PL.BlockId} {retBlock : PL.BlockId} {retSz : Nat}
     {Φ : PL.Iris.RtVal → IProp GF}
@@ -1844,9 +1865,9 @@ private theorem wp_free_two_channels_panic {hlc : HasLC} {st : Iris.Stuckness} {
     (⟨bi_chan2, 0⟩ ↦cell .lit (.int tag2)) -∗
     (⟨bi_chan2, 1⟩ ↦slice{.own 1} vs2) -∗
     P -∗
-    (P -∗ |={E}=> Φ (.eff .panic)) -∗
+    (P -∗ |={E}=> Φ (.eff .abort)) -∗
     WP (PL.Iris.Expr.seq (PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1))
-          (.val (.eff .panic)))
+          (.val (.eff .abort)))
       @ st; E {{ w, WP (PL.Iris.Expr.callWrap lbs retBlock retSz (.val w)) @ st; E {{ Φ }} }} := by
   iintro Hch2 Hbi2_sz Hbi2_c0 Hbi2_sl1 HP Hdone
   ihave Hbi2_sl : (⟨bi_chan2, 0⟩ ↦slice{.own 1} (.lit (.int tag2) :: vs2)) $$ [Hbi2_c0 Hbi2_sl1]
@@ -1859,6 +1880,8 @@ private theorem wp_free_two_channels_panic {hlc : HasLC} {st : Iris.Stuckness} {
   imod HΦf with HΦ
   imodintro
   repeat (first | iintro !> | pl_step | dsimp only)
+  try iapply PL.Iris.wp_val
+  try (iapply PL.Iris.wp_callWrap_abort; iintro !>)
   iexact HΦ
 
 /-- `LLBC` signature for `scope2_<cb1>_<cb2><'r_env>(env1 : τ_Env1, env2 : τ_Env2) -> (τ_R1, τ_R2)`. -/
@@ -1905,9 +1928,9 @@ def scope2PLDecl (cb1Name cb2Name : LLBC.FunName) (τ_Env1 τ_Env2 τ_R1 τ_R2 :
                                 (.seq (.free (.copy (.var "ch1") 1))
                                   (.seq (.free (.copy (.var "ch2") 1)) .ret)))
                               (.seq (.free (.copy (.var "ch1") 1))
-                                (.seq (.free (.copy (.var "ch2") 1)) .panic)))
+                                (.seq (.free (.copy (.var "ch2") 1)) .abort)))
                             (.seq (.free (.copy (.var "ch1") 1))
-                              (.seq (.free (.copy (.var "ch2") 1)) .panic)))))))))))) }
+                              (.seq (.free (.copy (.var "ch2") 1)) .abort)))))))))))) }
 
 /-- Monadic ITree semantics for `scope2_<cb1>_<cb2>`. -/
 def scope2Sem (cb1Name cb2Name : LLBC.FunName) (hm1 hm2 : Bool) : LLBCSharp.FnSem SpecE
@@ -1916,11 +1939,11 @@ def scope2Sem (cb1Name cb2Name : LLBC.FunName) (hm1 hm2 : Bool) : LLBCSharp.FnSe
       (SpecE.call "scope" "scope2"
         [.adt cb1Name (.bool hm1), hv1, .adt cb2Name (.bool hm2), hv2] .scopeJoin)
       fun
-      | none => ITree.panic
+      | none => ITree.abort
       | some [(r1, retHVs1), (r2, retHVs2)] =>
-        .ret (.pair r1 r2, if hm1 || hm2 then [fun _ => .ret (retHVs1 ++ retHVs2)] else [])
-      | _ => ITree.panic
-  | _ => ITree.panic
+        .ret (.inl (.pair r1 r2, if hm1 || hm2 then [fun _ => .ret (retHVs1 ++ retHVs2)] else []))
+      | _ => ITree.ub
+  | _ => ITree.ub
 
 /-- Packaged `ExternFun` for 2-branch `thread::scope` (`scope2`). -/
 @[reducible] def scope2Extern (r_env : LLBC.RegionVar)
@@ -2076,7 +2099,7 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
       irevert Hwp
       rw [hhv_eq]
       dsimp only [scope2Extern, scope2Sem]
-      erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+      erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
       iintro Hwp
       ihave Hspec := (hscope γt
         (SpecCall.mk "scope" "scope2"
@@ -2307,7 +2330,7 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
               iintro Hk1
               imod Hk1 $$ %r_hv1 %retHVs1 %r_hv2 %retHVs2 HΦ1 HΦ2 with Hwp_ret
               irevert Hwp_ret
-              rw [LeanDev.ITree.Iris.wpWith_ret]
+              rw [LeanDev.ITree.Iris.wpWithFail_ret]
               iintro HΨ
               imod HΨ
               imodintro
@@ -2464,12 +2487,12 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
                 iunfold LLBCSharp.IrisWP.ConcreteAbsInterpG
                 isplit
                 · iintro _ _; imodintro; iexact Hshr_all
-                · iintro %loanHVs %Φ_panic %Ψ_b %hlen_l Hwp_b _ _
+                · iintro %loanHVs %Φ_fail %Ψ_b %hlen_l Hwp_b _ _
                   have hnil_l : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
                   subst hnil_l
                   irevert Hwp_b
-                  dsimp only [LeanDev.ITree.Iris.wpMWith]
-                  rw [LeanDev.ITree.Iris.wpWith_ret]
+                  dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+                  rw [LeanDev.ITree.Iris.wpWithAbort_ret]
                   iintro Hwp_b
                   imod Hwp_b
                   imodintro
@@ -2496,20 +2519,24 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
               iintro !> !>
               ihave Hlat : iprop(Ψ1_res (some (r_hv1, retHVs1)) ∗ Ψ2_res none) $$ [HΨ1_res HΨ2_res]
               · iframe HΨ1_res HΨ2_res
-              iapply (wp_free_two_channels_panic hlen_pad2
+              iapply (wp_free_two_channels_abort hlen_pad2
                   iprop(Ψ1_res (some (r_hv1, retHVs1)) ∗ Ψ2_res none))
                 $$ Hbch2_cell Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
               iintro ⟨H1, H2⟩
-              dsimp only [Ψ1_res, Ψ2_res, LLBCSharp.IrisWP.funSpecPost]
+              dsimp only [Ψ1_res, Ψ2_res]
               icases H1 with ⟨-, -, -, HΦ1⟩
               irevert Hks
               iapply wand_and_r_iprop
               iapply wand_and_l_iprop
               iintro Hk2
-              imod Hk2 $$ %r_hv1 %retHVs1 HΦ1 H2 with Hwp_pan
-              irevert Hwp_pan
-              rw [LeanDev.ITree.Iris.wpWith_panic]
-              iintro Hpan; iexact Hpan
+              imod Hk2 $$ %r_hv1 %retHVs1 HΦ1 H2 with Hwp_ab
+              irevert Hwp_ab
+              rw [LeanDev.ITree.Iris.wpWithFail_abort]
+              iintro Hab
+              imod Hab
+              iapply extern_post_abort
+              imodintro
+              iexact Hab
           · -- tag1 = -1
             simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
             pl_steps
@@ -2539,21 +2566,25 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
               iintro !> !>
               ihave Hlat : iprop(Ψ1_res none ∗ Ψ2_res (some (r_hv2, retHVs2))) $$ [HΨ1_res HΨ2_res]
               · iframe HΨ1_res HΨ2_res
-              iapply (wp_free_two_channels_panic hlen_pad2
+              iapply (wp_free_two_channels_abort hlen_pad2
                   iprop(Ψ1_res none ∗ Ψ2_res (some (r_hv2, retHVs2))))
                 $$ Hbch2_cell Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
               iintro ⟨H1, H2⟩
-              dsimp only [Ψ1_res, Ψ2_res, LLBCSharp.IrisWP.funSpecPost]
+              dsimp only [Ψ1_res, Ψ2_res]
               icases H2 with ⟨-, -, -, HΦ2⟩
               irevert Hks
               iapply wand_and_r_iprop
               iapply wand_and_r_iprop
               iapply wand_and_l_iprop
               iintro Hk3
-              imod Hk3 $$ %r_hv2 %retHVs2 H1 HΦ2 with Hwp_pan
-              irevert Hwp_pan
-              rw [LeanDev.ITree.Iris.wpWith_panic]
-              iintro Hpan; iexact Hpan
+              imod Hk3 $$ %r_hv2 %retHVs2 H1 HΦ2 with Hwp_ab
+              irevert Hwp_ab
+              rw [LeanDev.ITree.Iris.wpWithFail_abort]
+              iintro Hab
+              imod Hab
+              iapply extern_post_abort
+              imodintro
+              iexact Hab
             · -- (tag1 = -1, tag2 = -1)
               simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
               pl_steps
@@ -2574,20 +2605,24 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
               iintro !> !>
               ihave Hlat : iprop(Ψ1_res none ∗ Ψ2_res none) $$ [HΨ1_res HΨ2_res]
               · iframe HΨ1_res HΨ2_res
-              iapply (wp_free_two_channels_panic hlen_pad2
+              iapply (wp_free_two_channels_abort hlen_pad2
                   iprop(Ψ1_res none ∗ Ψ2_res none))
                 $$ Hbch2_cell Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
               iintro ⟨H1, H2⟩
-              dsimp only [Ψ1_res, Ψ2_res, LLBCSharp.IrisWP.funSpecPost]
+              dsimp only [Ψ1_res, Ψ2_res]
               irevert Hks
               iapply wand_and_r_iprop
               iapply wand_and_r_iprop
               iapply wand_and_r_iprop
               iintro Hk4
-              imod Hk4 $$ H1 H2 with Hwp_pan
-              irevert Hwp_pan
-              rw [LeanDev.ITree.Iris.wpWith_panic]
-              iintro Hpan; iexact Hpan
+              imod Hk4 $$ H1 H2 with Hwp_ab
+              irevert Hwp_ab
+              rw [LeanDev.ITree.Iris.wpWithFail_abort]
+              iintro Hab
+              imod Hab
+              iapply extern_post_abort
+              imodintro
+              iexact Hab
         · -- Forked thread 2 root
           iintro !>
           ihave Hchild2_it_c :

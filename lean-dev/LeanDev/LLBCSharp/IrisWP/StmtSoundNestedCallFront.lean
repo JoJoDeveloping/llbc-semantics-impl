@@ -50,7 +50,7 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     {shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
     {symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
-    {R : Type} {k : ContITree Eff R} {Φ_panic : IProp GF} {Ψ : R → IProp GF},
+    {R : Type} {k : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF},
     (∀ (ctx : NestedResCtx GF) consumers' edgeChildTys',
       CtxWF ctx → CtxWF { ctx with consumers := consumers', edgeChildTys := edgeChildTys' }) →
     CtxWF ctx →
@@ -167,7 +167,7 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
           ConcreteAbsInterpG γt E (llbcLoansAt p.1 fd.retTy v_ret_llbc)
             (fd.params.zip arg_llbcs |>.flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
             (shrTokAt p.1 shrRets) (shrTokAt p.1 allShrs) p.2 !fd.emitBack) -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
           (fun ρ_sym => LeanDev.ITree.ITree.bind
             (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
@@ -177,7 +177,7 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
       LLBC.Iris.LWP γt
         ((LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)).store (.val (.val vs_ret))) st E
         (fun w => branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-          (Ω'.set (.unnamed u) v_p) k Φ_panic Ψ w))
+          (Ω'.set (.unnamed u) v_p) k Φ_fail Ψ w))
 
 /-- Hook type matching `call_nested_post_assign` (`StmtSoundNestedCallMkNested`). -/
 def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
@@ -207,7 +207,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
     {remAbsShr : RegionVar → IProp GF}
     {outerChildEdgeShr : RegionVar → RegionVar → IProp GF}
-    {R : Type} {k : ContITree Eff R} {Φ_panic : IProp GF} {Ψ : R → IProp GF},
+    {R : Type} {k : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF},
     (∀ (ctx : NestedResCtx GF) resBor' resLoan' consumers' edgeChildTys'
         remAbs' remAbsShr' loanChildSlot',
       CtxWF ctx →
@@ -396,7 +396,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 (fd.outerChildDataTysAt r).length
                 b_main (!fd.emitBack && !fd.hasNonStaticMutSignature)
           | _ => iprop(False)) -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
           (fun ρ_sym => LeanDev.ITree.ITree.bind
             (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
@@ -406,7 +406,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
       LLBC.Iris.LWP γt
         ((LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)).store (.val (.val vs_ret))) st E
         (fun w => branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-          (Ω'.set (.unnamed u) v_p) k Φ_panic Ψ w))
+          (Ω'.set (.unnamed u) v_p) k Φ_fail Ψ w))
 
 end NestedCallFrontHooks
 
@@ -416,7 +416,7 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
   {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem forall₂_param_tyMatches_of_map_snd
+theorem forall₂_param_tyMatches_of_map_snd
     {ps : List (Var × Ty)} {zs : List (LLBC.Val × DataVal)}
     (h : List.Forall₂ (fun τ v_hv => TyMatchesLLBC τ v_hv.1 v_hv.2) (ps.map Prod.snd) zs) :
     List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2) ps zs := by
@@ -430,7 +430,7 @@ private theorem forall₂_param_tyMatches_of_map_snd
       | cons hhd htl => exact .cons hhd (ih htl)
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem flatMap_leaves_map_snd {α : Type} (f : Ty → LLBC.Val → DataVal → List α) :
+theorem flatMap_leaves_map_snd {α : Type} (f : Ty → LLBC.Val → DataVal → List α) :
     ∀ (ps : List (Var × Ty)) (zs : List (LLBC.Val × DataVal)),
       ((ps.map Prod.snd).zip zs).flatMap (fun q => f q.1 q.2.1 q.2.2) =
       (ps.zip zs).flatMap (fun q => f q.1.2 q.2.1 q.2.2)
@@ -441,7 +441,7 @@ private theorem flatMap_leaves_map_snd {α : Type} (f : Ty → LLBC.Val → Data
     rw [flatMap_leaves_map_snd f tl ztl]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem ownVal_list_add_isLLBC_front {γt : LLBC.ThreadId} :
+theorem ownVal_list_add_isLLBC_front {γt : LLBC.ThreadId} :
     ∀ {pls : List PL.PLVal} {llbcs : List LLBC.Val},
       (∀ v ∈ llbcs, v.isLLBC = Bool.true) →
       ([∗list] p ∈ pls.zip llbcs, LLBC.Iris.ownVal (GF := GF) γt p.2 p.1) ⊢
@@ -461,7 +461,7 @@ private theorem ownVal_list_add_isLLBC_front {γt : LLBC.ThreadId} :
       iexact Htl
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem env_unnamed_none_of_call_upd
+theorem env_unnamed_none_of_call_upd
     {Ω_n Ω_abs Ω' : State} {As : List RegionAbs} {dest : Place} {h : Hole} {v_out v_p : Val} {u : Unnamed}
     (habs : Ω_abs = Ω_n.pushAbsList As)
     (hres : ResolvePlace Ω_abs .mut dest h)
@@ -629,7 +629,7 @@ private theorem projInputs_projBorrowsData_eq_nil_of_hasNonStaticMutBorrows_fals
       ih hshape.2 (fun τ hτ => hnoMut τ (.tail _ hτ))]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem flatCall_borrowMutTys_eq_nil_of_hasNonStaticMut_false {Ω_n : State}
+theorem flatCall_borrowMutTys_eq_nil_of_hasNonStaticMut_false {Ω_n : State}
     {fd : FunDecl} {argVals : List Val} {As : List RegionAbs} {v_out : Val}
     (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
     (hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [])
@@ -817,27 +817,93 @@ private theorem allRegions_containsRegion_false_of_not_mem {τ : Ty} {regions : 
   | false => rfl
   | true => exact False.elim (hnr (hcov r (containsRegion_mem_allRegions τ hc)))
 
-private theorem branchPostSingleNested_to_BranchPostNested_front
+theorem BranchPostNested_mono_cons
     {CtxWF : NestedResCtx GF → Prop} {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
-    {Ω' : State} {R : Type} {k : ContITree Eff R} {Φ_panic : IProp GF} {Ψ : R → IProp GF} :
+    {r : Outcome} {Ω : State} {R : Type} {S : List (Outcome × State)}
+    {k : ContITree Eff R} {K : List (ContITree Eff R)}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF} :
     ∀ w,
-      branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext Ω' k Φ_panic Ψ w ⊢
-      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext [(.unit, Ω')] [k] Φ_panic Ψ w := by
+      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext S K Φ_fail Ψ w ⊢
+        BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext ((r, Ω) :: S) (k :: K) Φ_fail Ψ w := by
+  intro w
+  dsimp only [BranchPostNested]
+  iintro (⟨%hw, Hab⟩ | ⟨%i, %hi, %hk, %ρ', %ctx', ⟨%hw, %hwf, %hctx⟩, Hfr, Hwp⟩)
+  · ileft; isplitl []; · ipureintro; exact hw
+    · iexact Hab
+  · iright
+    iexists (i + 1), (by simp [hi]), (by simp [hk]), ρ', ctx'
+    simp only [List.getElem_cons_succ]
+    isplitl []
+    · ipureintro; exact ⟨hw, hwf, hctx⟩
+    · iframe Hfr Hwp
+
+theorem branchPostSingleNested_to_BranchPostNested_cons
+    {CtxWF : NestedResCtx GF → Prop} {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
+    {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    {Ω' : State} {R : Type} {k : ContITree Eff R}
+    {S_tail : List (Outcome × State)} {K_tail : List (ContITree Eff R)}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF} :
+    ∀ w,
+      branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext Ω' k Φ_fail Ψ w ⊢
+        ⌜w ≠ .eff .panic⌝ ∗
+          |={E}=> BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
+            ((.unit, Ω') :: S_tail) (k :: K_tail) Φ_fail Ψ w := by
+  intro w
+  dsimp only [branchPostSingleNested, BranchPostNested]
+  iintro (⟨%hw, Hab⟩ | ⟨%ρ', %ctx', ⟨%hw, %hwf, %hctx⟩, Hst, Hwp⟩)
+  · isplitl []
+    · ipureintro; subst hw; intro hc; cases hc
+    · imodintro; ileft; isplitl []; · ipureintro; exact hw
+      · iexact Hab
+  · isplitl []
+    · ipureintro; subst hw; intro hc; cases hc
+    · imodintro; iright
+      iexists 0, (by simp), (by simp), ρ', ctx'
+      isplitl []
+      · ipureintro; exact ⟨hw, hwf, hctx⟩
+      · simp only [List.getElem_cons_zero]
+        iframe Hst Hwp
+
+theorem branchPostSingleNested_to_BranchPostNested_front
+    {CtxWF : NestedResCtx GF → Prop} {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
+    {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    {Ω' : State} {R : Type} {k : ContITree Eff R}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF} :
+    ∀ w,
+      branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext Ω' k Φ_fail Ψ w ⊢
+      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext [(.unit, Ω')] [k] Φ_fail Ψ w := by
   intro w
   dsimp only [branchPostSingleNested, BranchPostNested]
   iintro H
-  icases H with (Hpanic | Hunit)
-  · ileft; iexact Hpanic
+  icases H with (Hab | Hunit)
+  · ileft; iexact Hab
   · iright
     icases Hunit with ⟨%ρ', %ctx', ⟨%hw, %hwf, %hctx⟩, Hst, Hwp⟩
     iexists 0, (by simp), (by simp), ρ', ctx'
     isplitl []
-    · ipureintro; exact ⟨hw, by simp, hwf, hctx⟩
+    · ipureintro; exact ⟨hw, hwf, hctx⟩
     · simp only [List.getElem_cons_zero]
       isplitl [Hst]
       · iexact Hst
       · iexact Hwp
+
+theorem funSpecPostNested_panic_psi {prog : Prog} {γt : LLBC.ThreadId} {E : CoPset}
+    (idx : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog) :
+    funSpecPostNested γt E idx (.eff .panic) ⊢
+      ∃ panicBacks, |={E}=> idx.Ψ_itree (.inr panicBacks) := by
+  dsimp only [funSpecPostNested]
+  split
+  · iintro ⟨%pbs, _, HΨ, _⟩
+    iexists (if idx.fd.hasNonStaticMutSignature then pbs else [])
+    iexact HΨ
+  · split
+    · iintro ⟨%pbs, %_, %_, %_, %_, %_, %_, _, HΨ, _⟩
+      iexists (if idx.fd.hasNonStaticMutSignature then pbs else [])
+      iexact HΨ
+    · iintro ⟨%pbs, %_, %_, %_, %_, %_, %_, %_, %_, _, HΨ, _⟩
+      iexists (if idx.fd.hasNonStaticMutSignature then pbs else [])
+      iexact HΨ
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem hasNestedMut_false_guards_front (r : RegionVar) :
@@ -914,7 +980,7 @@ private theorem nestedArgMutOrderListAux_of_hasNestedMut_false_front (r : Region
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem wellTypedArgsNested_length_eq {Ω : State} {regions : List RegionVar} :
+theorem wellTypedArgsNested_length_eq {Ω : State} {regions : List RegionVar} :
     ∀ {vs : List Val} {τs : List Ty},
       WellTypedArgsNested Ω regions vs τs → vs.length = τs.length
   | _, _, .nil => rfl
@@ -998,11 +1064,11 @@ theorem stmt_callSymbolic_nested_of_postHooks
         (fd.params.map Prod.snd).all Ty.noRefInRef = Bool.true)) :
     CallNestedSoundProp GF Eff CtxWF prog := by
   intro R γt st E fnEnv env bMap qTargets L_ext S_ext S_sym_ext Ω₀ Ω_n Ω_abs Ω'
-    dest fnName args fd argVals As v_out v_p h u k
+    dest fnName args onUnwind fd argVals As v_out v_p h u k
     hsub _hregions henv hfn hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
     _htys hret_regs _hcompat_out _hcompat_in _hcompat_bor hchild_call hnoPureShr hout_fd
   dsimp only [StmtGoalNested]
-  iintro #HfnSpecs %ρ₀ %ctx %Φ_panic %Ψ ⟨%hwf₀, %hctx₀⟩ Hst Hwp
+  iintro #HfnSpecs %ρ₀ %ctx %Φ_fail %Ψ ⟨%hwf₀, %hctx₀⟩ Hst Hwp
   obtain ⟨hndR, _hparam_regs, _hret_regs', hflat_wf, hnested_noRef⟩ := hprog_wf fnName fd hfn
   icases (OwnStateNestedBaseFrameAt.extract_semWF (GF := GF) (Eff := Eff) hwf₀) $$ Hst with
     ⟨%hsemWF₀, Hst⟩
@@ -1031,19 +1097,14 @@ theorem stmt_callSymbolic_nested_of_postHooks
     · exact ⟨.unit, fun hcon => False.elim (hnb hcon)⟩
   obtain ⟨dv_p, hpeek_dest⟩ := hpeek
   let ρ_anon : SemEnv Eff := if v_p.isBot then ρ₀ else ρ₀.setVar (.anon u) dv_p
-  dsimp only [ofSymbolicStmt, LLBC.Iris.toRuntimeStmt, PL.compileStmt, PL.Iris.toRuntimeStmt]
-  rw [List.map_map, List.map_map]
-  rw [show PL.Iris.toRuntimePlace env (PL.compilePlace (ofSymbolicPlace dest)) =
-      LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest) from rfl,
-    show (PL.Iris.toRuntimeOperand env ∘ PL.compileOperand) =
-      LLBC.Iris.toRuntimeOperand env from rfl]
-  iapply LLBC.Iris.lwp_fupd
-  iapply (lwp_call_cps_or_panic_nl (γt := γt) (s := st) (E := E)
-    (dest := LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)) (fnName := fnName)
-    (args := args.map (LLBC.Iris.toRuntimeOperand env ∘ ofSymbolicOperand))
-    (Φ := fun w => iprop(|={E}=> BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-      [(Outcome.unit, Ω'.set (.unnamed u) v_p)] [k] Φ_panic Ψ w)))
-  rw [← List.nil_append (args.map (LLBC.Iris.toRuntimeOperand env ∘ ofSymbolicOperand)),
+  dsimp only [ofSymbolicStmt]
+  iapply (lwp_call_cps_onUnwind_or_abort_nl (γt := γt) (s := st) (E := E)
+    (env := env) (dest := ofSymbolicPlace dest) (fnName := fnName)
+    (args := args.map ofSymbolicOperand) (onUnwind := ofSymbolicStmt onUnwind)
+    (Φ := BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
+      [(Outcome.unit, Ω'.set (.unnamed u) v_p)] [k] Φ_fail Ψ))
+  rw [List.map_map,
+    ← List.nil_append (args.map (LLBC.Iris.toRuntimeOperand env ∘ ofSymbolicOperand)),
     ← show PL.Iris.EctxItem.valExprs [] = [] from rfl]
   iapply lwp_call_eval_args
   iapply (evalArgs_lwp_nested_sound (hlc := hlc) (GF := GF) (Eff := Eff)
@@ -1060,8 +1121,8 @@ theorem stmt_callSymbolic_nested_of_postHooks
   cases hfn_sem : fnEnv fnName with
   | none =>
     irevert Hwp
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [wpWith_applyCallSymbolicITree_none _ E Φ_panic fnEnv Ω₀ dest fnName args fd As v_out v_p u k
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [wpWithFail_applyCallSymbolicITree_none _ E Φ_fail fnEnv Ω₀ dest fnName args fd As v_out v_p u k
       ρ₀ dv_p (fun hnb => (hpeek_dest hnb).1) hargs_itree hfn_sem Ψ]
     iintro Hwp
     imod Hwp
@@ -1069,8 +1130,8 @@ theorem stmt_callSymbolic_nested_of_postHooks
     iexact Hwp
   | some f_sem =>
     irevert Hwp
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [wpWith_applyCallSymbolicITree _ E Φ_panic fnEnv Ω₀ dest fnName args fd As v_out v_p u k
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [wpWithFail_applyCallSymbolicITree _ E Φ_fail fnEnv Ω₀ dest fnName args fd As v_out v_p u k
       ρ₀ dv_p (fun hnb => (hpeek_dest hnb).1) hargs_itree hfn_sem Ψ]
     iintro Hwp
     imod Hwp
@@ -1382,21 +1443,12 @@ theorem stmt_callSymbolic_nested_of_postHooks
         arg_hvs := arg_hvs
         shrArgs := allShrs
         hlen_pls := by omega
-        Φ_panic := Φ_panic
-        Ψ_itree := fun (hv_ret, backs) =>
-          let runCont (ρ_backs : SemEnv Eff) : ITree.ITree (ITree.BaseE ⊕ₑ Eff) R :=
-            bindValSymsValITree (v_out.expandShrLoans As) hv_ret
-              (fun ρ_sym => ITree.ITree.bind
-                (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
-                fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
-              ρ_backs
-          LeanDev.ITree.Iris.wpMWith E Φ_panic
-            (if fd.hasNonStaticMutSignature then
-              match bindCallBacksFor fd As backs ρ_anon with
-              | some ρ_backs => runCont ρ_backs
-              | none => ITree.ITree.panic
-            else runCont (bindDefaultCallBacks As ρ_anon))
-            Ψ }
+        Φ_fail := Φ_fail
+        Ψ_itree := fun
+          | .inl (hv_ret, backs) =>
+            LeanDev.ITree.Iris.wpMWithFail E Φ_fail
+              (runCallOkBranch Ω₀ dest fd As v_out hv_ret backs k ρ_anon) Ψ
+          | .inr _ => iprop(|={E}=> False) }
     rw [show ([] ++ arg_pls) = idx.arg_pls from rfl]
     irevert HfnSpecs
     dsimp only [ProgFnSpecsNested, LLBC.Iris.LAllFnSpecs]
@@ -1451,29 +1503,35 @@ theorem stmt_callSymbolic_nested_of_postHooks
       | eff e =>
         cases e with
         | panic =>
+          icases funSpecPostNested_panic_psi idx $$ Hpost with ⟨%_pbs, HΨ⟩
+          imod HΨ
+          irevert HΨ; dsimp only [idx]; iintro HΨ
+          imod HΨ
+          iexfalso; iexact HΨ
+        | abort =>
           irevert Hpost; dsimp only [funSpecPostNested, idx]; iintro Hpost
-          iright
-          isplitl []
-          · ipureintro; rfl
-          · imod Hpost
-            imodintro
-            dsimp only [BranchPostNested]
+          imod Hpost
+          imodintro
+          iright; iright
+          isplitl []; · ipureintro; rfl
+          · unfold BranchPostNested
             ileft; isplitl []; · ipureintro; rfl
             · iexact Hpost
         | _ =>
           irevert Hpost; dsimp only [funSpecPostNested, idx]; iintro Hpost
           iexfalso; iexact Hpost
       | val vs_ret =>
+        imodintro
         ileft
         iexists vs_ret
         isplitl []
         · ipureintro; rfl
-        iapply LLBC.Iris.lwp_fupd_intro
+        iapply LLBC.Iris.fupd_lwp
         iapply (LLBC.Iris.lwp_mono
-          (branchPostSingleNested_to_BranchPostNested_front (CtxWF := CtxWF) (γt := γt) (E := E)
+          (branchPostSingleNested_to_BranchPostNested_cons (CtxWF := CtxWF) (γt := γt) (E := E)
             (bMap := bMap) (qTargets := qTargets) (L_ext := L_ext) (S_ext := S_ext)
             (S_sym_ext := S_sym_ext) (Ω' := Ω'.set (.unnamed u) v_p) (k := k)
-            (Φ_panic := Φ_panic) (Ψ := Ψ)))
+            (S_tail := []) (K_tail := []) (Φ_fail := Φ_fail) (Ψ := Ψ)))
         have h_bor_fa : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
             ProjInputsNested Ω_n r argVals (fd.params.map Prod.snd)
               ps_dir ps_nest projs_in pipe_in →
@@ -1503,6 +1561,8 @@ theorem stmt_callSymbolic_nested_of_postHooks
             ⟨%hvs_len, %hvret_llbc, %hvret_nool, %hvret_sz, %htm_ret, %hback_len, %hshr_ret⟩,
             Hown_ret, Hshr_rets, HΨ, Hconc⟩
           imod HΨ
+          imodintro
+          irevert HΨ; dsimp only [runCallOkBranch]; iintro HΨ
           have hpure_flat : ∀ A ∈ As, A.isStatic = Bool.false → ITree.Iris.pureShrM GF Eff = Bool.true →
               A.noPureShr = Bool.false → !fd.emitBack = Bool.true := fun A hA hns _ hnp => by
             have hni_fd : fd.nestedInnerRegions = [] := (funDecl_nestedInnerRegions_eq fd).trans hne_ni
@@ -1556,7 +1616,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             have hflat_inst := @Hflat_post γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
               fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool'' ls_pool (argVals.flatMap valAllSymBs)
               Ω₀ Ω_n Ω_abs Ω' ρ_anon ρ_backs fd args argVals arg_llbcs As v_out v_p dest h u
-              v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs R k Φ_panic Ψ
+              v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs R k Φ_fail Ψ
               hCtx_flat hctx₀ henv hstep_n hL_ext_dom hpin₀ hwf₀.wf hwf₀.uniqueLoanShr hwf₀.loanShrClean
               hwf₀.envBorrowsHaveLoan hwf₀.sharedLoansBorrowsHaveLoan hwf₀.projWF hwf₀.waitsOnWF hwf₀.pendingProjWF
               hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef hwf₀.staticRegionsWF
@@ -1621,7 +1681,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             have hflat_inst := @Hflat_post γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
               fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool'' ls_pool (argVals.flatMap valAllSymBs)
               Ω₀ Ω_n Ω_abs Ω' ρ_anon ρ_backs fd args argVals arg_llbcs As v_out v_p dest h u
-              v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs R k Φ_panic Ψ
+              v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs R k Φ_fail Ψ
               hCtx_flat hctx₀ henv hstep_n hL_ext_dom hpin₀ hwf₀.wf hwf₀.uniqueLoanShr hwf₀.loanShrClean
               hwf₀.envBorrowsHaveLoan hwf₀.sharedLoansBorrowsHaveLoan hwf₀.projWF hwf₀.waitsOnWF hwf₀.pendingProjWF
               hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef hwf₀.staticRegionsWF
@@ -1665,6 +1725,8 @@ theorem stmt_callSymbolic_nested_of_postHooks
               %hresLoan_indep, %hresBor_dup, %hresLoan_dup⟩,
             Hown_ret, Hshr_rets, HΨ, Hconc⟩
           imod HΨ
+          imodintro
+          irevert HΨ; dsimp only [runCallOkBranch]; iintro HΨ
           obtain ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, outerEdgeTys, noPureShr,
               staticId, _, _, hlenA, hlenP, _, _, _, _, _, _, _, _, _, _, hws2, _, _, _, hnoSt, _, _, hAs_eq⟩ :=
             InstSig.abs_nested_spec hinst hne_ni'
@@ -1694,6 +1756,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             dsimp only [bindCallBacksFor]; rw [his_empty_fd]; exact hbind
           irevert HΨ
           rw [hbindFor]
+          simp only [hmut, ↓reduceIte]
           iintro HΨ
           have hρ_backs_prog : ∀ x, ρ_backs.getVar (.prog x) = ρ_anon.getVar (.prog x) :=
             fun x => getVar_bindCallBacksFor hbindFor (.prog x)
@@ -1725,7 +1788,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool'' ls_pool (argVals.flatMap valAllSymBs)
             Ω₀ Ω_n Ω_abs Ω' ρ_anon ρ_backs dest h u fd args argVals As v_out v_p arg_llbcs
             v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs
-            resBor resLoan remAbs outerChildEdge remAbsShr outerChildEdgeShr R k Φ_panic Ψ
+            resBor resLoan remAbs outerChildEdge remAbsShr outerChildEdgeShr R k Φ_fail Ψ
             hCtx_nested hctx₀ henv hstep_n hL_ext_dom hpin₀ hwf₀.wf hwf₀.uniqueLoanShr hwf₀.loanShrClean
             hwf₀.envBorrowsHaveLoan hwf₀.sharedLoansBorrowsHaveLoan hwf₀.projWF hwf₀.waitsOnWF hwf₀.pendingProjWF
             hwf₀.pendingProjSlotWF hwf₀.absNoNestedRef hwf₀.staticRegionsWF

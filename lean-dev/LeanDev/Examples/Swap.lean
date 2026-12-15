@@ -118,14 +118,7 @@ theorem wp_swap {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : 
     from `wp_swap` and both backward closures. -/
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
-  have hmain : main () =
-      ((swap (0, 1)).bind fun res : (Int × Int) ×
-          ((Int → ITree (BaseE ⊕ₑ EmptyE) Int) × (Int → ITree (BaseE ⊕ₑ EmptyE) Int)) =>
-        (res.2.2 2).bind fun y' : Int =>
-          if y' = 2 then (res.2.1 3).bind fun x' : Int =>
-            if x' = 3 then ITree.ret () else ITree.panic
-          else ITree.panic).later := rfl
-  rw [hmain]
+  dsimp only [main]
   wp_step_later
   wp_bind
   iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res.1 = (1, 0)⌝ ∗

@@ -446,12 +446,12 @@ private theorem fromMutBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   iintro #Haddr
   iapply (concreteAbsInterpG_mut_out_only (hlc := hlc) (GF := GF) (Eff := RawPtrMutE)
     γt E ℓ_pl (LLBCSharp.toSymbolicTy τ) a v_back ?_) $$ Haddr
-  intro Φ_panic Ψ
+  intro Φ_fail Ψ
   iintro _ Hwp
   irevert Hwp
-  dsimp only [wpMWith]
+  dsimp only [wpMWithFail]
   rw [hv_eq [], hms, show rawPtrMagicSpecs γt = MagicSpecs.ofHoareAll (rawPtrMagicSpec γt) from rfl,
-    wpWith_hoareAll_bind_trigger_eq]
+    LeanDev.UnsafeAutomation.wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [rawPtrMagicSpec]
   iintro Hmagic
   imod Hmagic with ⟨%idx, ⟨%hpty, Hcell⟩, Hpost⟩
@@ -460,7 +460,7 @@ private theorem fromMutBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   · ipureintro; rfl
   imod Hpost with Hcont
   irevert Hcont
-  rw [wpWith_ret]
+  rw [wpWithFail_ret]
   iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
@@ -496,14 +496,14 @@ private theorem wrapReturnData_fromMut_eq {τ : LLBC.Ty}
       (fun x => .ret [LLBCSharp.toDataValD (LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy τ)) x]) = _
   simp [LeanDev.ITree.bind_assoc, LeanDev.ITree.bind_ret, toDataValD_eraseTyToData]
 
-private theorem wpWith_fromMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
+private theorem wpWithFail_fromMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF]
-    (γt : LLBC.ThreadId) {E : CoPset} {Φ_panic : IProp GF}
+    (γt : LLBC.ThreadId) {E : CoPset} {Φ_fail : FailPost GF}
     (τ : LLBC.Ty) (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String)
     (x : LLBCSharp.EraseTuple (List.map Prod.snd (fromMutSigOf τ name).toSymbolicStub.params))
     (Φ : LLBCSharp.EraseReturn RawPtrMutE (fromMutSigOf τ name).toSymbolicStub → IProp GF) :
     let x_ty : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy τ) := x
-    wpWith (rawPtrMagicSpecs (GF := GF) γt) E Φ_panic (fromMutFnOf τ hnb name x) Φ =
+    wpWithFail (rawPtrMagicSpecs (GF := GF) γt) E Φ_fail (fromMutFnOf τ hnb name x) Φ =
     iprop(|={E}=> ∀ a : PL.Addr,
       (∃ v_llbc, ⌜LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy τ) v_llbc
         (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x_ty)⌝ ∗ plainCells γt a v_llbc) ={E}=∗
@@ -512,7 +512,7 @@ private theorem wpWith_fromMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
           ITree.bind (ITree.trigger (E₁ := RawPtrMutE) (E₂ := BaseE ⊕ₑ RawPtrMutE) (.ptrRead τ a))
             fun z => .ret (eraseTyToData (LLBCSharp.toSymbolicTy τ) z)))) := by
   dsimp only [fromMutFnOf, rawPtrMagicSpecs]
-  rw [wpWith_hoareAll_bind_trigger_eq]
+  rw [LeanDev.UnsafeAutomation.wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [rawPtrMagicSpec]
   let rhs (a : PL.Addr) : IProp GF :=
     Φ (a, cast (congrArg (LLBCSharp.EraseBackClosure RawPtrMutE []) (fromMutBackOutTys_eq hnb name))
@@ -520,18 +520,18 @@ private theorem wpWith_fromMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
         ITree.bind (ITree.trigger (E₁ := RawPtrMutE) (E₂ := BaseE ⊕ₑ RawPtrMutE) (.ptrRead τ a))
           fun z => .ret (eraseTyToData (LLBCSharp.toSymbolicTy τ) z)))
   have hret (a : PL.Addr) :
-      wpWith (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
-        E Φ_panic
+      wpWithFail (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
+        E Φ_fail
         (.ret (R := LLBCSharp.EraseReturn RawPtrMutE (fromMutSigOf τ name).toSymbolicStub)
           (a, cast (congrArg (LLBCSharp.EraseBackClosure RawPtrMutE []) (fromMutBackOutTys_eq hnb name))
             (fun (_ : Unit) =>
               ITree.bind (ITree.trigger (E₁ := RawPtrMutE) (E₂ := BaseE ⊕ₑ RawPtrMutE) (.ptrRead τ a))
                 fun z => .ret (eraseTyToData (LLBCSharp.toSymbolicTy τ) z)))) Φ =
       iprop(|={E}=> rhs a) :=
-    wpWith_ret _ Φ
+    wpWithFail_ret _ Φ
   have h1 (a : PL.Addr) :
-      wpWith (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
-        E Φ_panic
+      wpWithFail (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
+        E Φ_fail
         (.ret (R := LLBCSharp.EraseReturn RawPtrMutE (fromMutSigOf τ name).toSymbolicStub)
           (a, cast (congrArg (LLBCSharp.EraseBackClosure RawPtrMutE []) (fromMutBackOutTys_eq hnb name))
             (fun (_ : Unit) =>
@@ -541,8 +541,8 @@ private theorem wpWith_fromMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
     Eq.mp (congrArg (· ⊢ iprop(|={E}=> rhs a)) (hret a).symm) (by iintro H; iexact H)
   have h2 (a : PL.Addr) :
       iprop(|={E}=> rhs a) ⊢
-      wpWith (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
-        E Φ_panic
+      wpWithFail (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
+        E Φ_fail
         (.ret (R := LLBCSharp.EraseReturn RawPtrMutE (fromMutSigOf τ name).toSymbolicStub)
           (a, cast (congrArg (LLBCSharp.EraseBackClosure RawPtrMutE []) (fromMutBackOutTys_eq hnb name))
             (fun (_ : Unit) =>
@@ -594,7 +594,7 @@ theorem fromMut_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
       (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
       (letI := PL.Iris.PLGS.invGS (hlc := hlc) (GF := GF); iprop(|={E}=> P)) from fun _ => rfl]
   irevert Hwp
-  erw [cast_eq, wpWith_fromMutFnOf (hlc := hlc) (GF := GF)]
+  erw [cast_eq, wpWithFail_fromMutFnOf (hlc := hlc) (GF := GF)]
   iintro Hpost
   imod Hpost with Hpost'
   ispecialize Hpost' $$ %a [Hcell]
@@ -658,13 +658,13 @@ private theorem asMutBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   iintro #Haddr
   iapply (concreteAbsInterpG_mut_in_only (hlc := hlc) (GF := GF) (Eff := RawPtrMutE)
     γt E ℓ_fresh (LLBCSharp.toSymbolicTy τ) a v_back ?_) $$ Haddr
-  intro hv_in v_loan_llbc Φ_panic Ψ hpty_loan
+  intro hv_in v_loan_llbc Φ_fail Ψ hpty_loan
   obtain ⟨x_loan, rfl⟩ := LLBCSharp.exists_of_dataValHasTy hpty_loan.valHasType
   iintro _ Hcell Hwp
   irevert Hwp
-  dsimp only [wpMWith]
+  dsimp only [wpMWithFail]
   rw [hv_eq x_loan, hms, show rawPtrMagicSpecs γt = MagicSpecs.ofHoareAll (rawPtrMagicSpec γt) from rfl,
-    wpWith_hoareAll_bind_trigger_eq]
+    LeanDev.UnsafeAutomation.wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [rawPtrMagicSpec]
   iintro Hmagic
   imod Hmagic with ⟨%_, _, Hpost⟩
@@ -676,7 +676,7 @@ private theorem asMutBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
     exact hpty_loan
   imod Hpost with Hcont
   irevert Hcont
-  rw [wpWith_ret]
+  rw [wpWithFail_ret]
   iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
@@ -704,14 +704,14 @@ private theorem wrapReturnData_asMut_eq {τ : LLBC.Ty}
               (.ptrWrite τ a (dataToEraseTy (LLBCSharp.toSymbolicTy τ) y))))]) = _
   rw [wrapBackClosure_cast_in (asMutBackInTys_eq hnb name)]
 
-private theorem wpWith_asMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
+private theorem wpWithFail_asMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF]
-    (γt : LLBC.ThreadId) {E : CoPset} {Φ_panic : IProp GF}
+    (γt : LLBC.ThreadId) {E : CoPset} {Φ_fail : FailPost GF}
     (τ : LLBC.Ty) (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String)
     (a : LLBCSharp.EraseTuple (List.map Prod.snd (asMutSigOf τ name).toSymbolicStub.params))
     (Φ : LLBCSharp.EraseReturn RawPtrMutE (asMutSigOf τ name).toSymbolicStub → IProp GF) :
     let a_pl : PL.Addr := a
-    wpWith (rawPtrMagicSpecs (GF := GF) γt) E Φ_panic (asMutFnOf τ hnb name a) Φ ⊢
+    wpWithFail (rawPtrMagicSpecs (GF := GF) γt) E Φ_fail (asMutFnOf τ hnb name a) Φ ⊢
     iprop(|={E}=> ∃ (v_llbc : LLBC.Val) (x : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy τ)),
       (⌜LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy τ) v_llbc
         (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x)⌝ ∗ plainCells γt a_pl v_llbc) ∗
@@ -721,7 +721,7 @@ private theorem wpWith_asMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
             ITree.trigger (E₁ := RawPtrMutE) (E₂ := BaseE ⊕ₑ RawPtrMutE)
               (.ptrWrite τ a_pl (dataToEraseTy (LLBCSharp.toSymbolicTy τ) y)))))) := by
   dsimp only [asMutFnOf, rawPtrMagicSpecs]
-  rw [wpWith_hoareAll_bind_trigger_eq]
+  rw [LeanDev.UnsafeAutomation.wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [rawPtrMagicSpec]
   iintro H
   imod H with ⟨%idx, ⟨%hpty, Hcell⟩, Hpost⟩
@@ -735,18 +735,18 @@ private theorem wpWith_asMutFnOf {hlc : HasLC} {GF : BundledGFunctors}
         ITree.trigger (E₁ := RawPtrMutE) (E₂ := BaseE ⊕ₑ RawPtrMutE)
           (.ptrWrite τ a (dataToEraseTy (LLBCSharp.toSymbolicTy τ) y))))
   have hret_eq :
-      wpWith (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
-        E Φ_panic
+      wpWithFail (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
+        E Φ_fail
         (.ret (R := LLBCSharp.EraseReturn RawPtrMutE (asMutSigOf τ name).toSymbolicStub)
           (x, cast (congrArg (fun xs => LLBCSharp.EraseBackClosure RawPtrMutE xs []) (asMutBackInTys_eq hnb name))
             (fun y =>
               ITree.trigger (E₁ := RawPtrMutE) (E₂ := BaseE ⊕ₑ RawPtrMutE)
                 (.ptrWrite τ a (dataToEraseTy (LLBCSharp.toSymbolicTy τ) y))))) Φ =
       iprop(|={E}=> rhs) :=
-    wpWith_ret _ Φ
+    wpWithFail_ret _ Φ
   have h1 :
-      wpWith (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
-        E Φ_panic
+      wpWithFail (MagicSpecs.ofHoareAll (E := RawPtrMutE) (rawPtrMagicSpec (hlc := hlc) (GF := GF) γt))
+        E Φ_fail
         (.ret (R := LLBCSharp.EraseReturn RawPtrMutE (asMutSigOf τ name).toSymbolicStub)
           (x, cast (congrArg (fun xs => LLBCSharp.EraseBackClosure RawPtrMutE xs []) (asMutBackInTys_eq hnb name))
             (fun y =>
@@ -794,7 +794,7 @@ theorem asMut_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
         (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
         (letI := PL.Iris.PLGS.invGS (hlc := hlc) (GF := GF); iprop(|={E}=> P)) from fun _ => rfl]
     irevert Hwp; erw [cast_eq]; iintro Hwp
-    icases (wpWith_asMutFnOf γt τ hnb name x _) $$ Hwp with Hwp'
+    icases (wpWithFail_asMutFnOf γt τ hnb name x _) $$ Hwp with Hwp'
     imod Hwp' with ⟨%v_out_llbc, %x_out, ⟨%hpty_out, Hcell⟩, Hfupd_Ψ⟩
     imod Hfupd_Ψ with HΨ
     irevert HΨ; rw [wrapReturnData_asMut_eq hnb name x x_out]; iintro HΨ

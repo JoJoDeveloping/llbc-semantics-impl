@@ -664,7 +664,7 @@ theorem NestedReorgBaseWF.preserves_toAbs {Eff : LeanDev.ITree.Effect} {R : Type
     {k_r k_l : ContITree Eff R} {ρ ρ' : SemEnv Eff} (hwf : NestedReorgBaseWF Ω_l ρ)
     (hlook : Ω_l (.unnamed u) = some v)
     (hto : ToAbsITree (fun ρ => match ρ.getVar (.anon u) with
-      | some dv => LeanDev.ITree.ITree.ret dv | none => LeanDev.ITree.ITree.panic) v As k_r k_l)
+      | some dv => LeanDev.ITree.ITree.ret dv | none => LeanDev.ITree.ITree.ub) v As k_r k_l)
     (hnodup : (As.map RegionAbs.absId).Nodup) (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
     (hnonNested : ∀ A ∈ As, A.vals.all Val.noNestedMutSlots = Bool.true)
     (hnn_as : ∀ A ∈ As, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
@@ -2186,7 +2186,7 @@ theorem stateRel_reborrowMutBorrow_nested_sound {hlc : HasLC} {GF : BundledGFunc
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {ctx : NestedResCtx GF}
     {Ω_l Ω₁ : State} {ρ : SemEnv Eff} {h : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val} {τ : Ty} {u : Unnamed}
     {f_v : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
-    {k_r : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {k_r : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ)
     (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v)) (hfreshLoan : Ω_l.FreshLoan ℓ₁)
     (hupd : Ω_l.update h (.borrowMut ℓ₁ v) = some Ω₁) (hfreshAnon : Ω₁.get? (.unnamed u) = none)
@@ -2195,13 +2195,13 @@ theorem stateRel_reborrowMutBorrow_nested_sound {hlc : HasLC} {GF : BundledGFunc
     (hnotInAbs : h.insideAbs = Bool.false) (hnotInShr : h.insideSharedValue = Bool.false)
     {S_sym_ext : SymCtx} :
     ⊢@{IProp GF} OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (LeanDev.ITree.ITree.bind (f_v ρ) (fun dv => k_r (ρ.setVar (.anon u) dv))) Φ -∗
       LLBC.Iris.LUpd γt M iprop(
         ∃ ρ', ⌜NestedReorgBaseWF (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))) ρ'⌝ ∗
           OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
             (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))) ρ' S_sym_ext ∗
-          LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ) := by
+          LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ) := by
   cases hr_eq : h.root with
   | abs a i =>
     have hin : h.insideAbs = Bool.true := by
@@ -4539,12 +4539,12 @@ private theorem ownAbsEntryNested_absPermProjs_lift {hlc : HasLC} {GF : BundledG
         (hno_ch A' inDir) (hno_ch A _) appliedTable
         ((A.childOutSlotData ctx.edgeChildTys).zip inTail) pid cid i dty
     let Ψ_mid : List DataVal → IProp GF := fun outVals =>
-      LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_panic
         (LeanDev.ITree.ITree.ret (E := LeanDev.ITree.BaseE ⊕ₑ Eff)
           (outSlots'.map (lookupSlotDataVal (outSlots.zip outVals)) ++ outVals.drop outSlots.length)) Ψ
     irevert Hwp
-    dsimp only [v_back', LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [v_back', LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp_old
     ihave Hmut' : absMutLoanInputsNested (GF := GF) γt L (regionAbsLoanMutTys A)
         (argsForA.take A.numLoansMut) nestedIns $$ [Hmut]
@@ -4685,8 +4685,8 @@ private theorem ownAbsEntryNested_absPermProjs_lift {hlc : HasLC} {GF : BundledG
         A'.pendingProjBorrowsData.map (lookupSlotDataVal (A.pendingProjBorrowsData.zip outDir_pend)) := by
       rw [htake_all_new, hret_split, hnum_out_eq_A', ← hret_dir_len]; exact List.drop_left
     have hdrop_old_pend : (outVals.take A.allOutSlotData.length).drop A.numOutSlots = outDir_pend := rfl
-    irevert HΨ_mid; dsimp only [Ψ_mid, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    irevert HΨ_mid; dsimp only [Ψ_mid, LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro HΨ_mid; imod HΨ_mid with HΨ
     imodintro; iexists retVals, ls_out
     isplitl []; · ipureintro; exact ⟨hret_len', hnd_out, hcov_out⟩
@@ -4780,15 +4780,15 @@ theorem stateRel_absPermProjs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hctx : UniversalNestedCtxWF ctx)
     {Ω_l : State} {ρ : SemEnv Eff} {A : RegionAbs} {projs' : List AbsProj}
     {k_r : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hA : Ω_l.findAbs? A.absId = some A)
     (hperm : A.projs.Perm projs') (huniq : Ω_l.UniqueAbsAt A.absId)
     {S_sym_ext : SymCtx} :
     ⊢@{IProp GF} OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (synthesizeAbsPermProjsITree A projs' k_r ρ) Φ ={M}=∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (synthesizeAbsPermProjsITree A projs' k_r ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω_l.updateAbsProjs A.absId projs') ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx (Ω_l.updateAbsProjs A.absId projs') ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   let A' : RegionAbs := { A with projs := projs' }
   have hmemA := List.mem_of_find?_eq_some hA
   have hnd_in_A : A.inSlotData.Nodup := hwf.projWF.inSlotNodup A hmemA
@@ -6174,18 +6174,18 @@ theorem stateRel_substSymB_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {ctx : NestedResCtx GF} {S_sym_ext : SymCtx}
     {Ω_l : State} {ρ : SemEnv Eff} {σ_new σ_old : SymId}
     {k_r : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hbound : Ω_l.containsSym σ_old = Bool.true)
     (hfresh : Ω_l.FreshSym σ_new) (hvals : Ω_l.hasValsSym σ_old = Bool.true)
     (hloanChild : ∀ ℓ k, ctx.loanChildSlot? ℓ = some k → ∃ pid cid i, k = .childOut pid cid i) :
     ⊢@{IProp GF} OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (match ρ.getVar (.sym σ_old) with
           | some dv => k_r (ρ.setVar (.sym σ_new) dv)
           | none => k_r ρ) Φ -∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω_l.substSymB σ_new σ_old) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx (Ω_l.substSymB σ_new σ_old) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   iintro Hst Hwp
   icases (stateRel_substSymB_frame_nested_lift hwf hbound hfresh hvals hloanChild) $$ Hst with ⟨%hwf', Hst'⟩
   iexists (match ρ.getVar (.sym σ_old) with

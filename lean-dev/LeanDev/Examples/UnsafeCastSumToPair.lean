@@ -364,22 +364,22 @@ private theorem castBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
   iintro #Haddr
   iapply (concreteAbsInterpG_mut_single (hlc := hlc) (GF := GF) (Eff := EmptyE)
     γt E ℓ_pl (.pair .int .int) a ℓ_pl (.sum .int .int) a _ ?_) $$ Haddr Haddr
-  intro hv_in v_in Φ_panic Ψ hplain_in
+  intro hv_in v_in Φ_fail Ψ hplain_in
   cases hplain_in with
   | pair htag hy =>
     cases htag with | int tag =>
       cases hy with | int y =>
         iintro #Haddr _ Hcells Hwp
         irevert Hwp
-        dsimp only [LeanDev.ITree.Iris.wpMWith, LeanDev.ITree.Iris.HasMagicSpecs.mspecs]
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.HasMagicSpecs.mspecs]
         rw [show [LLBCSharp.DataVal.pair (.lit (.int tag)) (.lit (.int y))] =
               LLBCSharp.toDataTupleD [.pair .int .int] (tag, y) from rfl,
-          LLBCSharp.wrapBackClosure_toDataTupleD, LeanDev.ITree.Iris.wpWith_bind_eq]
+          LLBCSharp.wrapBackClosure_toDataTupleD, LeanDev.ITree.Iris.wpWithFail_bind_eq]
         dsimp only [castBack]
         by_cases h0 : tag = 0
         · subst h0
           rw [show ((0 : Int) == 0) = Bool.true from rfl]
-          simp only [↓reduceIte, LeanDev.ITree.Iris.wpWith_ret, LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
+          simp only [↓reduceIte, LeanDev.ITree.Iris.wpWithFail_ret, LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
           iintro Hwp; imod Hwp; imod Hwp with HΨ; imodintro
           iexists (.inl (.lit (.int y))), (.left (.lit (.int y)) .int)
           iframe HΨ
@@ -388,13 +388,13 @@ private theorem castBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
         · by_cases h1 : tag = 1
           · subst h1
             rw [show ((1 : Int) == 0) = Bool.false from rfl, show ((1 : Int) == 1) = Bool.true from rfl]
-            simp only [Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpWith_ret, LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
+            simp only [Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpWithFail_ret, LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
             iintro Hwp; imod Hwp; imod Hwp with HΨ; imodintro
             iexists (.inr (.lit (.int y))), (.right (.lit (.int y)) .int)
             iframe HΨ
             isplitl []; · ipureintro; exact .right (.int y) rfl
             · iapply (ownValCells_right_int_iff_pair_one γt a y).2; iexact Hcells
-          · simp only [beq_iff_eq, h0, h1, ↓reduceIte, LeanDev.ITree.Iris.wpWith_ub]
+          · simp only [beq_iff_eq, h0, h1, ↓reduceIte, LeanDev.ITree.Iris.wpWithFail_ub]
             iintro Hwp; imod Hwp; iexfalso; iexact Hwp
 
 /-- Soundness of `castSumToPairExtern` against `cast_sum_to_pair` (`ExternFnBodySound` under
@@ -437,8 +437,8 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness}
        icases (ownValCells_right_int_iff_pair_one_gen hsz γt a y).1 $$ Hcells with Hpair_cells)
   all_goals (
     irevert Hwp
-    dsimp only [cast_sum_to_pair, LeanDev.ITree.Iris.wpPureWith]
-    erw [cast_eq, LeanDev.ITree.Iris.wpWith_ret, hwrap]
+    dsimp only [cast_sum_to_pair]
+    erw [cast_eq, LeanDev.ITree.Iris.wpWithFail_ret, hwrap]
     iintro Hfupd
     iapply LLBC.Iris.lwp_of_wp
     iapply (@wp_castSumToPair_pl_body hlc st E GF _

@@ -62,14 +62,14 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     iframe Hraw_out Hpshr_out
     iapply hchild_shr_pack
     iexact Hrem_shr
-  · iintro %loanHVs %nestedIns %Φ_panic %Ψ %hlen_in Hwp_bind Hloans_in Hpmut_in Hraw_in Hpshr_in
+  · iintro %loanHVs %nestedIns %Φ_fail %Ψ %hlen_in Hwp_bind Hloans_in Hpmut_in Hraw_in Hpshr_in
     irevert Hwp_bind
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp
     ihave H2 := BI.and_elim_r $$ H
-    imod H2 $$ %loanHVs %nestedIns %Φ_panic
-      %(fun outs => LeanDev.ITree.Iris.wpMWith E Φ_panic (.ret (outs ++ childOf loanHVs)) Ψ)
+    imod H2 $$ %loanHVs %nestedIns %Φ_fail
+      %(fun outs => LeanDev.ITree.Iris.wpMWithFail E Φ_fail (.ret (outs ++ childOf loanHVs)) Ψ)
       %hlen_in Hwp Hloans_in Hpmut_in Hraw_in Hpshr_in with
       ⟨%outs, %hlen_outs, Hwp_ret, Hbm, Hpout, Hres_c, Hdummy, Hdummy_shr, Hraw_out, Hpshr_out⟩
     have houts_eq : outs.length = borrowsOut.length + projMutOut.length := by omega
@@ -82,8 +82,8 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
         List.drop_of_length_le (Nat.le_of_eq houts_eq), List.nil_append]
     have hc_len : (childOf loanHVs).length = childTysLen := hchild_len loanHVs hlen_in
     irevert Hwp_ret
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro HΨ_fupd
     imod HΨ_fupd with HΨ
     icases Hdummy with ⟨Hrem, _⟩

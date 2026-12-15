@@ -93,11 +93,11 @@ fun args =>
   ITree.later
     (do
       let (_, back) ← ref_incr 0
-      let x ← back ()
-      if x = 1 then 
+      let a ← back ()
+      if a = 1 then 
         return ()
       else
-        ITree.panic)
+        ITree.unwind)
 -/
 #guard_msgs in
 #print main_incr
@@ -108,11 +108,11 @@ set_option pp.itree.later false in
 info: def LeanDev.Elab.DelabTests.main_incr : PUnit → ITree (BaseE ⊕ₑ EmptyE) PUnit :=
 fun args => do
   let (_, back) ← ref_incr 0
-  let x ← back ()
-  if x = 1 then 
+  let a ← back ()
+  if a = 1 then 
     return ()
   else
-    ITree.panic
+    ITree.unwind
 -/
 #guard_msgs in
 #print main_incr
@@ -122,11 +122,11 @@ end NoLater
 info: def LeanDev.Elab.DelabTests.main_incr : PUnit → ITree (BaseE ⊕ₑ EmptyE) PUnit :=
 fun args => do
   let (_, back) ← ref_incr 0
-  let x ← back ()
-  if x = 1 then 
+  let a ← back ()
+  if a = 1 then 
     return ()
   else
-    ITree.panic
+    ITree.unwind
 -/
 #guard_msgs in
 #print_itree! main_incr
@@ -137,28 +137,28 @@ set_option pp.all true in
 info: def LeanDev.Elab.DelabTests.main_incr : PUnit.{1} →
   LeanDev.ITree.ITree.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) PUnit.{1} :=
 fun (args : PUnit.{1}) =>
-  @LeanDev.ITree.ITree.later.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Unit
+  @LeanDev.ITree.ITree.later.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) PUnit.{1}
     (@LeanDev.ITree.ITree.bind.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0})
       (Prod.{0, 0} PUnit.{1}
         (PUnit.{1} →
           LeanDev.ITree.ITree.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Int))
-      Unit (LeanDev.Elab.DelabTests.ref_incr (@OfNat.ofNat.{0} Int (nat_lit 0) (@instOfNat (nat_lit 0))))
+      PUnit.{1} (LeanDev.Elab.DelabTests.ref_incr (@OfNat.ofNat.{0} Int (nat_lit 0) (@instOfNat (nat_lit 0))))
       fun
-        (x :
+        (a :
           Prod.{0, 0} PUnit.{1}
             (PUnit.{1} →
               LeanDev.ITree.ITree.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Int)) =>
-      @LeanDev.ITree.ITree.bind.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Int Unit
-        (x.2 Unit.unit) fun (x : Int) =>
+      @LeanDev.ITree.ITree.bind.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Int
+        PUnit.{1} (a.2 Unit.unit) fun (a : Int) =>
         @ite.{1}
-          (LeanDev.ITree.ITree.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Unit)
-          (@Eq.{1} Int x (@OfNat.ofNat.{0} Int (nat_lit 1) (@instOfNat (nat_lit 1))))
-          (Int.instDecidableEq x (@OfNat.ofNat.{0} Int (nat_lit 1) (@instOfNat (nat_lit 1))))
+          (LeanDev.ITree.ITree.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) PUnit.{1})
+          (@Eq.{1} Int a (@OfNat.ofNat.{0} Int (nat_lit 1) (@instOfNat (nat_lit 1))))
+          (Int.instDecidableEq a (@OfNat.ofNat.{0} Int (nat_lit 1) (@instOfNat (nat_lit 1))))
           (@LeanDev.ITree.ITree.ret.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0}) Unit
             Unit.unit)
-          (@LeanDev.ITree.ITree.panic.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0})
-            (@LeanDev.ITree.instSubeffectSumE_1.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.BaseE.{0}
-              LeanDev.ITree.EmptyE.{0} (@LeanDev.ITree.instSubeffect.{0} LeanDev.ITree.BaseE.{0}))
+          (@LeanDev.ITree.ITree.unwind.{0} (LeanDev.ITree.SumE.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.EmptyE.{0})
+            (@LeanDev.ITree.instSubeffectInl.{0} LeanDev.ITree.BaseE.{0} LeanDev.ITree.BaseE.{0}
+              LeanDev.ITree.EmptyE.{0} (@LeanDev.ITree.instSubeffectRefl.{0} LeanDev.ITree.BaseE.{0}))
             PUnit.{1}))
 -/
 #guard_msgs in
@@ -209,13 +209,14 @@ fun args =>
     (do
       let (res, back) ← bump_and_get 10
       if res = 10 then 
-        let x ← back ()
-        if x = 11 then 
+        let a ← back ()
+        if a = 11 then 
           return ()
         else
-          ITree.panic
+          ITree.unwind
       else
-        ITree.panic)
+        let _ ← back ()
+        ITree.unwind)
 -/
 #guard_msgs in
 #print main_bump
@@ -271,15 +272,16 @@ fun args =>
   ITree.later
     (do
       let (_, back, back_1) ← swap_mut (0, 1)
-      let x ← back_1 2
-      if x = 2 then 
-        let x ← back 3
-        if x = 3 then 
+      let a ← back_1 2
+      if a = 2 then 
+        let a ← back 3
+        if a = 3 then 
           return ()
         else
-          ITree.panic
+          ITree.unwind
       else
-        ITree.panic)
+        let _ ← back 3
+        ITree.unwind)
 -/
 #guard_msgs in
 #print main_swap
@@ -310,13 +312,13 @@ def sumLoopFd : FunDecl where
 /--
 info: def LeanDev.Elab.DelabTests.sum_loop : Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
 fun args => do
-  let (b, _) ←
+  let (a, _) ←
     ITree.loop
         (fun a =>
           if a.snd.fst ≤ 0 then pure (Sum.inr (a.fst, a.snd.fst, a.snd.snd.fst, a.snd.snd.snd))
           else pure (Sum.inl (a.fst + a.snd.fst, a.snd.fst - 1, a.fst + a.snd.fst, a.snd.fst - 1)))
         (0, args, 0, args)
-  return b
+  return a
 -/
 #guard_msgs in
 #print sum_loop
@@ -415,12 +417,12 @@ info: def LeanDev.Elab.DelabTests.client_counter : PUnit → ITree (BaseE ⊕ₑ
 fun args =>
   ITree.later
     (do
-      let x ← ITree.trigger CounterI.get
-      ITree.trigger (CounterI.set (x + 5))
-      if x = 0 then 
+      let a ← ITree.trigger CounterI.get
+      ITree.trigger (CounterI.set (a + 5))
+      if a = 0 then 
         return ()
       else
-        ITree.panic)
+        ITree.unwind)
 -/
 #guard_msgs in
 #print client_counter
@@ -452,11 +454,11 @@ def testSumOptBoolDite (s : ITree (BaseE ⊕ₑ EmptyE) (PUnit ⊕ Option Int))
     Sum.casesOn x
       (fun _ =>
         Bool.casesOn b
-          ITree.panic
+          ITree.unwind
           (if _h : n ≥ 0 then ITree.ret n else ITree.ret (-n)))
       (fun opt =>
         Option.casesOn opt
-          ITree.panic
+          ITree.unwind
           (fun v => ITree.ret (v + 1)))
 
 /--
@@ -473,11 +475,11 @@ fun s b n => do
       else
         return -n
     | false =>
-      ITree.panic
+      ITree.unwind
   | .inr opt =>
     match opt with
     | none =>
-      ITree.panic
+      ITree.unwind
     | some v =>
       return v + 1
 -/
@@ -503,5 +505,105 @@ fun n =>
 -/
 #guard_msgs in
 #print testLoopWithBind
+
+/-! ## 8. Panic/Unwind & Abort Lowering (`ITree.unwind`, `ITree.abort`, Clean Call vs `catchUnwind`) -/
+
+def checkedPosDecl : LeanDev.LLBC.FunDecl where
+  name := "checked_pos"
+  regions := []
+  params := [("x", .int)]
+  locals := [("c", .bool)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "c" .bool) (.binop .le (.copy (.var "x" .int)) (.lit (.int 0))))
+      (.ite (.move (.var "c" .bool))
+        .panic
+        (.seq (.assign (.var "ret" .int) (.op (.move (.var "x" .int))))
+          .ret))
+
+def callPosPassthruDecl : LeanDev.LLBC.FunDecl where
+  name := "call_pos_passthru"
+  regions := []
+  params := [("x", .int)]
+  locals := [("y", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.call (.var "y" .int) "checked_pos" [.move (.var "x" .int)])
+      (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "y" .int)) (.lit (.int 1))))
+        .ret)
+
+def callPosRecoverDecl : LeanDev.LLBC.FunDecl where
+  name := "call_pos_recover"
+  regions := []
+  params := [("x", .int)]
+  locals := [("y", .int)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.call (.var "y" .int) "checked_pos" [.move (.var "x" .int)]
+        (.seq (.assign (.var "ret" .int) (.op (.lit (.int (-1))))) .ret))
+      (.seq (.assign (.var "ret" .int) (.binop .add (.move (.var "y" .int)) (.lit (.int 1))))
+        .ret)
+
+def abortIfNegDecl : LeanDev.LLBC.FunDecl where
+  name := "abort_if_neg"
+  regions := []
+  params := [("x", .int)]
+  locals := [("c", .bool)]
+  retVar := "ret"
+  retTy := .int
+  body :=
+    .seq (.assign (.var "c" .bool) (.binop .le (.copy (.var "x" .int)) (.lit (.int (-1)))))
+      (.ite (.move (.var "c" .bool))
+        .abort
+        (.seq (.assign (.var "ret" .int) (.op (.move (.var "x" .int))))
+          .ret))
+
+def unwindDelabProg : LeanDev.LLBC.Prog :=
+  [checkedPosDecl, callPosPassthruDecl, callPosRecoverDecl, abortIfNegDecl]
+
+#compile_llbc_prog unwindDelabProg
+
+/--
+info: def LeanDev.Elab.DelabTests.checked_pos : Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
+fun args => if args ≤ 0 then ITree.unwind else pure args
+-/
+#guard_msgs in
+#print checked_pos
+
+/--
+info: def LeanDev.Elab.DelabTests.call_pos_passthru : Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
+fun args =>
+  ITree.later
+    (do
+      let a ← checked_pos args
+      return a + 1)
+-/
+#guard_msgs in
+#print call_pos_passthru
+
+/--
+info: def LeanDev.Elab.DelabTests.call_pos_recover : Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
+fun args =>
+  ITree.later
+    (do
+      let a ← (checked_pos args).catchUnwind
+      match a with
+      | .inl a =>
+        return a + 1
+      | .inr _ =>
+        return -1)
+-/
+#guard_msgs in
+#print call_pos_recover
+
+/--
+info: def LeanDev.Elab.DelabTests.abort_if_neg : Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
+fun args => if args ≤ -1 then ITree.abort else pure args
+-/
+#guard_msgs in
+#print abort_if_neg
 
 end LeanDev.Elab.DelabTests

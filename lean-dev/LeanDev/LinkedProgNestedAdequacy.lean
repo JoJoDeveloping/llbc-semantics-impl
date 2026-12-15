@@ -21,7 +21,7 @@ open _root_.Iris.ProofMode
 private theorem safeBodyNested_to_gen_Hinit
     {GF : BundledGFunctors} [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
-    (P : (ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff) → IProp GF)
+    {P : (ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff) → IProp GF}
     (hsafe_sound : ∀ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
       SafeFnBodySoundNestedProp .NotStuck GF lp MSpecs)
     (Hinit :
@@ -61,21 +61,23 @@ theorem pl_safe_of_linkedProgNested_wp
         (LeanDev.LLBCSharp.toSymbolicTy sig.retTy) = Bool.true := by decide)
     (hout : sig.outlives = [] := by rfl)
     {f_sem : LeanDev.LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
-    (φ_panic : Prop) (φ : LeanDev.LLBCSharp.FnRetData Eff → Prop)
+    (φ_unwind φ_abort : Prop)
+    (φ_panic : LeanDev.LLBCSharp.FnPanicData Eff → Prop)
+    (φ : LeanDev.LLBCSharp.FnRetData Eff → Prop)
     (Hinit : ∀ [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : ThreadId),
       let _ : LeanDev.LLBC.Iris.LLBCGS .hasLC GF := lpNestedGS lp;
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wpWith (MSpecs γt) ⊤ iprop(⌜φ_panic⌝) (f_sem [])
-            (fun r => iprop(⌜φ r⌝))) :
+          LeanDev.ITree.Iris.wpWithAbort (MSpecs γt) ⊤ iprop(⌜φ_unwind⌝) iprop(⌜φ_abort⌝)
+            (f_sem []) (fun r => iprop(⌜Sum.casesOn r φ φ_panic⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
-      (initPLProgRtState lp.toPLProg) (fun v _ => PLCallPostITreeNestedSig sig φ_panic φ v) :=
+      (initPLProgRtState lp.toPLProg)
+      (fun v _ => PLCallPostITreeNestedSig sig φ_abort φ_panic φ v) :=
   pl_safe_of_linkedProgNested_wp_gen (GF := GF) hnodup hext_wf hbc hfind_sig hparams
-    hws hout hfind_sem φ_panic φ fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
+    hws hout hfind_sem φ_unwind φ_abort φ_panic φ
+    fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
       safeBodyNested_to_gen_Hinit
-        (fun MSpecs => LeanDev.ITree.Iris.wpWith (MSpecs γt) ⊤ iprop(⌜φ_panic⌝) (f_sem [])
-          (fun r => iprop(⌜φ r⌝)))
         (fun MSpecs => safeFnBodySoundNestedProp_of_stage1b MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt)
 
@@ -97,23 +99,165 @@ theorem pl_safe_of_linkedProgDag_wp
         (LeanDev.LLBCSharp.toSymbolicTy sig.retTy) = Bool.true := by decide)
     (hout : sig.outlives = [] := by rfl)
     {f_sem : LeanDev.LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
-    (φ_panic : Prop) (φ : LeanDev.LLBCSharp.FnRetData Eff → Prop)
+    (φ_unwind φ_abort : Prop)
+    (φ_panic : LeanDev.LLBCSharp.FnPanicData Eff → Prop)
+    (φ : LeanDev.LLBCSharp.FnRetData Eff → Prop)
     (Hinit : ∀ [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : ThreadId),
       let _ : LeanDev.LLBC.Iris.LLBCGS .hasLC GF := lpNestedGS lp;
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wpWith (MSpecs γt) ⊤ iprop(⌜φ_panic⌝) (f_sem [])
-            (fun r => iprop(⌜φ r⌝))) :
+          LeanDev.ITree.Iris.wpWithAbort (MSpecs γt) ⊤ iprop(⌜φ_unwind⌝) iprop(⌜φ_abort⌝)
+            (f_sem []) (fun r => iprop(⌜Sum.casesOn r φ φ_panic⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
-      (initPLProgRtState lp.toPLProg) (fun v _ => PLCallPostITreeNestedSig sig φ_panic φ v) :=
+      (initPLProgRtState lp.toPLProg)
+      (fun v _ => PLCallPostITreeNestedSig sig φ_abort φ_panic φ v) :=
   pl_safe_of_linkedProgDag_wp_gen (GF := GF) hnodup hext_wf hbc hfind_sig hparams
-    hws hout hfind_sem φ_panic φ fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
+    hws hout hfind_sem φ_unwind φ_abort φ_panic φ
+    fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
       safeBodyNested_to_gen_Hinit
-        (fun MSpecs => LeanDev.ITree.Iris.wpWith (MSpecs γt) ⊤ iprop(⌜φ_panic⌝) (f_sem [])
-          (fun r => iprop(⌜φ r⌝)))
         (fun MSpecs => safeFnBodySoundNestedProp_of_dag MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt)
+
+/-! ## 1b. Unwind- & Abort-Tolerant Specializations (`pl_safe_allow_unwind_abort` & `pl_adequate_abort`) -/
+
+/-- Unwind- and abort-tolerant plain-return Stage 1b `.NotStuck` adequacy discharging
+    `SafeFnBodySoundNestedProp` internally. -/
+theorem pl_safe_allow_unwind_abort_of_linkedProgNested_wp
+    {GF : BundledGFunctors} [LeanDev.LLBC.Iris.LLBCBaseGpreS .hasLC GF]
+    {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
+    (hnodup : (lp.allSigs.map (·.name)).Nodup)
+    (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
+    (hsafe_wf : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by decide)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
+    {sig : FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
+    (hparams : sig.params = [] := by rfl)
+    (hnb : (LeanDev.LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
+    {f_sem : LeanDev.LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
+    (allowUnwind allowAbort : Prop)
+    (φ : LeanDev.LLBCSharp.DataVal → Prop)
+    (Hinit : ∀ [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : ThreadId),
+      let _ : LeanDev.LLBC.Iris.LLBCGS .hasLC GF := lpNestedGS lp;
+      ⊢@{IProp GF} |={⊤}=>
+        ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
+          ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
+          LeanDev.ITree.Iris.wpWithAbort (MSpecs γt) ⊤ iprop(⌜allowUnwind⌝) iprop(⌜allowAbort⌝)
+            (f_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => φ ret.1) (fun _ => allowUnwind)⌝)))
+    (hout : sig.outlives = [] := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
+      (initPLProgRtState lp.toPLProg)
+      (fun v _ => PLCallPostITreePlainSig sig φ v ∨ (allowUnwind ∧ v = .eff .panic) ∨
+        (allowAbort ∧ v = .eff .abort)) :=
+  pl_safe_allow_unwind_abort_of_linkedProgNested_wp_gen (GF := GF) hnodup hext_wf hbc hfind_sig
+    hparams hnb hfind_sem allowUnwind allowAbort φ
+    (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
+      safeBodyNested_to_gen_Hinit
+        (fun MSpecs => safeFnBodySoundNestedProp_of_stage1b MSpecs hext_wf hsafe_wf hbc)
+        (@Hinit inst γt))
+    hout
+
+/-- Unwind- and abort-tolerant plain-return Stage 2b DAG `.NotStuck` adequacy discharging
+    `SafeFnBodySoundNestedProp` internally. -/
+theorem pl_safe_allow_unwind_abort_of_linkedProgDag_wp
+    {GF : BundledGFunctors} [LeanDev.LLBC.Iris.LLBCBaseGpreS .hasLC GF]
+    {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
+    (hnodup : (lp.allSigs.map (·.name)).Nodup)
+    (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormedDag)
+    (hsafe_wf : ∀ fd ∈ lp.safeFuns, funDeclDagSigWF fd.toSymbolicFunDecl = Bool.true := by decide)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
+    {sig : FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
+    (hparams : sig.params = [] := by rfl)
+    (hnb : (LeanDev.LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
+    {f_sem : LeanDev.LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
+    (allowUnwind allowAbort : Prop)
+    (φ : LeanDev.LLBCSharp.DataVal → Prop)
+    (Hinit : ∀ [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : ThreadId),
+      let _ : LeanDev.LLBC.Iris.LLBCGS .hasLC GF := lpNestedGS lp;
+      ⊢@{IProp GF} |={⊤}=>
+        ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
+          ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
+          LeanDev.ITree.Iris.wpWithAbort (MSpecs γt) ⊤ iprop(⌜allowUnwind⌝) iprop(⌜allowAbort⌝)
+            (f_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => φ ret.1) (fun _ => allowUnwind)⌝)))
+    (hout : sig.outlives = [] := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
+      (initPLProgRtState lp.toPLProg)
+      (fun v _ => PLCallPostITreePlainSig sig φ v ∨ (allowUnwind ∧ v = .eff .panic) ∨
+        (allowAbort ∧ v = .eff .abort)) :=
+  pl_safe_allow_unwind_abort_of_linkedProgDag_wp_gen (GF := GF) hnodup hext_wf hbc hfind_sig
+    hparams hnb hfind_sem allowUnwind allowAbort φ
+    (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
+      safeBodyNested_to_gen_Hinit
+        (fun MSpecs => safeFnBodySoundNestedProp_of_dag MSpecs hext_wf hsafe_wf hbc)
+        (@Hinit inst γt))
+    hout
+
+/-- Stage 1b `.NotStuck` adequacy proving termination at `.eff .abort`
+    (`allowUnwind = False`, `allowAbort = True`, `φ := fun _ => False`). -/
+theorem pl_adequate_abort_of_linkedProgNested_wp
+    {GF : BundledGFunctors} [LeanDev.LLBC.Iris.LLBCBaseGpreS .hasLC GF]
+    {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
+    (hnodup : (lp.allSigs.map (·.name)).Nodup)
+    (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
+    (hsafe_wf : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by decide)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
+    {sig : FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
+    (hparams : sig.params = [] := by rfl)
+    (hnb : (LeanDev.LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
+    {f_sem : LeanDev.LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
+    (Hinit : ∀ [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : ThreadId),
+      let _ : LeanDev.LLBC.Iris.LLBCGS .hasLC GF := lpNestedGS lp;
+      ⊢@{IProp GF} |={⊤}=>
+        ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
+          ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
+          LeanDev.ITree.Iris.wpWithAbort (MSpecs γt) ⊤ iprop(False) iprop(True)
+            (f_sem []) (fun _ => iprop(False)))
+    (hout : sig.outlives = [] := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
+      (initPLProgRtState lp.toPLProg) (fun v _ => v = .eff .abort) :=
+  pl_adequate_abort_of_linkedProgNested_wp_gen (GF := GF) hnodup hext_wf hbc hfind_sig
+    hparams hnb hfind_sem
+    (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
+      safeBodyNested_to_gen_Hinit
+        (fun MSpecs => safeFnBodySoundNestedProp_of_stage1b MSpecs hext_wf hsafe_wf hbc)
+        (@Hinit inst γt))
+    hout
+
+/-- Stage 2b DAG `.NotStuck` adequacy proving termination at `.eff .abort`
+    (`allowUnwind = False`, `allowAbort = True`, `φ := fun _ => False`). -/
+theorem pl_adequate_abort_of_linkedProgDag_wp
+    {GF : BundledGFunctors} [LeanDev.LLBC.Iris.LLBCBaseGpreS .hasLC GF]
+    {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
+    (hnodup : (lp.allSigs.map (·.name)).Nodup)
+    (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormedDag)
+    (hsafe_wf : ∀ fd ∈ lp.safeFuns, funDeclDagSigWF fd.toSymbolicFunDecl = Bool.true := by decide)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
+    {sig : FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
+    (hparams : sig.params = [] := by rfl)
+    (hnb : (LeanDev.LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
+    {f_sem : LeanDev.LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
+    (Hinit : ∀ [LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : ThreadId),
+      let _ : LeanDev.LLBC.Iris.LLBCGS .hasLC GF := lpNestedGS lp;
+      ⊢@{IProp GF} |={⊤}=>
+        ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
+          ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
+          LeanDev.ITree.Iris.wpWithAbort (MSpecs γt) ⊤ iprop(False) iprop(True)
+            (f_sem []) (fun _ => iprop(False)))
+    (hout : sig.outlives = [] := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
+      (initPLProgRtState lp.toPLProg) (fun v _ => v = .eff .abort) :=
+  pl_adequate_abort_of_linkedProgDag_wp_gen (GF := GF) hnodup hext_wf hbc hfind_sig
+    hparams hnb hfind_sem
+    (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
+      safeBodyNested_to_gen_Hinit
+        (fun MSpecs => safeFnBodySoundNestedProp_of_dag MSpecs hext_wf hsafe_wf hbc)
+        (@Hinit inst γt))
+    hout
 
 /-! ## 2. Plain-Return & Concrete-Literal Specializations -/
 
@@ -136,7 +280,8 @@ theorem pl_safe_of_linkedProgNested_wp_plain
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => φ ret.1) (fun _ => False)⌝)))
     (hout : sig.outlives = [] := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg) (fun v _ => PLCallPostITreePlainSig sig φ v) :=
@@ -144,7 +289,6 @@ theorem pl_safe_of_linkedProgNested_wp_plain
     hparams hnb hfind_sem φ
     (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
       safeBodyNested_to_gen_Hinit
-        (fun MSpecs => LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
         (fun MSpecs => safeFnBodySoundNestedProp_of_stage1b MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt))
     hout
@@ -169,7 +313,8 @@ theorem pl_safe_of_linkedProgDag_wp_plain
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => φ ret.1) (fun _ => False)⌝)))
     (hout : sig.outlives = [] := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (LeanDev.PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg) (fun v _ => PLCallPostITreePlainSig sig φ v) :=
@@ -177,7 +322,6 @@ theorem pl_safe_of_linkedProgDag_wp_plain
     hparams hnb hfind_sem φ
     (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
       safeBodyNested_to_gen_Hinit
-        (fun MSpecs => LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
         (fun MSpecs => safeFnBodySoundNestedProp_of_dag MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt))
     hout
@@ -200,7 +344,8 @@ theorem pl_adequate_lit_of_linkedProgNested_wp
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit l) (fun _ => False)⌝)))
     (hout : sig.outlives = [] := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (LeanDev.PL.Iris.Expr.call sig.name [])
@@ -210,7 +355,6 @@ theorem pl_adequate_lit_of_linkedProgNested_wp
     hparams hnb hfind_sem
     (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
       safeBodyNested_to_gen_Hinit
-        (fun MSpecs => LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
         (fun MSpecs => safeFnBodySoundNestedProp_of_stage1b MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt))
     hout
@@ -234,7 +378,8 @@ theorem pl_adequate_lit_of_linkedProgDag_wp
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit l) (fun _ => False)⌝)))
     (hout : sig.outlives = [] := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (LeanDev.PL.Iris.Expr.call sig.name [])
@@ -244,7 +389,6 @@ theorem pl_adequate_lit_of_linkedProgDag_wp
     hparams hnb hfind_sem
     (fun [inst : LeanDev.LLBC.Iris.LLBCBaseGS .hasLC GF] γt =>
       safeBodyNested_to_gen_Hinit
-        (fun MSpecs => LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
         (fun MSpecs => safeFnBodySoundNestedProp_of_dag MSpecs hext_wf hsafe_wf hbc)
         (@Hinit inst γt))
     hout

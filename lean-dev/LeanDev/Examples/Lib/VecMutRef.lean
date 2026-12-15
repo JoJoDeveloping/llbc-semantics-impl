@@ -692,25 +692,32 @@ def vecMutRefPushCore :
        fun xs_after =>
          match xs_after[xs.length]? with
          | some x_fin => .ret (x_fin, xs_after.take xs.length)
-         | none => ITree.panic))
+         | none => ITree.ub))
 
 def vecMutRefGetMutCore :
     List Int × Int →
       ITree (BaseE ⊕ₑ EmptyE)
-        (Int × (Int → ITree (BaseE ⊕ₑ EmptyE) (List Int)) ×
+        ((Int × (Int → ITree (BaseE ⊕ₑ EmptyE) (List Int)) ×
           ((List Int → ITree (BaseE ⊕ₑ EmptyE) (List Int)) ×
-           (List Int → ITree (BaseE ⊕ₑ EmptyE) (List Int)))) :=
+           (List Int → ITree (BaseE ⊕ₑ EmptyE) (List Int)))) ⊕
+         ((Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int)) ×
+          ((List Int → ITree (BaseE ⊕ₑ EmptyE) (List Int)) ×
+           (List Int → ITree (BaseE ⊕ₑ EmptyE) (List Int))))) :=
   fun (xs, idx) =>
-    if idx < 0 then ITree.panic
+    if idx < 0 then
+      .ret (.inr ((fun _ => .ret xs),
+        (fun xs_after => .ret xs_after, fun xs_after => .ret xs_after)))
     else
       let i := idx.toNat
       match xs[i]? with
       | some x_cur =>
-          .ret (x_cur,
+          .ret (.inl (x_cur,
             (fun x_new => .ret (xs.set i x_new)),
             (fun xs_after => .ret xs_after,
-             fun xs_after => .ret xs_after))
-      | none => ITree.panic
+             fun xs_after => .ret xs_after)))
+      | none =>
+          .ret (.inr ((fun _ => .ret xs),
+            (fun xs_after => .ret xs_after, fun xs_after => .ret xs_after)))
 
 def vecMutRefFreeCore :
     List Int → ITree (BaseE ⊕ₑ EmptyE) (Unit × (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int))) :=
@@ -718,7 +725,7 @@ def vecMutRefFreeCore :
 
 def vecMutRefNewFn : LLBCSharp.FnLeanNested EmptyE vecMutRefNewStub := vecMutRefNewCore
 def vecMutRefPushFn : LLBCSharp.FnLeanNested EmptyE vecMutRefPushStub := vecMutRefPushCore
-def vecMutRefGetMutFn : LLBCSharp.FnLeanNested EmptyE vecMutRefGetMutStub := vecMutRefGetMutCore
+def vecMutRefGetMutFn : LLBCSharp.FnLeanPanicNested EmptyE vecMutRefGetMutStub := vecMutRefGetMutCore
 def vecMutRefFreeFn : LLBCSharp.FnLeanNested EmptyE vecMutRefFreeStub := vecMutRefFreeCore
 
 def vecMutRefNewSem : LLBCSharp.FnSem EmptyE :=
@@ -728,7 +735,7 @@ def vecMutRefPushSem : LLBCSharp.FnSem EmptyE :=
   LLBCSharp.wrapFnToSemNested vecMutRefPushStub vecMutRefPushFn
 
 def vecMutRefGetMutSem : LLBCSharp.FnSem EmptyE :=
-  LLBCSharp.wrapFnToSemNested vecMutRefGetMutStub vecMutRefGetMutFn
+  LLBCSharp.wrapFnToSemPanicNested vecMutRefGetMutStub vecMutRefGetMutFn
 
 def vecMutRefFreeSem : LLBCSharp.FnSem EmptyE :=
   LLBCSharp.wrapFnToSemNested vecMutRefFreeStub vecMutRefFreeFn
@@ -776,6 +783,7 @@ private theorem twp_pl_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
       | .eff (.cont 0) => WP (PL.Iris.toRuntimeStmt env (.loop body)) @ st ; E [{ Φ }]
       | .eff (.cont (i + 1)) => Φ (.eff (.cont i))
       | .eff .panic => Φ (.eff .panic)
+      | .eff .abort => Φ (.eff .abort)
       | .eff .ret => Φ (.eff .ret) }] ⊢
       WP (PL.Iris.toRuntimeStmt env (.loop body)) @ st ; E [{ Φ }] := by
   dsimp only [PL.Iris.toRuntimeStmt]
@@ -800,6 +808,7 @@ private theorem twp_pl_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
       | zero => iapply PL.Iris.twp_loop_cont_zero $$ Hw
       | succ i => iapply PL.Iris.twp_loop_cont_succ $$ Hw
     | panic => iapply PL.Iris.twp_loop_panic $$ Hw
+    | abort => iapply PL.Iris.twp_loop_abort $$ Hw
     | ret => iapply PL.Iris.twp_loop_ret $$ Hw
 
 private theorem twp_seq_assign_var_lit {hlc : HasLC} {st : Stuckness} {E : CoPset}
@@ -1584,7 +1593,7 @@ theorem wp_vecMutRefGetMut_pl_body_oob {hlc : HasLC} {st : Stuckness} {E : CoPse
         [(b_v, [.ptr a]), (b_idx, [.lit (.int idx)]),
          (b_cond, [.bot]), (b_len, [.bot]), (b_buf, [.bot]), (b_elemPtr, [.bot])] -∗
       (a.shift 2 ↦cell .lit (.int (len_xs : Int))) -∗
-      ▷ Φ (.eff .panic) -∗
+      ((a.shift 2 ↦cell .lit (.int (len_xs : Int))) -∗ ▷ Φ (.eff .panic)) -∗
       WP (PL.Iris.Expr.callWrap [b_v, b_idx, b_cond, b_len, b_buf, b_elemPtr] retBlock 1
           (PL.Iris.toRuntimeStmt calleeEnv vecMutRefGetMutPLDecl.body)) @ st ; E {{ Φ }} := by
   simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil, List.length]
@@ -1612,11 +1621,13 @@ theorem wp_vecMutRefGetMut_pl_body_oob {hlc : HasLC} {st : Stuckness} {E : CoPse
   iapply (twp_seq_assign_var_binop_vv .le (c_res := .lit (.int 1))
     (by simp [PL.Iris.evalBinOp, hoob])) $$ Hbcond_c Hblen_c Hbidx_c
   iintro Hbcond_c Hblen_c Hbidx_c
-  iapply (twp_seq_ite_var_nz 1 (by omega) (Ψ := fun w => iprop(⌜w = .eff .panic⌝))) $$ Hbcond_c
-  · iintro _; iapply PL.Iris.twp_val; ipureintro; rfl
-  iintro %w %hw; subst hw
+  iapply (twp_seq_ite_var_nz 1 (by omega)
+    (Ψ := fun w => iprop(⌜w = .eff .panic⌝ ∗ (a.shift 2 ↦cell .lit (.int (len_xs : Int))))))
+    $$ Hbcond_c [Ha2]
+  · iintro _; iapply PL.Iris.twp_val; iframe Ha2; ipureintro; rfl
+  iintro %w ⟨%hw, Ha2⟩; subst hw
   dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.wp_callWrap_panic $$ HΦ
+  iapply PL.Iris.wp_callWrap_panic $$ (HΦ $$ Ha2)
 
 theorem wp_vecMutRefGetMut_pl_body_ok {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [PL.Iris.PLGS hlc GF]
@@ -2750,7 +2761,7 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
   have hlen_pls0 : i.arg_pls.length = 0 := by have h := i.hlen_pls; rw [hi_fd] at h; exact h
   have hlen_llbc0 : i.arg_llbcs.length = 0 := by rw [hi_fd] at hlen_llbc; exact hlen_llbc
   have hlen_hvs0 : i.arg_hvs.length = 0 := by rw [hi_fd] at hlen_hvs; exact hlen_hvs
-  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_panic, Ψ_itree⟩
+  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_fail, Ψ_itree⟩
   dsimp only at hi_fn hi_fd hlen_pls0 hlen_llbc0 hlen_hvs0 hlen_p ⊢
   subst hi_fd
   rcases arg_pls with _ | _ <;> try (simp at hlen_pls0; done)
@@ -2771,11 +2782,12 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
   iintro !>
   let b_0 : BackClosure EmptyE := wrapBackClosure [.adt "VecMutRef" (.list .int)] [] (fun _ => .ret ())
   have hsem_eq : vecMutRefNewSem [] =
-      ITree.ret (.adt "VecMutRef" (LLBC.toModelVal (.list .int) []), [b_0]) := by
+      ITree.ret (.inl (.adt "VecMutRef" (LLBC.toModelVal (.list .int) []), [b_0])) := by
     dsimp only [vecMutRefNewSem, wrapFnToSemNested, vecMutRefNewFn, vecMutRefNewCore, vecMutRefNewStub]
-    rw [show ofDataTuple (vecMutRefNewSig.toSymbolicStub.params.map Prod.snd) [] = some () from rfl]
-    dsimp only; erw [LeanDev.ITree.bind_ret]; rfl
-  irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_ret]; iintro HΨ
+    rw [show ofDataTuple (vecMutRefNewSig.toSymbolicStub.params.map Prod.snd) [] = some () from rfl,
+      show vecMutRefNewSig.toSymbolicStub.hasNonStaticMutSignature = Bool.true from rfl]
+    dsimp only [↓reduceIte]; erw [LeanDev.ITree.bind_ret]; rfl
+  irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
   imod (Iris.ghost_map_alloc_empty (K := Nat) (V := PL.Addr) (H := NatMapF)) with ⟨%γ_slots, Hmap⟩
   imodintro
   unfold funSpecPostNested
@@ -2854,7 +2866,7 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
               rw [show ([DataVal.adt "VecMutRef" (LLBC.toModelVal (.list .int) [])] : List DataVal) =
                   toDataTupleD [.adt "VecMutRef" (.list .int)] [] from rfl, wrapBackClosure_toDataTupleD]
               erw [LeanDev.ITree.bind_ret]; rfl
-            irevert Hwp_b; dsimp only [wpMWith]; erw [hb_ret, wpWith_ret]; iintro HΨ_b
+            irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb_ret, wpWithFail_ret]; iintro HΨ_b
             imod HΨ_b with HΨ_b'; imodintro
             have hbor0 : llbcBorrowsOutListAt 0 vecMutRefNewStub.params [] = [] := rfl
             have hshr0 : shrTokAt 0 ([] : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)) = [] := rfl
@@ -2878,7 +2890,7 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
     (γt : LLBC.ThreadId) (E : CoPset) {prog : LLBCSharp.Prog}
     {fnName : FunName} (hfd : prog.findFun? fnName = some vecMutRefFreeStub)
     (arg_pls : List PL.PLVal) (hlen_pls : arg_pls.length = vecMutRefFreeStub.params.length)
-    (Φ_panic : IProp GF) (Ψ_itree : FnRetData EmptyE → IProp GF)
+    (Φ_fail : FailPost GF) (Ψ_itree : FnOutcome EmptyE → IProp GF)
     (ρ_v : RegionVar) (xs : List Int) (γ_slots : _root_.Iris.GName) (ptrs_buf : List PL.BlockId)
     (c₀ c₁ : PL.Cell)
     (ptrs_r : List PL.Addr) (m : NatMapF PL.Addr)
@@ -2886,12 +2898,12 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       (γ_slots ↪●MAP m) -∗
       slotCellsOwn ptrs_r xs -∗
-      (|={E}=> Ψ_itree (.lit .unit, [wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret xs)])) -∗
+      (|={E}=> Ψ_itree (.inl (.lit .unit, [wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret xs)]))) -∗
       |={E}=> funSpecPostNested γt E
         ⟨fnName, vecMutRefFreeStub, hfd, arg_pls,
           [.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf)
             [c₀, c₁, .lit (.int (xs.length : Int))]],
-          [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs)], [], hlen_pls, Φ_panic, Ψ_itree⟩
+          [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs)], [], hlen_pls, Φ_fail, Ψ_itree⟩
         (.val [.lit .unit]) := by
   let v_in_llbc : LLBC.Val :=
     .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf)
@@ -2930,7 +2942,7 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
         dsimp only [b_0]
         rw [show ([] : List DataVal) = toDataTupleD [] () from rfl, wrapBackClosure_toDataTupleD]
         erw [LeanDev.ITree.bind_ret]; rfl
-      irevert Hwp_b; dsimp only [wpMWith]; erw [hb_ret, wpWith_ret]; iintro HΨ_b
+      irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb_ret, wpWithFail_ret]; iintro HΨ_b
       imod HΨ_b with HΨ_b'; imodintro
       have hbor0 : llbcBorrowsOutListAt 0 vecMutRefFreeStub.params [v_in_llbc] = [] := rfl
       have hpmut0 : (vecMutRefFreeStub.params.zip [v_in_llbc]).flatMap (fun q => llbcMutProjSlotsAt 0 q.1.2 q.2) =
@@ -3009,7 +3021,7 @@ theorem vecMutRefFree_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
   have hlen_pls1 : i.arg_pls.length = 1 := by have h := i.hlen_pls; rw [hi_fd] at h; exact h
   have hlen_llbc1 : i.arg_llbcs.length = 1 := by rw [hi_fd] at hlen_llbc; exact hlen_llbc
   have hlen_hvs1 : i.arg_hvs.length = 1 := by rw [hi_fd] at hlen_hvs; exact hlen_hvs
-  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_panic, Ψ_itree⟩
+  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_fail, Ψ_itree⟩
   dsimp only at hi_fn hi_fd hlen_pls1 hlen_llbc1 hlen_hvs1 htm_args hlen_p ⊢
   subst hi_fd
   rcases arg_pls with _ | ⟨vs_in, _ | _⟩ <;> try (simp at hlen_pls1; done)
@@ -3041,7 +3053,7 @@ theorem vecMutRefFree_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
   iintro Hret_sz Hret_sl Hblocks
   let b_0 : BackClosure EmptyE := wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret xs)
   have hsem_eq : vecMutRefFreeSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs)] =
-      ITree.ret (.lit .unit, [b_0]) := by
+      ITree.ret (.inl (.lit .unit, [b_0])) := by
     dsimp only [vecMutRefFreeSem, wrapFnToSemNested, vecMutRefFreeFn, vecMutRefFreeCore, vecMutRefFreeStub]
     have hof : ofDataTuple (vecMutRefFreeSig.toSymbolicStub.params.map Prod.snd)
         [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs)] = some xs := by
@@ -3050,8 +3062,9 @@ theorem vecMutRefFree_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
       have hcond : ((vecMutRefSpec 0).name == "VecMutRef") = true := rfl
       rw [hcond]
       exact LLBC.ofModelVal_toModelVal (.list .int) xs
-    rw [hof]; dsimp only; erw [LeanDev.ITree.bind_ret]; rfl
-  irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_ret]; iintro HΨ
+    rw [hof, show vecMutRefFreeSig.toSymbolicStub.hasNonStaticMutSignature = Bool.true from rfl]
+    dsimp only [↓reduceIte]; erw [LeanDev.ITree.bind_ret]; rfl
+  irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
   iapply LLBC.Iris.lwp_fupd
   iapply LLBC.Iris.lwp_of_wp
   rcases ptrs_buf with _ | ⟨bi, _ | ⟨cap, _ | _⟩⟩
@@ -3064,7 +3077,7 @@ theorem vecMutRefFree_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
     iintro !>
     iapply (vecMutRefFree_post hadt γt E hfd
       [[.lit (.int 0), .lit (.int 0), .lit (.int (xs.length : Int))]] rfl
-      Φ_panic Ψ_itree ρ_v xs γ_slots []
+      Φ_fail Ψ_itree ρ_v xs γ_slots []
       (.lit (.int 0)) (.lit (.int 0)) [] m hlen_r hmap) $$ Hmap Hcells HΨ
   · irevert Hheap; dsimp only [vecMutRefHeap]; iintro Hheap; iexfalso; iexact Hheap
   · irevert Hheap Hblocks
@@ -3078,7 +3091,7 @@ theorem vecMutRefFree_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
     iintro !>
     iapply (vecMutRefFree_post hadt γt E hfd
       [[.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]] rfl
-      Φ_panic Ψ_itree ρ_v xs γ_slots [bi, cap]
+      Φ_fail Ψ_itree ρ_v xs γ_slots [bi, cap]
       (.ptr ⟨bi, 0⟩) (.lit (.int (cap : Int))) ptrs_r m hlen_r hmap) $$ Hmap Hcells HΨ
   · irevert Hheap; dsimp only [vecMutRefHeap]; iintro Hheap; iexfalso; iexact Hheap
 
@@ -3256,7 +3269,7 @@ private theorem vecMutRef_pipe0_sound {hlc : HasLC} {GF : BundledGFunctors}
       rw [show ([DataVal.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_after)] : List DataVal) =
           toDataTupleD [.adt "VecMutRef" (.list .int)] xs_after from rfl, wrapBackClosure_toDataTupleD]
       erw [LeanDev.ITree.bind_ret]
-    irevert Hwp_p; dsimp only [wpMWith]; erw [hp_ret, wpWith_ret]; iintro HΨ_p
+    irevert Hwp_p; dsimp only [wpMWithFail]; erw [hp_ret, wpWithFail_ret]; iintro HΨ_p
     imod HΨ_p with HΨ_p'; imodintro
     iexists [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_after)]
     isplitl []; · ipureintro; rfl
@@ -3268,6 +3281,207 @@ private theorem vecMutRef_pipe0_sound {hlc : HasLC} {GF : BundledGFunctors}
     · simp only [List.filterMap_nil, List.length_nil, List.drop_zero, vecMutRefRemAbs]
       iexact Hproj
     · ipureintro; trivial
+
+private theorem vecMutRef_main0_id_sound {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [VecMutRefGpreS GF]
+    (hadt : HasVecMutRefAdtEnv (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)))
+    [HasMagicSpecs GF EmptyE]
+    (γt : LLBC.ThreadId) (E : CoPset) (ρ_v : RegionVar)
+    (xs : List Int) (γ_slots : _root_.Iris.GName)
+    (ptrs_buf : List PL.BlockId) (vs_v : PL.PLVal) :
+    ⊢@{IProp GF}
+      ConcreteAbsInterpMainNestedG γt E
+        (vecMutRefRemAbs γt γ_slots xs.length) (fun _ => iprop(emp))
+        0 [] [] [] 1 []
+        [(.adt (vecMutRefSpec 0),
+          .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf) vs_v)]
+        [(.adt (vecMutRefSpec 0),
+          .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf) vs_v)]
+        [] [] vecMutRefPipe0Back Bool.false := by
+  let v_vec_in : LLBC.Val :=
+    .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf) vs_v
+  dsimp only [ConcreteAbsInterpMainNestedG]
+  isplit
+  · iintro %hbad; exfalso; exact Bool.false_ne_true hbad
+  · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans _Hproj Hrem _Hrem_shr _Hshr _Hproj_shr
+    rcases mainIns with _ | ⟨hv_m, _ | _⟩ <;> try (simp at hlen_m; done)
+    irevert Hrem
+    dsimp only [List.length_nil, Nat.zero_add, List.drop, vecMutRefRemAbs]
+    iintro Hrem
+    icases (vecMutRefAdtProj_elim_val γt (.prod (.nat γ_slots) (.nat xs.length)) hv_m) $$ Hrem with
+      ⟨%xs_m, %hxs_m_eq, Hrem⟩
+    subst hxs_m_eq
+    have hm_ret : vecMutRefPipe0Back [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)] =
+        ITree.ret [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)] := by
+      dsimp only [vecMutRefPipe0Back]
+      rw [show ([DataVal.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)] : List DataVal) =
+          toDataTupleD [.adt "VecMutRef" (.list .int)] xs_m from rfl, wrapBackClosure_toDataTupleD]
+      erw [LeanDev.ITree.bind_ret]
+    irevert Hwp_m; dsimp only [wpMWithFail]; erw [hm_ret, wpWithFail_ret]; iintro HΨ_m
+    imod HΨ_m with HΨ_m'; imodintro
+    iexists [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)]
+    isplitl []; · ipureintro; rfl
+    iframe HΨ_m'
+    isplitl []; · dsimp only [List.length_nil, List.take, concreteAbsMutOutputs]; ipureintro; trivial
+    isplitl [Hrem]
+    · dsimp only [List.length_nil, List.drop, concreteProjMut, v_vec_in]
+      rw [show ProjResMut γt [0] (.adt (vecMutRefSpec 0))
+          (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+            (mkVecMutRefOwnAux γ_slots ptrs_buf) vs_v)
+          (.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)) =
+          iprop(⌜LLBC.AdtSpec.EqUpToRegions (vecMutRefSpec ρ_v) (vecMutRefSpec 0)⌝ ∗
+            adtMutProjList γt [0] (vecMutRefSpec 0)
+              (LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) (vecMutRefSpec ρ_v))
+              (LLBC.Iris.SemAdtEntry.projKeyOf
+                (LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) (vecMutRefSpec ρ_v))
+                (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf))
+              (.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m))) from rfl]
+      rw [hadt ρ_v]
+      dsimp only [vecMutRefSemAdtEntry, adtMutProjList]
+      rw [adtMutBackIdxs_vecMutRef, show peelAdtGB [0] _ = some [(0, _)] from rfl, vecMutRefProjKeyOf_own]
+      isplitl [Hrem]
+      · isplitl []; · ipureintro; exact .mk rfl .nil
+        iapply bigSepL_singleton.mpr; iexact Hrem
+      · ipureintro; trivial
+    isplitl []; · dsimp only [rawShrTokBag]; ipureintro; trivial
+    · dsimp only [concreteProjShr]
+      simp only [ProjResShr_adt, adtShrBackIdxs_vecMutRef, List.isEmpty_nil, ↓reduceIte]
+      isplitl [] <;> ipureintro <;> trivial
+
+private theorem vecMutRefGetMut_panic_post {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [VecMutRefGpreS GF]
+    (hadt : HasVecMutRefAdtEnv (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)))
+    [HasMagicSpecs GF EmptyE]
+    (γt : LLBC.ThreadId) (E : CoPset) {prog : LLBCSharp.Prog}
+    {fnName : FunName} (hfd : prog.findFun? fnName = some vecMutRefGetMutStub)
+    (arg_pls : List PL.PLVal) (hlen_pls : arg_pls.length = vecMutRefGetMutStub.params.length)
+    (Φ_fail : FailPost GF) (Ψ_itree : FnOutcome EmptyE → IProp GF)
+    (ℓ_v : LLBC.Loan) (ρ_v : RegionVar) (xs : List Int) (idx : Int)
+    (γ_slots : _root_.Iris.GName) (ptrs_buf : List PL.BlockId) :
+    ⊢@{IProp GF}
+      (ℓ_v ↦mut[γt]
+        .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf)
+          [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))]) -∗
+      (|={E}=> Ψ_itree (.inr
+        [wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret xs),
+         vecMutRefPipe0Back, vecMutRefPipe0Back])) -∗
+      |={E}=> funSpecPostNested γt E
+        ⟨fnName, vecMutRefGetMutStub, hfd, arg_pls,
+          [.borrowMut ℓ_v
+            (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf)
+              [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))]),
+           .lit (.int idx)],
+          [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int idx)],
+          [], hlen_pls, Φ_fail, Ψ_itree⟩
+        (.eff .panic) := by
+  let vs_v : PL.PLVal := [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))]
+  let v_vec_in : LLBC.Val :=
+    .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf) vs_v
+  let b_1_panic : BackClosure EmptyE :=
+    wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret xs)
+  iintro Hmut_v HΨ
+  imodintro
+  unfold funSpecPostNested
+  have hflat : vecMutRefGetMutStub.isStage1aFlatSig = Bool.false := by decide
+  have hnest2 : vecMutRefGetMutStub.isStage1bNested2Sig = Bool.true := by decide
+  have hhas_mut : vecMutRefGetMutStub.hasNonStaticMutSignature = Bool.true := by decide
+  dsimp only; rw [hflat, hnest2, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
+  iexists [b_1_panic, vecMutRefPipe0Back, vecMutRefPipe0Back],
+    vecMutRefResBor γ_slots xs.length, vecMutRefResLoan,
+    vecMutRefRemAbs γt γ_slots xs.length, vecMutRefOuterEdge,
+    (fun _ => iprop(emp)), (fun _ _ => iprop(emp))
+  isplitl []
+  · ipureintro
+    refine ⟨rfl, ?_, ?_, ?_⟩
+    · intro _ _ _ _ _; exact .rfl
+    · intro _ _ _; iintro %h; isplitl [] <;> ipureintro <;> exact h
+    · intro _ _ _ _; dsimp only [vecMutRefResLoan]; iintro _; isplitl [] <;> ipureintro <;> trivial
+  isplitl [HΨ]; · iexact HΨ
+  · rw [show pairRegionsWithNestedBacks vecMutRefGetMutStub.regions
+        (nestedInnerRegionsOf vecMutRefGetMutStub.regions (vecMutRefGetMutStub.params.map Prod.snd) vecMutRefGetMutStub.retTy)
+        [b_1_panic, vecMutRefPipe0Back, vecMutRefPipe0Back] =
+        [(1, Bool.false, [b_1_panic]), (0, Bool.true, [vecMutRefPipe0Back, vecMutRefPipe0Back])] from rfl]
+    iapply bigSepL_cons.mpr
+    isplitl [Hmut_v]
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      dsimp only [ConcreteAbsInterpOuterNestedG]
+      isplit
+      · iintro %hbad; exfalso; exact Bool.false_ne_true hbad
+      · iintro %loanHVs %nestedIns %Φ_p %Ψ %hlen_in Hwp_b Hmut_in _Hproj _Hshr _Hproj_shr
+        rcases loanHVs with _ | _ <;> try (simp at hlen_in; done)
+        irevert Hmut_in; dsimp only [List.length_nil, List.take_zero]; iintro Hmut_in
+        icases (absMutLoanInputsNested_nil_elim γt nestedIns) $$ Hmut_in with %hns
+        subst hns
+        have hb1_ret : b_1_panic [] =
+            ITree.ret [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs)] := by
+          dsimp only [b_1_panic]
+          rw [show ([] : List DataVal) = toDataTupleD [] () from rfl, wrapBackClosure_toDataTupleD]
+          erw [LeanDev.ITree.bind_ret]; rfl
+        irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb1_ret, wpWithFail_ret]; iintro HΨ_b
+        imod HΨ_b with HΨ_b'; imodintro
+        have hbor1 : llbcBorrowsOutListAtNested 1 vecMutRefGetMutStub.params
+            [.borrowMut ℓ_v v_vec_in, .lit (.int idx)] = [(ℓ_v, .adt (vecMutRefSpec 0))] := rfl
+        have hpmut_p1 : (vecMutRefGetMutStub.params.zip [.borrowMut ℓ_v v_vec_in, .lit (.int idx)]).flatMap
+            (fun q => llbcMutProjSlotsAt 1 q.1.2 q.2) = [] := rfl
+        have hpshr_p1 : (vecMutRefGetMutStub.params.zip [.borrowMut ℓ_v v_vec_in, .lit (.int idx)]).flatMap
+            (fun q => adtShrSlotsAt 1 q.1.2 q.2) = [] := rfl
+        have hwait1 : (nestedInnerRegionsOf vecMutRefGetMutStub.regions
+            (vecMutRefGetMutStub.params.map Prod.snd) vecMutRefGetMutStub.retTy).filter
+            (fun ρ_in => (outerRegionsOfInnerTys (vecMutRefGetMutStub.params.map Prod.snd)
+              vecMutRefGetMutStub.retTy ρ_in).contains 1) = [0] := rfl
+        rw [hbor1, hpmut_p1, hpshr_p1, hwait1]
+        iexists [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs)]
+        isplitl []; · ipureintro; rfl
+        iframe HΨ_b'
+        isplitl [Hmut_v]
+        · dsimp only [List.length_nil, List.length_cons, Nat.add_zero, List.take, concreteAbsMutOutputsNested]
+          rw [show isNestedMutSlot (.adt (vecMutRefSpec 0)) = Bool.true from rfl]
+          simp only [↓reduceIte]
+          isplitl [Hmut_v]
+          · iexists v_vec_in, []
+            iframe Hmut_v
+            isplitl []; · dsimp only [symRawShrTokBag]; ipureintro; trivial
+            isplitl []; · dsimp only [vecMutRefResBor, vecMutRefValKey?, v_vec_in]; ipureintro; simp
+            · ipureintro; refine ⟨?_, ?_⟩
+              · exact .adt (.mk rfl .nil) (LLBC.toModelVal_hasTy _ _) rfl
+                  (fun h => False.elim (Bool.false_ne_true (h.symm.trans (show (vecMutRefSpec 0).hasBorrows = true from rfl))))
+              · simp [symShrLeaves]
+          · ipureintro; trivial
+        isplitl []; · dsimp only [List.length_cons, List.length_nil, List.take, List.drop, concreteProjMut]; ipureintro; trivial
+        isplitl []; · dsimp only [List.length_nil, List.take_zero, absNestedLoanResiduals]; ipureintro; trivial
+        isplitl []; · iapply bigSepL_singleton.mpr; dsimp only [vecMutRefOuterEdge]; ipureintro; trivial
+        isplitl []; · iapply bigSepL_singleton.mpr; ipureintro; trivial
+        isplitl []; · dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
+        · dsimp only [concreteProjShr]; ipureintro; trivial
+    · iapply bigSepL_singleton.mpr
+      simp only [↓reduceIte]
+      isplitl []
+      · have hp0 : llbcNestedPendingLoansListAt 0 vecMutRefGetMutSig.toSymbolicStub.params
+            [.borrowMut ℓ_v v_vec_in, .lit (.int idx)] = [(ℓ_v, .adt (vecMutRefSpec 0))] := rfl
+        rw [hp0,
+          show List.map (fun ρ' => (ρ', 0))
+              (List.filter (fun ρ' => vecMutRefGetMutSig.toSymbolicStub.regions.contains ρ')
+                (outerRegionsOfInnerTys (List.map Prod.snd vecMutRefGetMutSig.toSymbolicStub.params)
+                  vecMutRefGetMutSig.toSymbolicStub.retTy 0)) = [(1, 0)] from rfl,
+          show (vecMutRefGetMutStub.remSlotTysPanicFor 0).length = 1 from rfl,
+          show (!vecMutRefGetMutSig.toSymbolicStub.emitBack && !Bool.true) = Bool.false from rfl]
+        iapply (vecMutRef_pipe0_sound hadt γt E γ_slots xs.length ℓ_v)
+      · have hpmut_m0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
+            [.borrowMut ℓ_v v_vec_in, .lit (.int idx)]).flatMap (fun q => llbcMutProjSlotsAt 0 q.1.2 q.2) ++
+            (vecMutRefGetMutSig.toSymbolicStub.params.zip
+            [.borrowMut ℓ_v v_vec_in, .lit (.int idx)]).flatMap (fun q => llbcNestedParamMutSlotsAt 0 q.1.2 q.2) =
+            [(.adt (vecMutRefSpec 0), v_vec_in)] := rfl
+        have hpshr0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
+            [.borrowMut ℓ_v v_vec_in, .lit (.int idx)]).flatMap
+            (fun q => adtShrSlotsAt 0 q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt 0 q.1.2 q.2) =
+            [(.adt (vecMutRefSpec 0), v_vec_in)] := rfl
+        have hbor0 : llbcBorrowsOutListAtNested 0 vecMutRefGetMutSig.toSymbolicStub.params
+            [.borrowMut ℓ_v v_vec_in, .lit (.int idx)] = [] := rfl
+        rw [show (vecMutRefGetMutStub.remSlotTysPanicFor 0).length = 1 from rfl,
+          hbor0, hpmut_m0, hpshr0,
+          show shrTokAt 0 ([] : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)) = [] from rfl,
+          show (!vecMutRefGetMutSig.toSymbolicStub.emitBack && !Bool.true) = Bool.false from rfl]
+        iapply (vecMutRef_main0_id_sound hadt γt E ρ_v xs γ_slots ptrs_buf vs_v)
 
 /-- Stage 1b nested soundness for `vec_mut_ref_get_mut`. -/
 theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : BundledGFunctors}
@@ -3303,7 +3517,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
   have hlen_pls2 : i.arg_pls.length = 2 := by have h := i.hlen_pls; rw [hi_fd] at h; exact h
   have hlen_llbc2 : i.arg_llbcs.length = 2 := by rw [hi_fd] at hlen_llbc; exact hlen_llbc
   have hlen_hvs2 : i.arg_hvs.length = 2 := by rw [hi_fd] at hlen_hvs; exact hlen_hvs
-  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_panic, Ψ_itree⟩
+  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_fail, Ψ_itree⟩
   dsimp only at hi_fn hi_fd hlen_pls2 hlen_llbc2 hlen_hvs2 htm_args hlen_p ⊢
   subst hi_fd
   rcases arg_pls with _ | ⟨vs_v_pl, _ | ⟨vs_idx_pl, _ | _⟩⟩ <;> try (simp at hlen_pls2; done)
@@ -3352,30 +3566,57 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
     dsimp only [vecMutRefGetMutStub, withRemSlotTys, vecMutRefGetMutSig, LLBC.FunSig.toSymbolicStub,
       LLBCSharp.toSymbolicTy, List.map, ofDataTuple, fromDataTupleD]
     rw [h1]; rfl
+  icases (mutLoanTok_vecMutRef_elim hadt γt ℓ_v a_v ρ_v xs ownAux_v vs_v) $$ Haddr_v Hmut_v with
+    ⟨%γ_slots, %ptrs_buf, %ptrs_r, %m, ⟨%hoaux_eq, %hlen_r, %hstack, %hmap, %hvs_v⟩,
+     Ha_sl, Hmap, Hheap, Hcells⟩
+  subst hoaux_eq hvs_v
+  let b_1_panic : BackClosure EmptyE :=
+    wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret xs)
   by_cases hneg : idx < 0
-  · have hsem_eq : vecMutRefGetMutSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int idx)] = ITree.panic := by
-      dsimp only [vecMutRefGetMutSem, wrapFnToSemNested, vecMutRefGetMutFn, vecMutRefGetMutCore]
-      rw [hof]; simp only [hneg, ↓reduceIte]; erw [LeanDev.ITree.bind_panic]
-    irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_panic]; iintro HΦ
+  · have hsem_eq :
+        vecMutRefGetMutSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int idx)] =
+          ITree.ret (.inr [b_1_panic, vecMutRefPipe0Back, vecMutRefPipe0Back]) := by
+      dsimp only [vecMutRefGetMutSem, wrapFnToSemPanicNested, vecMutRefGetMutFn, vecMutRefGetMutCore]
+      rw [hof]; simp only [hneg, ↓reduceIte]; erw [LeanDev.ITree.bind_ret]; rfl
+    irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
+    ihave Hmut_v_back : (ℓ_v ↦mut[γt] .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+        (mkVecMutRefOwnAux γ_slots ptrs_buf)
+        [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))])
+        $$ [Ha_sl Hmap Hheap Hcells]
+    · iapply (mutLoanTok_vecMutRef_intro hadt γt ℓ_v a_v ρ_v xs γ_slots ptrs_buf ptrs_r m
+        hlen_r hstack hmap) $$ Haddr_v Ha_sl Hmap Hheap Hcells
     iapply LLBC.Iris.lwp_fupd; iapply LLBC.Iris.lwp_of_wp
     iapply (wp_vecMutRefGetMut_pl_body_neg hneg hidx hcond) $$ Hret_sz Hret_sl Hblocks
-    iintro !>; dsimp only [funSpecPostNested]; iexact HΦ
+    iintro !>
+    iapply (vecMutRefGetMut_panic_post hadt γt E hfd [[.ptr a_v], [.lit (.int idx)]] rfl
+      Φ_fail Ψ_itree ℓ_v ρ_v xs idx γ_slots ptrs_buf)
+      $$ Hmut_v_back HΨ
   · have hnonneg : 0 ≤ idx := by omega
-    icases (mutLoanTok_vecMutRef_elim hadt γt ℓ_v a_v ρ_v xs ownAux_v vs_v) $$ Haddr_v Hmut_v with
-      ⟨%γ_slots, %ptrs_buf, %ptrs_r, %m, ⟨%hoaux_eq, %hlen_r, %hstack, %hmap, %hvs_v⟩,
-       Ha_sl, Hmap, Hheap, Hcells⟩
-    subst hoaux_eq hvs_v
     icases (pointsToSlice_triple_elim a_v (.own 1) _ _ _) $$ Ha_sl with ⟨Ha0, Ha1, Ha2⟩
     by_cases hoob : (xs.length : Int) ≤ idx
     · have hnone : xs[idx.toNat]? = none := List.getElem?_eq_none (by omega)
-      have hsem_eq : vecMutRefGetMutSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int idx)] = ITree.panic := by
-        dsimp only [vecMutRefGetMutSem, wrapFnToSemNested, vecMutRefGetMutFn, vecMutRefGetMutCore]
-        rw [hof]; simp only [hneg, ↓reduceIte, hnone]; erw [LeanDev.ITree.bind_panic]
-      irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_panic]; iintro HΦ
+      have hsem_eq :
+          vecMutRefGetMutSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int idx)] =
+            ITree.ret (.inr [b_1_panic, vecMutRefPipe0Back, vecMutRefPipe0Back]) := by
+        dsimp only [vecMutRefGetMutSem, wrapFnToSemPanicNested, vecMutRefGetMutFn, vecMutRefGetMutCore]
+        rw [hof]; simp only [hneg, ↓reduceIte, hnone]; erw [LeanDev.ITree.bind_ret]; rfl
+      irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
       iapply LLBC.Iris.lwp_fupd; iapply LLBC.Iris.lwp_of_wp
       iapply (wp_vecMutRefGetMut_pl_body_oob hnonneg hoob hv hidx hcond hlen)
         $$ Hret_sz Hret_sl Hblocks Ha2
-      iintro !>; dsimp only [funSpecPostNested]; iexact HΦ
+      iintro Ha2 !>
+      ihave Ha_sl_back : (a_v ↦slice [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))])
+          $$ [Ha0 Ha1 Ha2]
+      · iapply pointsToSlice_triple_intro; iframe Ha0 Ha1 Ha2
+      ihave Hmut_v_back : (ℓ_v ↦mut[γt] .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+          (mkVecMutRefOwnAux γ_slots ptrs_buf)
+          [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))])
+          $$ [Ha_sl_back Hmap Hheap Hcells]
+      · iapply (mutLoanTok_vecMutRef_intro hadt γt ℓ_v a_v ρ_v xs γ_slots ptrs_buf ptrs_r m
+          hlen_r hstack hmap) $$ Haddr_v Ha_sl_back Hmap Hheap Hcells
+      iapply (vecMutRefGetMut_panic_post hadt γt E hfd [[.ptr a_v], [.lit (.int idx)]] rfl
+        Φ_fail Ψ_itree ℓ_v ρ_v xs idx γ_slots ptrs_buf)
+        $$ Hmut_v_back HΨ
     · have hlt : idx < (xs.length : Int) := by omega
       have hilt : idx.toNat < xs.length := by omega
       obtain ⟨x_cur, hx_get⟩ : ∃ x_cur, xs[idx.toNat]? = some x_cur := ⟨xs[idx.toNat], List.getElem?_eq_getElem hilt⟩
@@ -3393,14 +3634,12 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         subst a_elem'
         let b_1_main : BackClosure EmptyE :=
           wrapBackClosure [.int] [.adt "VecMutRef" (.list .int)] (fun x_new => .ret (xs.set idx.toNat x_new))
-        let b_0_main : BackClosure EmptyE :=
-          wrapBackClosure [.adt "VecMutRef" (.list .int)] [.adt "VecMutRef" (.list .int)] (fun xs_after => .ret xs_after)
         have hsem_eq :
             vecMutRefGetMutSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int idx)] =
-              ITree.ret (.lit (.int x_cur), [b_1_main, vecMutRefPipe0Back, b_0_main]) := by
-          dsimp only [vecMutRefGetMutSem, wrapFnToSemNested, vecMutRefGetMutFn, vecMutRefGetMutCore]
+              ITree.ret (.inl (.lit (.int x_cur), [b_1_main, vecMutRefPipe0Back, vecMutRefPipe0Back])) := by
+          dsimp only [vecMutRefGetMutSem, wrapFnToSemPanicNested, vecMutRefGetMutFn, vecMutRefGetMutCore]
           rw [hof]; simp [hneg, hx_get]; erw [LeanDev.ITree.bind_ret]; rfl
-        irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_ret]; iintro HΨ
+        irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
         iapply LLBC.Iris.lwp_fupd; iapply LLBC.Iris.lwp_of_wp
         irevert Ha0 Ha2
         dsimp only [vecStackCell0, vecStackCell1]
@@ -3421,7 +3660,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         dsimp only; rw [hflat, hnest2, hhas_mut]; simp only [Bool.false_eq_true, ↓reduceIte]
         let v_ret_llbc : LLBC.Val := .borrowMut ℓ_ret (.lit (.int x_cur))
         let hv_ret : DataVal := .lit (.int x_cur)
-        iexists v_ret_llbc, hv_ret, [b_1_main, vecMutRefPipe0Back, b_0_main], [],
+        iexists v_ret_llbc, hv_ret, [b_1_main, vecMutRefPipe0Back, vecMutRefPipe0Back], [],
           vecMutRefResBor γ_slots xs.length, vecMutRefResLoan, vecMutRefRemAbs γt γ_slots xs.length, vecMutRefOuterEdge,
           (fun _ => iprop(emp)), (fun _ _ => iprop(emp))
         isplitl []
@@ -3441,8 +3680,8 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         isplitl [HΨ]; · iexact HΨ
         · rw [show pairRegionsWithNestedBacks vecMutRefGetMutStub.regions
               (nestedInnerRegionsOf vecMutRefGetMutStub.regions (vecMutRefGetMutStub.params.map Prod.snd) vecMutRefGetMutStub.retTy)
-              [b_1_main, vecMutRefPipe0Back, b_0_main] =
-              [(1, Bool.false, [b_1_main]), (0, Bool.true, [vecMutRefPipe0Back, b_0_main])] from rfl]
+              [b_1_main, vecMutRefPipe0Back, vecMutRefPipe0Back] =
+              [(1, Bool.false, [b_1_main]), (0, Bool.true, [vecMutRefPipe0Back, vecMutRefPipe0Back])] from rfl]
           iapply bigSepL_cons.mpr
           isplitl [Ha_sl_back Hmap Hbi_sz Hbi_sl Hbi_sp Hcells_k]
           · simp only [Bool.false_eq_true, ↓reduceIte]
@@ -3472,7 +3711,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
                   rw [show ([DataVal.lit (.int x_new)] : List DataVal) = toDataTupleD [.int] x_new from rfl,
                     wrapBackClosure_toDataTupleD]
                   erw [LeanDev.ITree.bind_ret]; rfl
-                irevert Hwp_b; dsimp only [wpMWith]; erw [hb1_ret, wpWith_ret]; iintro HΨ_b
+                irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb1_ret, wpWithFail_ret]; iintro HΨ_b
                 imod HΨ_b with HΨ_b'; imodintro
                 have hbor1 : llbcBorrowsOutListAtNested 1 vecMutRefGetMutSig.toSymbolicStub.params
                     [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
@@ -3549,90 +3788,47 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
                         vecMutRefGetMutSig.toSymbolicStub.retTy 0)) = [(1, 0)] from rfl,
                 show llbcNestedPendingBorrowsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc = [] from rfl,
                 show (vecMutRefGetMutStub.remSlotTysFor 0).length = 1 from rfl,
-                show Bool.not vecMutRefGetMutSig.toSymbolicStub.emitBack = Bool.false from rfl]
+                show (!vecMutRefGetMutSig.toSymbolicStub.emitBack && !Bool.true) = Bool.false from rfl]
               iapply (vecMutRef_pipe0_sound hadt γt E γ_slots xs.length ℓ_v)
-            · dsimp only [ConcreteAbsInterpMainNestedG]
-              isplit
-              · iintro %hbad _ _; exfalso; exact Bool.false_ne_true hbad
-              · iintro %mainIns %Φ_m %Ψ %hlen_m Hwp_m _Hloans _Hproj Hrem _Hrem_shr _Hshr _Hproj_shr
-                have hpmut_m0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
-                    [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                      (mkVecMutRefOwnAux γ_slots [bi, cap])
-                      [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
-                     .lit (.int idx)]).flatMap (fun q => llbcMutProjSlotsAt 0 q.1.2 q.2) ++
-                    (vecMutRefGetMutSig.toSymbolicStub.params.zip
-                    [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                      (mkVecMutRefOwnAux γ_slots [bi, cap])
-                      [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
-                     .lit (.int idx)]).flatMap (fun q => llbcNestedParamMutSlotsAt 0 q.1.2 q.2) =
-                    [(.adt (vecMutRefSpec 0), .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                      (mkVecMutRefOwnAux γ_slots [bi, cap])
-                      [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])] := rfl
-                have hrem1 : vecMutRefGetMutStub.remSlotTysFor 0 = [.adt "VecMutRef" (.list .int)] := rfl
-                have hloans0 : llbcLoansAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc = [] := rfl
-                have hpmut_r0 : llbcMutProjSlotsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc ++
-                    llbcNestedRetMutProjSlotsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc = [] := rfl
-                rw [hloans0, hpmut_r0] at hlen_m ⊢
-                rw [hrem1] at hlen_m
-                rcases mainIns with _ | ⟨hv_m, _ | _⟩ <;> try (simp at hlen_m; done)
-                irevert Hrem
-                dsimp only [List.length_nil, Nat.zero_add, List.drop, vecMutRefRemAbs]
-                iintro Hrem
-                icases (vecMutRefAdtProj_elim_val γt (.prod (.nat γ_slots) (.nat xs.length)) hv_m) $$ Hrem with
-                  ⟨%xs_m, %hxs_m_eq, Hrem⟩
-                subst hxs_m_eq
-                have hm_ret : b_0_main [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)] =
-                    ITree.ret [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)] := by
-                  dsimp only [b_0_main]
-                  rw [show ([DataVal.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)] : List DataVal) =
-                      toDataTupleD [.adt "VecMutRef" (.list .int)] xs_m from rfl, wrapBackClosure_toDataTupleD]
-                  erw [LeanDev.ITree.bind_ret]
-                irevert Hwp_m; dsimp only [wpMWith]; erw [hm_ret, wpWith_ret]; iintro HΨ_m
-                imod HΨ_m with HΨ_m'; imodintro
-                have hbor0 : llbcBorrowsOutListAtNested 0 vecMutRefGetMutSig.toSymbolicStub.params
-                    [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                      (mkVecMutRefOwnAux γ_slots [bi, cap])
-                      [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
-                     .lit (.int idx)] = [] := rfl
-                rw [hbor0, hpmut_m0]
-                iexists [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)]
-                isplitl []; · ipureintro; rfl
-                iframe HΨ_m'
-                isplitl []; · dsimp only [List.length_nil, List.take, concreteAbsMutOutputs]; ipureintro; trivial
-                isplitl [Hrem]
-                · dsimp only [List.length_nil, List.drop, concreteProjMut]
-                  rw [show ProjResMut γt [0] (.adt (vecMutRefSpec 0))
-                      (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                        (mkVecMutRefOwnAux γ_slots [bi, cap])
-                        [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])
-                      (.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m)) =
-                      iprop(⌜LLBC.AdtSpec.EqUpToRegions (vecMutRefSpec ρ_v) (vecMutRefSpec 0)⌝ ∗
-                        adtMutProjList γt [0] (vecMutRefSpec 0)
-                          (LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) (vecMutRefSpec ρ_v))
-                          (LLBC.Iris.SemAdtEntry.projKeyOf
-                            (LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) (vecMutRefSpec ρ_v))
-                            (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots [bi, cap]))
-                          (.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs_m))) from rfl]
-                  rw [hadt ρ_v]
-                  dsimp only [vecMutRefSemAdtEntry, adtMutProjList]
-                  rw [adtMutBackIdxs_vecMutRef, show peelAdtGB [0] _ = some [(0, _)] from rfl, vecMutRefProjKeyOf_own]
-                  isplitl [Hrem]
-                  · isplitl []; · ipureintro; exact .mk rfl .nil
-                    iapply bigSepL_singleton.mpr; iexact Hrem
-                  · ipureintro; trivial
-                isplitl []; · dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
-                · have hpshr0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
-                      [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                        (mkVecMutRefOwnAux γ_slots [bi, cap])
-                        [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
-                       .lit (.int idx)]).flatMap
-                      (fun q => adtShrSlotsAt 0 q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt 0 q.1.2 q.2) =
-                      [(.adt (vecMutRefSpec 0), .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
-                        (mkVecMutRefOwnAux γ_slots [bi, cap])
-                        [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])] := rfl
-                  rw [hpshr0]
-                  dsimp only [concreteProjShr]
-                  simp only [ProjResShr_adt, adtShrBackIdxs_vecMutRef, List.isEmpty_nil, ↓reduceIte]; isplitl [] <;> ipureintro <;> trivial
+            · have hloans0 : llbcLoansAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc = [] := rfl
+              have hpmut_r0 : llbcMutProjSlotsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc ++
+                  llbcNestedRetMutProjSlotsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc = [] := rfl
+              have hpshr_r0 : adtShrSlotsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc ++
+                  llbcNestedAdtShrSlotsAt 0 vecMutRefGetMutSig.toSymbolicStub.retTy v_ret_llbc = [] := rfl
+              have hbor0 : llbcBorrowsOutListAtNested 0 vecMutRefGetMutSig.toSymbolicStub.params
+                  [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+                    (mkVecMutRefOwnAux γ_slots [bi, cap])
+                    [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
+                   .lit (.int idx)] = [] := rfl
+              have hpmut_m0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
+                  [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+                    (mkVecMutRefOwnAux γ_slots [bi, cap])
+                    [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
+                   .lit (.int idx)]).flatMap (fun q => llbcMutProjSlotsAt 0 q.1.2 q.2) ++
+                  (vecMutRefGetMutSig.toSymbolicStub.params.zip
+                  [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+                    (mkVecMutRefOwnAux γ_slots [bi, cap])
+                    [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
+                   .lit (.int idx)]).flatMap (fun q => llbcNestedParamMutSlotsAt 0 q.1.2 q.2) =
+                  [(.adt (vecMutRefSpec 0), .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+                    (mkVecMutRefOwnAux γ_slots [bi, cap])
+                    [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])] := rfl
+              have hpshr0 : (vecMutRefGetMutSig.toSymbolicStub.params.zip
+                  [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+                    (mkVecMutRefOwnAux γ_slots [bi, cap])
+                    [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]),
+                   .lit (.int idx)]).flatMap
+                  (fun q => adtShrSlotsAt 0 q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt 0 q.1.2 q.2) =
+                  [(.adt (vecMutRefSpec 0), .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs)
+                    (mkVecMutRefOwnAux γ_slots [bi, cap])
+                    [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])] := rfl
+              rw [hloans0, hpmut_r0, hpshr_r0,
+                show (vecMutRefGetMutStub.remSlotTysFor 0).length = 1 from rfl,
+                hbor0, hpmut_m0, hpshr0,
+                show shrTokAt 0 ([] : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)) = [] from rfl,
+                show (!vecMutRefGetMutSig.toSymbolicStub.emitBack && !Bool.true) = Bool.false from rfl]
+              iapply (vecMutRef_main0_id_sound hadt γt E ρ_v xs γ_slots [bi, cap]
+                [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])
       · irevert Hheap; dsimp only [vecMutRefHeap]; iintro Hbad; iexfalso; iexact Hbad
 
 private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
@@ -3642,7 +3838,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
     (γt : LLBC.ThreadId) (E : CoPset) {prog : LLBCSharp.Prog}
     {fnName : FunName} (hfd : prog.findFun? fnName = some vecMutRefPushStub)
     (arg_pls : List PL.PLVal) (hlen_pls : arg_pls.length = vecMutRefPushStub.params.length)
-    (Φ_panic : IProp GF) (Ψ_itree : FnRetData EmptyE → IProp GF)
+    (Φ_fail : FailPost GF) (Ψ_itree : FnOutcome EmptyE → IProp GF)
     (ℓ_v ℓ_r : LLBC.Loan) (a_v a_r : PL.Addr) (ρ_v : RegionVar)
     (xs : List Int) (x_init : Int)
     (γ_slots : _root_.Iris.GName) (ptrs_buf ptrs_buf' : List PL.BlockId)
@@ -3657,21 +3853,21 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
       vecMutRefHeap 1 (ptrs_r ++ [a_r]) ptrs_buf' -∗
       slotCellsOwn (ptrs_r ++ [a_r]) (xs ++ [x_init]) -∗
       (γ_slots ↪◯MAP[xs.length]{.own 1} a_r) -∗
-      (|={E}=> Ψ_itree (.lit .unit,
+      (|={E}=> Ψ_itree (.inl (.lit .unit,
         [wrapBackClosure [] [.adt "VecMutRef" (.list .int)] (fun _ => .ret (xs ++ [x_init])),
          vecMutRefPipe0Back,
          wrapBackClosure [.adt "VecMutRef" (.list .int)] [.int, .adt "VecMutRef" (.list .int)]
            (fun xs_after =>
              match xs_after[xs.length]? with
              | some x_fin => .ret (x_fin, xs_after.take xs.length)
-             | none => ITree.panic)])) -∗
+             | none => ITree.ub)]))) -∗
       |={E}=> funSpecPostNested γt E
         ⟨fnName, vecMutRefPushStub, hfd, arg_pls,
           [.borrowMut ℓ_v (.adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf)
              [vecStackCell0 ptrs_buf, vecStackCell1 ptrs_buf, .lit (.int (xs.length : Int))]),
            .borrowMut ℓ_r (.lit (.int x_init))],
           [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int x_init)],
-          [], hlen_pls, Φ_panic, Ψ_itree⟩
+          [], hlen_pls, Φ_fail, Ψ_itree⟩
         (.val [.lit .unit]) := by
   let v_vec_in : LLBC.Val :=
     .adt (vecMutRefSpec ρ_v) (LLBC.toModelVal (.list .int) xs) (mkVecMutRefOwnAux γ_slots ptrs_buf)
@@ -3683,7 +3879,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
       (fun xs_after =>
         match xs_after[xs.length]? with
         | some x_fin => .ret (x_fin, xs_after.take xs.length)
-        | none => ITree.panic)
+        | none => ITree.ub)
   iintro #Haddr_v #Haddr_r Ha_sl' Hmap' Hheap' Hcells' Hfrag HΨ
   imodintro
   unfold funSpecPostNested
@@ -3728,7 +3924,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
           dsimp only [b_1_main]
           rw [show ([] : List DataVal) = toDataTupleD [] () from rfl, wrapBackClosure_toDataTupleD]
           erw [LeanDev.ITree.bind_ret]; rfl
-        irevert Hwp_b; dsimp only [wpMWith]; erw [hb1_ret, wpWith_ret]; iintro HΨ_b
+        irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb1_ret, wpWithFail_ret]; iintro HΨ_b
         imod HΨ_b with HΨ_b'; imodintro
         have hbor1 : llbcBorrowsOutListAtNested 1 vecMutRefPushStub.params
             [.borrowMut ℓ_v v_vec_in, .borrowMut ℓ_r (.lit (.int x_init))] = [(ℓ_v, .adt (vecMutRefSpec 0))] := rfl
@@ -3831,7 +4027,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
                 toDataTupleD [.adt "VecMutRef" (.list .int)] xs_after from rfl, wrapBackClosure_toDataTupleD]
             simp only [hx_after_get]
             erw [LeanDev.ITree.bind_ret]; rfl
-          irevert Hwp_m; dsimp only [wpMWith]; erw [hm_ret, wpWith_ret]; iintro HΨ_m
+          irevert Hwp_m; dsimp only [wpMWithFail]; erw [hm_ret, wpWithFail_ret]; iintro HΨ_m
           imod HΨ_m with HΨ_m'; imodintro
           have hbor0 : llbcBorrowsOutListAtNested 0 vecMutRefPushSig.toSymbolicStub.params
               [.borrowMut ℓ_v v_vec_in, .borrowMut ℓ_r (.lit (.int x_init))] = [(ℓ_r, .int)] := rfl
@@ -3917,7 +4113,7 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
   have hlen_pls2 : i.arg_pls.length = 2 := by have h := i.hlen_pls; rw [hi_fd] at h; exact h
   have hlen_llbc2 : i.arg_llbcs.length = 2 := by rw [hi_fd] at hlen_llbc; exact hlen_llbc
   have hlen_hvs2 : i.arg_hvs.length = 2 := by rw [hi_fd] at hlen_hvs; exact hlen_hvs
-  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_panic, Ψ_itree⟩
+  rcases i with ⟨fnName, fd, hfd, arg_pls, arg_llbcs, arg_hvs, shrArgs, hlen_pls, Φ_fail, Ψ_itree⟩
   dsimp only at hi_fn hi_fd hlen_pls2 hlen_llbc2 hlen_hvs2 htm_args hlen_p ⊢
   subst hi_fd
   rcases arg_pls with _ | ⟨vs_v_pl, _ | ⟨vs_r_pl, _ | _⟩⟩ <;> try (simp at hlen_pls2; done)
@@ -3974,10 +4170,10 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
       (fun xs_after =>
         match xs_after[xs.length]? with
         | some x_fin => .ret (x_fin, xs_after.take xs.length)
-        | none => ITree.panic)
+        | none => ITree.ub)
   have hsem_eq :
       vecMutRefPushSem [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int x_init)] =
-        ITree.ret (.lit .unit, [b_1_main, vecMutRefPipe0Back, b_0_main]) := by
+        ITree.ret (.inl (.lit .unit, [b_1_main, vecMutRefPipe0Back, b_0_main])) := by
     dsimp only [vecMutRefPushSem, wrapFnToSemNested, vecMutRefPushFn, vecMutRefPushCore]
     have hof : ofDataTuple (vecMutRefPushStub.params.map Prod.snd)
         [.adt "VecMutRef" (LLBC.toModelVal (.list .int) xs), .lit (.int x_init)] = some (xs, x_init) := by
@@ -3994,7 +4190,7 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
     dsimp only [vecMutRefPushStub, withRemSlotTys, vecMutRefPushSig, LLBC.FunSig.toSymbolicStub,
       LLBCSharp.toSymbolicTy, vecMutRefSpec]
     erw [LeanDev.ITree.bind_ret]; rfl
-  irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_ret]; iintro HΨ
+  irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
   iapply LLBC.Iris.lwp_fupd
   iapply LLBC.Iris.fupd_lwp
   imod (_root_.Iris.ghost_map_insert (H := NatMapF) xs.length a_r
@@ -4026,7 +4222,7 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
     ihave Ha_sl'' : (a_v ↦slice [vecStackCell0 [bi_new, 1], vecStackCell1 [bi_new, 1],
         .lit (.int (([].length + 1 : Nat) : Int))]) $$ [Ha_sl']
     · dsimp only [vecStackCell0, vecStackCell1]; iexact Ha_sl'
-    iapply (vecMutRefPush_post hadt γt E hfd _ hlen_pls Φ_panic Ψ_itree ℓ_v ℓ_r a_v a_r ρ_v [] x_init
+    iapply (vecMutRefPush_post hadt γt E hfd _ hlen_pls Φ_fail Ψ_itree ℓ_v ℓ_r a_v a_r ρ_v [] x_init
         γ_slots [] [bi_new, 1] [] (PartialMap.insert m 0 a_r) rfl (by simp [vecStackProp]) hmap')
       $$ Haddr_v Haddr_r Ha_sl'' Hmap' Hheap' Hcells' Hfrag HΨ
   · irevert Hheap; dsimp only [vecMutRefHeap]; iintro Hbad; iexfalso; iexact Hbad
@@ -4061,7 +4257,7 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
       ihave Ha_sl'' : (a_v ↦slice [vecStackCell0 [bi_new, 2 * ptrs_r.length],
           vecStackCell1 [bi_new, 2 * ptrs_r.length], .lit (.int ((xs.length + 1 : Nat) : Int))]) $$ [Ha_sl']
       · dsimp only [vecStackCell0, vecStackCell1]; rw [← hlen_r]; iexact Ha_sl'
-      iapply (vecMutRefPush_post hadt γt E hfd _ hlen_pls Φ_panic Ψ_itree ℓ_v ℓ_r a_v a_r ρ_v xs x_init
+      iapply (vecMutRefPush_post hadt γt E hfd _ hlen_pls Φ_fail Ψ_itree ℓ_v ℓ_r a_v a_r ρ_v xs x_init
           γ_slots [bi, ptrs_r.length] [bi_new, 2 * ptrs_r.length] ptrs_r (PartialMap.insert m xs.length a_r)
           hlen_r ⟨Nat.le_trans hcap_pos (Nat.le_mul_of_pos_left _ (by decide)),
             by rw [List.length_append, List.length_singleton, Nat.two_mul]; exact Nat.add_le_add_left hcap_pos _⟩ hmap')
@@ -4098,7 +4294,7 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
         ihave Ha_sl'' : (a_v ↦slice [vecStackCell0 [bi, cap], vecStackCell1 [bi, cap],
             .lit (.int ((xs.length + 1 : Nat) : Int))]) $$ [Ha_sl']
         · dsimp only [vecStackCell0, vecStackCell1]; rw [← hlen_r]; iexact Ha_sl'
-        iapply (vecMutRefPush_post hadt γt E hfd _ hlen_pls Φ_panic Ψ_itree ℓ_v ℓ_r a_v a_r ρ_v xs x_init
+        iapply (vecMutRefPush_post hadt γt E hfd _ hlen_pls Φ_fail Ψ_itree ℓ_v ℓ_r a_v a_r ρ_v xs x_init
             γ_slots [bi, cap] [bi, cap] ptrs_r (PartialMap.insert m xs.length a_r)
             hlen_r ⟨hcap_pos, by rw [List.length_append, List.length_singleton]; exact hlt_cap⟩ hmap')
           $$ Haddr_v Haddr_r Ha_sl'' Hmap' Hheap' Hcells' Hfrag HΨ

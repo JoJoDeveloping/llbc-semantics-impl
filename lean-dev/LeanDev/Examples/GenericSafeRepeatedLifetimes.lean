@@ -366,7 +366,14 @@ private theorem id_Ω_er_c_substLoan_get?_cases (Ω_base : LLBCSharp.State)
     · exact Or.inr ⟨rfl, rfl⟩
 
 local macro "step_wp_itree_wp" : tactic =>
-  `(tactic| ((conv => arg 2; arg 3; norm_itree_lhs); try wp_pures))
+  `(tactic| (step_wp_itree; try wp_pures))
+
+local macro "fast_wp_bind" : tactic =>
+  `(tactic| simp only [pure_eq_ret, bind_eq_bind, bind_assoc, bind_ret, bind_ret_right,
+      wp_bind_eq, wpWith_bind_eq, wpPure_bind_eq])
+
+local macro "fast_wp_step_later" : tactic =>
+  `(tactic| (simp only [wp_later, wpWith_later, wpPure_later]; imodintro; inext))
 
 /-! ## Section 1: `id_same_mut_pair_adequate` (`id<(&'2 mut Int, &'2 mut Int)>`) -/
 
@@ -387,6 +394,8 @@ theorem idSameMutPairSafeDecl_wf :
 private theorem idSameMutPair_exit_valid :
     GenDerivFlatExitValidExpandFanout efLoanOf efSymOf idFinalHint θ_sameMutPair
       idGenDeriv.hinitOfEF idGenDeriv.hexitOfEF := by
+  refine ⟨?_, fun p hp hpan => by
+    simp only [GenDeriv.SOfEF, idGenDeriv, List.mem_singleton] at hp; subst hp; cases hpan⟩
   intro p hp hret
   simp only [GenDeriv.SOfEF, GenDeriv.hinitOfEF, idGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp; subst hp
@@ -504,11 +513,13 @@ private theorem id_same_ret_get_eq₂ :
 
 theorem idSameMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
-      wpPure ⊤ (f_sem_id_same_mut_pair [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => iprop(
-        ⌜r.1 = .pair (.lit (.int v₀)) (.lit (.int v₁))⌝ ∗
-        ∃ b₂, ⌜r.2 = [b₂]⌝ ∗
-          (∀ (z₀ z₁ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₁)])
-            (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₁)]⌝))))) := by
+      wpPure ⊤ (f_sem_id_same_mut_pair [.pair (.lit (.int v₀)) (.lit (.int v₁))])
+        (fun r => Sum.casesOn r (fun r => iprop(
+          ⌜r.1 = .pair (.lit (.int v₀)) (.lit (.int v₁))⌝ ∗
+          ∃ b₂, ⌜r.2 = [b₂]⌝ ∗
+            (∀ (z₀ z₁ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₁)])
+              (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₁)]⌝)))))
+          (fun _ => iprop(False))) := by
   istart
   unfold wpPure f_sem_id_same_mut_pair idSameMutPairSem synthGenFnSemFlatExpandFanout
   conv => arg 2; arg 3; norm_itree_lhs
@@ -575,34 +586,38 @@ theorem mainIdSameMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) 
 private theorem mainIdSameMutPair_wp (f_sem_id : FnSem EmptyE)
     (hwp_id : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_id [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => iprop(
-          ⌜r.1 = .pair (.lit (.int v₀)) (.lit (.int v₁))⌝ ∗
-          ∃ b₂, ⌜r.2 = [b₂]⌝ ∗
-            (∀ (z₀ z₁ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₁)])
-              (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₁)]⌝))))))
+        wpPure ⊤ (f_sem_id [.pair (.lit (.int v₀)) (.lit (.int v₁))])
+          (fun r => Sum.casesOn r (fun r => iprop(
+            ⌜r.1 = .pair (.lit (.int v₀)) (.lit (.int v₁))⌝ ∗
+            ∃ b₂, ⌜r.2 = [b₂]⌝ ∗
+              (∀ (z₀ z₁ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₁)])
+                (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₁)]⌝)))))
+            (fun _ => iprop(False))))
     [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainIdSameMutPairSem (fun nm => if nm == "id" then some f_sem_id else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 300)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 300)) (fun _ => False)⌝)) := by
   istart
   unfold mainIdSameMutPairSem
-  conv => arg 2; arg 3; congr; · cbv
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree_wp
-  wp_step_later
-  wp_bind
+  fast_wp_step_later
+  fast_wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
       ∃ b₂, ⌜r.2 = [b₂]⌝ ∗
         (∀ (z₀ z₁ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₁)])
-          (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₁)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %hbacks, Hb₂⟩
-    rcases res with ⟨rv, bs⟩
+          (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₁)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₂, %hbacks, Hb₂⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree_wp
-    wp_bind
+    fast_wp_bind
     ispecialize Hb₂ $$ %(100 : Int) %(200 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 200)]⌝))) $$ [] Hb₂
@@ -646,6 +661,8 @@ theorem idRepMutTripleSafeDecl_wf :
 private theorem idRepMutTriple_exit_valid :
     GenDerivFlatExitValidExpandFanout efLoanOf efSymOf idFinalHint θ_repMutTriple
       idGenDeriv.hinitOfEF idGenDeriv.hexitOfEF := by
+  refine ⟨?_, fun p hp hpan => by
+    simp only [GenDeriv.SOfEF, idGenDeriv, List.mem_singleton] at hp; subst hp; cases hpan⟩
   intro p hp hret
   simp only [GenDeriv.SOfEF, GenDeriv.hinitOfEF, idGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp; subst hp
@@ -823,13 +840,15 @@ private theorem id_rep_ret_get_eq_fst :
 
 theorem idRepMutTriple_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ v₂ : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
-      wpPure ⊤ (f_sem_id_rep_mut_triple [.pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))]) (fun r => iprop(
-        ⌜r.1 = .pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))⌝ ∗
-        ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
-          (∀ (z₀ z₂ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₂)])
-            (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₂)]⌝))) ∗
-          (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
-            (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝))))) := by
+      wpPure ⊤ (f_sem_id_rep_mut_triple [.pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))])
+        (fun r => Sum.casesOn r (fun r => iprop(
+          ⌜r.1 = .pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))⌝ ∗
+          ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+            (∀ (z₀ z₂ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₂)])
+              (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₂)]⌝))) ∗
+            (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
+              (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))
+          (fun _ => iprop(False))) := by
   istart
   unfold wpPure f_sem_id_rep_mut_triple idRepMutTripleSem synthGenFnSemFlatExpandFanout
   conv => arg 2; arg 3; norm_itree_lhs
@@ -903,57 +922,53 @@ theorem mainIdRepMutTriple_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E)
       (SafeFunDecl.ofDecl mainIdRepMutTripleDecl).toSymbolicFunDecl (mainIdRepMutTripleSem fnEnv) :=
   borrowChecksSafeNested_of_synthSome rfl
 
-private def mainIdRepMutTripleBody (f_sem_id : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
-  mk_multi_caller_body (mainIdRepMutTripleSem (fun nm => if nm == "id" then some f_sem_id else none) [])
-
-private theorem mainIdRepMutTripleBody_eq (f_sem_id : FnSem EmptyE) :
-    mainIdRepMutTripleSem (fun nm => if nm == "id" then some f_sem_id else none) [] =
-      mainIdRepMutTripleBody f_sem_id := by
-  rfl
-
 private theorem mainIdRepMutTriple_wp (f_sem_id : FnSem EmptyE)
     (hwp_id : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ v₂ : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_id [.pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))]) (fun r => iprop(
-          ⌜r.1 = .pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))⌝ ∗
-          ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
-            (∀ (z₀ z₂ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₂)])
-              (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₂)]⌝))) ∗
-            (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
-              (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝))))))
+        wpPure ⊤ (f_sem_id [.pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))])
+          (fun r => Sum.casesOn r (fun r => iprop(
+            ⌜r.1 = .pair (.pair (.lit (.int v₀)) (.lit (.int v₁))) (.lit (.int v₂))⌝ ∗
+            ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
+              (∀ (z₀ z₂ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₂)])
+                (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₂)]⌝))) ∗
+              (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
+                (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))
+            (fun _ => iprop(False))))
     [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainIdRepMutTripleSem (fun nm => if nm == "id" then some f_sem_id else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 600)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 600)) (fun _ => False)⌝)) := by
   istart
-  rw [mainIdRepMutTripleBody_eq f_sem_id]
-  dsimp only [mainIdRepMutTripleBody]
+  unfold mainIdRepMutTripleSem
+  conv => arg 2; arg 3; congr; · whnf
+  dsimp only [Option.get]
   step_wp_itree_wp
-  wp_step_later
-  wp_bind
+  fast_wp_step_later
+  fast_wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(
       ⌜r.1 = .pair (.pair (.lit (.int 1)) (.lit (.int 2))) (.lit (.int 3))⌝ ∗
       ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
         (∀ (z₀ z₂ : Int), wpPure ⊤ (b₂ [.lit (.int z₀), .lit (.int z₂)])
           (fun outs => iprop(⌜outs = [.lit (.int z₀), .lit (.int z₂)]⌝))) ∗
         (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
-          (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %b₃, %hbacks, Hb₂, Hb₃⟩
-    rcases res with ⟨rv, bs⟩
+          (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₂, %b₃, %hbacks, Hb₂, Hb₃⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree_wp
-    wp_bind
+    fast_wp_bind
     ispecialize Hb₂ $$ %(100 : Int) %(300 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100), .lit (.int 300)]⌝))) $$ [Hb₃] Hb₂
     iintro %outs₂ %houts₂
     subst houts₂
     step_wp_itree_wp
-    wp_bind
+    fast_wp_bind
     ispecialize Hb₃ $$ %(200 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200)]⌝))) $$ [] Hb₃
@@ -1189,6 +1204,10 @@ theorem swapSameMutPair_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnEnv : 
       rw [swapFinalHint_exit]
       dsimp only [finalSymRelOf, swapFinal]
       solve_taint_ok)
+    (hexit_panic_v := fun p hp hpan => by
+      simp only [swapGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
+    (hexit_panic_taint := fun p hp hpan => by
+      simp only [swapGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro p hp hret
   dsimp only [GenDeriv.SOf, GenDeriv.hinitOf, GenDeriv.hexitOf, swapGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp; subst hp
@@ -1216,7 +1235,7 @@ noncomputable def f_sem_swap_same_mut_pair : FnSem EmptyE :=
 theorem swapSameMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (a b c d : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_swap_same_mut_pair [.pair (.lit (.int a)) (.lit (.int b)),
-          .pair (.lit (.int c)) (.lit (.int d))]) (fun r => iprop(
+          .pair (.lit (.int c)) (.lit (.int d))]) (fun r => Sum.casesOn r (fun r => iprop(
         ⌜r.1 = .pair (.pair (.lit (.int c)) (.lit (.int d))) (.pair (.lit (.int a)) (.lit (.int b)))⌝ ∗
         ∃ b₀ b_pipe₂ b_main₂,
           ⌜r.2 = [b₀, b_pipe₂, b_main₂]⌝ ∗
@@ -1240,7 +1259,8 @@ theorem swapSameMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (
                       .pair (.lit (.int wy₀)) (.lit (.int wy₁))])
             (fun outs => iprop(⌜outs = [
               .pair (.lit (.int wy₀)) (.lit (.int wy₁)),
-              .pair (.lit (.int wx₀)) (.lit (.int wx₁))]⌝))))) := by
+              .pair (.lit (.int wx₀)) (.lit (.int wx₁))]⌝)))))
+        (fun _ => iprop(False))) := by
   istart
   unfold wpPure f_sem_swap_same_mut_pair swapSemDagFanout synthGenFnSemDagFanout
   conv => arg 2; arg 3; norm_itree_lhs
@@ -1447,231 +1467,27 @@ def mainSwapSameMutPairDecl : LLBC.FunDecl :=
 def mainSwapSameMutPairProg : LLBCSharp.Prog :=
   SafeProg.toSymbolicProg [swapSameMutPairSafeDecl, SafeFunDecl.ofDecl mainSwapSameMutPairDecl]
 
-local elab "cbv_norm_val " stx:term : tactic => Lean.Elab.Tactic.withMainContext do
-  let g ← Lean.Elab.Tactic.getMainGoal
-  let tm ← Lean.Elab.Term.elabTerm stx none
-  Lean.withOptions (fun o => Lean.Meta.Tactic.Cbv.cbv.maxSteps.set o 300000) do
-    match ← Lean.Meta.Tactic.Cbv.cbvEntry tm with
-    | .step e' _ _ _ => g.assign e'
-    | .rfl _ _ => g.assign tm
+set_option maxRecDepth 2048 in
+private theorem mainSwapSameMutPair_isSome {E : Effect} (fnEnv : FnEnv E) :
+    (synthesizeFunSemITree? noPol mainSwapSameMutPairProg fnEnv
+      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl 50).isSome = true := rfl
 
-private def mainSwapΩ₀ : LLBCSharp.State :=
-  ((SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.initStateAuto?.get rfl).2
+def mainSwapSameMutPairSem {E : Effect} (fnEnv : FnEnv E) : FnSem E :=
+  (synthesizeFunSemITree? noPol mainSwapSameMutPairProg fnEnv
+    (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl 50).get
+      (mainSwapSameMutPair_isSome fnEnv)
 
-private def mainSwapB0Res (f_sem_swap : FnSem EmptyE) :
-    List (Outcome × LLBCSharp.State) × BranchContI EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val (evalStmtWithPolicyITree? noPol [0, 2] 50 mainSwapSameMutPairProg
-    (fun nm => if nm == "swap" then some f_sem_swap else none)
-    (R := FnRetData EmptyE) mainSwapΩ₀
-    (toSymbolicStmt mainSwapSameMutPairB0) "ret").getD ([], fun _ => none)
+theorem mainSwapSameMutPair_borrowChecksSafeNested {E : Effect} (fnEnv : FnEnv E) :
+    BorrowChecksSafeNested mainSwapSameMutPairProg fnEnv
+      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl (mainSwapSameMutPairSem fnEnv) :=
+  borrowChecksSafeNested_of_synthSome (mainSwapSameMutPair_isSome fnEnv)
 
-private def mainSwapΩ₁ : LLBCSharp.State := by
-  cbv_norm_val ((mainSwapB0Res (fun _ => ITree.panic)).1.head?.getD (.unit, LLBCSharp.State.empty)).2
-
-private theorem mainSwapB0_eq (f_sem_swap : FnSem EmptyE) :
-    evalStmtWithPolicyITree? noPol [0, 2] 50 mainSwapSameMutPairProg
-      (fun nm => if nm == "swap" then some f_sem_swap else none)
-      (R := FnRetData EmptyE) mainSwapΩ₀
-      (toSymbolicStmt mainSwapSameMutPairB0) "ret" =
-        some ([(.unit, mainSwapΩ₁)], (mainSwapB0Res f_sem_swap).2) := by
-  rfl
-
-private def mainSwapB1aRes :
-    List (Outcome × LLBCSharp.State) × BranchContI EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainSwapSameMutPairProg
-    (fun _ => none)
-    (R := FnRetData EmptyE) mainSwapΩ₁
-    (toSymbolicStmt mainSwapSameMutPairB1a) "ret").getD ([], fun _ => none)
-
-private def mainSwapΩ₂ : LLBCSharp.State := by
-  cbv_norm_val (mainSwapB1aRes.1.head?.getD (.unit, LLBCSharp.State.empty)).2
-
-private theorem mainSwapB1a_eq (f_sem_swap : FnSem EmptyE) :
-    evalStmtWithPolicyITree? noPol [0, 2] 50 mainSwapSameMutPairProg
-      (fun nm => if nm == "swap" then some f_sem_swap else none)
-      (R := FnRetData EmptyE) mainSwapΩ₁
-      (toSymbolicStmt mainSwapSameMutPairB1a) "ret" =
-        some ([(.unit, mainSwapΩ₂)], mainSwapB1aRes.2) := by
-  rfl
-
-private def mainSwapB1bRes :
-    List (Outcome × LLBCSharp.State) × BranchContI EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainSwapSameMutPairProg
-    (fun _ => none)
-    (R := FnRetData EmptyE) mainSwapΩ₂
-    (toSymbolicStmt mainSwapSameMutPairB1b) "ret").getD ([], fun _ => none)
-
-private def mainSwapΩ₃ : LLBCSharp.State := by
-  cbv_norm_val (mainSwapB1bRes.1.head?.getD (.unit, LLBCSharp.State.empty)).2
-
-private theorem mainSwapB1b_eq (f_sem_swap : FnSem EmptyE) :
-    evalStmtWithPolicyITree? noPol [0, 2] 50 mainSwapSameMutPairProg
-      (fun nm => if nm == "swap" then some f_sem_swap else none)
-      (R := FnRetData EmptyE) mainSwapΩ₂
-      (toSymbolicStmt mainSwapSameMutPairB1b) "ret" =
-        some ([(.unit, mainSwapΩ₃)], mainSwapB1bRes.2) := by
-  rfl
-
-private def mainSwapB1cRes :
-    List (Outcome × LLBCSharp.State) × BranchContI EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainSwapSameMutPairProg
-    (fun _ => none)
-    (R := FnRetData EmptyE) mainSwapΩ₃
-    (toSymbolicStmt mainSwapSameMutPairB1c) "ret").getD ([], fun _ => none)
-
-private def mainSwapΩ₄ : LLBCSharp.State := by
-  cbv_norm_val (mainSwapB1cRes.1.head?.getD (.unit, LLBCSharp.State.empty)).2
-
-private theorem mainSwapB1c_eq (f_sem_swap : FnSem EmptyE) :
-    evalStmtWithPolicyITree? noPol [0, 2] 50 mainSwapSameMutPairProg
-      (fun nm => if nm == "swap" then some f_sem_swap else none)
-      (R := FnRetData EmptyE) mainSwapΩ₃
-      (toSymbolicStmt mainSwapSameMutPairB1c) "ret" =
-        some ([(.unit, mainSwapΩ₄)], mainSwapB1cRes.2) := by
-  rfl
-
-private def mainSwapB2Res :
-    List (Outcome × LLBCSharp.State) × BranchContI EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val (evalStmtWithPolicyITree? (E := EmptyE) noPol [0, 2] 50 mainSwapSameMutPairProg
-    (fun _ => none)
-    (R := FnRetData EmptyE) mainSwapΩ₄
-    (toSymbolicStmt mainSwapSameMutPairB2) "ret").getD ([], fun _ => none)
-
-private theorem mainSwapB2_eq (f_sem_swap : FnSem EmptyE) :
-    evalStmtWithPolicyITree? noPol [0, 2] 50 mainSwapSameMutPairProg
-      (fun nm => if nm == "swap" then some f_sem_swap else none)
-      (R := FnRetData EmptyE) mainSwapΩ₄
-      (toSymbolicStmt mainSwapSameMutPairB2) "ret" = some mainSwapB2Res := by
-  rfl
-
-private def mainSwapK : List (ContITree EmptyE (FnRetData EmptyE)) := by
-  cbv_norm_val (finalContsITree? (E := EmptyE)
-    (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl mainSwapΩ₀ mainSwapB2Res.1).getD []
-
-private theorem mainSwapK_eq :
-    finalContsITree? (E := EmptyE)
-      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl mainSwapΩ₀ mainSwapB2Res.1 =
-        some mainSwapK := by
-  rfl
-
-private theorem toSymbolicStmt_seq (a b : LLBC.Stmt) :
-    toSymbolicStmt (.seq a b) = .seq (toSymbolicStmt a) (toSymbolicStmt b) := rfl
-
-private theorem list_foldr_seq_toSymbolicStmt (bs : List LLBC.Stmt) (s_last : LLBC.Stmt) :
-    toSymbolicStmt (bs.foldr LLBC.Stmt.seq s_last) =
-      (bs.map toSymbolicStmt).foldr LLBCSharp.Stmt.seq (toSymbolicStmt s_last) := by
-  induction bs with
-  | nil => rfl
-  | cons b rest ih =>
-    simp only [List.foldr_cons, List.map_cons, toSymbolicStmt_seq, ih]
-
-private def mainSwapK2 : ContITree EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val ((mainSwapB2Res.2 mainSwapK).getD (fun _ => ITree.panic))
-
-private theorem option_eq_some_getD {α : Type} {x : Option α} {d : α}
-    (h : x.isSome = true) : x = some (x.getD d) := by
-  cases x <;> simp at h ⊢
-
-private theorem mainSwapK2_eq :
-    mainSwapB2Res.2 mainSwapK = some mainSwapK2 :=
-  option_eq_some_getD (d := fun _ => ITree.panic) (by rfl)
-
-private def mainSwapK1c (k : ContITree EmptyE (FnRetData EmptyE)) :
-    ContITree EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val ((mainSwapB1cRes.2 [k]).getD (fun _ => ITree.panic))
-
-private theorem mainSwapK1c_eq (k : ContITree EmptyE (FnRetData EmptyE)) :
-    mainSwapB1cRes.2 [k] = some (mainSwapK1c k) :=
-  option_eq_some_getD (d := fun _ => ITree.panic) (by rfl)
-
-private def mainSwapK1b (k : ContITree EmptyE (FnRetData EmptyE)) :
-    ContITree EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val ((mainSwapB1bRes.2 [k]).getD (fun _ => ITree.panic))
-
-private theorem mainSwapK1b_eq (k : ContITree EmptyE (FnRetData EmptyE)) :
-    mainSwapB1bRes.2 [k] = some (mainSwapK1b k) :=
-  option_eq_some_getD (d := fun _ => ITree.panic) (by rfl)
-
-private def mainSwapK1a (k : ContITree EmptyE (FnRetData EmptyE)) :
-    ContITree EmptyE (FnRetData EmptyE) := by
-  cbv_norm_val ((mainSwapB1aRes.2 [k]).getD (fun _ => ITree.panic))
-
-private theorem mainSwapK1a_eq (k : ContITree EmptyE (FnRetData EmptyE)) :
-    mainSwapB1aRes.2 [k] = some (mainSwapK1a k) :=
-  option_eq_some_getD (d := fun _ => ITree.panic) (by rfl)
-
-private def mainSwapB0Body (f_sem_swap : FnSem EmptyE)
-    (k : ContITree EmptyE (FnRetData EmptyE)) : FnSem EmptyE := by
-  cbv_norm_val (initSymWrapITree
-    (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl [0, 2] [] mainSwapΩ₀.abs
-    (((mainSwapB0Res f_sem_swap).2 [k]).getD (fun _ => ITree.panic)))
-
-private theorem mainSwapB0_wrap_eq (f_sem_swap : FnSem EmptyE)
-    (k : ContITree EmptyE (FnRetData EmptyE)) :
-    (mainSwapB0Res f_sem_swap).2 [k] =
-      some (((mainSwapB0Res f_sem_swap).2 [k]).getD (fun _ => ITree.panic)) :=
-  option_eq_some_getD (d := fun _ => ITree.panic) (by rfl)
-
-private theorem mainSwapB0Body_eq (f_sem_swap : FnSem EmptyE)
-    (k : ContITree EmptyE (FnRetData EmptyE)) :
-    initSymWrapITree
-      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl [0, 2] [] mainSwapΩ₀.abs
-      (((mainSwapB0Res f_sem_swap).2 [k]).getD (fun _ => ITree.panic)) =
-        mainSwapB0Body f_sem_swap k := by
-  rfl
-
-def mainSwapSameMutPairSem (fnEnv : FnEnv EmptyE) : FnSem EmptyE :=
-  mainSwapB0Body ((fnEnv "swap").getD (fun _ => ITree.panic))
-    (mainSwapK1a (mainSwapK1b (mainSwapK1c mainSwapK2)))
-
-private theorem mainSwapSameMutPair_synthEq (f_sem_swap : FnSem EmptyE) :
-    synthesizeBlocksSemITree? noPol mainSwapSameMutPairProg
-      (fun nm => if nm == "swap" then some f_sem_swap else none)
-      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl
-      [toSymbolicStmt mainSwapSameMutPairB0, toSymbolicStmt mainSwapSameMutPairB1a,
-       toSymbolicStmt mainSwapSameMutPairB1b, toSymbolicStmt mainSwapSameMutPairB1c]
-      (toSymbolicStmt mainSwapSameMutPairB2) 50 =
-        some (mainSwapSameMutPairSem (fun nm => if nm == "swap" then some f_sem_swap else none)) := by
-  dsimp only [synthesizeBlocksSemITree?]
-  have hinit : (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.initStateAuto? =
-      some ([], mainSwapΩ₀) := by rfl
-  rw [hinit]
-  have hregs : (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.regionsStaticWF = true := rfl
-  have hallIds : mainSwapΩ₀.abs.map RegionAbs.absId = [0, 2] := rfl
-  have hbody_eq : ([toSymbolicStmt mainSwapSameMutPairB0, toSymbolicStmt mainSwapSameMutPairB1a,
-      toSymbolicStmt mainSwapSameMutPairB1b, toSymbolicStmt mainSwapSameMutPairB1c].foldr
-      LLBCSharp.Stmt.seq (toSymbolicStmt mainSwapSameMutPairB2)) =
-      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.body := by
-    dsimp only [mainSwapSameMutPairDecl, SafeFunDecl.ofDecl, SafeFunDecl.toSymbolicFunDecl,
-      toSymbolicFunDecl]
-    rw [list_foldr_seq_toSymbolicStmt]
-    rfl
-  have hbody : ([toSymbolicStmt mainSwapSameMutPairB0, toSymbolicStmt mainSwapSameMutPairB1a,
-      toSymbolicStmt mainSwapSameMutPairB1b, toSymbolicStmt mainSwapSameMutPairB1c].foldr
-      LLBCSharp.Stmt.seq (toSymbolicStmt mainSwapSameMutPairB2) ==
-      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.body) = true := by
-    rw [hbody_eq]; exact decide_eq_true rfl
-  have hreg_eq : (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.regions = [0, 2] := rfl
-  have hret_eq : (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl.retVar = "ret" := rfl
-  rw [hreg_eq, hret_eq, hregs, hbody]
-  simp only [↓reduceIte, evalBlocksWithPolicyITree?, mainSwapB0_eq,
-    mainSwapB1a_eq, mainSwapB1b_eq, mainSwapB1c_eq, mainSwapB2_eq, mainSwapK_eq]
-  rw [hallIds, mainSwapK2_eq, Option.bind_some, mainSwapK1c_eq, Option.bind_some,
-    mainSwapK1b_eq, Option.bind_some, mainSwapK1a_eq, Option.bind_some,
-    mainSwapB0_wrap_eq, Option.map_some, mainSwapB0Body_eq]
-  rfl
-
-theorem mainSwapSameMutPair_borrowChecksSafeNested :
-    let baseEnv : FnEnv EmptyE := fun nm => if nm == "swap" then some f_sem_swap_same_mut_pair else none
-    BorrowChecksSafeNested mainSwapSameMutPairProg baseEnv
-      (SafeFunDecl.ofDecl mainSwapSameMutPairDecl).toSymbolicFunDecl (mainSwapSameMutPairSem baseEnv) :=
-  borrowChecksSafeNested_of_synthBlocks (mainSwapSameMutPair_synthEq f_sem_swap_same_mut_pair)
-
+set_option maxRecDepth 2048 in
 private theorem mainSwapSameMutPair_wp (f_sem_swap : FnSem EmptyE)
     (hwp_swap : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (a b c d : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
         wpPure ⊤ (f_sem_swap [.pair (.lit (.int a)) (.lit (.int b)),
-            .pair (.lit (.int c)) (.lit (.int d))]) (fun r => iprop(
+            .pair (.lit (.int c)) (.lit (.int d))]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.pair (.lit (.int c)) (.lit (.int d))) (.pair (.lit (.int a)) (.lit (.int b)))⌝ ∗
           ∃ b₀ b_pipe₂ b_main₂,
             ⌜r.2 = [b₀, b_pipe₂, b_main₂]⌝ ∗
@@ -1695,25 +1511,23 @@ private theorem mainSwapSameMutPair_wp (f_sem_swap : FnSem EmptyE)
                         .pair (.lit (.int wy₀)) (.lit (.int wy₁))])
               (fun outs => iprop(⌜outs = [
                 .pair (.lit (.int wy₀)) (.lit (.int wy₁)),
-                .pair (.lit (.int wx₀)) (.lit (.int wx₁))]⌝))))))
+                .pair (.lit (.int wx₀)) (.lit (.int wx₁))]⌝)))))
+          (fun _ => iprop(False))))
     [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainSwapSameMutPairSem (fun nm => if nm == "swap" then some f_sem_swap else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 1000)⌝)) := by
-  dsimp only [mainSwapSameMutPairSem]
-  have hf_eq : ((fun nm => if (nm == "swap") = true then some f_sem_swap else none) "swap").getD
-      (fun _ => ITree.panic) = f_sem_swap := rfl
-  rw [hf_eq]
-  generalize hk1a : mainSwapK1a (mainSwapK1b (mainSwapK1c mainSwapK2)) = k1a
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 1000)) (fun _ => False)⌝)) := by
   istart
-  dsimp only [mainSwapB0Body]
-  step_wp_itree_dag
-  wp_step_later
-  wp_bind
+  unfold mainSwapSameMutPairSem
+  conv => arg 2; arg 3; congr; · whnf
+  dsimp only [Option.get]
+  step_wp_itree_wp
+  fast_wp_step_later
+  fast_wp_bind
   gen_wp_cont
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(
       ⌜r.1 = .pair (.pair (.lit (.int 3)) (.lit (.int 4))) (.pair (.lit (.int 1)) (.lit (.int 2)))⌝ ∗
       ∃ b₀ b_pipe₂ b_main₂,
         ⌜r.2 = [b₀, b_pipe₂, b_main₂]⌝ ∗
@@ -1737,24 +1551,16 @@ private theorem mainSwapSameMutPair_wp (f_sem_swap : FnSem EmptyE)
                     .pair (.lit (.int wy₀)) (.lit (.int wy₁))])
           (fun outs => iprop(⌜outs = [
             .pair (.lit (.int wy₀)) (.lit (.int wy₁)),
-            .pair (.lit (.int wx₀)) (.lit (.int wx₁))]⌝))))))
-  · iintro %res ⟨%hres, %b₀, %b_pipe₂, %b_main₂, %hbacks, Hb₀, Hb_pipe₂, Hb_main₂⟩
-    rcases res with ⟨rv, bs⟩
+            .pair (.lit (.int wx₀)) (.lit (.int wx₁))]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₀, %b_pipe₂, %b_main₂, %hbacks, Hb₀, Hb_pipe₂, Hb_main₂⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks; subst hk_wp
-    rw [← hk1a]
-    generalize hk1b : mainSwapK1b (mainSwapK1c mainSwapK2) = k1b
-    dsimp only [mainSwapK1a]
-    step_wp_itree_dag
-    rw [← hk1b]
-    generalize hk1c : mainSwapK1c mainSwapK2 = k1c
-    dsimp only [mainSwapK1b]
-    step_wp_itree_dag
-    rw [← hk1c]
-    generalize hk2 : mainSwapK2 = k2
-    dsimp only [mainSwapK1c]
-    step_wp_itree_dag
-    wp_bind
+    dsimp only
+    step_wp_itree_wp
+    fast_wp_bind
     gen_wp_cont
     ispecialize Hb₀ $$ %(100 : Int) %(200 : Int) %(300 : Int) %(400 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
@@ -1766,8 +1572,8 @@ private theorem mainSwapSameMutPair_wp (f_sem_swap : FnSem EmptyE)
     iintro %outs₀ %houts₀
     subst houts₀; subst hk_wp
     dsimp only
-    step_wp_itree_dag
-    wp_bind
+    step_wp_itree_wp
+    fast_wp_bind
     gen_wp_cont
     ispecialize Hb_pipe₂ $$ %(300 : Int) %(400 : Int) %(100 : Int) %(200 : Int)
       %(100 : Int) %(200 : Int) %(300 : Int) %(400 : Int)
@@ -1778,8 +1584,8 @@ private theorem mainSwapSameMutPair_wp (f_sem_swap : FnSem EmptyE)
     iintro %outs_p2 %houts_p2
     subst houts_p2; subst hk_wp
     dsimp only
-    step_wp_itree_dag
-    wp_bind
+    step_wp_itree_wp
+    fast_wp_bind
     gen_wp_cont
     ispecialize Hb_main₂ $$ %(100 : Int) %(200 : Int) %(300 : Int) %(400 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
@@ -1788,9 +1594,8 @@ private theorem mainSwapSameMutPair_wp (f_sem_swap : FnSem EmptyE)
         .pair (.lit (.int 100)) (.lit (.int 200))]⌝))) $$ [] Hb_main₂
     iintro %outs_m2 %houts_m2
     subst houts_m2; subst hk_wp
-    rw [← hk2]
-    dsimp only [mainSwapK2]
-    step_wp_itree_dag
+    dsimp only
+    step_wp_itree_wp
     try wp_val
   · iapply (hwp_swap 1 2 3 4)
 
@@ -1806,7 +1611,7 @@ theorem swap_same_mut_pair_adequate :
     swapSameMutPairSafeDecl mainSwapSameMutPairDecl f_sem_swap_same_mut_pair mainSwapSameMutPairSem 1000
     swapSameMutPairSafeDecl_wf (by decide) (by decide) (by decide)
     (swapSameMutPair_borrowChecksSafeNested _ _)
-    mainSwapSameMutPair_borrowChecksSafeNested
+    (mainSwapSameMutPair_borrowChecksSafeNested _)
     (hwp := fun [_] => mainSwapSameMutPair_wp f_sem_swap_same_mut_pair
       (fun [_] a b c d => swapSameMutPair_wp_spec a b c d))
 

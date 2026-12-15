@@ -1693,4 +1693,170 @@ theorem filter_not_isStatic_buildDagAbsList
   intro A hA
   simp [not_isStatic_of_mem_buildDagAbsList hnoStatic hA]
 
+/-! ## 6. Pure `DataTy` Slot-Subtraction, Outlives Peeling, & Panic-Edge Residual Slot Accessors -/
+
+def eraseFirstDataTyOpt (d : DataTy) : List DataTy → Option (List DataTy)
+  | [] => none
+  | x :: xs => if x == d then some xs else (eraseFirstDataTyOpt d xs).map (x :: ·)
+
+/-- Remove every `d ∈ retSlots` left-to-right from `paramSlots` by exact whole-slot match. -/
+def eraseAllExact? (paramSlots : List DataTy) : List DataTy → Option (List DataTy)
+  | [] => some paramSlots
+  | d :: ds => (eraseFirstDataTyOpt d paramSlots).bind (fun rest => eraseAllExact? rest ds)
+
+/-- Decompose `.pair` nodes into leaf `DataTy`s while keeping `.adt` and `.sum` atomic. -/
+def flattenPairDataTy : DataTy → List DataTy
+  | .pair a b => flattenPairDataTy a ++ flattenPairDataTy b
+  | d => [d]
+
+def eraseFirstDataTy (d : DataTy) : List DataTy → List DataTy
+  | [] => []
+  | x :: xs => if x == d then xs else x :: eraseFirstDataTy d xs
+
+/-- Whole-slot-first multiset subtraction `paramSlots \ retSlots`, falling back to `.pair`
+    leaf decomposition only when `eraseAllExact? paramSlots retSlots = none`.
+    Note: whole-slot-first preservation is required for generic `T = (&'a mut U, &'a mut V)`
+    lowering (`SubstInitFinalDag`); concrete field-splitting bodies with `retSlots = []`
+    are documented in `Examples/LIMITATIONS.md` §3.2. -/
+def subtractSlotDataTys (paramSlots retSlots : List DataTy) : List DataTy :=
+  match eraseAllExact? paramSlots retSlots with
+  | some rem => rem
+  | none =>
+    let paramLeaves := paramSlots.flatMap flattenPairDataTy
+    let retLeaves := retSlots.flatMap flattenPairDataTy
+    retLeaves.foldl (fun acc d => eraseFirstDataTy d acc) paramLeaves
+
+@[simp]
+theorem subtractSlotDataTys_nil_right (paramSlots : List DataTy) :
+    subtractSlotDataTys paramSlots [] = paramSlots := rfl
+
+/-- Flat/moveable direct mutable borrow pointee `DataTy`s at region `r` (excluding nested
+    `&^r mut τ_in` layers and symbolic-projector heads). -/
+def Ty.flatDirectMutDataTysAt (r : RegionVar) : Ty → List DataTy
+  | .pair τ₀ τ₁ => τ₀.flatDirectMutDataTysAt r ++ τ₁.flatDirectMutDataTysAt r
+  | .refMut ρ' τ_in =>
+    if ρ' == r && !(τ_in.hasBorrows && τ_in.nestedMutShapeOk) then [eraseTyData τ_in]
+    else []
+  | _ => []
+
+def outlReachableBfs (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar) :
+    Nat → List RegionVar → List RegionVar → Bool
+  | 0, frontier, _ => frontier.contains r_to
+  | n + 1, frontier, visited =>
+    if frontier.contains r_to then Bool.true
+    else
+      let visited' := visited ++ frontier
+      let next := (frontier.flatMap outlChildren).eraseDups.filter (!visited'.contains ·)
+      if next.isEmpty then Bool.false
+      else outlReachableBfs outlChildren r_to n next visited'
+
+def outlReachableAux (outlChildren : RegionVar → List RegionVar) (r_to : RegionVar)
+    (fuel : Nat) (r_from : RegionVar) : Bool :=
+  outlReachableBfs outlChildren r_to fuel [r_from] []
+
+def lookupEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
+    (rs rl : RegionVar) : List DataTy :=
+  ((acc.find? (fun p => p.1 == (rs, rl))).map Prod.snd).getD []
+
+def setEdgeSlots (acc : List ((RegionVar × RegionVar) × List DataTy))
+    (rs rl : RegionVar) (slots : List DataTy) : List ((RegionVar × RegionVar) × List DataTy) :=
+  if slots.isEmpty then acc else ((rs, rl), slots) :: acc
+
+def peelOutlOne (outlChildren : RegionVar → List RegionVar)
+    (reachesLocalMutSink : RegionVar → Bool) (paramTys : List Ty) (retTy : Ty)
+    (regs : List RegionVar) (fuel : Nat)
+    (acc : List ((RegionVar × RegionVar) × List DataTy)) (r_long : RegionVar) :
+    List ((RegionVar × RegionVar) × List DataTy) :=
+  let activeShorts := (outlChildren r_long).filter reachesLocalMutSink
+  let immediateActiveShorts := activeShorts.filter fun r_t =>
+    activeShorts.all fun r_s => outlReachableAux outlChildren r_s fuel r_t
+  match immediateActiveShorts with
+  | [r_target] =>
+    let ownIn := paramTys.flatMap (Ty.flatDirectMutDataTysAt r_long)
+    let relayedIn := regs.flatMap fun r_anc =>
+      if (outlChildren r_anc).contains r_long then lookupEdgeSlots acc r_long r_anc else []
+    let unretLong := subtractSlotDataTys (ownIn ++ relayedIn) (retTy.flatDirectMutDataTysAt r_long)
+    setEdgeSlots acc r_target r_long unretLong
+  | _ => acc
+
+def peelOutlEdges (outlChildren : RegionVar → List RegionVar)
+    (reachesLocalMutSink : RegionVar → Bool) (paramTys : List Ty) (retTy : Ty)
+    (regs : List RegionVar) (reachFuel : Nat) :
+    Nat → List RegionVar → List ((RegionVar × RegionVar) × List DataTy) →
+    List ((RegionVar × RegionVar) × List DataTy)
+  | 0, _, acc => acc
+  | n + 1, rem, acc =>
+    if rem.isEmpty then acc
+    else
+      let ready := rem.filter fun u => rem.all fun anc => !(outlChildren anc).contains u
+      let blocked := rem.filter fun u => rem.any fun anc => (outlChildren anc).contains u
+      if ready.isEmpty then acc
+      else
+        let acc' := ready.foldl
+          (peelOutlOne outlChildren reachesLocalMutSink paramTys retTy regs reachFuel) acc
+        peelOutlEdges outlChildren reachesLocalMutSink paramTys retTy regs reachFuel n blocked acc'
+
+/-- Per-edge `(ρ_out, ρ_in)` child-out `DataTy`s exported by `main_{ρ_out}` to `pipe_{ρ_in}`
+    on `.panic` (always `[]`, since no `&'outer mut ...` value is returned on `.panic`). -/
+def FunDecl.outerEdgeDataTysPanicAt (_fd : FunDecl) (_ρ_out _ρ_in : RegionVar) : List DataTy :=
+  []
+
+@[simp]
+theorem FunDecl.outerEdgeDataTysPanicAt_eq (fd : FunDecl) (ρ_out ρ_in : RegionVar) :
+    fd.outerEdgeDataTysPanicAt ρ_out ρ_in = [] := rfl
+
+/-- Residual `pipe_ρ → main_ρ` nested-inner `DataTy` slots on `.panic`:
+    all parameter-nested inner borrows at `ρ` return along `pipe_ρ → main_ρ` once outer
+    lifetimes end (zeroing out `fd.retTy`'s nested slots while preserving `fd`'s topology). -/
+def FunDecl.remSlotTysPanicFor (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  if fd.nestedInnerRegionsDag.contains ρ then
+    (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ)
+  else []
+
+@[simp]
+theorem FunDecl.remSlotTysPanicFor_of_nestedInnerDag_nil (fd : FunDecl)
+    (h : fd.nestedInnerRegionsDag = []) (ρ : RegionVar) :
+    fd.remSlotTysPanicFor ρ = [] := by
+  simp [FunDecl.remSlotTysPanicFor, h]
+
+theorem FunDecl.remSlotTysPanicFor_of_not_mem (fd : FunDecl) {ρ : RegionVar}
+    (h : ρ ∉ fd.nestedInnerRegionsDag) : fd.remSlotTysPanicFor ρ = [] := by
+  simp [FunDecl.remSlotTysPanicFor, h]
+
+theorem FunDecl.remSlotTysPanicFor_of_mem (fd : FunDecl) {ρ : RegionVar}
+    (h : ρ ∈ fd.nestedInnerRegionsDag) :
+    fd.remSlotTysPanicFor ρ = (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAtDag ρ) := by
+  simp [FunDecl.remSlotTysPanicFor, h]
+
+/-- Infer sibling `outlives` edge residual `DataTy` slots on `.panic` for `(ρ_child, ρ_parent)`,
+    preserving `(regions, paramTys, retTy, outlives)`'s exact DAG topology (`nestedInner`,
+    `outerOf`, `outlChildren`) while zeroing out `retTy` contributions (`retTy := .unit`,
+    `hasLocalMutSinkPanic`) and omitting any single-parent fallback to `remSlotTysPanicFor`. -/
+def inferRemEdgeSlotDataTysPanicSig (regions : List RegionVar) (paramTys : List Ty) (retTy : Ty)
+    (outlives : List (RegionVar × RegionVar)) (ρ_child ρ_parent : RegionVar) : List DataTy :=
+  if outlives.isEmpty then []
+  else
+    let regs := regions.eraseDups
+    let fuel := regs.length
+    let nestedInner := nestedInnerRegionsDagOf regions paramTys retTy
+    let outerOf := outerRegionsOfInnerDagTys paramTys retTy
+    let outlChildren := outlivesChildrenFor regions nestedInner outerOf outlives
+    let hasLocalMutSinkPanic (r : RegionVar) : Bool :=
+      !(paramTys.flatMap (Ty.nestedMutInnerDataTysAtDag r)).isEmpty
+    let reachesLocalMutSinkPanic (r : RegionVar) : Bool :=
+      regs.any fun r' => hasLocalMutSinkPanic r' && outlReachableAux outlChildren r' fuel r
+    let edgeAcc :=
+      peelOutlEdges outlChildren reachesLocalMutSinkPanic paramTys .unit regs fuel fuel regs []
+    lookupEdgeSlots edgeAcc ρ_child ρ_parent
+
+/-- Look up sibling `outlives` edge residual `DataTy` slots on `.panic` for `(ρ_child, ρ_parent)`. -/
+def FunDecl.remEdgeSlotTysPanicFor (fd : FunDecl) (ρ_child ρ_parent : RegionVar) : List DataTy :=
+  inferRemEdgeSlotDataTysPanicSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives
+    ρ_child ρ_parent
+
+@[simp]
+theorem FunDecl.remEdgeSlotTysPanicFor_nil (fd : FunDecl) (h : fd.outlives = [])
+    (r₁ r₂ : RegionVar) : fd.remEdgeSlotTysPanicFor r₁ r₂ = [] := by
+  simp [FunDecl.remEdgeSlotTysPanicFor, inferRemEdgeSlotDataTysPanicSig, h]
+
 end LeanDev.LLBCSharp

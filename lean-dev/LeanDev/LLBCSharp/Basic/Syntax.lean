@@ -712,11 +712,20 @@ inductive Stmt where
   | output (p : Place)
   | ret
   | panic
+  | abort
   | loop (s : Stmt)
   | brk (i : Nat)
   | cont (i : Nat)
-  | call (dest : Place) (fnName : FunName) (args : List Operand)
+  | callUnwind (dest : Place) (fnName : FunName) (args : List Operand) (onUnwind : Stmt)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Alias for unwinding panic (`UnwindResume`). -/
+@[match_pattern] abbrev Stmt.unwind : Stmt := .panic
+
+/-- Function call statement with an explicit unwind-edge statement defaulting to `.panic`. -/
+@[match_pattern] abbrev Stmt.call (dest : Place) (fnName : FunName) (args : List Operand)
+    (onUnwind : Stmt := .panic) : Stmt :=
+  .callUnwind dest fnName args onUnwind
 
 /-- Check `Ty.staticShapeOk` on all type annotations inside an `Operand`. -/
 def Operand.staticShapeOk : Operand → Bool
@@ -736,14 +745,15 @@ alias Rvalue.staticShapeOk := Rval.staticShapeOk
 
 /-- Check `Ty.staticShapeOk` recursively on all type annotations in a statement `s`. -/
 def Stmt.staticShapeOk : Stmt → Bool
-  | .skip | .ret | .panic | .brk _ | .cont _ => Bool.true
+  | .skip | .ret | .panic | .abort | .brk _ | .cont _ => Bool.true
   | .seq s₀ s₁ => s₀.staticShapeOk && s₁.staticShapeOk
   | .assign p rv => p.staticShapeOk && rv.staticShapeOk
   | .ite cond s₀ s₁ => cond.staticShapeOk && s₀.staticShapeOk && s₁.staticShapeOk
   | .matchSum p s₀ s₁ => p.staticShapeOk && s₀.staticShapeOk && s₁.staticShapeOk
   | .output p => p.staticShapeOk
   | .loop s => s.staticShapeOk
-  | .call dest _ args => dest.staticShapeOk && args.all Operand.staticShapeOk
+  | .call dest _ args onUnwind =>
+    dest.staticShapeOk && args.all Operand.staticShapeOk && onUnwind.staticShapeOk
 
 /-- Top-level function declaration
     `fn f<regions>(params) (locals) (retVar : retTy) { body }` (Figure 12 of arXiv:2404.02680). -/

@@ -322,6 +322,16 @@ def hasNoLoansOrBorrows (tps : List TyParamDecl) : GVal → Bool
   | .pair v₀ v₁ => v₀.hasNoLoansOrBorrows tps && v₁.hasNoLoansOrBorrows tps
   | _ => false
 
+/-- Whether `v` contains only plain data and shared borrows under `tps`
+    (no loans, mutable borrows, reserved borrows, or borrow-bearing `.symB`s),
+    safe to drop when a `'static` abstraction's shared loan ends (`dropStaticLoanShr`). -/
+def isShrDropVal (tps : List TyParamDecl) : GVal → Bool
+  | .lit _ | .unit | .bot _ | .ignored _ | .borrowShr _ _ => true
+  | .sym _ τ | .symB _ τ => !τ.hasBorrowsOf tps
+  | .left v _ | .right _ v => v.isShrDropVal tps
+  | .pair v₀ v₁ => v₀.isShrDropVal tps && v₁.isShrDropVal tps
+  | .loanShr _ _ | .loanMut _ _ | .borrowMut _ _ | .resBorrowMut _ _ => false
+
 /-- Whether loan `ℓ` appears anywhere in `v`. -/
 def containsLoan (ℓ : LLBC.Loan) : GVal → Bool
   | .loanMut ℓ' _ | .borrowShr ℓ' _ | .resBorrowMut ℓ' _ => ℓ == ℓ'
@@ -831,6 +841,15 @@ def containsBorrowMut (Ω : GState) (ℓ : LLBC.Loan) : Bool :=
 def containsLoanShr (Ω : GState) (ℓ : LLBC.Loan) : Bool :=
   Ω.env.any (fun p => p.2.containsLoanShr ℓ) ||
     Ω.abs.any (GRegionAbs.containsLoanShr ℓ)
+
+/-- Decidable active-lookup `.loanShr ℓ` check (respecting `lookupIdent?` shadowing and non-erased
+    explicit/static abstractions) that lowers unconditionally to `State.containsLoanShr`. -/
+def hasLiveLoanShr (Ω : GState) (ℓ : LLBC.Loan) : Bool :=
+  (Ω.env.map Prod.fst).any (fun id =>
+    match Ω.lookupIdent? id with
+    | some w => w.containsLoanShr ℓ
+    | none => false) ||
+  Ω.abs.any (fun B => !B.isImplicit && B.containsLoanShr ℓ)
 def containsBorrowShrRes (Ω : GState) (ℓ : LLBC.Loan) : Bool :=
   Ω.env.any (fun p => p.2.containsBorrowShrRes ℓ) || Ω.abs.any (GRegionAbs.containsBorrowShrRes ℓ)
 def containsBorrowRes (Ω : GState) (ℓ : LLBC.Loan) : Bool :=
@@ -1551,6 +1570,21 @@ inductive ReorgGen (tps : List TyParamDecl) : GState → GState → Type where
       (hfreshLoan : (Ω.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
       (huniq : Ω.UniqueAbsAt A.absId) :
       ReorgGen tps Ω (Ω.updateAbsVals A.absId (pre ++ suf))
+  | dropStaticLoanShr {Ω : GState} {A : GRegionAbs} {ℓ : LLBC.Loan} {v : GVal}
+      {pre suf : List GVal}
+      (hA : Ω.lookupAbs? A.absId = some A)
+      (hnotImp : A.isImplicit = false := by decide)
+      (hregs : A.regions = [LLBCSharp.staticRegion] := by decide)
+      (hprojs : A.projs = [] := by decide)
+      (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true := by decide)
+      (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+      (hnoBor : Ω.containsBorrowShrRes ℓ = false := by decide)
+      (hdrop : v.isShrDropVal tps = true := by decide)
+      (hfreshLoan : (Ω.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω.UniqueAbsAt A.absId)
+      (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = true → Ω.hasLiveLoanShr ℓ' = true := by
+        intro ℓ' h; revert ℓ' h; decide) :
+      ReorgGen tps Ω (Ω.updateAbsVals A.absId (pre ++ suf))
   | freezeStatic {Ω Ω₁ : GState} {h_bor : GHole} {ℓ_leak ℓ_s : LLBC.Loan} {v_plain : GVal}
       {A : GRegionAbs} {τ : GTy} {pre suf : List GVal}
       (hlook : Ω.lookupHole? h_bor = some (.borrowMut ℓ_leak (.loanShr ℓ_s v_plain)))
@@ -1620,7 +1654,7 @@ inductive ToAbsGen (tps : List TyParamDecl) : GVal → List GRegionAbs → Type 
           τ = .tvar tp.id ∧ regions = [r_tp]) ∨
         (τ.hasBorrowsOf [] = true ∧ regions = (τ.allRegionsGen tps).eraseDups))
       (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false := by decide)
-      (hnoStaticTy : τ.mayContainStaticOf tps = false := by decide) :
+      (hnoStaticTy : τ.mayContainStaticOf tps = Bool.false ∨ ∃ tp ∈ tps, τ = .tvar tp.id := by decide) :
       ToAbsGen tps (.symB σ τ) [{ absId := absId, regions := regions, isImplicit := true, projs := regions.map (fun r => .projBorrows σ τ [r]) }]
 
 /-- Generic region abstraction merge `⊢ A₀ ⋈ A₁ = A`. -/
@@ -1697,7 +1731,7 @@ inductive StateRelGen (tps : List TyParamDecl) : GState → GState → Type wher
           τ = .tvar tp.id ∧ regions = [r_tp]) ∨
         (τ.hasBorrowsOf [] = true ∧ regions = (τ.allRegionsGen tps).eraseDups))
       (hnoStaticReg : regions.contains LLBCSharp.staticRegion = false := by decide)
-      (hnoStaticTy : τ.mayContainStaticOf tps = false := by decide) :
+      (hnoStaticTy : τ.mayContainStaticOf tps = Bool.false ∨ ∃ tp ∈ tps, τ = .tvar tp.id := by decide) :
       StateRelGen tps Ω_l
         ((Ω_l.eraseIdent (.unnamed u)).pushAbs
           { absId := absId, regions := regions, isImplicit := true
@@ -1877,6 +1911,32 @@ inductive StateRelGen (tps : List TyParamDecl) : GState → GState → Type wher
       (hloan : A.containsLoanShr ℓ_s = true := by decide)
       (hupd : Ω_l.updateHole? h (.bot (.ref 0 τ)) = some Ω_r) :
       StateRelGen tps Ω_l Ω_r
+  | dropStaticLoanShr {Ω_l : GState} {A : GRegionAbs} {ℓ : LLBC.Loan} {v : GVal}
+      {pre suf : List GVal}
+      (hA : Ω_l.lookupAbs? A.absId = some A)
+      (hnotImp : A.isImplicit = false := by decide)
+      (hregs : A.regions = [LLBCSharp.staticRegion] := by decide)
+      (hprojs : A.projs = [] := by decide)
+      (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true := by decide)
+      (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+      (hnoBor : Ω_l.containsBorrowShrRes ℓ = false := by decide)
+      (hdrop : v.isShrDropVal tps = true := by decide)
+      (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+      (huniq : Ω_l.UniqueAbsAt A.absId)
+      (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = true → Ω_l.hasLiveLoanShr ℓ' = true := by
+        intro ℓ' h; revert ℓ' h; decide) :
+      StateRelGen tps Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
+  | clearStaticAbs {Ω_l : GState} {A : GRegionAbs}
+      (hA : Ω_l.lookupAbs? A.absId = some A)
+      (hnotImp : A.isImplicit = false := by decide)
+      (hregs : A.regions = [LLBCSharp.staticRegion] := by decide)
+      (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true := by decide)
+      (hempty : A.vals = [] ∧ A.projs = [])
+      (hwaits : A.waitsOn = [] := by decide)
+      (hnoWaiter : ∀ C ∈ Ω_l.abs, A.absId ∉ C.waitsOn)
+      (hnoEdgeOut : ∀ C ∈ Ω_l.abs, C.absId ≠ A.absId → A.absId ∉ C.edgeOutIds)
+      (huniq : Ω_l.UniqueAbsAt A.absId) :
+      StateRelGen tps Ω_l (Ω_l.removeAbs A.absId)
   | introEmptyAbs {Ω_l : GState} {absId : LLBCSharp.AbsId} {regions : List LLBC.RegionVar}
       (hfresh : Ω_l.FreshAbsId absId)
       (hnoDangling : ∀ C ∈ Ω_l.abs, absId ∉ C.waitsOn ∧ absId ∉ C.edgeOutIds := by decide)
@@ -2683,6 +2743,69 @@ inductive GInstSig (tps : List TyParamDecl) (sig : GFunSig)
       (hretShape : retTy.staticShapeOkOf tps = true := by decide) :
       GInstSig tps sig tyInst regMap Ω argVals retVal newAbs Ω'
 
+/-- Generic panic-edge call-site argument typing & projection (`GInstSigPanic`), preserving `sig`'s
+    `outerOf` topology over `(paramTys, retTy)` while omitting return-value projection `ProjOutputGen`
+    and `'static` output abstractions. -/
+inductive GInstSigPanic (tps : List TyParamDecl) (sig : GFunSig)
+    (tyInst : TyVar → GTy) (regMap : LLBC.RegionVar → LLBC.RegionVar)
+    (Ω : GState) (argVals : List GVal) (newAbs : List GRegionAbs) (Ω' : GState) : Type where
+  | mk {paramTys : List GTy} {retTy : GTy} {absIds pipeIds mainImpIds : List LLBCSharp.AbsId}
+      {A_in_vals : LLBC.RegionVar → List GVal} {A_in_projs P_in : LLBC.RegionVar → List GAbsProj}
+      (hparamTys : paramTys = sig.params.map (fun (_, τ) => mapRegionsGTy regMap (substGTyGen tyInst τ)))
+      (hretTy : retTy = mapRegionsGTy regMap (substGTyGen tyInst sig.retTy))
+      (hnodupRegs : (sig.regions.map regMap).Nodup)
+      (hlenAbs : absIds.length = (sig.regions.map regMap).length)
+      (hlenPipe : pipeIds.length = ((sig.regions.map regMap ++ implicitRegsGen tps).filter
+        (fun r => !(((paramTys.flatMap (GTy.collectOuterOf r tps)) ++ retTy.collectOuterOf r tps).eraseDups).isEmpty)).length)
+      (hlenImp : mainImpIds.length = (implicitRegsGen tps).length)
+      (hnodupAbs : (absIds ++ pipeIds ++ mainImpIds).Nodup)
+      (hfreshAbs : ∀ id ∈ absIds ++ pipeIds ++ mainImpIds, Ω.FreshAbsId id)
+      (htyped : WellTypedArgsGen tps Ω (sig.regions.map regMap ++ implicitRegsGen tps) argVals paramTys)
+      (hin : ∀ ρ ∈ sig.regions.map regMap ++ implicitRegsGen tps,
+        Nonempty (ProjInputsGen tps ρ argVals paramTys (A_in_vals ρ) (A_in_projs ρ) (P_in ρ)))
+      (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ = true →
+        ∃ h v_shr, Ω.lookupHole? h = some (.loanShr ℓ v_shr))
+      (hprojPart : projPartitionOkGen tps Ω ((sig.regions.map regMap ++ implicitRegsGen tps).flatMap (fun ρ => A_in_projs ρ)) = true)
+      (hself : (paramTys.all (fun τ => !τ.hasSelfNestedMutGen tps) && !retTy.hasSelfNestedMutGen tps) = true)
+      (hws2 : wellShapedNested2SigGen tps (sig.regions.map regMap) paramTys retTy = true)
+      (hord : nestedArgMutOrderOkGen tps (sig.regions.map regMap ++ implicitRegsGen tps) argVals paramTys = true)
+      (hnewAbs : newAbs = buildCallAbsList tps (sig.regions.map regMap) absIds pipeIds mainImpIds
+        paramTys retTy A_in_vals A_in_projs P_in (fun _ => ([], [])) (fun _ => []) (fun _ => [])
+        (!(sig.pureShrOk && !sig.emitBack)))
+      (hΩ' : Ω' = Ω.pushAbsList newAbs)
+      (hnoStaticReg : sig.regions.contains LLBCSharp.staticRegion = false ∧
+        (sig.regions.map regMap).contains LLBCSharp.staticRegion = false := by decide)
+      (hnoImpStatic : tps.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true := by decide)
+      (hparamShape : paramTys.all (GTy.staticShapeOkOf tps) = true := by decide)
+      (hretShape : retTy.staticShapeOkOf tps = true := by decide) :
+      GInstSigPanic tps sig tyInst regMap Ω argVals newAbs Ω'
+
+/-- Extract the panic-edge `newAbs_panic` list directly from a `GInstSig` witness
+    (preserving `absIds`, `pipeIds`, `mainImpIds`, `A_in_vals`, `A_in_projs`, `P_in`
+    while zeroing `A_out`, `P_out`, `M_out`, and `mkStaticOutGAbs`). -/
+def GInstSig.panicAbs {tps : List TyParamDecl} {sig : GFunSig}
+    {tyInst : TyVar → GTy} {regMap : LLBC.RegionVar → LLBC.RegionVar}
+    {Ω : GState} {argVals : List GVal} {retVal : GVal} {newAbs : List GRegionAbs} {Ω' : GState} :
+    GInstSig tps sig tyInst regMap Ω argVals retVal newAbs Ω' → List GRegionAbs
+  | .mk (paramTys := paramTys) (retTy := retTy) (absIds := absIds) (pipeIds := pipeIds)
+      (mainImpIds := mainImpIds) (A_in_vals := A_in_vals) (A_in_projs := A_in_projs)
+      (P_in := P_in) .. =>
+    buildCallAbsList tps (sig.regions.map regMap) absIds pipeIds mainImpIds
+      paramTys retTy A_in_vals A_in_projs P_in (fun _ => ([], [])) (fun _ => []) (fun _ => [])
+      (!(sig.pureShrOk && !sig.emitBack))
+
+/-- Project any `GInstSig` witness onto its canonical `GInstSigPanic` companion over `Ω`. -/
+def GInstSig.toPanic {tps : List TyParamDecl} {sig : GFunSig}
+    {tyInst : TyVar → GTy} {regMap : LLBC.RegionVar → LLBC.RegionVar}
+    {Ω : GState} {argVals : List GVal} {retVal : GVal} {newAbs : List GRegionAbs} {Ω' : GState}
+    (h : GInstSig tps sig tyInst regMap Ω argVals retVal newAbs Ω') :
+    GInstSigPanic tps sig tyInst regMap Ω argVals h.panicAbs (Ω.pushAbsList h.panicAbs) :=
+  match h with
+  | .mk hparamTys hretTy hnodupRegs hlenAbs hlenPipe hlenImp hnodupAbs hfreshAbs htyped hin
+      _ hshrValid _ _ hprojPart _ hself hws2 hord _ _ _ hnoStaticReg hnoImpStatic hparamShape hretShape =>
+    .mk hparamTys hretTy hnodupRegs hlenAbs hlenPipe hlenImp hnodupAbs hfreshAbs htyped hin
+      hshrValid hprojPart hself hws2 hord rfl rfl hnoStaticReg hnoImpStatic hparamShape hretShape
+
 /-- Generic branch-exit join judgment relating two branch-exit states to a unified joined state. -/
 inductive JoinStateGen (tps : List TyParamDecl) :
     LLBCSharp.Outcome × GState → LLBCSharp.Outcome × GState → LLBCSharp.Outcome × GState → Type where
@@ -2851,10 +2974,11 @@ inductive SymEvalStmtGen (tps : List TyParamDecl) (gprog : GProg) (gexterns : Li
       SymEvalStmtGen tps gprog gexterns Ω (.assign p rv) [(.unit, Ω''.setIdent (.unnamed u) v_p)]
   | ret (Ω : GState) : SymEvalStmtGen tps gprog gexterns Ω .ret [(.ret, Ω)]
   | panic (Ω : GState) : SymEvalStmtGen tps gprog gexterns Ω .panic [(.panic, Ω)]
+  | abort (Ω : GState) : SymEvalStmtGen tps gprog gexterns Ω .abort []
   | brk (Ω : GState) (i : Nat) : SymEvalStmtGen tps gprog gexterns Ω (.brk i) [(.brk i, Ω)]
   | cont (Ω : GState) (i : Nat) : SymEvalStmtGen tps gprog gexterns Ω (.cont i) [(.cont i, Ω)]
   | callSymbolic {Ω₀ Ω_n Ω_abs Ω' : GState} {dest : GPlace} {fnName : LLBC.FunName}
-      {args : List GOperand} {sig : GFunSig} {tyInst : TyVar → GTy}
+      {args : List GOperand} {onUnwind : GStmt} {sig : GFunSig} {tyInst : TyVar → GTy}
       {regMap : LLBC.RegionVar → LLBC.RegionVar}
       {argVals : List GVal} {newAbs : List GRegionAbs} {v_out v_p : GVal} {u : LLBCSharp.Unnamed}
       (hname : sig.name = fnName)
@@ -2867,8 +2991,30 @@ inductive SymEvalStmtGen (tps : List TyParamDecl) (gprog : GProg) (gexterns : Li
       (hret_regs : ∀ ρ ∈ sig.retTy.allExplicitRegions, ρ = LLBCSharp.staticRegion ∨ ρ ∈ sig.regions)
       (hargs : EvalArgsGen tps Ω₀ args argVals Ω_n)
       (hinst : GInstSig tps sig tyInst regMap Ω_n argVals v_out newAbs Ω_abs)
-      (hupd : UpdatePlaceGen Ω_abs dest v_out v_p Ω') (hfresh : Ω'.lookupIdent? (.unnamed u) = none) :
-      SymEvalStmtGen tps gprog gexterns Ω₀ (.call dest fnName args) [(.unit, Ω'.setIdent (.unnamed u) v_p)]
+      (hupd : UpdatePlaceGen Ω_abs dest v_out v_p Ω') (hfresh : Ω'.lookupIdent? (.unnamed u) = none)
+      (hnoUnw : sig.noUnwind = Bool.true ∨ gprog.mayUnwindGen gexterns fnName = Bool.false := by decide) :
+      SymEvalStmtGen tps gprog gexterns Ω₀ (.call dest fnName args onUnwind)
+        [(.unit, Ω'.setIdent (.unnamed u) v_p)]
+  | callSymbolicWithPanic {Ω₀ Ω_n Ω_abs Ω_panic_abs Ω' : GState} {dest : GPlace} {fnName : LLBC.FunName}
+      {args : List GOperand} {onUnwind : GStmt} {sig : GFunSig} {tyInst : TyVar → GTy}
+      {regMap : LLBC.RegionVar → LLBC.RegionVar}
+      {argVals : List GVal} {newAbs newAbs_panic : List GRegionAbs} {v_out v_p : GVal}
+      {u : LLBCSharp.Unnamed} {S_unw : List (LLBCSharp.Outcome × GState)}
+      (hname : sig.name = fnName)
+      (hsig : sig ∈ gexterns ∨ ∃ gfd ∈ gprog, sig =
+        { name := gfd.name, tyParams := gfd.tyParams, regions := gfd.regions,
+          params := gfd.params, retTy := gfd.retTy, outlives := gfd.outlives })
+      (houtlives : sig.outlives = []) (hnodupRegs : (sig.regions.map regMap).Nodup)
+      (hregDisjImp : ∀ tp ∈ tps, tp.noBorrows = false → ∀ r ∈ tp.implicitRegion, r ∉ sig.regions.map regMap)
+      (htyInst : ValidTyInstGen tps (sig.regions.map regMap) sig.tyParams tyInst regMap)
+      (hret_regs : ∀ ρ ∈ sig.retTy.allExplicitRegions, ρ = LLBCSharp.staticRegion ∨ ρ ∈ sig.regions)
+      (hargs : EvalArgsGen tps Ω₀ args argVals Ω_n)
+      (hinst : GInstSig tps sig tyInst regMap Ω_n argVals v_out newAbs Ω_abs)
+      (hupd : UpdatePlaceGen Ω_abs dest v_out v_p Ω') (hfresh : Ω'.lookupIdent? (.unnamed u) = none)
+      (hinst_panic : GInstSigPanic tps sig tyInst regMap Ω_n argVals newAbs_panic Ω_panic_abs)
+      (hunw : SymEvalStmtGen tps gprog gexterns Ω_panic_abs onUnwind S_unw) :
+      SymEvalStmtGen tps gprog gexterns Ω₀ (.call dest fnName args onUnwind)
+        ((.unit, Ω'.setIdent (.unnamed u) v_p) :: S_unw)
   | postReorg {Ω : GState} {s : GStmt} {S₀ S : List (LLBCSharp.Outcome × GState)}
       (heval : SymEvalStmtGen tps gprog gexterns Ω s S₀)
       (hreorg : ∀ p ∈ S₀, ∃ q ∈ S, p.1 = q.1 ∧ Nonempty (ReorgGen tps p.2 q.2))
@@ -2934,6 +3080,9 @@ inductive SymEvalContGen (tps : List TyParamDecl) (gprog : GProg) (gexterns : Li
       SymEvalContGen tps gprog gexterns ((r, Ω) :: S₀) s ((r, Ω) :: S)
 end
 
+@[match_pattern] abbrev SymEvalStmtGen.callSymbolicNoUnwind := @SymEvalStmtGen.callSymbolic
+@[match_pattern] abbrev SymEvalStmtGen.callSymbolicUnwind := @SymEvalStmtGen.callSymbolicWithPanic
+
 /-- Generic final-state check matching return value projection and signature abstractions. -/
 inductive FinalSymGen (gfd : GFunDecl) (absIds : List LLBCSharp.AbsId)
     (A_ext : LLBC.RegionVar → List GVal × List GAbsProj) (P_ext M_ext : LLBC.RegionVar → List GAbsProj)
@@ -2964,6 +3113,31 @@ inductive FinalSymGen (gfd : GFunDecl) (absIds : List LLBCSharp.AbsId)
       (hretShape : gfd.retTy.staticShapeOkOf gfd.tyParams = true := by decide) :
       FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁
 
+/-- Generic panic-edge final-state check (`FinalSymGenPanic`), binding `gfd.params`, `gfd.locals`,
+    and `gfd.retVar` to `.bot`, omitting return-value projection `ProjOutputGen` and `'static`
+    output abstractions while preserving `gfd`'s `outerRegionsOfImplicit` topology and `impLinks`. -/
+inductive FinalSymGenPanic (gfd : GFunDecl) (absIds : List LLBCSharp.AbsId)
+    (A_ext : LLBC.RegionVar → List GVal × List GAbsProj) (P_ext M_ext : LLBC.RegionVar → List GAbsProj)
+    (Ω₀ Ω' Ω₁ : GState) : Type where
+  | mk {pipeIds mainImpIds : List LLBCSharp.AbsId}
+      {impLinks : LLBC.RegionVar → List GInternalLink} {A_sig : List GRegionAbs}
+      (hlenPipe : pipeIds.length = gfd.implicitRegions.length)
+      (hlenImp : mainImpIds.length = gfd.implicitRegions.length)
+      (hnodupAll : (absIds ++ pipeIds ++ mainImpIds).Nodup)
+      (hpipe₀ : ∀ p ∈ pipeIds.zip (gfd.implicitRegions.map Prod.snd), gfd.outerRegionsOfImplicit p.2 ≠ [] →
+        ∃ A ∈ Ω₀.abs, A.absId = p.1 ∧ A.regions = [p.2] ∧ A.projs.filter GAbsProj.isPendingProjLoans = P_ext p.2)
+      (hlinksOrder : ∀ p ∈ gfd.implicitRegions, GInternalLink.mutBeforeSymProjGen gfd.tyParams (impLinks p.2) = true)
+      (houter_links : ∀ r, ((∀ p ∈ gfd.implicitRegions, p.2 ≠ r) ∨ gfd.outerRegionsOfImplicit r = []) → impLinks r = [])
+      (hA_sig : A_sig = buildGenAbsList gfd absIds pipeIds mainImpIds
+        A_ext P_ext M_ext (fun _ => []) impLinks)
+      (hΩ₁ : Ω₁ = ((((GState.mk [] [] 0 0 0).bindBotVars gfd.params).bindBotVars
+        gfd.locals).setIdent (.var gfd.retVar) (.bot gfd.retTy)).pushAbsList A_sig)
+      (hrel : StateRelGen gfd.tyParams Ω' Ω₁)
+      (hnoStaticReg : gfd.regions.contains LLBCSharp.staticRegion = false := by decide)
+      (hnoImpStatic : gfd.tyParams.all (fun tp => tp.implicitRegion != some LLBCSharp.staticRegion) = true := by decide)
+      (hretShape : gfd.retTy.staticShapeOkOf gfd.tyParams = true := by decide) :
+      FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁
+
 /-- Single finite generic borrow-checking derivation over an open `GFunDecl`. -/
 inductive GenDeriv (gprog : GProg) (gexterns : List GFunSig) (gfd : GFunDecl) : Type where
   | mk {absIds : List LLBCSharp.AbsId}
@@ -2972,8 +3146,11 @@ inductive GenDeriv (gprog : GProg) (gexterns : List GFunSig) (gfd : GFunDecl) : 
       {paramVals : List GVal} {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)}
       (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
       (heval : SymEvalStmtGen gfd.tyParams gprog gexterns Ω₀ gfd.body S)
-      (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-        Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)) :
+      (hexit : ∀ p ∈ S,
+        (∃ Ω₁_p, p.1 = .panic ∧
+          Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+        (∃ Ω₁, p.1 = .ret ∧
+          Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))) :
       GenDeriv gprog gexterns gfd
 
 /-- Plain-`Prop` generic borrow-checking judgment (`Nonempty (GenDeriv ...)`). -/

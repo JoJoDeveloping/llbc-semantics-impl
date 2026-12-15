@@ -2897,11 +2897,11 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     irevert HP; dsimp only [extraInsEval, List.foldr_cons, List.foldr_nil, P]
     iintro ⟨⟨%v_full, %houter_m, #Hfrags, %dv_loan, HresLoan⟩, _⟩
     irevert Hwp_new
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp_new
     let Ψ_pipe : List DataVal → IProp GF := fun pipeOutVals =>
-      LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_p
+      LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_p
         (LeanDev.ITree.ITree.ret (E := LeanDev.ITree.BaseE ⊕ₑ Eff)
           (A_pipe'.allOutSlotData.map (lookupSlotDataVal
             (pipeResolvedOutTable R_reg
@@ -2998,7 +2998,7 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
                 (List.length_take_of_le (by rw [hlen_p]; omega))).symm)
     ihave Hres_vs := Hinterp_fn $$ %allIns %nestedIns %Φ_p %Ψ_pipe %ls_in %(⟨hallIn_len', hls_in⟩)
       [Hwp_new] [Hinputs] [Hpmut] [Hpending_in] [Hchild_in] Hch_sh Hpm Hres_in [HexIn_old] HexShr_old Hbag Hraw_in Hpsh [Hpsi]
-    · dsimp only [Ψ_pipe, LeanDev.ITree.Iris.wpMWith]; iexact Hwp_new
+    · dsimp only [Ψ_pipe, LeanDev.ITree.Iris.wpMWithFail]; iexact Hwp_new
     · rw [← hlm_A, ← hnl_A]; iexact Hinputs
     · iapply hpmut_eq.1; iexact Hpmut
     · iapply hppin_eq.1; iexact Hpending_in
@@ -3007,8 +3007,8 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
     · iapply hpshIn_eq.1; iexact Hpsi
     imod Hres_vs with ⟨%pipeOutVals, %ls_out, ⟨%hout_len, %hls_out⟩,
       HΨ_pipe, Hkp_old, Hpm_old, Hpp_old, Hres_old, Hrem_old, Hch_so, Hbag_out, Hps_old, HexOut_old, HexShr_out⟩
-    irevert HΨ_pipe; dsimp only [Ψ_pipe, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]; iintro HΨ_pipe
+    irevert HΨ_pipe; dsimp only [Ψ_pipe, LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro HΨ_pipe
     have hle_allOut_old : A_pipe.allOutSlotData.length ≤ pipeOutVals.length := by rw [hout_len]; omega
     let pipeOutCore := pipeOutVals.take A_pipe.allOutSlotData.length
     have hout_len_pipe : pipeOutCore.length = A_pipe.allOutSlotData.length :=
@@ -3781,7 +3781,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     {ctx : NestedResCtx GF} {Ω Ω₁ Ω₂ : State} {ρ : SemEnv Eff}
     {h_loan h_borrow : Hole} {pipeId absId : AbsId} {idx : Nat} {A_pipe : RegionAbs}
     {ℓ : Loan} {τ_in : Ty} {v_gb : Val} {R_reg : List RegionVar}
-    {pre_p suf_p : List AbsProj} {R : Type} {Φ_panic : IProp GF}
+    {pre_p suf_p : List AbsProj} {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF}
     {k : ContITree Eff R} {Φ : R → IProp GF}
     (hwf : NestedReorgWF Ω ρ)
     (hloan : Ω.lookup h_loan = some (.loanMut ℓ τ_in))
@@ -3814,12 +3814,12 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
       (pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2)).updateAbsNoPureShr
       pipeId (A_pipe.noPureShr || !noShrPipeSymB R_reg v_gb));
     ⊢ OwnStateNestedFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ' ctx',
         ⌜NestedReorgWF Ω_fin ρ' ∧ UniversalNestedCtxWF ctx'⌝ ∗
         OwnStateNestedFrameAt γt M bMap qTargets L_ext S_ext ctx' Ω_fin ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   intro Ω_fin
   have hdisj : h_loan.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
@@ -4144,11 +4144,11 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
         .ret (A_pipe'.allOutSlotData.map (lookupSlotDataVal (extraOut ++ oldOutTable)) ++
           pipeOutVals.drop A_pipe.allOutSlotData.length)
     let ρ' := (ρ.setBack absId backOuter').setBack pipeId backPipe'
-    have hwp_eq : LeanDev.ITree.Iris.wpMWith M Φ_panic
+    have hwp_eq : LeanDev.ITree.Iris.wpMWithFail M Φ_fail
           (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p k ρ) Φ =
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      exact wpWith_applyReorgSplitPendingMutITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs M Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      exact wpWithFail_applyReorgSplitPendingMutITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs M Φ_fail
         k ρ hf_v hfv_ret hroot hbor hfind_pipe_Ω hfind_outer hupd₁ hupd₂ hfind_outer' hback_outer hback_pipe Φ
     have hvars_ρ : ∀ x, ρ'.vars.lookup? x = ρ.vars.lookup? x := fun _ => rfl
     have hwaits_bool : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by

@@ -51,33 +51,91 @@ class Subeffect (E₁ : Effect.{u}) (E₂ : Effect.{u}) where
 
 infix:20 " -< " => Subeffect
 
-instance {E₁ E₂ E' : Effect.{u}} [subl : E₁ -< E'] [subr : E₂ -< E'] :
+instance instSubeffectSum {E₁ E₂ E' : Effect.{u}} [subl : E₁ -< E'] [subr : E₂ -< E'] :
     (E₁ ⊕ₑ E₂) -< E' where
   map
   | .inl x => subl.map x
   | .inr x => subr.map x
 
-instance {E : Effect.{u}} : E -< E where
+instance instSubeffectRefl {E : Effect.{u}} : E -< E where
   map i := ⟨i, fun x => x⟩
 
-instance {E : Effect.{u}} : EmptyE.{u} -< E where
+instance instSubeffectEmpty {E : Effect.{u}} : EmptyE.{u} -< E where
   map i := PEmpty.elim i
 
-instance (priority := mid) {E₁ E₂ E' : Effect.{u}} [sub : E₁ -< E₂] :
+instance (priority := mid) instSubeffectInl {E₁ E₂ E' : Effect.{u}} [sub : E₁ -< E₂] :
     E₁ -< (E₂ ⊕ₑ E') where
-  map t := let ⟨i, f⟩ := sub.map t; ⟨.inl i, f⟩
+  map t := ⟨.inl (sub.map t).1, (sub.map t).2⟩
 
-instance (priority := low) {E₁ E₂ E' : Effect.{u}} [sub : E₁ -< E₂] :
+instance (priority := low) instSubeffectInr {E₁ E₂ E' : Effect.{u}} [sub : E₁ -< E₂] :
     E₁ -< (E' ⊕ₑ E₂) where
-  map t := let ⟨i, f⟩ := sub.map t; ⟨.inr i, f⟩
+  map t := ⟨.inr (sub.map t).1, (sub.map t).2⟩
 
-/-- Base failure/undefined-behavior effect operations (`panic` and `ub`). -/
+@[simp]
+theorem subeffect_map_refl {E : Effect.{u}} (i : E.I) :
+    (@instSubeffectRefl E).map i = ⟨i, fun x => x⟩ := rfl
+
+@[simp]
+theorem subeffect_map_sum_inl {E₁ E₂ E' : Effect.{u}} [subl : E₁ -< E'] [subr : E₂ -< E']
+    (x : E₁.I) :
+    (@instSubeffectSum E₁ E₂ E' subl subr).map (.inl x) = subl.map x := rfl
+
+@[simp]
+theorem subeffect_map_sum_inr {E₁ E₂ E' : Effect.{u}} [subl : E₁ -< E'] [subr : E₂ -< E']
+    (x : E₂.I) :
+    (@instSubeffectSum E₁ E₂ E' subl subr).map (.inr x) = subr.map x := rfl
+
+@[simp]
+theorem subeffect_map_inl {E₁ E₂ E' : Effect.{u}} [sub : E₁ -< E₂] (t : E₁.I) :
+    (@instSubeffectInl E₁ E₂ E' sub).map t = ⟨.inl (sub.map t).1, (sub.map t).2⟩ := rfl
+
+@[simp]
+theorem subeffect_map_inr {E₁ E₂ E' : Effect.{u}} [sub : E₁ -< E₂] (t : E₁.I) :
+    (@instSubeffectInr E₁ E₂ E' sub).map t = ⟨.inr (sub.map t).1, (sub.map t).2⟩ := rfl
+
+/-- Atomic undefined-behavior effect (`O _ = PEmpty`). -/
+def UbE : Effect.{u} where
+  I := PUnit.{u + 1}
+  O _ := PEmpty.{u + 1}
+
+@[simp]
+theorem UbE_I : UbE.{u}.I = PUnit.{u + 1} := rfl
+
+@[simp]
+theorem UbE_O (i : UbE.{u}.I) : UbE.{u}.O i = PEmpty.{u + 1} := rfl
+
+/-- Atomic non-unwinding abort effect (`O _ = PEmpty`). -/
+def AbortE : Effect.{u} where
+  I := PUnit.{u + 1}
+  O _ := PEmpty.{u + 1}
+
+@[simp]
+theorem AbortE_I : AbortE.{u}.I = PUnit.{u + 1} := rfl
+
+@[simp]
+theorem AbortE_O (i : AbortE.{u}.I) : AbortE.{u}.O i = PEmpty.{u + 1} := rfl
+
+/-- Atomic unwinding panic effect (`O _ = PEmpty`). -/
+def UnwindE : Effect.{u} where
+  I := PUnit.{u + 1}
+  O _ := PEmpty.{u + 1}
+
+@[simp]
+theorem UnwindE_I : UnwindE.{u}.I = PUnit.{u + 1} := rfl
+
+@[simp]
+theorem UnwindE_O (i : UnwindE.{u}.I) : UnwindE.{u}.O i = PEmpty.{u + 1} := rfl
+
+/-- Flat 3-tag base failure coproduct (`UbE + AbortE + UnwindE`). -/
 inductive BaseE.I : Type u where
-  | panic
+  | unwind
+  | abort
   | ub
   deriving DecidableEq, Repr
 
-/-- Base effect with `panic` and `ub` operations that never return (`PEmpty`). -/
+@[match_pattern] abbrev BaseE.I.panic : BaseE.I.{u} := .unwind
+
+/-- Base effect with `unwind`, `abort`, and `ub` operations that never return (`PEmpty`). -/
 def BaseE : Effect.{u} where
   I := BaseE.I.{u}
   O _ := PEmpty.{u + 1}
@@ -87,5 +145,14 @@ theorem BaseE_I : BaseE.{u}.I = BaseE.I.{u} := rfl
 
 @[simp]
 theorem BaseE_O (i : BaseE.I.{u}) : BaseE.{u}.O i = PEmpty.{u + 1} := rfl
+
+instance : UbE.{u} -< BaseE.{u} where
+  map _ := ⟨.ub, PEmpty.elim⟩
+
+instance : AbortE.{u} -< BaseE.{u} where
+  map _ := ⟨.abort, PEmpty.elim⟩
+
+instance : UnwindE.{u} -< BaseE.{u} where
+  map _ := ⟨.unwind, PEmpty.elim⟩
 
 end LeanDev.ITree

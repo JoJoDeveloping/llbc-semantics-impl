@@ -2648,6 +2648,7 @@ def ReorgGen.isReflTrans {tps : List TyParamDecl} :
   | _, _, .splitPendingMutBorrow ..
   | _, _, .dropStaticMut ..
   | _, _, .dropStaticLoanMut ..
+  | _, _, .dropStaticLoanShr ..
   | _, _, .freezeStatic ..
   | _, _, .clearStaticAbs .. => false
 

@@ -1056,9 +1056,9 @@ def ConcreteAbsInterpG (γt : LLBC.ThreadId) (E : CoPset)
     (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : BackClosure Eff)
     (pureShr : Bool := Bool.true) : IProp GF :=
   iprop((⌜pureShr = Bool.true⌝ -∗ rawShrTokBag γt shrIn ={E}=∗ rawShrTokBag γt shrOut) ∧
-   (∀ (loanHVs : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+   (∀ (loanHVs : List DataVal) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜loanHVs.length = loansIn.length⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back loanHVs) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back loanHVs) Ψ -∗
       absMutLoanInputs γt id loansIn loanHVs -∗
       rawShrTokBag γt shrIn ={E}=∗
         ∃ retHVs : List DataVal,
@@ -1109,9 +1109,9 @@ def ConcreteAbsInterpProjG (γt : LLBC.ThreadId) (E : CoPset) (r : RegionVar)
   iprop((⌜pureShr = Bool.true⌝ -∗
       rawShrTokBag γt shrIn ∗ concreteProjShr γt r projShrIn ={E}=∗
         rawShrTokBag γt shrOut ∗ concreteProjShr γt r projShrOut) ∧
-   (∀ (loanHVs : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+   (∀ (loanHVs : List DataVal) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜loanHVs.length = loansIn.length + projMutIn.length⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back loanHVs) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back loanHVs) Ψ -∗
       absMutLoanInputs γt id loansIn (loanHVs.take loansIn.length) ∗
       concreteProjMut γt r projMutIn (loanHVs.drop loansIn.length) ∗
       rawShrTokBag γt shrIn ∗
@@ -1315,10 +1315,10 @@ theorem concreteAbsInterpG_iff_projG (γt : LLBC.ThreadId) (E : CoPset) (r : Reg
       isplitl [Hso]; · iexact Hso
       · ipureintro; trivial
     · icases BI.and_elim_r $$ H with Hfull
-      iintro %loanHVs %Φ_panic %Ψ %hlen Hwp ⟨Hmut, Hpmut, Hsi, _⟩
+      iintro %loanHVs %Φ_fail %Ψ %hlen Hwp ⟨Hmut, Hpmut, Hsi, _⟩
       have hlen' : loanHVs.length = loansIn.length := by simpa using hlen
       rw [List.take_of_length_le (by omega)]
-      imod Hfull $$ %loanHVs %Φ_panic %Ψ %hlen' Hwp Hmut Hsi with ⟨%retHVs, %hret_len, HΨ, Hbor, Hso⟩
+      imod Hfull $$ %loanHVs %Φ_fail %Ψ %hlen' Hwp Hmut Hsi with ⟨%retHVs, %hret_len, HΨ, Hbor, Hso⟩
       imodintro
       iexists retHVs
       isplitl []
@@ -1341,7 +1341,7 @@ theorem concreteAbsInterpG_iff_projG (γt : LLBC.ThreadId) (E : CoPset) (r : Reg
       imod Hpure $$ %hp Hpair with ⟨Hso, _⟩
       imodintro; iexact Hso
     · icases BI.and_elim_r $$ H with Hfull
-      iintro %loanHVs %Φ_panic %Ψ %hlen Hwp Hmut Hsi
+      iintro %loanHVs %Φ_fail %Ψ %hlen Hwp Hmut Hsi
       have hlen' : loanHVs.length = loansIn.length + ([] : List (LLBCSharp.Ty × LLBC.Val)).length := by
         simpa using hlen
       have hdrop : loanHVs.drop loansIn.length = [] := List.drop_eq_nil_of_le (by omega)
@@ -1355,7 +1355,7 @@ theorem concreteAbsInterpG_iff_projG (γt : LLBC.ThreadId) (E : CoPset) (r : Reg
           concreteProjMut γt r [] (loanHVs.drop loansIn.length) ∗
           rawShrTokBag γt shrIn ∗ ⌜True⌝) $$ [Hmut' Hpmut Hsi Hpsi]
       · iframe Hmut' Hpmut Hsi Hpsi
-      imod Hfull $$ %loanHVs %Φ_panic %Ψ %hlen' Hwp Htuple with
+      imod Hfull $$ %loanHVs %Φ_fail %Ψ %hlen' Hwp Htuple with
         ⟨%retHVs, %hret_len, HΨ, Hbor, _, Hso, _⟩
       imodintro
       iexists retHVs
@@ -3840,7 +3840,7 @@ theorem concreteAbsInterpProjG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFuncto
     imodintro
     iapply hshr_out $$ Hso
   icases BI.and_elim_r $$ Hconc_both with Hconc
-  iintro %loanHVs %Φ_panic %Ψ %ls_in ⟨%hlen_l, %hnd_in, %hcov_in⟩ Hwp Hmut Hpmut _ Hshr _ _ Hpsi
+  iintro %loanHVs %Φ_fail %Ψ %ls_in ⟨%hlen_l, %hnd_in, %hcov_in⟩ Hwp Hmut Hpmut _ Hshr _ _ Hpsi
   have hlen_in : loanHVs.length = loansIn.length + projMutIn.length := by
     rw [hlen_l, RegionAbs.numInSlots_eq, hmut_len, hproj_mut_in_len]
   ihave Hmut_take : absMutLoanInputs (GF := GF) γt id loansIn (loanHVs.take loansIn.length) $$ [Hmut]
@@ -3857,7 +3857,7 @@ theorem concreteAbsInterpProjG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFuncto
       concreteProjMut (GF := GF) γt r projMutIn (loanHVs.drop loansIn.length) ∗
       rawShrTokBag (GF := GF) γt shrIn ∗ concreteProjShr (GF := GF) γt r projShrIn) $$ [Hmut_take Hpmut_drop Hsi]
   · iframe Hmut_take Hpmut_drop Hsi
-  imod Hconc $$ %loanHVs %Φ_panic %Ψ %hlen_in Hwp Hin with
+  imod Hconc $$ %loanHVs %Φ_fail %Ψ %hlen_in Hwp Hin with
     ⟨%retHVs, %hlen_ret, HΨ, Hbor_out, Hpmut_out, Hso⟩
   have hlen_out : retHVs.length = A.numOutSlots := by
     rw [hlen_ret, RegionAbs.numOutSlots_eq, hbor_len, hproj_mut_out_len]

@@ -29,50 +29,6 @@ open LeanDev.LLBCSharp
 
 section DagTopPrelim
 
-theorem finalContDagITree_eq {E : LeanDev.ITree.Effect} (fd : FunDecl)
-    (allAbsIds : List AbsId) (Ω₁ : State) (ρ : SemEnv E) {dv_ret : DataVal}
-    {backs : List (BackClosure E)}
-    (hret : if fd.retTy == .unit then dv_ret = .lit .unit
-      else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = []) :
-    finalContDagITree fd allAbsIds Ω₁ ρ =
-      LeanDev.ITree.ITree.ret
-        (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs)) := by
-  dsimp only [finalContDagITree]
-  have hnil : normalizeFinalBacksDag (E := E) fd (adaptFinalBacksDag fd Ω₁ allAbsIds []) = [] := by
-    have ha : adaptFinalBacksDag (E := E) fd Ω₁ allAbsIds [] = [] := by
-      have aux : ∀ rs ids, adaptFinalBacksDagAux (E := E) fd Ω₁ rs ids [] = [] := by
-        intro rs ids
-        cases rs with
-        | nil => rfl
-        | cons r _ =>
-          dsimp only [adaptFinalBacksDagAux]
-          split
-          · cases ids with
-            | nil => rfl
-            | cons _ tl => cases tl <;> rfl
-          · cases ids <;> rfl
-      dsimp only [adaptFinalBacksDag]; split
-      · rfl
-      · exact aux fd.regions allAbsIds
-    rw [ha]; dsimp only [normalizeFinalBacksDag]; split <;> simp
-  cases hu : fd.retTy == .unit <;> simp only [hu, ↓reduceIte, Bool.false_eq_true] at hret ⊢
-  · simp [hret]; cases hm : fd.hasNonStaticMutSignature <;> simp_all
-  · subst hret; simp; cases hm : fd.hasNonStaticMutSignature <;> simp_all
-
-theorem wpWith_finalContDagITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : LeanDev.ITree.Effect} (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E)
-    (M : CoPset) (Φ_panic : IProp GF)
-    (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁ : State) (ρ : SemEnv E)
-    {dv_ret : DataVal} {backs : List (BackClosure E)}
-    (hret : if fd.retTy == .unit then dv_ret = .lit .unit
-      else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = [])
-    (Φ : FnRetData E → IProp GF) :
-    LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (finalContDagITree fd allAbsIds Ω₁ ρ) Φ =
-      iprop(|={M}=> Φ (dv_ret, normalizeFinalBacksDag fd (adaptFinalBacksDag fd Ω₁ allAbsIds backs))) := by
-  rw [finalContDagITree_eq fd allAbsIds Ω₁ ρ hret hbacks, LeanDev.ITree.Iris.wpWith_ret]
-
 private theorem ty_collectNestedOuterRegionsDag_eq_nil_of_noMut (ρ : RegionVar)
     (τ : Ty) (h : τ.hasMutBorrows = Bool.false) :
     τ.collectNestedOuterRegionsDag ρ = [] := by

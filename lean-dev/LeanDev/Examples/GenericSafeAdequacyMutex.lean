@@ -156,7 +156,7 @@ private theorem mkTwoFunLP_borrowChecks
           (mkTwoFunLP externs calleeSafe mainSafe f_sem_callee main_sem).fnEnv
           fd.toSymbolicFunDecl f_sem := by
   intro fd hfd
-  simp only [mkTwoFunLP, List.mem_cons, List.not_mem_nil, or_false] at hfd
+  simp only [mkTwoFunLP, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
   rcases hfd with rfl | rfl
   · exact ⟨f_sem_callee, hlook_callee, hbc_callee⟩
   · exact ⟨main_sem, hlook_main, hbc_main⟩
@@ -211,7 +211,8 @@ private theorem adequate_of_twoFunLP_wp
         ⊢@{IProp MgCellS}
           wp (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
-            ⊤ (main_sem []) (fun r => iprop(⌜r.1 = .lit (.int expected)⌝))) :
+            ⊤ (main_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int expected)) (fun _ => False)⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainDecl.name [])
       (initPLProgRtState (mkTwoFunLP externs calleeSafe (SafeFunDecl.ofDecl mainDecl)
@@ -297,7 +298,8 @@ private theorem adequate_of_mgInt_wp
         ⊢@{IProp MgCellS}
           wp (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
-            ⊤ (main_sem []) (fun r => iprop(⌜r.1 = .lit (.int expected)⌝))) :
+            ⊤ (main_sem [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int expected)) (fun _ => False)⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainDecl.name [])
       (initPLProgRtState (mkTwoFunLP mgIntExterns calleeSafe (SafeFunDecl.ofDecl mainDecl)
@@ -325,87 +327,108 @@ private theorem adequate_of_mgInt_wp
 end Helpers
 
 local macro "mg_wp_bind" : tactic =>
-  `(tactic| rw [LeanDev.ITree.Iris.wpWith_bind_eq])
+  `(tactic| simp only [pure_eq_ret, bind_eq_bind, bind_assoc, bind_ret, bind_ret_right,
+      wpWith_bind_eq, wp_bind_eq, wpWithAbort_bind_eq])
 
 local macro "mg_wp_step_later" : tactic =>
-  `(tactic| (rw [LeanDev.ITree.Iris.wpWith_later]; imodintro; inext))
+  `(tactic| (simp only [wpWith_later, wp_later, wpWithAbort_later]; imodintro; inext))
 
 section ExternFSemWP
 
 private theorem mutex3New_int_fSem_eq (n : Int) (name : String) :
     (mutex3NewExternOf .int name).toNested.fSem [.lit (.int n)] =
       ITree.bind (SpecE.call "mutex3" "new" [.lit (.int n)]
-        (.data (.adt "Mutex" .nat)) (some (1, .bot .int)))
-        (fun mid => ITree.ret (.adt "Mutex" (.nat mid), [])) := rfl
+        (.data (.adt "Mutex" .nat)) (some (1, .bot .int))).catchUnwind
+        (fun
+          | .inl mid => ITree.ret (.inl (.adt "Mutex" (.nat mid), []))
+          | .inr ()  => ITree.ret (.inr [])) := by
+  dsimp only [mutex3NewExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexNewSigOf .int name).toSymbolicStub) (args := n)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3New_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       (∀ mid : Nat,
         mutex3Model mid (1 : _root_.Iris.Qp).half (.lit (.int n), 0) -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-        Q (.adt "Mutex" (.nat mid), [])) -∗
+        Q (.inl (.adt "Mutex" (.nat mid), []))) -∗
       wpWith MSpec M Φ_panic
         ((mutex3NewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
   iintro HQ
-  rw [mutex3New_int_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_mutex3_new_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic) .int n
+  rw [mutex3New_int_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_mutex3_new_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False)) .int n
   dsimp only [toSymbolicTy, toDataVal] at h1
   ihave H1 := h1 $$ %(dataValHasTy_int n)
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %mid ⟨Hmod, Hlf⟩
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod Hlf
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %mid ⟨Hmod, Hlf⟩
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmod Hlf
 
 private theorem mutex3IntoInner_int_fSem_eq (mid : Nat) (name : String) :
     (mutex3IntoInnerExternOf .int name).toNested.fSem [.adt "Mutex" (.nat mid)] =
       ITree.bind (ITree.bind (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)]
-        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
-        (fun res => ITree.ret (.lit (.int res), [])) := rfl
+        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z))).catchUnwind
+        (fun
+          | .inl res => ITree.ret (.inl (.lit (.int res), []))
+          | .inr ()  => ITree.ret (.inr [])) := by
+  dsimp only [mutex3IntoInnerExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexIntoInnerSigOf .int name).toSymbolicStub) (args := mid)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3IntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (mid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       mutex3Model mid (1 : _root_.Iris.Qp).half (.lit (.int n), 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-      Q (.lit (.int n), []) -∗
+      Q (.inl (.lit (.int n), [])) -∗
       wpWith MSpec M Φ_panic
         ((mutex3IntoInnerExternOf .int name).toNested.fSem [.adt "Mutex" (.nat mid)]) Q := by
   iintro Hmod Hlf HQ
-  rw [mutex3IntoInner_int_fSem_eq, wpWith_bind_eq, wpWith_bind_eq]
+  rw [mutex3IntoInner_int_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq, wpWith_bind_eq]
   have h1 := wp_mutex3_into_inner_unlocked_trigger (hlc := hlc) (GF := GF) hm
-    (M := M) (Φ_panic := Φ_panic) .int mid (.lit (.int n))
+    (M := M) (Φ_panic := iprop(False)) .int mid (.lit (.int n))
   dsimp only [toSymbolicTy, eraseTyData] at h1
   ihave H1 := h1 $$ %(dataValHasTy_int n) Hmod Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z %hz
-  have hdv : dataToEraseTy .int z = n := by
-    have hz' : toDataValD (eraseTyData (toSymbolicTy .int)) z = .lit (.int n) := hz
-    simp only [toSymbolicTy, eraseTyData, toDataValD] at hz'
-    injection hz' with hl; injection hl
-  rw [hdv, wpWith_ret]; imodintro
-  rw [wpWith_ret]; imodintro
-  iexact HQ
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %z %hz
+    have hdv : dataToEraseTy .int z = n := by
+      have hz' : toDataValD (eraseTyData (toSymbolicTy .int)) z = .lit (.int n) := hz
+      simp only [toSymbolicTy, eraseTyData, toDataValD] at hz'
+      injection hz' with hl; injection hl
+    rw [hdv, wpWith_ret]; imodintro
+    rw [wpWith_ret]; imodintro
+    iexact HQ
 
 private theorem mutex3Lock_int_fSem_eq (mid : Nat) (name : String) :
     (mutex3LockExternOf .int rfl name).toNested.fSem [.adt "Mutex" (.nat mid)] =
-      ITree.bind (mutex3LockCore .int mid)
-        (fun p => ITree.ret (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)), [])) := rfl
+      ITree.bind (mutex3LockCore .int mid).catchUnwind
+        (fun
+          | .inl p  => ITree.ret (.inl (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)), []))
+          | .inr () => ITree.ret (.inr [])) := by
+  dsimp only [mutex3LockExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexLockSigOf .int name).toSymbolicStub) (args := mid)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3Lock_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (mid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       mutex3Model mid (1 : _root_.Iris.Qp).half (.lit (.int n), 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
@@ -413,54 +436,62 @@ private theorem wp_mutex3Lock_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
         mutexGuardModel mgid (1 : _root_.Iris.Qp).half (.lit (.int n)) -∗
         mutexGuardCinvTok .int mid mgid -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
-        Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), [])) -∗
+        Q (.inl (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), []))) -∗
       wpWith MSpec M Φ_panic
         ((mutex3LockExternOf .int rfl name).toNested.fSem [.adt "Mutex" (.nat mid)]) Q := by
   iintro Hmod Hlf HQ
-  rw [mutex3Lock_int_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+  rw [mutex3Lock_int_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_mutex3_lock_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False))
     .int rfl mid n
   dsimp only [toSymbolicTy, toDataVal] at h1
   ihave H1 := h1 $$ %(dataValHasTy_int n) Hmod Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %p ⟨%hp, Hmg, Htok, Hlf'⟩
-  rcases p with ⟨mid', mgid⟩
-  dsimp only at hp; subst hp
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmg Htok Hlf'
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %p ⟨%hp, Hmg, Htok, Hlf'⟩
+    rcases p with ⟨mid', mgid⟩
+    dsimp only at hp; subst hp
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmg Htok Hlf'
 
 private theorem guardDrop_int_fSem_eq (mid mgid : Nat) (name : String) :
     (guardDropExternOf .int rfl name).toNested.fSem
       [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))] =
-      ITree.bind (guardDropCore .int (mid, mgid))
-        (fun _ => ITree.ret (.lit .unit, [])) := rfl
+      ITree.bind (guardDropCore .int (mid, mgid)).catchUnwind
+        (fun
+          | .inl _  => ITree.ret (.inl (.lit .unit, []))
+          | .inr () => ITree.ret (.inr [])) := by
+  dsimp only [guardDropExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (guardDropSigOf .int name).toSymbolicStub) (args := (mid, mgid))]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_guardDrop_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (mid mgid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half (.lit (.int n)) -∗
       mutexGuardCinvTok .int mid mgid -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
       (mutex3Model mid (1 : _root_.Iris.Qp).half (.lit (.int n), 0) -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-        Q (.lit .unit, [])) -∗
+        Q (.inl (.lit .unit, []))) -∗
       wpWith MSpec M Φ_panic
         ((guardDropExternOf .int rfl name).toNested.fSem
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
   iintro Hmg Htok Hlf HQ
-  rw [guardDrop_int_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+  rw [guardDrop_int_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_guard_drop_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False))
     .int mid mgid n
   dsimp only [toSymbolicTy, toDataVal] at h1
   ihave H1 := h1 $$ %(dataValHasTy_int n) Hmg Htok Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %_ ⟨Hmod', Hlf'⟩
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod' Hlf'
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %_ ⟨Hmod', Hlf'⟩
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmod' Hlf'
 
 private theorem wrapReturnDataNested_guardDerefMut_int_eq
     (x : LLBCSharp.eraseTy (toSymbolicTy .int))
@@ -479,7 +510,7 @@ private theorem wp_guardDerefMut_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (mid mgid : Nat) (n : Int)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half (.lit (.int n)) -∗
       (∀ (x_cur : Int) (b_main b_pipe b_zero : LLBCSharp.BackClosure SpecE),
@@ -490,7 +521,7 @@ private theorem wp_guardDerefMut_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
           wpWith MSpec M Φ_panic (b_main [.lit (.int x_new)]) P) -∗
         (∀ P, P [] -∗ wpWith MSpec M Φ_panic (b_pipe []) P) -∗
         (∀ P, P [] -∗ wpWith MSpec M Φ_panic (b_zero []) P) -∗
-        Q (.lit (.int x_cur), [b_main, b_pipe, b_zero])) -∗
+        Q (.inl (.lit (.int x_cur), [b_main, b_pipe, b_zero]))) -∗
       wpWith MSpec M Φ_panic
         ((guardDerefMutExternOf .int rfl "guard_deref_mut" rfl (fun _ => rfl)).fSem
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q := by
@@ -499,7 +530,7 @@ private theorem wp_guardDerefMut_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
       (guardDerefMutExternOf .int rfl "guard_deref_mut" rfl (fun _ => rfl)).fSem
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))] =
         ITree.bind (guardDerefMutFnOf .int rfl "guard_deref_mut" rfl (fun _ => rfl) (mid, mgid)) fun res =>
-          .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf .int "guard_deref_mut").toSymbolicStub res) := rfl
+          .ret (.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf .int "guard_deref_mut").toSymbolicStub res)) := rfl
   rw [hsem_unfold]
   dsimp only [guardDerefMutFnOf]
   have hcore_eq :
@@ -508,12 +539,12 @@ private theorem wp_guardDerefMut_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
               (eraseReturnNested_guardDerefMut .int rfl rfl (fun _ => rfl) "guard_deref_mut").symm)
             (guardDerefMutCore .int (mid, mgid)))
           (fun res =>
-            .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf .int "guard_deref_mut").toSymbolicStub res)) =
+            .ret (Sum.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf .int "guard_deref_mut").toSymbolicStub res) : FnOutcome SpecE)) =
         ITree.bind (guardDerefMutCore .int (mid, mgid)) (fun res =>
-          .ret (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf .int "guard_deref_mut").toSymbolicStub
-            (cast (eraseReturnNested_guardDerefMut .int rfl rfl (fun _ => rfl) "guard_deref_mut").symm res))) := by
+          .ret (Sum.inl (LLBCSharp.wrapReturnDataNested (guardDerefMutSigOf .int "guard_deref_mut").toSymbolicStub
+            (cast (eraseReturnNested_guardDerefMut .int rfl rfl (fun _ => rfl) "guard_deref_mut").symm res)) : FnOutcome SpecE)) := by
     have hgen : ∀ (A B : Type) (h : A = B) (t : ITree (BaseE ⊕ₑ SpecE) B)
-        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnRetData SpecE)),
+        (f : A → ITree (BaseE ⊕ₑ SpecE) (FnOutcome SpecE)),
         ITree.bind (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h.symm) t) f =
           ITree.bind t (fun r => f (cast h.symm r)) := by
       intro A B h t f; subst h; rfl
@@ -577,197 +608,166 @@ private abbrev mutexIntNormTy : LLBC.Ty := .adt mutexIntNormAdt
 private theorem mutex3New_cellInt_fSem_eq (cid : Nat) (name : String) :
     (mutex3NewExternOf cellIntNormTy name).toNested.fSem [.adt "Cell" (.nat cid)] =
       ITree.bind (SpecE.call "mutex3" "new" [.adt "Cell" (.nat cid)]
-        (.data (.adt "Mutex" .nat)) (some (1, .bot cellIntNormTy)))
-        (fun mid => ITree.ret (.adt "Mutex" (.nat mid), [])) := rfl
+        (.data (.adt "Mutex" .nat)) (some (1, .bot cellIntNormTy))).catchUnwind
+        (fun
+          | .inl mid => ITree.ret (.inl (.adt "Mutex" (.nat mid), []))
+          | .inr ()  => ITree.ret (.inr [])) := by
+  dsimp only [mutex3NewExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexNewSigOf cellIntNormTy name).toSymbolicStub) (args := cid)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3New_cellInt_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (cid : Nat) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       (∀ mid : Nat,
         mutex3Model mid (1 : _root_.Iris.Qp).half (.adt "Cell" (.nat cid), 0) -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-        Q (.adt "Mutex" (.nat mid), [])) -∗
+        Q (.inl (.adt "Mutex" (.nat mid), []))) -∗
       wpWith MSpec M Φ_panic
         ((mutex3NewExternOf cellIntNormTy name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
   iintro HQ
-  rw [mutex3New_cellInt_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_mutex3_new_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+  rw [mutex3New_cellInt_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_mutex3_new_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False))
     cellIntNormTy cid
   dsimp only [toSymbolicTy, toDataVal, toModelVal] at h1
   rw [show LLBCSharp.DataVal.adt cellIntNormAdt.name (toModelVal cellIntNormAdt.model cid) =
     .adt "Cell" (.nat cid) from rfl] at h1
   ihave H1 := h1 $$ %(dataValHasTy_cellInt cid)
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %mid ⟨Hmod, Hlf⟩
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod Hlf
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %mid ⟨Hmod, Hlf⟩
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmod Hlf
 
 private theorem mutex3IntoInner_cellInt_fSem_eq (mid : Nat) (name : String) :
     (mutex3IntoInnerExternOf cellIntNormTy name).toNested.fSem [.adt "Mutex" (.nat mid)] =
       ITree.bind (ITree.bind (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)]
         (.data (.adt "Cell" .nat)) (some (1, .bot cellIntNormTy)))
-        (fun z => .ret (dataToEraseTy (toSymbolicTy cellIntNormTy) z)))
-        (fun res => ITree.ret (.adt "Cell" (.nat res), [])) := rfl
+        (fun z => .ret (dataToEraseTy (toSymbolicTy cellIntNormTy) z))).catchUnwind
+        (fun
+          | .inl res => ITree.ret (.inl (.adt "Cell" (.nat res), []))
+          | .inr ()  => ITree.ret (.inr [])) := by
+  dsimp only [mutex3IntoInnerExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexIntoInnerSigOf cellIntNormTy name).toSymbolicStub) (args := mid)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3IntoInner_cellInt_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (mid cid : Nat) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       mutex3Model mid (1 : _root_.Iris.Qp).half (.adt "Cell" (.nat cid), 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-      Q (.adt "Cell" (.nat cid), []) -∗
+      Q (.inl (.adt "Cell" (.nat cid), [])) -∗
       wpWith MSpec M Φ_panic
         ((mutex3IntoInnerExternOf cellIntNormTy name).toNested.fSem [.adt "Mutex" (.nat mid)]) Q := by
   iintro Hmod Hlf HQ
-  rw [mutex3IntoInner_cellInt_fSem_eq, wpWith_bind_eq, wpWith_bind_eq]
+  rw [mutex3IntoInner_cellInt_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq, wpWith_bind_eq]
   have h1 := wp_mutex3_into_inner_unlocked_trigger (hlc := hlc) (GF := GF) hm
-    (M := M) (Φ_panic := Φ_panic) cellIntNormTy mid (.adt "Cell" (.nat cid))
+    (M := M) (Φ_panic := iprop(False)) cellIntNormTy mid (.adt "Cell" (.nat cid))
   dsimp only [toSymbolicTy, eraseTyData] at h1
   rw [show LLBCSharp.DataTy.adt cellIntNormAdt.name cellIntNormAdt.model = .adt "Cell" .nat from rfl] at h1
   ihave H1 := h1 $$ %(dataValHasTy_cellInt cid) Hmod Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z %hz
-  have hdv : dataToEraseTy (toSymbolicTy cellIntNormTy) z = cid := by
-    have hz' : toDataValD (eraseTyData (toSymbolicTy cellIntNormTy)) z = .adt "Cell" (.nat cid) := hz
-    simp only [toSymbolicTy, eraseTyData, toDataValD] at hz'
-    injection hz' with _ hm; injection hm
-  rw [hdv]
-  itree_steps
-  iexact HQ
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %z %hz
+    have hdv : dataToEraseTy (toSymbolicTy cellIntNormTy) z = cid := by
+      have hz' : toDataValD (eraseTyData (toSymbolicTy cellIntNormTy)) z = .adt "Cell" (.nat cid) := hz
+      simp only [toSymbolicTy, eraseTyData, toDataValD] at hz'
+      injection hz' with _ hm; injection hm
+    rw [hdv]
+    itree_steps
+    iexact HQ
 
 private theorem mutex3New_mutexInt_fSem_eq (innerMid : Nat) (name : String) :
     (mutex3NewExternOf mutexIntNormTy name).toNested.fSem [.adt "Mutex" (.nat innerMid)] =
       ITree.bind (SpecE.call "mutex3" "new" [.adt "Mutex" (.nat innerMid)]
-        (.data (.adt "Mutex" .nat)) (some (1, .bot mutexIntNormTy)))
-        (fun mid => ITree.ret (.adt "Mutex" (.nat mid), [])) := rfl
+        (.data (.adt "Mutex" .nat)) (some (1, .bot mutexIntNormTy))).catchUnwind
+        (fun
+          | .inl mid => ITree.ret (.inl (.adt "Mutex" (.nat mid), []))
+          | .inr ()  => ITree.ret (.inr [])) := by
+  dsimp only [mutex3NewExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexNewSigOf mutexIntNormTy name).toSymbolicStub) (args := innerMid)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3New_mutexInt_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (innerMid : Nat) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       (∀ mid : Nat,
         mutex3Model mid (1 : _root_.Iris.Qp).half (.adt "Mutex" (.nat innerMid), 0) -∗
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-        Q (.adt "Mutex" (.nat mid), [])) -∗
+        Q (.inl (.adt "Mutex" (.nat mid), []))) -∗
       wpWith MSpec M Φ_panic
         ((mutex3NewExternOf mutexIntNormTy name).toNested.fSem [.adt "Mutex" (.nat innerMid)]) Q := by
   iintro HQ
-  rw [mutex3New_mutexInt_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_mutex3_new_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := Φ_panic)
+  rw [mutex3New_mutexInt_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq]
+  have h1 := wp_mutex3_new_trigger (hlc := hlc) (GF := GF) hm (M := M) (Φ_panic := iprop(False))
     mutexIntNormTy innerMid
   dsimp only [toSymbolicTy, toDataVal, toModelVal] at h1
   rw [show LLBCSharp.DataVal.adt mutexIntNormAdt.name (toModelVal mutexIntNormAdt.model innerMid) =
     .adt "Mutex" (.nat innerMid) from rfl] at h1
   ihave H1 := h1 $$ %(dataValHasTy_mutexInt innerMid)
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %mid ⟨Hmod, Hlf⟩
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod Hlf
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %mid ⟨Hmod, Hlf⟩
+    rw [wpWith_ret]; imodintro
+    iapply HQ $$ Hmod Hlf
 
 private theorem mutex3IntoInner_mutexInt_fSem_eq (mid : Nat) (name : String) :
     (mutex3IntoInnerExternOf mutexIntNormTy name).toNested.fSem [.adt "Mutex" (.nat mid)] =
       ITree.bind (ITree.bind (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)]
         (.data (.adt "Mutex" .nat)) (some (1, .bot mutexIntNormTy)))
-        (fun z => .ret (dataToEraseTy (toSymbolicTy mutexIntNormTy) z)))
-        (fun res => ITree.ret (.adt "Mutex" (.nat res), [])) := rfl
+        (fun z => .ret (dataToEraseTy (toSymbolicTy mutexIntNormTy) z))).catchUnwind
+        (fun
+          | .inl res => ITree.ret (.inl (.adt "Mutex" (.nat res), []))
+          | .inr ()  => ITree.ret (.inr [])) := by
+  dsimp only [mutex3IntoInnerExternOf, ExternFun.toNested, ExternFun.ofFnLean]
+  erw [wrapFnToSem_toDataTuple (fd := (mutexIntoInnerSigOf mutexIntNormTy name).toSymbolicStub) (args := mid)]
+  rw [ite_eq_right_iff.mpr (fun h => Bool.noConfusion h)]
+  congr 1; funext x; cases x <;> rfl
 
 private theorem wp_mutex3IntoInner_mutexInt_fSem {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
     (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
     (mid innerMid : Nat) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    (Q : LLBCSharp.FnOutcome SpecE → IProp GF) :
     ⊢@{IProp GF}
       mutex3Model mid (1 : _root_.Iris.Qp).half (.adt "Mutex" (.nat innerMid), 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-      Q (.adt "Mutex" (.nat innerMid), []) -∗
+      Q (.inl (.adt "Mutex" (.nat innerMid), [])) -∗
       wpWith MSpec M Φ_panic
         ((mutex3IntoInnerExternOf mutexIntNormTy name).toNested.fSem [.adt "Mutex" (.nat mid)]) Q := by
   iintro Hmod Hlf HQ
-  rw [mutex3IntoInner_mutexInt_fSem_eq, wpWith_bind_eq, wpWith_bind_eq]
+  rw [mutex3IntoInner_mutexInt_fSem_eq, wpWith_bind_eq, wpWith_catchUnwind_eq, wpWith_bind_eq]
   have h1 := wp_mutex3_into_inner_unlocked_trigger (hlc := hlc) (GF := GF) hm
-    (M := M) (Φ_panic := Φ_panic) mutexIntNormTy mid (.adt "Mutex" (.nat innerMid))
+    (M := M) (Φ_panic := iprop(False)) mutexIntNormTy mid (.adt "Mutex" (.nat innerMid))
   dsimp only [toSymbolicTy, eraseTyData] at h1
   rw [show LLBCSharp.DataTy.adt mutexIntNormAdt.name mutexIntNormAdt.model = .adt "Mutex" .nat from rfl] at h1
   ihave H1 := h1 $$ %(dataValHasTy_mutexInt innerMid) Hmod Hlf
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z %hz
-  have hdv : dataToEraseTy (toSymbolicTy mutexIntNormTy) z = innerMid := by
-    have hz' : toDataValD (eraseTyData (toSymbolicTy mutexIntNormTy)) z = .adt "Mutex" (.nat innerMid) := hz
-    simp only [toSymbolicTy, eraseTyData, toDataValD] at hz'
-    injection hz' with _ hm; injection hm
-  rw [hdv]
-  itree_steps
-  iexact HQ
-
-private theorem cellNew_int_fSem_eq (n : Int) (name : String) :
-    (cellNewExternOf .int name).toNested.fSem [.lit (.int n)] =
-      ITree.bind (SpecE.call "cell" "new" [.lit (.int n)]
-        (.data (.adt "Cell" .nat)) (some (1, .bot .int)))
-        (fun cid => ITree.ret (.adt "Cell" (.nat cid), [])) := rfl
-
-private theorem wp_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
-      wpWith MSpec M Φ_panic
-        ((cellNewExternOf .int name).toNested.fSem [.lit (.int n)]) Q := by
-  iintro HQ
-  rw [cellNew_int_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_cell_new_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic) .int n
-  dsimp only [toSymbolicTy, toDataVal] at h1
-  rw [SpecE.call]
-  ihave H1 := h1
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %cid Hmod
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod
-
-private theorem cellIntoInner_int_fSem_eq (cid : Nat) (name : String) :
-    (cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)] =
-      ITree.bind (ITree.bind (SpecE.call "cell" "into_inner" [.adt "Cell" (.nat cid)]
-        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
-        (fun res => ITree.ret (.lit (.int res), [])) := rfl
-
-private theorem wp_cellIntoInner_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (cid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      cellModel cid (.lit (.int n)) -∗
-      Q (.lit (.int n), []) -∗
-      wpWith MSpec M Φ_panic
-        ((cellIntoInnerExternOf .int name).toNested.fSem [.adt "Cell" (.nat cid)]) Q := by
-  iintro Hmod HQ
-  rw [cellIntoInner_int_fSem_eq, wpWith_bind_eq, wpWith_bind_eq]
-  have h1 := wp_cell_into_inner_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
-    .int .int cid n
-  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
-  rw [SpecE.call]
-  ihave H1 := h1 $$ Hmod
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z %hz
-  rw [hz]
-  simp only [dataToEraseTy, ofDataValD, Option.getD]
-  rw [wpWith_ret]; imodintro
-  rw [wpWith_ret]; imodintro
-  iexact HQ
+  iapply (wpWith_wand₂ (MSpecs := MSpec) (M := M)) $$ [] [HQ] H1
+  · iintro %hf; exact False.elim hf
+  · iintro %z %hz
+    have hdv : dataToEraseTy (toSymbolicTy mutexIntNormTy) z = innerMid := by
+      have hz' : toDataValD (eraseTyData (toSymbolicTy mutexIntNormTy)) z = .adt "Mutex" (.nat innerMid) := hz
+      simp only [toSymbolicTy, eraseTyData, toDataValD] at hz'
+      injection hz' with _ hm; injection hm
+    rw [hdv]
+    itree_steps
+    iexact HQ
 
 end ExternFSemWP
 
@@ -788,17 +788,16 @@ private theorem wp_main_id_mutex {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] [CellGpreS GF]
     (γt : LLBC.ThreadId) (f_sem_id : LLBCSharp.FnSem SpecE)
     (hwp_id : ∀ (mid : Nat)
-      (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF),
-      ⊢@{IProp GF} (∀ backs, Q (.adt "Mutex" (.nat mid), backs)) -∗
+      (Q : LLBCSharp.FnOutcome SpecE → IProp GF),
+      ⊢@{IProp GF} (∀ backs, Q (.inl (.adt "Mutex" (.nat mid), backs))) -∗
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_id [.adt "Mutex" (.nat mid)]) Q) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainIdMutexSem (mkTwoFunBaseFnEnv mgIntExterns "id" f_sem_id) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 42)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   step_wp_itree
   -- 1. `mutex_new(42)`
   mg_wp_step_later
@@ -831,9 +830,9 @@ theorem mainIdMutex_adequate
       let instC : CellGpreS MgCellS := (Classical.choice hMC).2
       let lp := mainIdMutexLP f_sem_id
       ∀ [_instBase : LLBC.Iris.LLBCBaseGS .hasLC MgCellS] (γt : LLBC.ThreadId)
-        (mid : Nat) (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp MgCellS),
+        (mid : Nat) (Q : LLBCSharp.FnOutcome SpecE → IProp MgCellS),
         ⊢@{IProp MgCellS}
-          (∀ backs, Q (.adt "Mutex" (.nat mid), backs)) -∗
+          (∀ backs, Q (.inl (.adt "Mutex" (.nat mid), backs))) -∗
           wpWith (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False) (f_sem_id [.adt "Mutex" (.nat mid)]) Q) :
@@ -850,7 +849,7 @@ theorem mainIdMutex_adequate
     f_sem_id (mainIdMutexSem (mkTwoFunBaseFnEnv mgIntExterns "id" f_sem_id))
     (mainIdMutexLP_nodup f_sem_id) mgIntExterns_wf
     (fun fd hfd => by
-      simp only [mkTwoFunLP, List.mem_cons, List.not_mem_nil, or_false] at hfd
+      simp only [mkTwoFunLP, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
       rcases hfd with rfl | rfl
       · exact idMutexIntSafeDecl_wf
       · decide)
@@ -905,19 +904,18 @@ private theorem wp_main_id_mutex_guard {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] [CellGpreS GF]
     (γt : LLBC.ThreadId) (f_sem_id : LLBCSharp.FnSem SpecE)
     (hwp_id : ∀ (mid mgid : Nat)
-      (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF),
-      ⊢@{IProp GF} (∀ backs, Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs)) -∗
+      (Q : LLBCSharp.FnOutcome SpecE → IProp GF),
+      ⊢@{IProp GF} (∀ backs, Q (.inl (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs))) -∗
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_id [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainIdMutexGuardSem (mkTwoFunBaseFnEnv mgIntExterns "id" f_sem_id) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 42)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 42)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainIdMutexGuardSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `mutex_new(10)`
@@ -983,9 +981,9 @@ theorem mainIdMutexGuard_adequate
       let instC : CellGpreS MgCellS := (Classical.choice hMC).2
       let lp := mainIdMutexGuardLP f_sem_id
       ∀ [_instBase : LLBC.Iris.LLBCBaseGS .hasLC MgCellS] (γt : LLBC.ThreadId)
-        (mid mgid : Nat) (Q : LLBCSharp.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp MgCellS),
+        (mid mgid : Nat) (Q : LLBCSharp.FnOutcome SpecE → IProp MgCellS),
         ⊢@{IProp MgCellS}
-          (∀ backs, Q (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs)) -∗
+          (∀ backs, Q (.inl (.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), backs))) -∗
           wpWith (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False) (f_sem_id [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]) Q) :
@@ -1002,7 +1000,7 @@ theorem mainIdMutexGuard_adequate
     f_sem_id (mainIdMutexGuardSem (mkTwoFunBaseFnEnv mgIntExterns "id" f_sem_id))
     (mainIdMutexGuardLP_nodup f_sem_id) mgIntExterns_wf
     (fun fd hfd => by
-      simp only [mkTwoFunLP, List.mem_cons, List.not_mem_nil, or_false] at hfd
+      simp only [mkTwoFunLP, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
       rcases hfd with rfl | rfl
       · exact idMutexGuardIntSafeDecl_wf
       · decide)
@@ -1059,22 +1057,22 @@ private theorem wp_main_swap_mutex {hlc : HasLC} {GF : BundledGFunctors}
       ⊢@{IProp GF}
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_swap [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-          (fun r => iprop(
+          (fun r => Sum.casesOn r (fun r => iprop(
             ⌜r.1 = .pair (.adt "Mutex" (.nat mid2)) (.adt "Mutex" (.nat mid1))⌝ ∗
             ∃ back, ⌜r.2 = [back]⌝ ∗
               (∀ (wx wy : Nat),
                 wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
                   (back [.adt "Mutex" (.nat wx), .adt "Mutex" (.nat wy)])
-                  (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy), .adt "Mutex" (.nat wx)]⌝)))))) :
+                  (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy), .adt "Mutex" (.nat wx)]⌝)))))
+            (fun _ => iprop(False)))) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainSwapMutexSem (mkTwoFunBaseFnEnv mgIntExterns "swap" f_sem_swap) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 99)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 99)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainSwapMutexSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `mutex_new(10)`
@@ -1095,8 +1093,11 @@ private theorem wp_main_swap_mutex {hlc : HasLC} {GF : BundledGFunctors}
   ihave Hsw := hwp_swap mid1 mid2
   iapply (wpWith_wand (MSpecs := mgCellMagicSpecs (hlc := hlc) (GF := GF) γt)
     (M := ⊤) (Φ_panic := iprop(False))) $$ [Hmod1 Hlf1 Hmod2 Hlf2] Hsw
-  iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res Hres
+  rcases res with ⟨rv, bs⟩ | pbs
+  rotate_left 1
+  · iexfalso; iexact Hres
+  icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
   dsimp only at hres hbacks
   subst hres; subst hbacks
   step_wp_itree
@@ -1164,14 +1165,15 @@ theorem mainSwapMutex_adequate
           wpWith (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False) (f_sem_swap [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-            (fun r => iprop(
+            (fun r => Sum.casesOn r (fun r => iprop(
               ⌜r.1 = .pair (.adt "Mutex" (.nat mid2)) (.adt "Mutex" (.nat mid1))⌝ ∗
               ∃ back, ⌜r.2 = [back]⌝ ∗
                 (∀ (wx wy : Nat),
                   wpWith (@mgCellMagicSpecs .hasLC MgCellS
                     (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
                     ⊤ iprop(False) (back [.adt "Mutex" (.nat wx), .adt "Mutex" (.nat wy)])
-                    (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy), .adt "Mutex" (.nat wx)]⌝)))))) :
+                    (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy), .adt "Mutex" (.nat wx)]⌝)))))
+              (fun _ => iprop(False)))) :
     let lp := mainSwapMutexLP f_sem_swap
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_mutex" [])
@@ -1230,22 +1232,22 @@ private theorem wp_main_choose_mutex {hlc : HasLC} {GF : BundledGFunctors}
       ⊢@{IProp GF}
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_choose [.lit (.bool true), .adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-          (fun r => iprop(
+          (fun r => Sum.casesOn r (fun r => iprop(
             ⌜r.1 = .adt "Mutex" (.nat mid1)⌝ ∗
             ∃ back, ⌜r.2 = [back]⌝ ∗
               (∀ (w : Nat),
                 wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
                   (back [.adt "Mutex" (.nat w)])
-                  (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat w), .adt "Mutex" (.nat mid2)]⌝)))))) :
+                  (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat w), .adt "Mutex" (.nat mid2)]⌝)))))
+            (fun _ => iprop(False)))) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainChooseMutexSem (mkTwoFunBaseFnEnv mgIntExterns "choose" f_sem_choose) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 77)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 77)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainChooseMutexSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `mutex_new(10)`
@@ -1266,8 +1268,11 @@ private theorem wp_main_choose_mutex {hlc : HasLC} {GF : BundledGFunctors}
   ihave Hch := hwp_choose mid1 mid2
   iapply (wpWith_wand (MSpecs := mgCellMagicSpecs (hlc := hlc) (GF := GF) γt)
     (M := ⊤) (Φ_panic := iprop(False))) $$ [Hmod1 Hlf1 Hmod2 Hlf2] Hch
-  iintro %res ⟨%hres, %back, %hbacks, Hback⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res Hres
+  rcases res with ⟨rv, bs⟩ | pbs
+  rotate_left 1
+  · iexfalso; iexact Hres
+  icases Hres with ⟨%hres, %back, %hbacks, Hback⟩
   dsimp only at hres hbacks
   subst hres; subst hbacks
   step_wp_itree
@@ -1336,14 +1341,15 @@ theorem mainChooseMutex_adequate
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False)
             (f_sem_choose [.lit (.bool true), .adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-            (fun r => iprop(
+            (fun r => Sum.casesOn r (fun r => iprop(
               ⌜r.1 = .adt "Mutex" (.nat mid1)⌝ ∗
               ∃ back, ⌜r.2 = [back]⌝ ∗
                 (∀ (w : Nat),
                   wpWith (@mgCellMagicSpecs .hasLC MgCellS
                     (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
                     ⊤ iprop(False) (back [.adt "Mutex" (.nat w)])
-                    (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat w), .adt "Mutex" (.nat mid2)]⌝)))))) :
+                    (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat w), .adt "Mutex" (.nat mid2)]⌝)))))
+              (fun _ => iprop(False)))) :
     let lp := mainChooseMutexLP f_sem_choose
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_mutex" [])
@@ -1402,7 +1408,7 @@ private theorem wp_main_f_mut2_mutex {hlc : HasLC} {GF : BundledGFunctors}
       ⊢@{IProp GF}
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_fmut2 [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-          (fun r => iprop(
+          (fun r => Sum.casesOn r (fun r => iprop(
             ⌜r.1 = .pair (.adt "Mutex" (.nat mid1)) (.adt "Mutex" (.nat mid2))⌝ ∗
             ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
               (∀ (wx : Nat),
@@ -1412,16 +1418,16 @@ private theorem wp_main_f_mut2_mutex {hlc : HasLC} {GF : BundledGFunctors}
               (∀ (wy : Nat),
                 wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
                   (b₁ [.adt "Mutex" (.nat wy)])
-                  (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy)]⌝)))))) :
+                  (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy)]⌝)))))
+            (fun _ => iprop(False)))) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainFMut2MutexSem (mkTwoFunBaseFnEnv mgIntExterns "f_mut2" f_sem_fmut2) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 20)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 20)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainFMut2MutexSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `mutex_new(10)`
@@ -1442,8 +1448,11 @@ private theorem wp_main_f_mut2_mutex {hlc : HasLC} {GF : BundledGFunctors}
   ihave Hfm := hwp_fmut2 mid1 mid2
   iapply (wpWith_wand (MSpecs := mgCellMagicSpecs (hlc := hlc) (GF := GF) γt)
     (M := ⊤) (Φ_panic := iprop(False))) $$ [Hmod1 Hlf1 Hmod2 Hlf2] Hfm
-  iintro %res ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res Hres
+  rcases res with ⟨rv, bs⟩ | pbs
+  rotate_left 1
+  · iexfalso; iexact Hres
+  icases Hres with ⟨%hres, %b₀, %b₁, %hbacks, Hb₀, Hb₁⟩
   dsimp only at hres hbacks
   subst hres; subst hbacks
   step_wp_itree
@@ -1520,7 +1529,7 @@ theorem mainFMut2Mutex_adequate
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False)
             (f_sem_fmut2 [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-            (fun r => iprop(
+            (fun r => Sum.casesOn r (fun r => iprop(
               ⌜r.1 = .pair (.adt "Mutex" (.nat mid1)) (.adt "Mutex" (.nat mid2))⌝ ∗
               ∃ b₀ b₁, ⌜r.2 = [b₀, b₁]⌝ ∗
                 (∀ (wx : Nat),
@@ -1532,7 +1541,8 @@ theorem mainFMut2Mutex_adequate
                   wpWith (@mgCellMagicSpecs .hasLC MgCellS
                     (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
                     ⊤ iprop(False) (b₁ [.adt "Mutex" (.nat wy)])
-                    (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy)]⌝)))))) :
+                    (fun outs => iprop(⌜outs = [.adt "Mutex" (.nat wy)]⌝)))))
+              (fun _ => iprop(False)))) :
     let lp := mainFMut2MutexLP f_sem_fmut2
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2_mutex" [])
@@ -1602,21 +1612,21 @@ private theorem wp_main_swap_via_guards_int {hlc : HasLC} {GF : BundledGFunctors
         mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false -∗
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_svg [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-          (fun r => iprop(
+          (fun r => Sum.casesOn r (fun r => iprop(
             ⌜r.1 = .lit .unit⌝ ∗
             mutex3Model mid1 (1 : _root_.Iris.Qp).half (.lit (.int v2), 0) ∗
             mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
             mutex3Model mid2 (1 : _root_.Iris.Qp).half (.lit (.int v1), 0) ∗
-            mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))) :
+            mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+            (fun _ => iprop(False)))) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainSwapViaGuardsIntSem (mkTwoFunBaseFnEnv svgIntExterns "swap_via_guards" f_sem_svg) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 10)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 10)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainSwapViaGuardsIntSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `mutex_new(10)`
@@ -1637,8 +1647,11 @@ private theorem wp_main_swap_via_guards_int {hlc : HasLC} {GF : BundledGFunctors
   ihave Hsvg := (hwp_svg mid1 mid2 10 20) $$ Hmod1 Hlf1 Hmod2 Hlf2
   iapply (wpWith_wand (MSpecs := mgCellMagicSpecs (hlc := hlc) (GF := GF) γt)
     (M := ⊤) (Φ_panic := iprop(False))) $$ [] Hsvg
-  iintro %res ⟨%hres, Hmod1', Hlf1', Hmod2', Hlf2'⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res Hres
+  rcases res with ⟨rv, bs⟩ | pbs
+  rotate_left 1
+  · iexfalso; iexact Hres
+  icases Hres with ⟨%hres, Hmod1', Hlf1', Hmod2', Hlf2'⟩
   dsimp only at hres
   subst hres
   step_wp_itree
@@ -1675,12 +1688,13 @@ theorem mainSwapViaGuardsInt_adequate
           wpWith (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False) (f_sem_svg [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-            (fun r => iprop(
+            (fun r => Sum.casesOn r (fun r => iprop(
               ⌜r.1 = .lit .unit⌝ ∗
               mutex3Model mid1 (1 : _root_.Iris.Qp).half (.lit (.int v2), 0) ∗
               mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
               mutex3Model mid2 (1 : _root_.Iris.Qp).half (.lit (.int v1), 0) ∗
-              mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))) :
+              mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+              (fun _ => iprop(False)))) :
     let lp := mainSwapViaGuardsIntLP f_sem_svg
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_via_guards_int" [])
@@ -1755,34 +1769,34 @@ private theorem wp_main_swap_via_guards_cell {hlc : HasLC} {GF : BundledGFunctor
         mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false -∗
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_svg [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-          (fun r => iprop(
+          (fun r => Sum.casesOn r (fun r => iprop(
             ⌜r.1 = .lit .unit⌝ ∗
             mutex3Model mid1 (1 : _root_.Iris.Qp).half (.adt "Cell" (.nat cid2), 0) ∗
             mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
             mutex3Model mid2 (1 : _root_.Iris.Qp).half (.adt "Cell" (.nat cid1), 0) ∗
-            mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))) :
+            mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+            (fun _ => iprop(False)))) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainSwapViaGuardsCellSem (mkTwoFunBaseFnEnv swapViaGuardsCellExterns "swap_via_guards" f_sem_svg) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 10)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 10)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   let hc := mgCellMagicSpecs_cellMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainSwapViaGuardsCellSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `cell_new(10)`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellNew_int_fSem hc 10 "cell_new")
+  iapply (wpWith_cellNew_int_fSem hc 10 "cell_new")
   iintro %cid1 Hc1
   step_wp_itree
   -- 2. `cell_new(20)`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellNew_int_fSem hc 20 "cell_new")
+  iapply (wpWith_cellNew_int_fSem hc 20 "cell_new")
   iintro %cid2 Hc2
   step_wp_itree
   -- 3. `mutex_new(c1)`
@@ -1803,8 +1817,11 @@ private theorem wp_main_swap_via_guards_cell {hlc : HasLC} {GF : BundledGFunctor
   ihave Hsvg := (hwp_svg mid1 mid2 cid1 cid2) $$ Hmod1 Hlf1 Hmod2 Hlf2
   iapply (wpWith_wand (MSpecs := mgCellMagicSpecs (hlc := hlc) (GF := GF) γt)
     (M := ⊤) (Φ_panic := iprop(False))) $$ [Hc1 Hc2] Hsvg
-  iintro %res ⟨%hres, Hmod1', Hlf1', Hmod2', Hlf2'⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res Hres
+  rcases res with ⟨rv, bs⟩ | pbs
+  rotate_left 1
+  · iexfalso; iexact Hres
+  icases Hres with ⟨%hres, Hmod1', Hlf1', Hmod2', Hlf2'⟩
   dsimp only at hres
   subst hres
   step_wp_itree
@@ -1821,12 +1838,12 @@ private theorem wp_main_swap_via_guards_cell {hlc : HasLC} {GF : BundledGFunctor
   -- 8. `cell_into_inner(c1_out)` -> `20`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellIntoInner_int_fSem hc cid2 20 "cell_into_inner") $$ Hc2
+  iapply (wpWith_cellIntoInner_int_fSem hc cid2 20 "cell_into_inner") $$ Hc2
   step_wp_itree
   -- 9. `cell_into_inner(c2_out)` -> `10`
   mg_wp_step_later
   mg_wp_bind
-  iapply (wp_cellIntoInner_int_fSem hc cid1 10 "cell_into_inner") $$ Hc1
+  iapply (wpWith_cellIntoInner_int_fSem hc cid1 10 "cell_into_inner") $$ Hc1
   step_wp_itree
 
 theorem mainSwapViaGuardsCell_adequate
@@ -1851,12 +1868,13 @@ theorem mainSwapViaGuardsCell_adequate
           wpWith (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False) (f_sem_svg [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-            (fun r => iprop(
+            (fun r => Sum.casesOn r (fun r => iprop(
               ⌜r.1 = .lit .unit⌝ ∗
               mutex3Model mid1 (1 : _root_.Iris.Qp).half (.adt "Cell" (.nat cid2), 0) ∗
               mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
               mutex3Model mid2 (1 : _root_.Iris.Qp).half (.adt "Cell" (.nat cid1), 0) ∗
-              mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))) :
+              mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+              (fun _ => iprop(False)))) :
     let lp := mainSwapViaGuardsCellLP f_sem_svg
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_via_guards_cell" [])
@@ -1935,21 +1953,21 @@ private theorem wp_main_swap_via_guards_mutex {hlc : HasLC} {GF : BundledGFuncto
         mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false -∗
         wpWith (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤ iprop(False)
           (f_sem_svg [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-          (fun r => iprop(
+          (fun r => Sum.casesOn r (fun r => iprop(
             ⌜r.1 = .lit .unit⌝ ∗
             mutex3Model mid1 (1 : _root_.Iris.Qp).half (.adt "Mutex" (.nat in2), 0) ∗
             mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
             mutex3Model mid2 (1 : _root_.Iris.Qp).half (.adt "Mutex" (.nat in1), 0) ∗
-            mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))) :
+            mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+            (fun _ => iprop(False)))) :
     ⊢@{IProp GF}
       wp (mgCellMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
         (mainSwapViaGuardsMutexSem (mkTwoFunBaseFnEnv swapViaGuardsMutexExterns "swap_via_guards" f_sem_svg) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 10)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 10)) (fun _ => False)⌝)) := by
   let hm := mgCellMagicSpecs_mutexGuardMagicSpecsIn (hlc := hlc) (GF := GF) γt
   istart
-  unfold LeanDev.ITree.Iris.wp
   unfold mainSwapViaGuardsMutexSem
-  conv => arg 2; arg 4; congr; · whnf
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree
   -- 1. `mutex_new_int(10)`
@@ -1982,8 +2000,11 @@ private theorem wp_main_swap_via_guards_mutex {hlc : HasLC} {GF : BundledGFuncto
   ihave Hsvg := (hwp_svg mid1 mid2 in1 in2) $$ Hmod1 Hlf1 Hmod2 Hlf2
   iapply (wpWith_wand (MSpecs := mgCellMagicSpecs (hlc := hlc) (GF := GF) γt)
     (M := ⊤) (Φ_panic := iprop(False))) $$ [Hin1 HlfIn1 Hin2 HlfIn2] Hsvg
-  iintro %res ⟨%hres, Hmod1', Hlf1', Hmod2', Hlf2'⟩
-  rcases res with ⟨rv, bs⟩
+  iintro %res Hres
+  rcases res with ⟨rv, bs⟩ | pbs
+  rotate_left 1
+  · iexfalso; iexact Hres
+  icases Hres with ⟨%hres, Hmod1', Hlf1', Hmod2', Hlf2'⟩
   dsimp only at hres
   subst hres
   step_wp_itree
@@ -2030,12 +2051,13 @@ theorem mainSwapViaGuardsMutex_adequate
           wpWith (@mgCellMagicSpecs .hasLC MgCellS
             (lpNestedGS lp) (@PL.Iris.PLGS.invGS .hasLC MgCellS _) instMG instC γt)
             ⊤ iprop(False) (f_sem_svg [.adt "Mutex" (.nat mid1), .adt "Mutex" (.nat mid2)])
-            (fun r => iprop(
+            (fun r => Sum.casesOn r (fun r => iprop(
               ⌜r.1 = .lit .unit⌝ ∗
               mutex3Model mid1 (1 : _root_.Iris.Qp).half (.adt "Mutex" (.nat in2), 0) ∗
               mutex3LockFlag mid1 (1 : _root_.Iris.Qp).half false ∗
               mutex3Model mid2 (1 : _root_.Iris.Qp).half (.adt "Mutex" (.nat in1), 0) ∗
-              mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))) :
+              mutex3LockFlag mid2 (1 : _root_.Iris.Qp).half false))
+              (fun _ => iprop(False)))) :
     let lp := mainSwapViaGuardsMutexLP f_sem_svg
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_via_guards_mutex" [])

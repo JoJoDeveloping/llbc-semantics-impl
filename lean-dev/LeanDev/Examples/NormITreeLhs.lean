@@ -44,7 +44,8 @@ private def holeOrFallbackReaderName : Lean.Name :=
 
 private def isITreeStopConst (c : Lean.Name) : Bool :=
   c == ``ITree.bind || c == ``ITree.ret || c == ``ITree.later ||
-  c == ``ITree.panic || c == ``ITree.ub || c == ``ITree.trigger
+  c == ``ITree.unwind || c == ``ITree.abort || c == ``ITree.ub ||
+  c == ``ITree.vis || c == ``ITree.trigger || c == ``ITree.catchUnwind
 
 private def isFSemHead (f : Lean.Expr) : Bool :=
   f.isConstOf externFunNestedFSemName || f.isConstOf externFunFSemName ||
@@ -96,6 +97,7 @@ private partial def isPureMetaTy (ty : Lean.Expr) : Bool :=
   let fn := ty.getAppFn
   let args := ty.getAppArgs
   if fn.isConstOf ``Bool || fn.isConstOf ``Nat ||
+     fn.isConstOf ``Unit || fn.isConstOf ``PUnit ||
      fn.isConstOf ``LLBCSharp.RegionAbs || fn.isConstOf ``LLBCSharp.ProjReleaseLink ||
      fn.isConstOf ``LLBCSharp.DataTy || fn.isConstOf ``LLBC.Ty ||
      fn.isConstOf ``LLBCSharp.SlotKey || fn.isConstOf ``LLBC.RegionVar ||
@@ -103,7 +105,7 @@ private partial def isPureMetaTy (ty : Lean.Expr) : Bool :=
     true
   else if (fn.isConstOf ``List || fn.isConstOf ``Option) && args.size == 1 then
     isPureMetaTy args[0]!
-  else if fn.isConstOf ``Prod && args.size == 2 then
+  else if (fn.isConstOf ``Prod || fn.isConstOf ``Sum) && args.size == 2 then
     isPureMetaTy args[0]! && isPureMetaTy args[1]!
   else if ty.isForall then
     let body := ty.bindingBody!
@@ -146,13 +148,22 @@ private def isSemEnvNormConst (n : Lean.Name) : Bool :=
   n == ``LLBCSharp.applyReorgEndShrLoanITree ||
   n == ``LLBCSharp.applyAssignITree ||
   n == ``LLBCSharp.applyCallSymbolicITree ||
+  n == ``LLBCSharp.applyCallSymbolicDagITree ||
+  n == ``LLBCSharp.applyCallSymbolicWithPanicITree ||
+  n == ``LLBCSharp.applyCallSymbolicDagWithPanicITree ||
+  n == ``LLBCSharp.runCallOkBranch ||
+  n == ``LLBCSharp.runCallDagOkBranch ||
   n == ``LLBCSharp.bindDefaultCallBacks ||
   n == ``LLBCSharp.bindCallBacks ||
   n == ``LLBCSharp.bindCallBacksNestedAux ||
   n == ``LLBCSharp.bindStaticCallBacks ||
   n == ``LLBCSharp.bindCallBacksFor ||
+  n == ``LLBCSharp.bindCallPanicBacksFor ||
+  n == ``LLBCSharp.bindCallPanicBacksNestedAux ||
   n == ``LLBCSharp.bindCallBacksDagAux ||
   n == ``LLBCSharp.bindCallBacksDagFor ||
+  n == ``LLBCSharp.bindCallPanicBacksDagFor ||
+  n == ``LLBCSharp.bindCallPanicBacksDagAux ||
   n == ``LLBCSharp.evalHoleITree ||
   n == ``LLBCSharp.holeUpdateITree ||
   n == ``LLBCSharp.holeToITreeState ||
@@ -428,7 +439,70 @@ private partial def normITreeProofFuel (fuel : Nat) (e : Lean.Expr) : Lean.MetaM
         | none => pure p_lat'
         | some p1 => Lean.Meta.mkEqTrans p1 p_lat'
       return ← wrap { expr := inner, proof? := some p_tot }
+    if (tfn.isConstOf ``ITree.unwind || tfn.isConstOf ``ITree.abort || tfn.isConstOf ``ITree.ub) &&
+       targs.size == 3 then
+      let thm :=
+        if tfn.isConstOf ``ITree.unwind then ``ITree.bind_unwind
+        else if tfn.isConstOf ``ITree.abort then ``ITree.bind_abort
+        else ``ITree.bind_ub
+      if let some (p_b, rhs) ← (try
+          let p ← Lean.Meta.mkAppOptM thm #[some targs[0]!, some targs[1]!, some targs[2]!, some args[2]!, some k]
+          match (← Lean.Meta.inferType p).eq? with
+          | some (_, _, rhs) => pure (some (p, rhs))
+          | none => pure none
+        catch _ => pure none) then
+        let p_tot ← match p_step1? with
+          | none => pure p_b
+          | some p1 => Lean.Meta.mkEqTrans p1 p_b
+        return ← wrap { expr := rhs, proof? := some p_tot }
     return ← wrap { expr := Lean.mkAppN fn ((args.set! 3 t').set! 4 k), proof? := p_step1? }
+  if fn.isConstOf ``ITree.catchUnwind && args.size == 3 then
+    let t := args[2]!
+    let rt ← normITreeProofFuel fuel' t
+    let t' := rt.expr
+    let cuHead := Lean.mkAppN fn (args.extract 0 2)
+    let p_step1? ← match rt.proof? with
+      | none => pure none
+      | some pt => some <$> Lean.Meta.mkCongrArg cuHead pt
+    let tfn := t'.getAppFn
+    let targs := t'.getAppArgs
+    if tfn.isConstOf ``ITree.ret && targs.size == 3 then
+      let p_cu ← Lean.Meta.mkAppOptM ``ITree.catchUnwind_ret #[some args[0]!, some args[1]!, some targs[2]!]
+      if let some (_, _, rhs) := (← Lean.Meta.inferType p_cu).eq? then
+        let p_tot ← match p_step1? with
+          | none => pure p_cu
+          | some p1 => Lean.Meta.mkEqTrans p1 p_cu
+        return ← wrap { expr := rhs, proof? := some p_tot }
+    if tfn.isConstOf ``ITree.later && targs.size == 3 then
+      let p_lat ← Lean.Meta.mkAppOptM ``ITree.catchUnwind_later #[some args[0]!, some args[1]!, some targs[2]!]
+      let nextCu := Lean.mkApp cuHead targs[2]!
+      let rn ← normITreeProofFuel fuel' nextCu
+      let latHead := Lean.mkAppN tfn (targs.extract 0 2)
+      let inner := Lean.mkApp latHead rn.expr
+      let p_lat' ← match rn.proof? with
+        | none => pure p_lat
+        | some pn => Lean.Meta.mkEqTrans p_lat (← Lean.Meta.mkCongrArg latHead pn)
+      let p_tot ← match p_step1? with
+        | none => pure p_lat'
+        | some p1 => Lean.Meta.mkEqTrans p1 p_lat'
+      return ← wrap { expr := inner, proof? := some p_tot }
+    if (tfn.isConstOf ``ITree.unwind || tfn.isConstOf ``ITree.abort || tfn.isConstOf ``ITree.ub) &&
+       targs.size == 3 then
+      let thm :=
+        if tfn.isConstOf ``ITree.unwind then ``ITree.catchUnwind_unwind
+        else if tfn.isConstOf ``ITree.abort then ``ITree.catchUnwind_abort
+        else ``ITree.catchUnwind_ub
+      if let some (p_cu, rhs) ← (try
+          let p ← Lean.Meta.mkAppOptM thm #[some args[0]!, some args[1]!]
+          match (← Lean.Meta.inferType p).eq? with
+          | some (_, _, rhs) => pure (some (p, rhs))
+          | none => pure none
+        catch _ => pure none) then
+        let p_tot ← match p_step1? with
+          | none => pure p_cu
+          | some p1 => Lean.Meta.mkEqTrans p1 p_cu
+        return ← wrap { expr := rhs, proof? := some p_tot }
+    return ← wrap { expr := Lean.mkApp cuHead t', proof? := p_step1? }
   if fn.isFVar || isFSemHead fn then
     let mut changed := false
     let mut newArgs := args
@@ -445,24 +519,32 @@ private partial def normITreeProofFuel (fuel : Nat) (e : Lean.Expr) : Lean.MetaM
     return ← wrap { expr := e₁ }
   return ← wrap { expr := e₁ }
 
-/-- Head-only `ITree` normalizer stopping at `ITree.{bind,ret,later,panic,ub,trigger}`,
+/-- Head-only `ITree` normalizer stopping at `ITree.{bind,ret,later,unwind,abort,ub,vis,trigger,catchUnwind}`,
     FVars, and `ExternFun{,Nested}.fSem` heads. -/
 elab "norm_itree_lhs" : conv => do
   let lhs ← Lean.Elab.Tactic.Conv.getLhs
+  let rawTy ← Lean.Meta.inferType lhs
+  let lhsTy ← Lean.Meta.whnf rawTy
+  unless rawTy.isAppOf ``ITree || lhsTy.isAppOf ``CoInd do
+    throwError "norm_itree_lhs: expected ITree expression, got type {rawTy}"
   let lhs0 ← reducePureClosedMeta lhs
   let res ← normITreeProofFuel 400 lhs0
   let expr' ← reducePureClosedMeta res.expr
   Lean.Elab.Tactic.Conv.applySimpResult { expr := expr', proof? := res.proof? }
 
-/-- Normalize the `ITree` argument of any `wpWith` / `wp` / `wpPure` goal via
-    `norm_itree_lhs` and discharge `.ret` / `.panic` / `.ub` leaves when possible. -/
+/-- Normalize the `ITree` argument of any `wpWithAbort` / `wpWithFail` / `wpWith` / `wp` /
+    `wpM*` / `wpPure*` goal via `norm_itree_lhs` and discharge leaf goals when possible. -/
 macro "step_wp_itree" : tactic =>
   `(tactic|
     ((first
+       | (conv => arg 2; arg 5; norm_itree_lhs)
+       | (conv => arg 1; arg 5; norm_itree_lhs)
        | (conv => arg 2; arg 4; norm_itree_lhs)
        | (conv => arg 1; arg 4; norm_itree_lhs)
        | (conv => arg 2; arg 3; norm_itree_lhs)
-       | (conv => arg 1; arg 3; norm_itree_lhs));
+       | (conv => arg 1; arg 3; norm_itree_lhs)
+       | (conv => arg 2; arg 2; norm_itree_lhs)
+       | (conv => arg 1; arg 2; norm_itree_lhs));
      try wp_val))
 
 section SmokeTests
@@ -472,6 +554,16 @@ private theorem smoke_bind_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen 
     ⊢@{IProp GF}
       wpWith MSpec ⊤ iprop(False)
         (ITree.bind (ITree.ret n) fun k => ITree.ret (k + 1))
+        (fun r => iprop(⌜r = n + 1⌝)) := by
+  step_wp_itree
+
+private theorem smoke_catchUnwind_wpWithFail {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (MSpec : MagicSpecs GF EmptyE) (n : Nat) :
+    ⊢@{IProp GF}
+      wpWithFail MSpec ⊤ FailPost.none
+        (ITree.bind (ITree.ret n : ITree (BaseE ⊕ₑ EmptyE) Nat).catchUnwind fun
+          | .inl k => ITree.ret (k + 1)
+          | .inr () => ITree.ub)
         (fun r => iprop(⌜r = n + 1⌝)) := by
   step_wp_itree
 
@@ -489,7 +581,7 @@ private theorem smoke_merge_abs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen
           (fun ρ' =>
             match ρ'.getVar (.prog "ret") with
             | some dv => ITree.ret dv
-            | none => ITree.panic)
+            | none => ITree.ub)
           ρ)
         (fun r => iprop(⌜r = v⌝)) := by
   intro A0 A1 Am ρ
@@ -505,8 +597,8 @@ private theorem smoke_two_discr_proof {hlc : HasLC} {GF : BundledGFunctors} [Inv
          | some ρ₁, some ρ₂ =>
            match ρ₁.getVar (.prog "ret"), ρ₂.getVar (.prog "ret") with
            | some dv₁, some _ => ITree.ret dv₁
-           | _, _ => ITree.panic
-         | _, _ => ITree.panic)
+           | _, _ => ITree.ub
+         | _, _ => ITree.ub)
         (fun r => iprop(⌜r = v⌝)) := by
   intro ρ
   step_wp_itree

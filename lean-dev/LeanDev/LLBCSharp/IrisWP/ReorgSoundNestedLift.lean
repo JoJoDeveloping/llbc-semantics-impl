@@ -382,11 +382,11 @@ theorem InterpAbsNested.move_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPset}
     · iframe Hshr' Hraw'
     iapply Hrel $$ %hp %(ℓ :: ls_in'.erase ℓ) %hnc Hshr Hraw Hpsh Hpsi Hpend_s Hch_s HexShr_in
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in' ⟨%hlen, %hnodup', %hcov'⟩
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in' ⟨%hlen, %hnodup', %hcov'⟩
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShr_in Hshr' Hraw' Hpsh Hpsi
     icases (hmerge_step ls_in' hnodup' hcov') $$ [Hshr' Hraw'] with ⟨%hnc, Hshr, Hraw⟩
     · iframe Hshr' Hraw'
-    iapply Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %(ℓ :: ls_in'.erase ℓ) %⟨hlen, hnc.1, hnc.2⟩
+    iapply Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %(ℓ :: ls_in'.erase ℓ) %⟨hlen, hnc.1, hnc.2⟩
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShr_in Hshr Hraw Hpsh Hpsi
 
 theorem OwnAbsEntryNested.move_req_to_rawHeld {γt : LLBC.ThreadId} {M : CoPset}
@@ -526,7 +526,7 @@ theorem InterpAbsNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     iframe Hpso Hpend_so Hch_so HexShr_out
     iapply Hshr_out_S; iapply Hshr_out_L $$ Hshr_out
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in' ⟨%hlen, %hnd', %hcov'⟩
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in' ⟨%hlen, %hnd', %hcov'⟩
       Hwp Hmut' Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShr_in Hshr' Hraw Hpsh Hpsi
     have Hmut_c :
         absMutLoanInputsNested (GF := GF) γt L' (regionAbsLoanMutTys A)
@@ -537,7 +537,7 @@ theorem InterpAbsNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     ihave Hmut := Hmut_c $$ Hmut'
     ihave Hpre_step := Hpre $$ %ls_in' %⟨hnd', hcov'⟩ Hshr'
     imod Hpre_step with ⟨%ls_in, ⟨%hnd, %hcov⟩, Hshr⟩
-    ihave Hvs_step := Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen, hnd, hcov⟩
+    ihave Hvs_step := Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %⟨hlen, hnd, hcov⟩
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShr_in Hshr Hraw Hpsh Hpsi
     imod Hvs_step with
       ⟨%allOuts, %ls_out, %hout, HΨ, Hout, Hpout, Hpend_out, HresLoan, Hrem, Hch_so, Hshr_out, Hpso, Hextra, HexShr_out⟩
@@ -800,11 +800,11 @@ private theorem InterpAbsNested.of_symRel_core {γt : LLBC.ThreadId} {M : CoPset
     iframe Hshr_out Hpend_so Hch_so HexShr_out
     iapply hpso $$ Hpso
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in %hpre
       Hwp Hmut Hpmut' Hpend Hch Hch_s Hpm Hres HexIn HexShr_in Hshr Hraw Hpsh Hpsi'
     ihave Hpmut0 := hpmi ((allIns.drop A.numLoansMut).take A.projLoansData.length) $$ Hpmut'
     ihave Hpsi0 := hpsi $$ Hpsi'
-    imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
+    imod Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %hpre
       Hwp Hmut Hpmut0 Hpend Hch Hch_s Hpm Hres HexIn HexShr_in Hshr Hraw Hpsh Hpsi0 with
       ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, Hch_so, Hshr_out, Hpso, Hextra, HexShr_out⟩
     imodintro; iexists allOuts, ls_out; isplitl []; · ipureintro; exact hout
@@ -3240,7 +3240,8 @@ theorem reorg_expandPair_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     {m : SymMode} {Ω Ω' : State} {ρ : SemEnv Eff}
     {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF}
+    {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hlook : Ω.lookup h = some (.sym σ (.pair τ₀ τ₁)))
@@ -3248,10 +3249,10 @@ theorem reorg_expandPair_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hupd : Ω.update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) = some Ω')
     (huniq : h.UniqueAbsIn Ω) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgExpandPairITree Ω h σ₀ σ₁ k ρ) Φ ={M}=∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgExpandPairITree Ω h σ₀ σ₁ k ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
   have hsym_σ := hwf.symWT σ (.pair τ₀ τ₁)
     (stateContainsSymWithTy_of_lookup hlook (by simp [valContainsSymWithTy]))
   obtain ⟨hv, hρ_σ, hwt⟩ := hsym_σ
@@ -3264,8 +3265,8 @@ theorem reorg_expandPair_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     have hfρ := holeToITreeState_eq_ret hf_h hrd
     iintro Hframe Hwp
     irevert Hwp
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [wpWith_applyReorgExpandPairITree _ M Φ_panic Ω h σ₀ σ₁ k ρ hf_h hfρ]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [wpWithFail_applyReorgExpandPairITree _ M Φ_fail Ω h σ₀ σ₁ k ρ hf_h hfρ]
     iintro Hwp
     cases hia : h.insideAbs with
     | true =>

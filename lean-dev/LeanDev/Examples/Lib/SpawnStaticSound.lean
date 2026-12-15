@@ -199,8 +199,8 @@ theorem spawnDetachedStatic_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
     irevert Hwp
     rw [hhv_eq]
     dsimp only [ExternFun.toNested_fSem, spawnDetachedExtern, spawnDetachedSem,
-      LeanDev.ITree.Iris.wpMWith]
-    erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+      LeanDev.ITree.Iris.wpMWithFail]
+    erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
     iintro Hwp
     ihave Hspec := (hspawn γt
       (SpecCall.mk "spawn" "detached" [.adt cbName .unit, hv_env] none (.data .unit))
@@ -242,7 +242,7 @@ theorem spawnDetachedStatic_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
     · iapply (shrTokMatch_send hsync_leaves hshr)
       iexact Htoks
     irevert Hwp_ret
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro HΨ
     imod HΨ
     imodintro
@@ -285,7 +285,7 @@ theorem spawnDetachedStatic_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
           arg_hvs := [hv_env]
           shrArgs := i.shrArgs
           hlen_pls := by rw [hcb_params]; rfl
-          Φ_panic := iprop(True)
+          Φ_fail := FailPost.unwindOnly iprop(True)
           Ψ_itree := fun _ => iprop(True) }
       have hcb_flat : cb_fd.isStage1aFlatSig = Bool.true := by
         simp [LLBCSharp.FunDecl.isStage1aFlatSig, LLBCSharp.nestedInnerRegionsDagOf,
@@ -321,7 +321,11 @@ theorem spawnDetachedStatic_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
             · iexact Hown_env_c
           · iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
         isplitl [Htoks_c]; · iexact Htoks_c
-        · iintro !>; iexact Hchild_it_c
+        · iintro !>
+          irevert Hchild_it_c
+          dsimp only [wpMWithFail, wpWithFail, FailPost.unwindOnly, wpWith]
+          iintro Hchild_it_c
+          iexact Hchild_it_c
       irevert Hcb_call
       dsimp only [LLBCSharp.IrisWP.funSpecFnNested, LLBCSharp.IrisWP.funSpecArgsNested, idx_cb]
       iintro Hcb_call

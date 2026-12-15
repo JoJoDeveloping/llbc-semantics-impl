@@ -3646,6 +3646,7 @@ def ReorgGen.noAbsEndOrSplitExpandFanout {tps : List TyParamDecl} :
   | _, _, .splitPendingMutBorrow ..
   | _, _, .dropStaticMut ..
   | _, _, .dropStaticLoanMut ..
+  | _, _, .dropStaticLoanShr ..
   | _, _, .freezeStatic ..
   | _, _, .clearStaticAbs .. => False
 
@@ -3669,6 +3670,7 @@ def ReorgGen.validForConcreteExpandFanout {tps : List TyParamDecl}
   | _, _, .splitPendingMutBorrow ..
   | _, _, .dropStaticMut ..
   | _, _, .dropStaticLoanMut ..
+  | _, _, .dropStaticLoanShr ..
   | _, _, .freezeStatic ..
   | _, _, .clearStaticAbs .. => True
 
@@ -3693,6 +3695,7 @@ def lowerReorgGenContExpandFanout {E : Effect} {R : Type} (loanOf : PathLoanFn) 
   | _, _, .splitPendingMutBorrow ..
   | _, _, .dropStaticMut ..
   | _, _, .dropStaticLoanMut ..
+  | _, _, .dropStaticLoanShr ..
   | _, _, .freezeStatic ..
   | _, _, .clearStaticAbs .. => fun k => k
 
@@ -3723,6 +3726,7 @@ theorem reorgGen_erasedAbsEmptyVals_ef (tps : List TyParamDecl) (θ : TySubst) :
   | _, _, .splitPendingMutBorrow .., hn, _, _
   | _, _, .dropStaticMut .., hn, _, _
   | _, _, .dropStaticLoanMut .., hn, _, _
+  | _, _, .dropStaticLoanShr .., hn, _, _
   | _, _, .freezeStatic .., hn, _, _
   | _, _, .clearStaticAbs .., hn, _, _ => by cases hn
 where
@@ -3743,6 +3747,7 @@ where
     | _, _, .splitPendingMutBorrow .., hn, _, _
     | _, _, .dropStaticMut .., hn, _, _
     | _, _, .dropStaticLoanMut .., hn, _, _
+    | _, _, .dropStaticLoanShr .., hn, _, _
     | _, _, .freezeStatic .., hn, _, _
     | _, _, .clearStaticAbs .., hn, _, _ => by cases hn
 
@@ -3970,6 +3975,7 @@ theorem reorgGen_subst_itree_expandFanout {E : Effect} {R : Type}
   | _, _, .splitPendingMutBorrow .., hn, _, _, _, _
   | _, _, .dropStaticMut .., hn, _, _, _, _
   | _, _, .dropStaticLoanMut .., hn, _, _, _, _
+  | _, _, .dropStaticLoanShr .., hn, _, _, _, _
   | _, _, .freezeStatic .., hn, _, _, _, _
   | _, _, .clearStaticAbs .., hn, _, _, _, _ => by cases hn
 
@@ -3983,7 +3989,7 @@ def holeOrFallbackReaderITreeEF {E : Effect} (Ω : LLBCSharp.State) (h : LLBCSha
   | none =>
     match v with
     | .bot τ => fun _ => .ret (LLBCSharp.defaultDataVal τ)
-    | _ => fun _ => ITree.panic
+    | _ => fun _ => ITree.ub
 
 private theorem holeToITreeState_eq_none_of_lookup_notInAbs_ef {E : Effect} {Ω : LLBCSharp.State}
     {h : LLBCSharp.Hole} {v : LLBCSharp.Val}
@@ -4250,10 +4256,10 @@ def synthExpandSymBValToAbsITree {E : Effect} {R : Type} (loanOf : PathLoanFn) (
     List Bool → Nat → LLBCSharp.Ty → LLBCSharp.ContITree E R → LLBCSharp.ContITree E R
   | path, idx, .pair τ₀ τ₁, k =>
     let k₁ := synthExpandSymBValToAbsITree loanOf symOf aid σ
-      (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.panic))
+      (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.ub))
       (path ++ [true]) (idx + (tyRefMutRegionsEF τ₀).length) τ₁ k
     synthExpandSymBValToAbsITree loanOf symOf aid σ
-      (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.panic))
+      (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.ub))
       (path ++ [false]) idx τ₀ k₁
   | path, idx, .refMut _ τ_in, k =>
     LLBCSharp.synthesizeToAbsMutBorrowITree m_u (.sym (symOf σ path) τ_in) []
@@ -4501,6 +4507,8 @@ def StateRelGen.noMergeExpandFanout {tps : List TyParamDecl} :
   | _, _, .dropStaticMut .. => False
   | _, _, .dropStaticLoanMut .. => False
   | _, _, .dropStaticShr .. => False
+  | _, _, .dropStaticLoanShr .. => False
+  | _, _, .clearStaticAbs .. => False
   | _, _, .introEmptyAbs .. => False
 
 /-- Predicate selecting `ToAbsGen` derivations without `.symB` nodes. -/
@@ -4827,15 +4835,15 @@ def synthToAbsGenITreeNoSymBEF {E : Effect} {R : Type}
   | _, _, .plain absId .., k => fun ρ => k (ρ.setBack (fanoutAbsId absId 0) (fun _ => .ret []))
   | _, _, .sumLeft h, k =>
     synthToAbsGenITreeNoSymBEF loanOf symOf tps θ
-      (fun ρ => ITree.bind (m_u ρ) (fun | .inl dv' => .ret dv' | _ => ITree.panic)) h k
+      (fun ρ => ITree.bind (m_u ρ) (fun | .inl dv' => .ret dv' | _ => ITree.ub)) h k
   | _, _, .sumRight h, k =>
     synthToAbsGenITreeNoSymBEF loanOf symOf tps θ
-      (fun ρ => ITree.bind (m_u ρ) (fun | .inr dv' => .ret dv' | _ => ITree.panic)) h k
+      (fun ρ => ITree.bind (m_u ρ) (fun | .inr dv' => .ret dv' | _ => ITree.ub)) h k
   | _, _, .pair h₀ h₁ _, k =>
     let k_r := synthToAbsGenITreeNoSymBEF loanOf symOf tps θ
-      (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.panic)) h₁ k
+      (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.ub)) h₁ k
     synthToAbsGenITreeNoSymBEF loanOf symOf tps θ
-      (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.panic)) h₀ k_r
+      (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.ub)) h₀ k_r
   | _, _, .sharedBorrow absId .., k =>
     fun ρ => k (ρ.setBack (fanoutAbsId absId 0) (fun _ => .ret []))
   | _, _, .sharedLoan absId _ _ v_s _, k =>
@@ -6107,6 +6115,7 @@ def StateRelGen.validForConcreteExpandFanout (loanOf : PathLoanFn) (symOf : Path
   | _, _, .absClearValue .. => True
   | _, _, .absTaintNoPureShr .. => True
   | _, _, .dropStaticMut .. | _, _, .dropStaticLoanMut ..
-  | _, _, .dropStaticShr .. | _, _, .introEmptyAbs .. => False
+  | _, _, .dropStaticShr .. | _, _, .dropStaticLoanShr ..
+  | _, _, .clearStaticAbs .. | _, _, .introEmptyAbs .. => False
 
 end LeanDev.LLBCSharp.Generic

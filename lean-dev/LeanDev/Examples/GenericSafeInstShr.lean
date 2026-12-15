@@ -223,7 +223,7 @@ private theorem shrCallerLinkedProg_safe_dag_wf {callee : SafeFunDecl} {mainFd :
     ∀ fd ∈ (shrCallerLinkedProg callee mainFd f_sem_callee f_sem_main).safeFuns,
       funDeclDagSigWF fd.toSymbolicFunDecl = true := by
   intro fd hfd
-  simp only [shrCallerLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+  simp only [shrCallerLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
   rcases hfd with rfl | rfl <;> assumption
 
 private theorem shrCallerDag_adequate_of_wp
@@ -252,7 +252,7 @@ private theorem shrCallerDag_adequate_of_wp
       ⊢@{IProp LLBC.Iris.LLBCS}
         ITree.Iris.wp MagicSpecs.empty ⊤
           (mainSem (fun nm => if nm == callee.decl.name then some f_sem_callee else none) [])
-          (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv : FnEnv EmptyE := fun nm => if nm == callee.decl.name then some f_sem_callee else none
     let lp := shrCallerLinkedProg callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -263,7 +263,7 @@ private theorem shrCallerDag_adequate_of_wp
   have hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem := by
     intro fd hfd
-    simp only [lp, shrCallerLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [lp, shrCallerLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_callee, by simp [lp, shrCallerLinkedProg, LinkedProgNested.fnEnv], hbc_callee⟩
     · refine ⟨mainSem baseEnv, by simp [lp, shrCallerLinkedProg, LinkedProgNested.fnEnv, hne.symm], ?_⟩
@@ -343,13 +343,14 @@ theorem mainSwapShrInt_adequate (f_sem_swap : FnSem EmptyE)
       (mainSwapShrIntLinkedProg f_sem_swap).fnEnv swapShrIntSafeDecl.toSymbolicFunDecl f_sem_swap)
     (hwp_swap : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_swap [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_swap [.lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int vy)) (.lit (.int vx))⌝ ∗
           ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
             (∀ (u₀ : Int) (u₁ : Int), wpPure ⊤ (b₀ [.lit (.int u₀), .lit (.int u₁)])
               (fun outs => iprop(⌜outs = [.lit (.int u₁), .lit (.int u₀)]⌝))) ∗
             wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-            wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))) :
+            wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_swap_shr_int" [])
       (initPLProgRtState (mainSwapShrIntLinkedProg f_sem_swap).toPLProg)
@@ -366,14 +367,18 @@ theorem mainSwapShrInt_adequate (f_sem_swap : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 20)) (.lit (.int 10))⌝ ∗
       ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
         (∀ (u₀ : Int) (u₁ : Int), wpPure ⊤ (b₀ [.lit (.int u₀), .lit (.int u₁)])
           (fun outs => iprop(⌜outs = [.lit (.int u₁), .lit (.int u₀)]⌝))) ∗
         wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-        wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝)))))
-  · iintro %res ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
-    rcases res with ⟨rv, bs⟩
+        wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    rotate_left 1
+    · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree
@@ -534,7 +539,61 @@ private theorem chooseShrInt_borrowChecksSafeNested (prog : LLBCSharp.Prog) (fnE
       (by decide) (fun _ => by decide) ⟨by decide, by decide, by decide, by decide⟩
   refine borrowChecksSafeNested_of_genDeriv_dag_with (fun _ _ => none) chooseRelHint
     prog fnEnv (θ_shrInt 2) hwf chooseGenDeriv chooseFinalHint
-    (choose_eval_valid_shrInt prog) ?_ (hsplit_taint := by
+    (choose_eval_valid_shrInt prog) ?_
+    (heval_taint := by
+      dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, GenDeriv.SOf, chooseGenDeriv,
+        SymEvalStmtGenTaintOk, SymEvalContGenTaintOk]
+      repeat' apply And.intro
+      all_goals first
+        | exact True.intro
+        | (intro _ A hA; revert A hA; decide)
+        | (intro i hi
+           try simp only [List.length_cons, List.length_nil] at hi
+           rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3) with h | h | h | h <;> subst h
+           all_goals first
+             | omega
+             | (refine stateRelGenTaintOk_pickRelBranch_from_opt _ _ _ ?_
+                try simp [findRelIdx?, List.getElem_cons_zero, List.getElem_cons_succ]
+                try ((conv => arg 1; dsimp only [findRelIdx?]; whnf); dsimp only)
+                repeat' first
+                  | exact True.intro
+                  | (intro _; exact True.intro)
+                  | rfl
+                  | apply And.intro
+                  | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+                  | (simp only [StateRelGenTaintOk];
+                     all_goals try (intro _; first | exact True.intro | decide))
+                  | ((conv => arg 3; whnf);
+                     first
+                     | exact True.intro
+                     | apply And.intro
+                     | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+                     | (simp only [StateRelGenTaintOk];
+                        all_goals try (intro _; first | exact True.intro | decide)))
+                  | decide))
+        | (intro q hq
+           simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hq
+           subst hq
+           refine stateRelGenTaintOk_pickRelBack_from_opt _ _ _ ?_
+           try simp [findRelBack?]
+           try ((conv => arg 1; dsimp only [findRelBack?]; whnf); dsimp only)
+           repeat' first
+             | exact True.intro
+             | (intro _; exact True.intro)
+             | rfl
+             | apply And.intro
+             | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+             | (simp only [StateRelGenTaintOk];
+                all_goals try (intro _; first | exact True.intro | decide))
+             | ((conv => arg 3; whnf);
+                first
+                | exact True.intro
+                | apply And.intro
+                | rw [stateRelGenTaintOk_eq_rec_of_state_eq]
+                | (simp only [StateRelGenTaintOk];
+                   all_goals try (intro _; first | exact True.intro | decide)))
+             | decide))
+    (hsplit_taint := by
       dsimp only [GenDeriv.hevalOf, GenDeriv.Ω₀Of, chooseGenDeriv,
         SymEvalStmtGenSplitTaintOk, SymEvalContGenSplitTaintOk]
       repeat' apply And.intro
@@ -587,13 +646,14 @@ theorem mainChooseShrInt_adequate (f_sem_choose : FnSem EmptyE)
       (mainChooseShrIntLinkedProg f_sem_choose).fnEnv chooseShrIntSafeDecl.toSymbolicFunDecl f_sem_choose)
     (hwp_choose : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_choose [.lit (.bool false), .lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_choose [.lit (.bool false), .lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .lit (.int vy)⌝ ∗
           ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
             (∀ w : Int, wpPure ⊤ (b₀ [.lit (.int w)])
               (fun outs => iprop(⌜outs = [.lit (.int vx), .lit (.int w)]⌝))) ∗
             wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-            wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))) :
+            wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_choose_shr_int" [])
       (initPLProgRtState (mainChooseShrIntLinkedProg f_sem_choose).toPLProg)
@@ -610,14 +670,18 @@ theorem mainChooseShrInt_adequate (f_sem_choose : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .lit (.int 20)⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .lit (.int 20)⌝ ∗
       ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
         (∀ w : Int, wpPure ⊤ (b₀ [.lit (.int w)])
           (fun outs => iprop(⌜outs = [.lit (.int 10), .lit (.int w)]⌝))) ∗
         wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-        wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝)))))
-  · iintro %res ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
-    rcases res with ⟨rv, bs⟩
+        wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    rotate_left 1
+    · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₀, %b_pipe, %b_main, %hbacks, Hb₀, Hb_pipe, Hb_main⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree
@@ -645,13 +709,14 @@ theorem mainChooseShrInt_adequate (f_sem_choose : FnSem EmptyE)
 
 private theorem f_sem_choose_shr_int_wp [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
-      wpPure ⊤ (f_sem_choose_shr_int [.lit (.bool false), .lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+      wpPure ⊤ (f_sem_choose_shr_int [.lit (.bool false), .lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
         ⌜r.1 = .lit (.int vy)⌝ ∗
         ∃ b₀ b_pipe b_main, ⌜r.2 = [b₀, b_pipe, b_main]⌝ ∗
           (∀ w : Int, wpPure ⊤ (b₀ [.lit (.int w)])
             (fun outs => iprop(⌜outs = [.lit (.int vx), .lit (.int w)]⌝))) ∗
           wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-          wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝)))) := by
+          wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+        (fun _ => iprop(False))) := by
   istart
   unfold wpPure f_sem_choose_shr_int chooseSemDagShr synthGenFnSemDag
   conv => arg 2; arg 3; congr; · whnf
@@ -735,7 +800,7 @@ theorem mainFMut2ShrInt_adequate (f_sem_fmut2 : FnSem EmptyE)
       (mainFMut2ShrIntLinkedProg f_sem_fmut2).fnEnv fMut2ShrIntSafeDecl.toSymbolicFunDecl f_sem_fmut2)
     (hwp_fmut2 : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_fmut2 [.lit (.int vx), .lit (.int vy)]) (fun r => iprop(
+        wpPure ⊤ (f_sem_fmut2 [.lit (.int vx), .lit (.int vy)]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int vx)) (.lit (.int vy))⌝ ∗
           ∃ b₀ b₁ b_pipe b_main, ⌜r.2 = [b₀, b₁, b_pipe, b_main]⌝ ∗
             (∀ wx : Int, wpPure ⊤ (b₀ [.lit (.int wx)])
@@ -743,7 +808,8 @@ theorem mainFMut2ShrInt_adequate (f_sem_fmut2 : FnSem EmptyE)
             (∀ wy : Int, wpPure ⊤ (b₁ [.lit (.int wy)])
               (fun outs => iprop(⌜outs = [.lit (.int wy)]⌝))) ∗
             wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-            wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))) :
+            wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_f_mut2_shr_int" [])
       (initPLProgRtState (mainFMut2ShrIntLinkedProg f_sem_fmut2).toPLProg)
@@ -760,16 +826,20 @@ theorem mainFMut2ShrInt_adequate (f_sem_fmut2 : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
       ∃ b₀ b₁ b_pipe b_main, ⌜r.2 = [b₀, b₁, b_pipe, b_main]⌝ ∗
         (∀ wx : Int, wpPure ⊤ (b₀ [.lit (.int wx)])
           (fun outs => iprop(⌜outs = [.lit (.int wx)]⌝))) ∗
         (∀ wy : Int, wpPure ⊤ (b₁ [.lit (.int wy)])
           (fun outs => iprop(⌜outs = [.lit (.int wy)]⌝))) ∗
         wpPure ⊤ (b_pipe []) (fun outs => iprop(⌜outs = []⌝)) ∗
-        wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝)))))
-  · iintro %res ⟨%hres, %b₀, %b₁, %b_pipe, %b_main, %hbacks, Hb₀, Hb₁, Hb_pipe, Hb_main⟩
-    rcases res with ⟨rv, bs⟩
+        wpPure ⊤ (b_main []) (fun outs => iprop(⌜outs = []⌝))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    rotate_left 1
+    · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₀, %b₁, %b_pipe, %b_main, %hbacks, Hb₀, Hb₁, Hb_pipe, Hb_main⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree

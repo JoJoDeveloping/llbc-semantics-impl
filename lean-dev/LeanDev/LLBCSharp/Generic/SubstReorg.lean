@@ -2667,6 +2667,7 @@ def ReorgGen.validForConcrete (expandRefMut : Bool) (loanOf : LLBCSharp.SymId �
   | _, _, .dropStaticMut .. => True
   | _, _, .dropStaticLoanMut (ℓ := ℓ) .. =>
     expandRefMut = true → ∀ σ, loanOf σ ≠ ℓ
+  | _, _, .dropStaticLoanShr .. => False
   | _, _, .freezeStatic (ℓ_leak := ℓ_leak) .. =>
     expandRefMut = true → ∀ σ, loanOf σ ≠ ℓ_leak
   | _, _, .clearStaticAbs .. => True
@@ -2685,6 +2686,7 @@ def ReorgGen.noSplitPending {tps : List TyParamDecl} :
   | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => False
   | _, _, .dropStaticMut .. => True
   | _, _, .dropStaticLoanMut .. => True
+  | _, _, .dropStaticLoanShr .. => False
   | _, _, .freezeStatic .. => True
   | _, _, .clearStaticAbs .. => True
 
@@ -2707,6 +2709,7 @@ theorem reorgGen_validForConcrete_of_noSplit (tps : List TyParamDecl) (θ : TySu
   | _, _, .splitPendingMutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _, hs => False.elim hs
   | _, _, .dropStaticMut .., _ => trivial
   | _, _, .dropStaticLoanMut .., _ => fun h => by cases h
+  | _, _, .dropStaticLoanShr .., hs => False.elim hs
   | _, _, .freezeStatic .., _ => fun h => by cases h
   | _, _, .clearStaticAbs .., _ => trivial
 
@@ -2754,6 +2757,9 @@ theorem reorgGen_erasedAbsEmptyVals (expandRefMut : Bool) (loanOf : LLBCSharp.Sy
   | Ω, _, .dropStaticMut _ _ hnotInAbs _ _ _ _ _ _ _ _ hupd, her, _ =>
     erasedAbsEmptyVals_updateHole? tps θ her (GHole.uniqueAbsIn_of_insideAbs_false Ω hnotInAbs) hupd
   | _, _, .dropStaticLoanMut hA hnotImp _ _ _ _ _ _ huniq, her, _ =>
+    erasedAbsEmptyVals_updateAbsVals tps θ her hA huniq
+      (by simp [GRegionAbs.isErased, hnotImp]) _
+  | _, _, .dropStaticLoanShr hA hnotImp _ _ _ _ _ _ _ huniq _, her, _ =>
     erasedAbsEmptyVals_updateAbsVals tps θ her hA huniq
       (by simp [GRegionAbs.isErased, hnotImp]) _
   | Ω, _, .freezeStatic _ _ hnotInAbs _ _ hupd _ hA hnotImp _ _ _ _ _ _ huniq _ _, her, _ => by
@@ -2977,6 +2983,7 @@ theorem reorgGen_substWith_core (expandRefMut : Bool) (loanOf : LLBCSharp.SymId 
       (substGStateWith_not_containsBorrowMut expandRefMut loanOf tps θ hvc hnoBor)
       hfresh_c
       (hAc_id ▸ substGStateWith_uniqueAbsAt expandRefMut loanOf tps θ huniq)
+  | _, _, .dropStaticLoanShr .., _, hvc => False.elim hvc
   | Ω, _, .freezeStatic (Ω₁ := Ω₁) (ℓ_leak := ℓ_leak) (ℓ_s := ℓ_s) (v_plain := v_plain)
       (A := A) (τ := τ) (pre := pre) (suf := suf)
       hlook hnotInBor hnotInAbs hplain hty hupd hnoBorMut hA hnotImp hregs hprojs hnoImpStatic

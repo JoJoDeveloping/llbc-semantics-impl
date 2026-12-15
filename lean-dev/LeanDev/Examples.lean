@@ -60,6 +60,8 @@ import LeanDev.Examples.GenericSafeAdequacyMemSwapShr
 import LeanDev.Examples.NoPureShrCertRegression
 import LeanDev.Examples.SumBorrowLoops
 import LeanDev.Examples.StaticLifetimes
+import LeanDev.Examples.PanicUnwind
+import LeanDev.Examples.Aoc
 
 namespace LeanDev.LLBC
 
@@ -113,6 +115,8 @@ def example_no_pure_shr_cert_regression : IO Unit :=
   NoPureShrCertRegression.example_no_pure_shr_cert_regression
 def example_sum_borrow_loops : IO Unit := SumBorrowLoops.example_sum_borrow_loops
 def example_static_lifetimes : IO Unit := StaticLifetimes.example_static_lifetimes
+def example_panic_unwind : IO Unit := PanicUnwind.example_panic_unwind
+def example_aoc : IO Unit := Aoc.example_aoc
 
 def runAllExamples : IO Unit := do
   example1
@@ -164,10 +168,12 @@ def runAllExamples : IO Unit := do
   example_no_pure_shr_cert_regression
   example_sum_borrow_loops
   example_static_lifetimes
+  example_panic_unwind
+  example_aoc
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 147 closed `PL` entry points (146 borrow-checked compiled `LLBC` programs: 63 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy + 4 first-class `'static` lifetime adequacy; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem across all 170 closed `PL` entry points (169 borrow-checked compiled `LLBC` programs: 63 Stage 1a + 27 unconditional Stage 1b/2a/2b + 50 Stage 3/3b/4 generic adequacy + 2 Stage 3b-2 borrow-generalized `mem::swap` adequacy + 4 first-class `'static` lifetime adequacy + 15 `panic=unwind` / `catch_unwind` / `abort` flagship adequacy + 8 Advent of Code verified benchmarks [`IntArith` + 7 AoC entry points over generic `Vec`/`VecDeque`]; plus 1 direct `PL`-level Iris adequacy client `MutexBorrowAdequacy.mutex_borrow_swap_adequate` composing the borrow-generalized `Mutex<&'2 mut Int>` `LWP` specs). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -636,7 +642,99 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "static_poly_id_pair_swap_main" [])
       (initPLProgRtState StaticLifetimes.spLinkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 42)]) :=
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs1" [])
+      (initPLProgRtState PanicUnwind.cs1LinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 43)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs2" [])
+      (initPLProgRtState PanicUnwind.cs2LinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 80)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs3" [])
+      (initPLProgRtState PanicUnwind.cs3LinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 100)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs4" [])
+      (initPLProgRtState PanicUnwind.cs4LinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 72)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "cs5a_main" [])
+      (initPLProgRtState PanicUnwind.cs5aLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "cs5a_static_main" [])
+      (initPLProgRtState PanicUnwind.cs5aStaticLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 100)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "cs5b_drop_main" [])
+      (initPLProgRtState PanicUnwind.cs5bDropLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 50)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "cs5b_leak_main" [])
+      (initPLProgRtState PanicUnwind.cs5bLeakLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs6a" [])
+      (initPLProgRtState PanicUnwind.cs6aLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs6b" [])
+      (initPLProgRtState PanicUnwind.cs6bLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs6c" [])
+      (initPLProgRtState PanicUnwind.cs6cLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs6d" [])
+      (initPLProgRtState PanicUnwind.cs6dLP.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs7" [])
+      (initPLProgRtState PanicUnwind.cs7LinkedProg.toPLProg)
+      (fun v _ => v = .eff .abort) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "cs8a_main" [])
+      (initPLProgRtState PanicUnwind.cs8aLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 110)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_cs8b" [])
+      (initPLProgRtState PanicUnwind.cs8bLinkedProg.toPLProg)
+      (fun v _ => v = .eff .abort) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "int_arith_smoke" [])
+      (initPLRtState Aoc.IntArith.intArithSmokeProg)
+      (fun v _ => v = .val [.lit (.int 146)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2018Day03.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2018Day03.Part1.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2024Day09.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2024Day09.Part2.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2024Day11.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2018Day09.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState Aoc2024Day18.linkedProg.toPLProg)
+      (fun v _ => v = .val [.lit .unit]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -783,7 +881,30 @@ theorem all_examples_main_adequate :
    StaticLifetimes.static_box_leak_mut_adequate,
    StaticLifetimes.static_mutex_freeze_adequate,
    StaticLifetimes.static_spawn_detached_adequate,
-   StaticLifetimes.static_poly_id_pair_swap_adequate⟩
+   StaticLifetimes.static_poly_id_pair_swap_adequate,
+   PanicUnwind.cs1_multi_frame_mut_unwind_adequate,
+   PanicUnwind.cs2_nested_mut_unwind_adequate,
+   PanicUnwind.cs3_dag_outlives_retarget_unwind_adequate,
+   PanicUnwind.cs4_catch_unwind_mut_ret_adequate,
+   PanicUnwind.cs5a_mutex_unwind_drop_adequate,
+   PanicUnwind.cs5a_static_mutex_unwind_drop_adequate,
+   PanicUnwind.cs5b_refcell_unwind_drop_adequate,
+   PanicUnwind.cs5b_refcell_leak_caught_double_borrow_adequate,
+   PanicUnwind.cs6a_run_guarded_mut_int_adequate,
+   PanicUnwind.cs6b_run_guarded2_pair_mut_adequate,
+   PanicUnwind.cs6c_run_guarded_mut_t_int_adequate,
+   PanicUnwind.cs6d_run_guarded_nested_mut_adequate,
+   PanicUnwind.cs7_abort_bypasses_catch_unwind_adequate,
+   PanicUnwind.cs8a_custom_unwind_vec_loop_adequate,
+   PanicUnwind.cs8b_double_panic_abort_adequate,
+   Aoc.IntArith.int_arith_smoke_adequate,
+   Aoc2018Day03.main_aoc2018_day03_part2_adequate,
+   Aoc2018Day03.Part1.main_aoc2018_day03_part1_adequate,
+   Aoc2024Day09.main_aoc2024_day09_part1_adequate,
+   Aoc2024Day09.Part2.main_aoc2024_day09_part2_adequate,
+   Aoc2024Day11.main_aoc2024_day11_adequate,
+   Aoc2018Day09.main_aoc2018_day09_adequate,
+   Aoc2024Day18.main_aoc2024_day18_adequate⟩
 
 #print axioms all_examples_main_adequate
 

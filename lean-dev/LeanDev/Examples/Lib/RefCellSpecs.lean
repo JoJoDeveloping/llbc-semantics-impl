@@ -906,7 +906,7 @@ def refcellWithBorrowPLDeclOf (τ_env τ_ret : LLBC.Ty) (name cbName : String) :
           (.seq (.assign (.var "nflag") (.binop .add (.copy (.var "flag") 1) (.lit (.int 1))))
             (.seq (.assign (.proj (.deref (.var "r")) 0) (.op (.copy (.var "nflag") 1)))
               (.seq (.assign (.var "ptr_v") (.rawPtr (.proj (.deref (.var "r")) 1)))
-                (.seq (.call (.var "ret") cbName [.copy (.var "ptr_v") 1, .copy (.var "env") τ_env.sizeof])
+                (.seq (.call (.var "ret") cbName [.copy (.var "ptr_v") 1, .copy (.var "env") τ_env.sizeof] .abort)
                   (.seq (.assign (.var "flag") (.op (.copy (.proj (.deref (.var "r")) 0) 1)))
                     (.seq (.assign (.var "nflag") (.binop .sub (.copy (.var "flag") 1) (.lit (.int 1))))
                       (.seq (.assign (.proj (.deref (.var "r")) 0) (.op (.copy (.var "nflag") 1)))
@@ -923,7 +923,7 @@ def refcellWithBorrowMutPLDeclOf (τ_env τ_ret : LLBC.Ty) (name cbName : String
         (.ite (.copy (.var "cond") 1)
           (.seq (.assign (.proj (.deref (.var "r")) 0) (.op (.lit (.int (-1)))))
             (.seq (.assign (.var "ptr_v") (.rawPtr (.proj (.deref (.var "r")) 1)))
-              (.seq (.call (.var "ret") cbName [.copy (.var "ptr_v") 1, .copy (.var "env") τ_env.sizeof])
+              (.seq (.call (.var "ret") cbName [.copy (.var "ptr_v") 1, .copy (.var "env") τ_env.sizeof] .abort)
                 (.seq (.assign (.proj (.deref (.var "r")) 0) (.op (.lit (.int 0))))
                   .ret))))
           .panic)) }
@@ -999,11 +999,13 @@ def refcellWithBorrowCore (τ τ_env τ_ret : LLBC.Ty)
       (.optData (.pair .int (eraseTyData (toSymbolicTy τ)))) (some (1, .bot τ)))
     fun opt_z =>
       match opt_z with
-      | none => ITree.panic
+      | none => ITree.unwind
       | some (depth_i, z) =>
         ITree.bind (cbSem [toDataValD (eraseTyData (toSymbolicTy τ)) z,
             toDataVal (toSymbolicTy τ_env) env])
-          fun (hv_ret, _) =>
+          fun
+          | .inr _ => ITree.abort
+          | .inl (hv_ret, _) =>
             match LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret with
             | none => ITree.ub
             | some r_ret =>
@@ -1032,11 +1034,13 @@ def refcellWithBorrowMutCore (τ τ_env τ_ret : LLBC.Ty)
       (.optData (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
     fun opt_z =>
       match opt_z with
-      | none => ITree.panic
+      | none => ITree.unwind
       | some z =>
         ITree.bind (cbSem [toDataValD (eraseTyData (toSymbolicTy τ)) z,
             toDataVal (toSymbolicTy τ_env) env])
-          fun (hv_ret, backClosures) =>
+          fun
+          | .inr _ => ITree.abort
+          | .inl (hv_ret, backClosures) =>
             match backClosures with
             | back0 :: _ =>
               ITree.bind (back0 []) fun loan_dvs =>
@@ -1242,7 +1246,7 @@ theorem wpWith_refcell_into_inner {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Ir
 theorem wpWith_refcell_with_borrow {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
     (τ τ_env τ_ret : LLBC.Ty) (cbSem : LLBCSharp.FnSem SpecE)
     (rcid : Nat) (depth : Nat) (hv : LLBCSharp.DataVal)
     (hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)))
@@ -1252,15 +1256,17 @@ theorem wpWith_refcell_with_borrow {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
     (∀ (x : eraseTy (toSymbolicTy τ)),
       ⌜toDataValD (eraseTyData (toSymbolicTy τ)) (eraseTyToData (toSymbolicTy τ) x) = hv⌝ -∗
       refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth + 1 : Int)) -∗
-      wpWith MSpec M Φ_panic (cbSem [toDataVal (toSymbolicTy τ) x, toDataVal (toSymbolicTy τ_env) env])
-        (fun (hv_ret, _) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret)),
-          ⌜LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
-          refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth + 1 : Int)) ∗
-          (refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth : Int)) ={M}=∗ Φ r_ret)))) -∗
-    wpWith MSpec M Φ_panic (refcellWithBorrowCore τ τ_env τ_ret cbSem rcid env) Φ := by
+      wpWithFail MSpec M Φ_fail (cbSem [toDataVal (toSymbolicTy τ) x, toDataVal (toSymbolicTy τ_env) env])
+        (fun
+          | .inr _ => iprop(|={M}=> Φ_fail.onAbort)
+          | .inl (hv_ret, _) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret)),
+              ⌜LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
+              refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth + 1 : Int)) ∗
+              (refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth : Int)) ={M}=∗ Φ r_ret)))) -∗
+    wpWithFail MSpec M Φ_fail (refcellWithBorrowCore τ τ_env τ_ret cbSem rcid env) Φ := by
   iintro Hmod Hk
   dsimp only [refcellWithBorrowCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_bind_eq, wpWithFail_trigger_inr (E := SpecE)]
   iapply (hin _ M _ rfl)
   simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
   imodintro
@@ -1279,26 +1285,34 @@ theorem wpWith_refcell_with_borrow {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
       have harg_eq : toDataValD (eraseTyData (toSymbolicTy τ)) z =
           toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z) := by
         rw [toDataVal_dataToEraseTy]
-      rw [harg_eq, wpWith_bind_eq]
-      iapply (wpWith_wand (Φ₁ := fun (hv_ret, _) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret)),
-          ⌜LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
-          refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth + 1 : Int)) ∗
-          (refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth : Int)) ={M}=∗ Φ r_ret))))
+      rw [harg_eq, wpWithFail_bind_eq]
+      iapply (wpWithFail_wand (Φ₁ := fun
+          | .inr _ => iprop(|={M}=> Φ_fail.onAbort)
+          | .inl (hv_ret, _) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret)),
+              ⌜LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
+              refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth + 1 : Int)) ∗
+              (refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth : Int)) ={M}=∗ Φ r_ret))))
       · iintro %res_cb
-        rcases res_cb with ⟨hv_ret, _backs⟩
-        dsimp only
-        iintro ⟨%r_ret, %hof, Hmod_back, HΦ⟩
-        rw [hof, wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
-        iapply (hin _ M _ rfl)
-        simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
-        imodintro
-        iexists (depth, hv)
-        isplitl [Hmod_back]
-        · isplitl []; · ipureintro; exact hdep.symm
-          · iexact Hmod_back
-        iintro %_ Hmod_final
-        rw [wpWith_ret]
-        iapply HΦ $$ Hmod_final
+        cases res_cb with
+        | inr _ =>
+          dsimp only
+          rw [wpWithFail_abort]
+          iintro $
+        | inl p_ret =>
+          rcases p_ret with ⟨hv_ret, _backs⟩
+          dsimp only
+          iintro ⟨%r_ret, %hof, Hmod_back, HΦ⟩
+          rw [hof, wpWithFail_bind_eq, wpWithFail_trigger_inr (E := SpecE)]
+          iapply (hin _ M _ rfl)
+          simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+          imodintro
+          iexists (depth, hv)
+          isplitl [Hmod_back]
+          · isplitl []; · ipureintro; exact hdep.symm
+            · iexact Hmod_back
+          iintro %_ Hmod_final
+          rw [wpWithFail_ret]
+          iapply HΦ $$ Hmod_final
       · iapply Hk $$ %(dataToEraseTy (toSymbolicTy τ) z) [] Hmod'
         ipureintro
         rw [toDataValD_eraseTyToData, toDataVal_dataToEraseTy]
@@ -1307,7 +1321,7 @@ theorem wpWith_refcell_with_borrow {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
 theorem wpWith_refcell_with_borrow_mut {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
     (τ τ_env τ_ret : LLBC.Ty) (cbSem : LLBCSharp.FnSem SpecE)
     (rcid : Nat) (hv : LLBCSharp.DataVal)
     (hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)))
@@ -1316,17 +1330,19 @@ theorem wpWith_refcell_with_borrow_mut {hlc : HasLC} {GF : BundledGFunctors} [LL
     refCellModel rcid (1 : _root_.Iris.Qp).half (hv, 0) -∗
     (∀ (x : eraseTy (toSymbolicTy τ)),
       ⌜toDataValD (eraseTyData (toSymbolicTy τ)) (eraseTyToData (toSymbolicTy τ) x) = hv⌝ -∗
-      wpWith MSpec M Φ_panic (cbSem [toDataVal (toSymbolicTy τ) x, toDataVal (toSymbolicTy τ_env) env])
-        (fun (hv_ret, backClosures) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret))
-          (back0 : LLBCSharp.BackClosure SpecE) (backs : List (LLBCSharp.BackClosure SpecE)),
-          ⌜backClosures = back0 :: backs ∧ LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
-          wpWith MSpec M Φ_panic (back0 []) (fun loan_dvs => iprop(∃ hv_new : LLBCSharp.DataVal,
-            ⌜loan_dvs = [hv_new] ∧ LLBCSharp.DataValHasTy hv_new (eraseTyData (toSymbolicTy τ))⌝ ∗
-            (refCellModel rcid (1 : _root_.Iris.Qp).half (hv_new, 0) ={M}=∗ Φ r_ret)))))) -∗
-    wpWith MSpec M Φ_panic (refcellWithBorrowMutCore τ τ_env τ_ret cbSem rcid env) Φ := by
+      wpWithFail MSpec M Φ_fail (cbSem [toDataVal (toSymbolicTy τ) x, toDataVal (toSymbolicTy τ_env) env])
+        (fun
+          | .inr _ => iprop(|={M}=> Φ_fail.onAbort)
+          | .inl (hv_ret, backClosures) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret))
+              (back0 : LLBCSharp.BackClosure SpecE) (backs : List (LLBCSharp.BackClosure SpecE)),
+              ⌜backClosures = back0 :: backs ∧ LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
+              wpWithFail MSpec M Φ_fail (back0 []) (fun loan_dvs => iprop(∃ hv_new : LLBCSharp.DataVal,
+                ⌜loan_dvs = [hv_new] ∧ LLBCSharp.DataValHasTy hv_new (eraseTyData (toSymbolicTy τ))⌝ ∗
+                (refCellModel rcid (1 : _root_.Iris.Qp).half (hv_new, 0) ={M}=∗ Φ r_ret)))))) -∗
+    wpWithFail MSpec M Φ_fail (refcellWithBorrowMutCore τ τ_env τ_ret cbSem rcid env) Φ := by
   iintro Hmod Hk
   dsimp only [refcellWithBorrowMutCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_bind_eq, wpWithFail_trigger_inr (E := SpecE)]
   iapply (hin _ M _ rfl)
   simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
   imodintro
@@ -1344,35 +1360,43 @@ theorem wpWith_refcell_with_borrow_mut {hlc : HasLC} {GF : BundledGFunctors} [LL
       have harg_eq : toDataValD (eraseTyData (toSymbolicTy τ)) z =
           toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z) := by
         rw [toDataVal_dataToEraseTy]
-      rw [harg_eq, wpWith_bind_eq]
-      iapply (wpWith_wand (Φ₁ := fun (hv_ret, backClosures) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret))
-          (back0 : LLBCSharp.BackClosure SpecE) (backs : List (LLBCSharp.BackClosure SpecE)),
-          ⌜backClosures = back0 :: backs ∧ LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
-          wpWith MSpec M Φ_panic (back0 []) (fun loan_dvs => iprop(∃ hv_new : LLBCSharp.DataVal,
-            ⌜loan_dvs = [hv_new] ∧ LLBCSharp.DataValHasTy hv_new (eraseTyData (toSymbolicTy τ))⌝ ∗
-            (refCellModel rcid (1 : _root_.Iris.Qp).half (hv_new, 0) ={M}=∗ Φ r_ret))))))
+      rw [harg_eq, wpWithFail_bind_eq]
+      iapply (wpWithFail_wand (Φ₁ := fun
+          | .inr _ => iprop(|={M}=> Φ_fail.onAbort)
+          | .inl (hv_ret, backClosures) => iprop(∃ (r_ret : eraseTy (toSymbolicTy τ_ret))
+              (back0 : LLBCSharp.BackClosure SpecE) (backs : List (LLBCSharp.BackClosure SpecE)),
+              ⌜backClosures = back0 :: backs ∧ LLBCSharp.ofDataVal (toSymbolicTy τ_ret) hv_ret = some r_ret⌝ ∗
+              wpWithFail MSpec M Φ_fail (back0 []) (fun loan_dvs => iprop(∃ hv_new : LLBCSharp.DataVal,
+                ⌜loan_dvs = [hv_new] ∧ LLBCSharp.DataValHasTy hv_new (eraseTyData (toSymbolicTy τ))⌝ ∗
+                (refCellModel rcid (1 : _root_.Iris.Qp).half (hv_new, 0) ={M}=∗ Φ r_ret))))))
       · iintro %res_cb
-        rcases res_cb with ⟨hv_ret, backClosures⟩
-        dsimp only
-        iintro ⟨%r_ret, %back0, %backs, ⟨%hb_eq, %hof⟩, Hback⟩
-        subst hb_eq
-        rw [wpWith_bind_eq]
-        iapply (wpWith_wand (Φ₁ := fun loan_dvs => iprop(∃ hv_new : LLBCSharp.DataVal,
-            ⌜loan_dvs = [hv_new] ∧ LLBCSharp.DataValHasTy hv_new (eraseTyData (toSymbolicTy τ))⌝ ∗
-            (refCellModel rcid (1 : _root_.Iris.Qp).half (hv_new, 0) ={M}=∗ Φ r_ret))))
-        · iintro %loan_dvs
-          iintro ⟨%hv_new, ⟨%hl_eq, %hval_new⟩, HΦ⟩
-          subst hl_eq
-          rw [hof, wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
-          iapply (hin _ M _ rfl)
-          simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
-          imodintro
-          iexists ()
-          isplitl []; · ipureintro; exact hval_new
-          · iintro %_ Hmod_new
-            rw [wpWith_ret]
-            iapply HΦ $$ Hmod_new
-        · iexact Hback
+        cases res_cb with
+        | inr _ =>
+          dsimp only
+          rw [wpWithFail_abort]
+          iintro $
+        | inl p_ret =>
+          rcases p_ret with ⟨hv_ret, backClosures⟩
+          dsimp only
+          iintro ⟨%r_ret, %back0, %backs, ⟨%hb_eq, %hof⟩, Hback⟩
+          subst hb_eq
+          rw [wpWithFail_bind_eq]
+          iapply (wpWithFail_wand (Φ₁ := fun loan_dvs => iprop(∃ hv_new : LLBCSharp.DataVal,
+              ⌜loan_dvs = [hv_new] ∧ LLBCSharp.DataValHasTy hv_new (eraseTyData (toSymbolicTy τ))⌝ ∗
+              (refCellModel rcid (1 : _root_.Iris.Qp).half (hv_new, 0) ={M}=∗ Φ r_ret))))
+          · iintro %loan_dvs
+            iintro ⟨%hv_new, ⟨%hl_eq, %hval_new⟩, HΦ⟩
+            subst hl_eq
+            rw [hof, wpWithFail_bind_eq, wpWithFail_trigger_inr (E := SpecE)]
+            iapply (hin _ M _ rfl)
+            simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+            imodintro
+            iexists ()
+            isplitl []; · ipureintro; exact hval_new
+            · iintro %_ Hmod_new
+              rw [wpWithFail_ret]
+              iapply HΦ $$ Hmod_new
+          · iexact Hback
       · iapply Hk $$ %(dataToEraseTy (toSymbolicTy τ) z) []
         ipureintro
         rw [toDataValD_eraseTyToData, toDataVal_dataToEraseTy]

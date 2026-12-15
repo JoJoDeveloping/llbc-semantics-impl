@@ -16,7 +16,8 @@ section
 
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 open LeanDev.ITree (Effect ITree BaseE EmptyE)
-open LeanDev.ITree.Iris (MagicSpecs HasMagicSpecs wpPure wpMWith wpWith_bind_eq wpWith_ret wpWith_wand)
+open LeanDev.ITree.Iris (MagicSpecs HasMagicSpecs wpPure wpPureWithAbort wpWithAbort
+  wpMWithFail wpWithAbort_bind_eq wpWithAbort_catchUnwind_eq wpWithAbort_ret wpWithAbort_wand_fupd)
 open LeanDev.LLBCSharp.IrisWP
 
 /-! ## 1. `ExternFunNested` Constructors -/
@@ -26,26 +27,6 @@ open LeanDev.LLBCSharp.IrisWP
 abbrev ExternFunNested.inferOf {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
     (fSem : LLBCSharp.FnSem Eff) : ExternFunNested Eff :=
   { sig := sig, plDecl := plDecl, fSem := fSem }
-
-/-- Build an `ExternFunNested Eff` from a typed Stage 1b model
-    `fLean : FnLeanNested Eff (ExternFunNested.stubOfSig sig)`, matching
-    `ExternFunNested.toSymbolicStub` definitionally. -/
-def ExternFunNested.inferOfFnLeanNested {Eff : Effect} (sig : LLBC.FunSig) (plDecl : PL.FunDecl)
-    (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) : ExternFunNested Eff :=
-  { sig := sig
-    plDecl := plDecl
-    fSem := LLBCSharp.wrapFnToSemNested (ExternFunNested.stubOfSig sig) fLean }
-
-@[simp] theorem ExternFunNested.inferOfFnLeanNested_sig {Eff : Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) :
-    (ExternFunNested.inferOfFnLeanNested sig plDecl fLean).sig = sig := rfl
-@[simp] theorem ExternFunNested.inferOfFnLeanNested_plDecl {Eff : Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) :
-    (ExternFunNested.inferOfFnLeanNested sig plDecl fLean).plDecl = plDecl := rfl
-@[simp] theorem ExternFunNested.inferOfFnLeanNested_fSem {Eff : Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff (ExternFunNested.stubOfSig sig)) :
-    (ExternFunNested.inferOfFnLeanNested sig plDecl fLean).fSem =
-      LLBCSharp.wrapFnToSemNested (ExternFunNested.stubOfSig sig) fLean := rfl
 
 @[simp] theorem ExternFunNested.inferOf_sig {Eff : Effect} (sig : LLBC.FunSig)
     (plDecl : PL.FunDecl) (fSem : LLBCSharp.FnSem Eff) :
@@ -146,14 +127,16 @@ theorem pl_adequate_int_of_llbc_dag_itree_wp
        (d.isNested2SigBool = Bool.false ∧
         LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)))
     (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
-    (hsem_eq : f_sem [] = ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
+    {k_ret : Int ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [] = ITree.bind (f_main ()).catchUnwind k_ret)
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
     (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
       funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
     (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl)
-    (hout : fd.outlives = [] := by rfl) :
+    (hout : fd.outlives = [] := by rfl)
+    (hk_inl : ∀ m, k_ret (.inl m) = .ret (.inl (.lit (.int m), [])) := by intro _; rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
       (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) := by
   have hbc_safe := borrowChecksSafeNested_of_llbc_dag_core hbc
@@ -161,7 +144,180 @@ theorem pl_adequate_int_of_llbc_dag_itree_wp
   exact pl_adequate_int_of_borrowChecksNested_itree_wp
     (prog := LLBCSharp.SafeProg.inferOfProg prog) (fd := LLBCSharp.SafeFunDecl.inferOfDecl fd)
     n f_main (nodup_inferOfProg hnodup) hbc_safe (safeFnBodySound_of_safeProg_dag hsig hbc_safe)
-    (List.mem_map_of_mem hmem) hparams hret hfind_sem hsem_eq hwp hout
+    (List.mem_map_of_mem hmem) hparams hret hfind_sem hsem_eq hwp hout hk_inl
+
+/-- Unwind- and abort-tolerant Stage 2b DAG `LLBC.Prog` `.NotStuck` adequacy for a plain-returning
+    0-parameter entry point `fd` (`allowUnwind`, `allowAbort`, `φ`). -/
+theorem pl_safe_allow_unwind_abort_of_llbc_dag_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv EmptyE} {fd : LLBC.FunDecl}
+    (allowUnwind allowAbort : Prop)
+    {α : Type} (toDv : α → LLBCSharp.DataVal) (φ : α → Prop)
+    (f_main : Unit → ITree (BaseE ⊕ₑ EmptyE) α)
+    (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
+      fnEnv d.name = some f_sem ∧
+      (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
+       LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
+       (d.isNested2SigBool = Bool.false ∧
+        LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)))
+    (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
+    {k_ret : α ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [] = ITree.bind (f_main ()).catchUnwind k_ret)
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{IProp LLBC.Iris.LLBCS}
+        wpPureWithAbort ⊤ iprop(⌜allowUnwind⌝) iprop(⌜allowAbort⌝) (f_main ())
+          (fun x => iprop(⌜φ x⌝)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
+      funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl)
+    (hout : fd.outlives = [] := by rfl)
+    (hk_inl : ∀ x, k_ret (.inl x) = .ret (.inl (toDv x, [])) := by intro _; rfl)
+    (hk_inr : k_ret (.inr ()) = .ret (.inr []) := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
+      (initPLProgRtState (PL.compileProg prog))
+      (fun v _ => PLCallPostITreePlainSig fd.sig (fun dv => ∃ x, dv = toDv x ∧ φ x) v ∨
+        (allowUnwind ∧ v = .eff .panic) ∨
+        (allowAbort ∧ v = .eff .abort)) := by
+  let sprog := LLBCSharp.SafeProg.inferOfProg prog
+  let lp := pureSafeLp sprog fnEnv
+  have hbc_safe := borrowChecksSafeNested_of_llbc_dag_core hbc
+  have hnodup_s := nodup_inferOfProg hnodup
+  have hnodup_lp : (lp.allSigs.map (·.name)).Nodup := by
+    simpa [lp, LinkedProgNested.allSigs, List.map_map, Function.comp_def] using hnodup_s
+  have hfind_sig : lp.findSig? fd.sig.name = some fd.sig := by
+    simp only [LinkedProgNested.findSig?, LinkedProgNested.allSigs, lp, sprog,
+      LLBCSharp.SafeProg.inferOfProg, List.map_nil, List.append_nil, List.map_map, Function.comp_def]
+    dsimp only [LLBCSharp.SafeFunDecl.inferOfDecl, LLBC.FunDecl.sig_name]
+    clear hnodup_lp hnodup_s hbc_safe hbc hsig hfind_sem hsem_eq hwp hparams hnb hout hk_inl hk_inr lp sprog
+    induction prog with
+    | nil => cases hmem
+    | cons d ds ih =>
+      simp only [List.map_cons, List.nodup_cons, List.find?_cons, LLBC.FunDecl.sig_name] at hnodup ⊢
+      rcases List.mem_cons.mp hmem with rfl | htl
+      · simp
+      · have hne : d.name ≠ fd.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
+        simp only [beq_false_of_ne hne]; exact ih htl hnodup.2
+  have hbc_lp : ∀ d ∈ lp.safeFuns, ∃ f_s, lp.fnEnv d.decl.name = some f_s ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv d.toSymbolicFunDecl f_s := by
+    have hsym_eq : lp.toSymbolicProg = sprog.toSymbolicProg := by
+      simp [lp, LinkedProgNested.toSymbolicProg]
+    rw [show lp.fnEnv = fnEnv from rfl, hsym_eq]; exact hbc_safe
+  rw [← LLBCSharp.SafeProg.toLLBCProg_inferOfProg prog,
+    show initPLProgRtState (PL.compileProg sprog.toLLBCProg) = initPLProgRtState lp.toPLProg by
+      simp [lp, LinkedProgNested.toPLProg]]
+  refine LLBC.pl_safe_allow_unwind_abort_of_linkedProgDag_wp (GF := LLBC.Iris.LLBCS)
+    (lp := lp) hnodup_lp (fun _ h => nomatch h) hsig hbc_lp
+    (sig := fd.sig) hfind_sig hparams hnb (f_sem := f_sem) hfind_sem
+    allowUnwind allowAbort (fun dv => ∃ x, dv = toDv x ∧ φ x)
+    (fun [instBase : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ => ?_) hout
+  imodintro
+  iexists (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
+  isplitl []
+  · ipureintro; intro _ h; nomatch h
+  · dsimp only
+    rw [hsem_eq, wpWithAbort_bind_eq, wpWithAbort_catchUnwind_eq]
+    have hwp₀ := @hwp instBase.invGS
+    dsimp only [wpPureWithAbort] at hwp₀
+    ihave Hwp₀ := hwp₀
+    iapply (wpWithAbort_wand_fupd (MSpecs := MagicSpecs.empty) (M := ⊤)) $$ [] [] [] Hwp₀
+    · iintro %hu
+      rw [hk_inr, wpWithAbort_ret]
+      imodintro; imodintro; ipureintro; exact hu
+    · iintro %ha; imodintro; ipureintro; exact ha
+    · iintro %x %hx
+      rw [hk_inl x, wpWithAbort_ret]
+      imodintro; imodintro; ipureintro; exact ⟨x, rfl, hx⟩
+
+/-- Specialization proving `.eff .abort` termination for an `int`-returning entry point in a
+    Stage 2b DAG `LLBC.Prog` (`allowUnwind = False`, `allowAbort = True`, `φ := fun _ => False`). -/
+theorem pl_adequate_abort_int_of_llbc_dag_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv EmptyE} {fd : LLBC.FunDecl}
+    (f_main : Unit → ITree (BaseE ⊕ₑ EmptyE) Int)
+    (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
+      fnEnv d.name = some f_sem ∧
+      (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
+       LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
+       (d.isNested2SigBool = Bool.false ∧
+        LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)))
+    (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
+    {k_ret : Int ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [] = ITree.bind (f_main ()).catchUnwind k_ret)
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{IProp LLBC.Iris.LLBCS}
+        wpPureWithAbort ⊤ iprop(False) iprop(True) (f_main ()) (fun _ => iprop(False)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
+      funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
+    (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl)
+    (hout : fd.outlives = [] := by rfl)
+    (hk_inl : ∀ m, k_ret (.inl m) = .ret (.inl (.lit (.int m), [])) := by intro _; rfl)
+    (hk_inr : k_ret (.inr ()) = .ret (.inr []) := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
+      (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .eff .abort) := by
+  have had := pl_safe_allow_unwind_abort_of_llbc_dag_itree_wp
+    False True (fun m => .lit (.int m)) (fun _ => False) f_main hbc hmem hfind_sem hsem_eq
+    (by
+      intro inst
+      have h := @hwp inst
+      dsimp only [wpPureWithAbort] at h ⊢
+      ihave Hwp₀ := h
+      iapply (wpWithAbort_wand_fupd (MSpecs := MagicSpecs.empty) (M := ⊤)) $$ [] [] [] Hwp₀
+      · iintro Hfalse; iexfalso; iexact Hfalse
+      · iintro _; imodintro; ipureintro; trivial
+      · iintro %_ Hfalse; iexfalso; iexact Hfalse)
+    hnodup hsig hparams (by simp [hret, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) hout
+    hk_inl hk_inr
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨_, _, _, _, _, _, _, _, _, hf⟩ | ⟨hf, _⟩ | ⟨_, hv⟩
+    · exact False.elim hf
+    · exact False.elim hf
+    · exact hv
+
+/-- Specialization proving `.eff .abort` termination for a `()`-returning entry point in a
+    Stage 2b DAG `LLBC.Prog` (`allowUnwind = False`, `allowAbort = True`, `φ := fun _ => False`). -/
+theorem pl_adequate_abort_unit_of_llbc_dag_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv EmptyE} {fd : LLBC.FunDecl}
+    (f_main : Unit → ITree (BaseE ⊕ₑ EmptyE) Unit)
+    (hbc : ∀ d ∈ (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg, ∃ f_sem,
+      fnEnv d.name = some f_sem ∧
+      (LLBCSharp.BorrowChecksSem (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
+       LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem ∨
+       (d.isNested2SigBool = Bool.false ∧
+        LLBCSharp.BorrowChecksSemDag (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg fnEnv d f_sem)))
+    (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
+    {k_ret : Unit ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [] = ITree.bind (f_main ()).catchUnwind k_ret)
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{IProp LLBC.Iris.LLBCS}
+        wpPureWithAbort ⊤ iprop(False) iprop(True) (f_main ()) (fun _ => iprop(False)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
+      funDeclDagSigWF d.toSymbolicFunDecl = Bool.true := by decide)
+    (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .unit := by rfl)
+    (hout : fd.outlives = [] := by rfl)
+    (hk_inl : ∀ u, k_ret (.inl u) = .ret (.inl (.lit .unit, [])) := by intro _; rfl)
+    (hk_inr : k_ret (.inr ()) = .ret (.inr []) := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
+      (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .eff .abort) := by
+  have had := pl_safe_allow_unwind_abort_of_llbc_dag_itree_wp
+    False True (fun _ => .lit .unit) (fun _ => False) f_main hbc hmem hfind_sem hsem_eq
+    (by
+      intro inst
+      have h := @hwp inst
+      dsimp only [wpPureWithAbort] at h ⊢
+      ihave Hwp₀ := h
+      iapply (wpWithAbort_wand_fupd (MSpecs := MagicSpecs.empty) (M := ⊤)) $$ [] [] [] Hwp₀
+      · iintro Hfalse; iexfalso; iexact Hfalse
+      · iintro _; imodintro; ipureintro; trivial
+      · iintro %_ Hfalse; iexfalso; iexact Hfalse)
+    hnodup hsig hparams (by simp [hret, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) hout
+    hk_inl hk_inr
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨_, _, _, _, _, _, _, _, _, hf⟩ | ⟨hf, _⟩ | ⟨_, hv⟩
+    · exact False.elim hf
+    · exact False.elim hf
+    · exact hv
 
 /-- Whole-program `LLBC.Prog` Stage 1b Nested `.NotStuck` adequacy consuming
     `BorrowChecksSemNested` over `(SafeProg.inferOfProg prog).toSymbolicProg`. -/
@@ -173,14 +329,16 @@ theorem pl_adequate_int_of_llbc_nested_itree_wp
       LLBCSharp.BorrowChecksSemNested (LLBCSharp.SafeProg.inferOfProg prog).toSymbolicProg
         fnEnv d f_sem)
     (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
-    (hsem_eq : f_sem [] = ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
+    {k_ret : Int ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [] = ITree.bind (f_main ()).catchUnwind k_ret)
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
     (hsig : ∀ d ∈ LLBCSharp.SafeProg.inferOfProg prog,
       funDeclNestedSigWF d.toSymbolicFunDecl = Bool.true := by decide)
     (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl)
-    (hout : fd.outlives = [] := by rfl) :
+    (hout : fd.outlives = [] := by rfl)
+    (hk_inl : ∀ m, k_ret (.inl m) = .ret (.inl (.lit (.int m), [])) := by intro _; rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
       (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) := by
   have hbc_safe := borrowChecksSafeNested_of_llbc_nested_prog hbc
@@ -188,7 +346,7 @@ theorem pl_adequate_int_of_llbc_nested_itree_wp
   exact pl_adequate_int_of_borrowChecksNested_itree_wp
     (prog := LLBCSharp.SafeProg.inferOfProg prog) (fd := LLBCSharp.SafeFunDecl.inferOfDecl fd)
     n f_main (nodup_inferOfProg hnodup) hbc_safe (safeFnBodySound_of_safeProg_stage1b hsig hbc_safe)
-    (List.mem_map_of_mem hmem) hparams hret hfind_sem hsem_eq hwp hout
+    (List.mem_map_of_mem hmem) hparams hret hfind_sem hsem_eq hwp hout hk_inl
 
 /-- Whole-program `LLBC.Prog` Stage 1a flat `.NotStuck` adequacy matching `initPLProgRtState`. -/
 theorem pl_adequate_int_of_llbc_flat_itree_wp
@@ -198,14 +356,22 @@ theorem pl_adequate_int_of_llbc_flat_itree_wp
       fnEnv d.name = some f_sem ∧
       LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv d f_sem)
     (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
-    (hsem_eq : f_sem [] = ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
+    {k_ret : Int ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [] = ITree.bind (f_main ()).catchUnwind k_ret)
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl) :
+    (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl)
+    (hk_inl : ∀ m, k_ret (.inl m) = .ret (.inl (.lit (.int m), [])) := by intro _; rfl)
+    (hk_inr : k_ret (.inr ()) = .ret (.inr []) := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
       (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) :=
-  pl_adequate_int_of_itree_wp n f_main hbc hmem ⟨f_sem, hfind_sem, hsem_eq⟩ hwp hnodup hparams hret
+  pl_adequate_int_of_itree_wp n f_main hbc hmem
+    ⟨f_sem, hfind_sem, hsem_eq.trans (by
+      congr 1; funext s; rcases s with m | ⟨⟩
+      · exact hk_inl m
+      · exact hk_inr)⟩
+    hwp hnodup hparams hret
 
 private theorem findSafe?_of_mem_nodup {prog : LLBCSharp.SafeProg}
     (hnodup : (prog.map fun s => s.decl.name).Nodup) {fd : LLBCSharp.SafeFunDecl} (hmem : fd ∈ prog) :
@@ -229,8 +395,9 @@ private theorem boolArg_flat_lwp
     (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasNonStaticMutSignature = Bool.false)
     (hparams : fd.params = [("c", .bool)]) (hret : fd.retTy = .int)
     {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
-    (hsem_eq : f_sem [.lit (.bool c)] =
-      ITree.bind (f_main c) (fun m => .ret (.lit (.int m), [])))
+    {k_ret : Int ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [.lit (.bool c)] = ITree.bind (f_main c).catchUnwind k_ret)
+    (hk_inl : ∀ m, k_ret (.inl m) = .ret (.inl (.lit (.int m), [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝)))
     [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (γfn γsz γcell : _) :
@@ -261,7 +428,8 @@ private theorem boolArg_flat_lwp
       arg_pls := [[PL.Cell.lit (PL.compileLit (.bool c))]], arg_llbcs := [.lit (.bool c)],
       arg_hvs := [.lit (.bool c)], shrArgs := [],
       hlen_pls := by simp [sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, hparams],
-      Φ_panic := iprop(False), Ψ_itree := fun r => iprop(⌜r.1 = .lit (.int n)⌝) }
+      Φ_fail := ⟨iprop(False), iprop(False)⟩,
+      Ψ_itree := fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝) }
   have hparam_sym : idx.fd.params = [("c", .bool)] := by
     simp [idx, sfd, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl,
       LLBCSharp.toSymbolicVarTy, hparams, LLBCSharp.toSymbolicTy]
@@ -296,12 +464,18 @@ private theorem boolArg_flat_lwp
       · iapply _root_.Iris.BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
     isplitl []
     · dsimp only [idx, List.map, rawShrTokBag]; ipureintro; trivial
-    · dsimp only [idx, wpMWith]; iapply later_intro
-      rw [hsem_eq, wpWith_bind_eq]; simp only [wpWith_ret]
-      ihave Hwp_f : wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝)) $$ []
-      · iapply (@hwp inst)
-      iapply (wpWith_wand (MSpecs := instM.mspecs) (M := ⊤)) $$ [] Hwp_f
-      iintro %m %hm; subst hm; imodintro; ipureintro; rfl
+    · dsimp only [idx, wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+      iapply later_intro
+      rw [hsem_eq, wpWithAbort_bind_eq, wpWithAbort_catchUnwind_eq]
+      have hwp₀ := @hwp inst
+      dsimp only [wpPure, LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWith] at hwp₀
+      ihave Hwp₀ := hwp₀
+      iapply (wpWithAbort_wand_fupd (MSpecs := instM.mspecs) (M := ⊤)) $$ [] [] [] Hwp₀
+      · iintro Hfalse; iexfalso; iexact Hfalse
+      · iintro Hfalse; iexfalso; iexact Hfalse
+      · iintro %m %hm; subst hm
+        rw [hk_inl m, wpWithAbort_ret]
+        imodintro; imodintro; ipureintro; rfl
   iapply LLBC.Iris.lwp_fupd
   iapply (LLBC.Iris.lwp_mono
       (Φ := @funSpecPostNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤ lp.toSymbolicProg idx))
@@ -319,7 +493,14 @@ private theorem boolArg_flat_lwp
       | lit _ => dsimp only [LLBC.PlainValConcretizes] at hvc; subst hvc; rfl
     | eff eff =>
       cases eff with
-      | panic => unfold funSpecPostNested; dsimp only [idx]; iintro Hfalse; imod Hfalse; iexfalso; iexact Hfalse
+      | panic =>
+        unfold funSpecPostNested; rw [hflat_sym, hnoMut_sym]; dsimp only [idx]
+        simp only [↓reduceIte]
+        iintro ⟨%_, %_, Hfupd, _⟩
+        imod Hfupd with %hfalse; exact False.elim hfalse
+      | abort =>
+        unfold funSpecPostNested; dsimp only [idx]
+        iintro Hfupd; imod Hfupd with Hfalse; iexfalso; iexact Hfalse
       | ret | brk _ | cont _ => unfold funSpecPostNested; iintro Hfalse; icases Hfalse with ⟨⟩
   · rw [show PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])] =
         PL.Iris.Expr.call (funSpecFnNested idx) (PL.Iris.EctxItem.valExprs (funSpecArgsNested idx)) from rfl]
@@ -335,7 +516,8 @@ theorem pl_adequate_int_boolArg_of_llbc_flat_itree_wp
     (hbc : ∀ d ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
       fnEnv d.name = some f_sem ∧ LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv d f_sem)
     (hmem : fd ∈ prog) {f_sem : LLBCSharp.FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
-    (hsem_eq : f_sem [.lit (.bool c)] = ITree.bind (f_main c) (fun m => .ret (.lit (.int m), [])))
+    {k_ret : Int ⊕ PUnit → ITree (BaseE ⊕ₑ EmptyE) (LLBCSharp.FnOutcome EmptyE)}
+    (hsem_eq : f_sem [.lit (.bool c)] = ITree.bind (f_main c).catchUnwind k_ret)
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
@@ -345,7 +527,8 @@ theorem pl_adequate_int_boolArg_of_llbc_flat_itree_wp
     (hnoMut : (LLBCSharp.toSymbolicFunDecl fd).hasNonStaticMutSignature = Bool.false := by decide)
     (hparams : fd.params = [("c", .bool)] := by rfl) (hret : fd.retTy = .int := by rfl)
     (hsym_sprog : LLBCSharp.SafeProg.toSymbolicProg (prog.map LLBCSharp.SafeFunDecl.ofDecl) =
-      LLBCSharp.toSymbolicProg prog := by rfl) :
+      LLBCSharp.toSymbolicProg prog := by rfl)
+    (hk_inl : ∀ m, k_ret (.inl m) = .ret (.inl (.lit (.int m), [])) := by intro _; rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
       (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) := by
@@ -405,7 +588,7 @@ theorem pl_adequate_int_boolArg_of_llbc_flat_itree_wp
     simp only [lp, LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?] at hs ⊢
     rw [List.find?_append, hs]; rfl
   ihave Hwp_l := boolArg_flat_lwp c n f_main hfd_sym hflat hnoMut hparams hret
-    hfind_sem hsem_eq hwp γfn γsz γcell $$ Hall
+    hfind_sem hsem_eq hk_inl hwp γfn γsz γcell $$ Hall
   ihave Hwp' : WP (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
       @ Stuckness.NotStuck; ⊤ {{ w, LLBC.Iris.LLBCThread γt ∗ ⌜w = PL.Iris.RtVal.val [.lit (.int n)]⌝ }} $$ [Hwp_l Hth]
   · irevert Hwp_l; unfold LLBC.Iris.LWP; iintro Hwp_l; iapply Hwp_l $$ Hth

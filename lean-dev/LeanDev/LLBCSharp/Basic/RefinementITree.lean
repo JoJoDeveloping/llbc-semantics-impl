@@ -15,27 +15,27 @@ abbrev ContITree (E : Effect) (R : Type) := SemEnv E → ITree (BaseE ⊕ₑ E) 
 
 /-! ## 1. Fallible Hole/Value Reading & Symbolic Binding on `SemEnv E` -/
 
-/-- Read a `Hole` directly from `SemEnv E`, panicking on unbound keys or tag/shape mismatch. -/
+/-- Read a `Hole` directly from `SemEnv E`, emitting UB on unbound keys or tag/shape mismatch. -/
 def evalHoleITree {E : Effect} : Hole → Option (SemEnv E → ITree (BaseE ⊕ₑ E) DataVal)
   | .id x =>
     some (fun ρ =>
       match ρ.getVar (identKey x) with
       | some dv => .ret dv
-      | none => ITree.panic)
+      | none => ITree.ub)
   | .abs _ _ => none
   | .step h .borrowMut | .step h .loanShr => evalHoleITree h
   | .step h .fst =>
     (evalHoleITree h).map (fun f ρ =>
-      ITree.bind (f ρ) (fun | .pair a _ => .ret a | _ => ITree.panic))
+      ITree.bind (f ρ) (fun | .pair a _ => .ret a | _ => ITree.ub))
   | .step h .snd =>
     (evalHoleITree h).map (fun f ρ =>
-      ITree.bind (f ρ) (fun | .pair _ b => .ret b | _ => ITree.panic))
+      ITree.bind (f ρ) (fun | .pair _ b => .ret b | _ => ITree.ub))
   | .step h .left =>
     (evalHoleITree h).map (fun f ρ =>
-      ITree.bind (f ρ) (fun | .inl a => .ret a | _ => ITree.panic))
+      ITree.bind (f ρ) (fun | .inl a => .ret a | _ => ITree.ub))
   | .step h .right =>
     (evalHoleITree h).map (fun f ρ =>
-      ITree.bind (f ρ) (fun | .inr b => .ret b | _ => ITree.panic))
+      ITree.bind (f ρ) (fun | .inr b => .ret b | _ => ITree.ub))
 
 theorem evalHoleITree_ne_none {E : Effect} {h : Hole} (hnot : h.insideAbs = Bool.false) :
     ∃ f, evalHoleITree (E := E) h = some f := by
@@ -56,7 +56,7 @@ def holeToITreeState {E : Effect} (Ω : State) (h : Hole) :
     some (fun ρ =>
       match ρ.getVar (.sym σ) with
       | some dv => .ret dv
-      | none => ITree.panic)
+      | none => ITree.ub)
   | some (.bot _) | some (.loanMut _ _) | none => none
   | _ => evalHoleITree h
 
@@ -78,7 +78,7 @@ def holeUpdateITree {E : Effect} :
         ITree.bind (rhs ρ) fun rhs_v =>
           ITree.bind (f_h ρ) fun
             | .pair _ b => .ret (.pair rhs_v b)
-            | _ => ITree.panic)
+            | _ => ITree.ub)
     | none => none
   | .step h .snd, rhs =>
     match evalHoleITree h with
@@ -87,7 +87,7 @@ def holeUpdateITree {E : Effect} :
         ITree.bind (rhs ρ) fun rhs_v =>
           ITree.bind (f_h ρ) fun
             | .pair a _ => .ret (.pair a rhs_v)
-            | _ => ITree.panic)
+            | _ => ITree.ub)
     | none => none
 
 theorem holeUpdateITree_ne_none {E : Effect} {h : Hole} (hna : h.insideAbs = Bool.false)
@@ -121,10 +121,10 @@ inductive TranslateValITree {E : Effect} (Ω : State) :
       TranslateValITree Ω (.rawPtr bi off τ) (fun _ => .ret (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       TranslateValITree Ω (.sym σ τ)
-        (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+        (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
   | symB (σ : SymId) (τ : Ty) :
       TranslateValITree Ω (.symB σ τ)
-        (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+        (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
   | pair {v₀ v₁ : Val} {f₀ f₁ : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
       (h₀ : TranslateValITree Ω v₀ f₀)
       (h₁ : TranslateValITree Ω v₁ f₁) :
@@ -175,11 +175,11 @@ def bindValSymsValITree {E : Effect} {R : Type} : Val → DataVal → ContITree 
   | .sym σ _, dv, k | .symB σ _, dv, k => fun ρ => k (ρ.setVar (.sym σ) dv)
   | .pair v₀ v₁, .pair dv₀ dv₁, k =>
     bindValSymsValITree v₀ dv₀ (bindValSymsValITree v₁ dv₁ k)
-  | .pair _ _, _, _ => fun _ => ITree.panic
+  | .pair _ _, _, _ => fun _ => ITree.ub
   | .left v _, .inl dv, k => bindValSymsValITree v dv k
-  | .left _ _, _, _ => fun _ => ITree.panic
+  | .left _ _, _, _ => fun _ => ITree.ub
   | .right v _, .inr dv, k => bindValSymsValITree v dv k
-  | .right _ _, _, _ => fun _ => ITree.panic
+  | .right _ _, _, _ => fun _ => ITree.ub
   | .borrowMut _ v, dv, k => bindValSymsValITree v dv k
   | .loanShr _ v, dv, k => bindValSymsValITree v dv k
   | _, _, k => k
@@ -206,7 +206,7 @@ def reconstructBorrowedValITree {E : Effect} :
         ITree.bind (reconstructBorrowedValITree v₀ dv₀ table) fun r₀ =>
           ITree.bind (reconstructBorrowedValITree v₁ dv₁ table) fun r₁ =>
             .ret (.pair r₀ r₁)
-      | _ => ITree.panic
+      | _ => ITree.ub
   | .left v _, dv, table =>
     if v.activeLoansMutI.isEmpty then
       .ret dv
@@ -214,7 +214,7 @@ def reconstructBorrowedValITree {E : Effect} :
       match dv with
       | .inl dv' =>
         ITree.bind (reconstructBorrowedValITree v dv' table) fun r => .ret (.inl r)
-      | _ => ITree.panic
+      | _ => ITree.ub
   | .right v _, dv, table =>
     if v.activeLoansMutI.isEmpty then
       .ret dv
@@ -222,7 +222,7 @@ def reconstructBorrowedValITree {E : Effect} :
       match dv with
       | .inr dv' =>
         ITree.bind (reconstructBorrowedValITree v dv' table) fun r => .ret (.inr r)
-      | _ => ITree.panic
+      | _ => ITree.ub
   | .borrowMut _ v, dv, table => reconstructBorrowedValITree v dv table
   | .loanShr _ v, dv, table => reconstructBorrowedValITree v dv table
   | _, dv, _ => .ret dv
@@ -239,15 +239,15 @@ def extractBorrowsMutITree {E : Effect} :
       ITree.bind (extractBorrowsMutITree v₀ dv₀ table) fun rs₀ =>
         ITree.bind (extractBorrowsMutITree v₁ dv₁ table) fun rs₁ =>
           .ret (rs₀ ++ rs₁)
-    | _ => ITree.panic
+    | _ => ITree.ub
   | .left v _, dv, table =>
     match dv with
     | .inl dv' => extractBorrowsMutITree v dv' table
-    | _ => ITree.panic
+    | _ => ITree.ub
   | .right v _, dv, table =>
     match dv with
     | .inr dv' => extractBorrowsMutITree v dv' table
-    | _ => ITree.panic
+    | _ => ITree.ub
   | .loanShr _ v, dv, table => extractBorrowsMutITree v dv table
   | _, _, _ => .ret []
 
@@ -425,22 +425,22 @@ inductive ToAbsITree {E : Effect} {R : Type} :
   | sumLeft {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v' : Val} {τ₁ : Ty}
       {As : List RegionAbs} {k k_out : ContITree E R}
       (hinner : ToAbsITree
-        (fun ρ => ITree.bind (m_u ρ) (fun | .inl dv' => .ret dv' | _ => ITree.panic))
+        (fun ρ => ITree.bind (m_u ρ) (fun | .inl dv' => .ret dv' | _ => ITree.ub))
         v' As k k_out) :
       ToAbsITree m_u (.left v' τ₁) As k k_out
   | sumRight {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v' : Val} {τ₀ : Ty}
       {As : List RegionAbs} {k k_out : ContITree E R}
       (hinner : ToAbsITree
-        (fun ρ => ITree.bind (m_u ρ) (fun | .inr dv' => .ret dv' | _ => ITree.panic))
+        (fun ρ => ITree.bind (m_u ρ) (fun | .inr dv' => .ret dv' | _ => ITree.ub))
         v' As k k_out) :
       ToAbsITree m_u (.right v' τ₀) As k k_out
   | pair {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v_l v_r : Val}
       {As_l As_r : List RegionAbs} {k k_r k_out : ContITree E R}
       (hl : ToAbsITree
-        (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.panic))
+        (fun ρ => ITree.bind (m_u ρ) (fun | .pair dv_l _ => .ret dv_l | _ => ITree.ub))
         v_l As_l k_r k_out)
       (hr : ToAbsITree
-        (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.panic))
+        (fun ρ => ITree.bind (m_u ρ) (fun | .pair _ dv_r => .ret dv_r | _ => ITree.ub))
         v_r As_r k k_r)
       (hdisj : ∀ id ∈ As_l.map RegionAbs.absId, id ∉ As_r.map RegionAbs.absId) :
       ToAbsITree m_u (.pair v_l v_r) (As_l ++ As_r) k k_out
@@ -588,7 +588,7 @@ def synthesizeMergeAbsITree {E : Effect} {R : Type} (A₀ A₁ A : RegionAbs)
             let mergedOutVals := A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
             .ret mergedOutVals
       k (ρ.setBack A.absId back)
-    | _, _ => ITree.panic
+    | _, _ => ITree.ub
 
 /-- Continuation-transforming region abstraction merge judgment (`: Prop`) over `SemEnv E`. -/
 inductive MergeAbsITree {E : Effect} {R : Type} (A₀ A₁ A : RegionAbs) (k : ContITree E R) :
@@ -673,7 +673,7 @@ def synthesizeMergeAbsWaitsITree {E : Effect} {R : Type} (Ω_l : State) (A₀ A�
             .ret (mergedOutVals ++ childVals₀ ++ childVals₁)
       k (remapWaitingBacks A.absId A₀.absId A₁.absId
         edgeTys Ω_l.abs (ρ.setBack A.absId back))
-    | _, _ => ITree.panic
+    | _, _ => ITree.ub
 
 /-- Remap waiting parent abstractions' `BackClosure`s when merging `A₀, A₁ ↦ A` via
     `mergeParentChildWaits` (preserving `edgeTys A₀.absId cid` on `A.absId`). -/
@@ -736,7 +736,7 @@ def synthesizeMergeParentChildITree {E : Effect} {R : Type} (Ω_l : State) (A₀
             let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
             .ret (mergedOutVals ++ childVals₀)
       k (remapParentWaitingBacks A.absId A₀.absId A₁.absId edgeTys Ω_l.abs (ρ.setBack A.absId back))
-    | _, _ => ITree.panic
+    | _, _ => ITree.ub
 
 /-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPerm` when permuting
     `A.vals` to `vals'` (zero `.later`s). -/
@@ -754,7 +754,7 @@ def synthesizeAbsPermITree {E : Effect} {R : Type} (A : RegionAbs) (vals' : List
           let outVals' := A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length
           .ret outVals'
       k (ρ.setBack A.absId back)
-    | none => ITree.panic
+    | none => ITree.ub
 
 /-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPermProjs` when
     permuting `A.projs` to `projs'` (zero `.later`s): permutes both non-pending (`inSlotData` /
@@ -778,7 +778,7 @@ def synthesizeAbsPermProjsITree {E : Effect} {R : Type} (A : RegionAbs) (projs' 
           let outVals' := outSlots'.map (lookupSlotDataVal outTable) ++ outVals.drop outSlots.length
           .ret outVals'
       k (ρ.setBack A.absId back)
-    | none => ITree.panic
+    | none => ITree.ub
 
 /-- Whether every mutable borrow inside `v` has a plain pointee (`Val.isPlainVal`). -/
 def Val.mutBorrowPayloadsPlain : Val → Bool
@@ -998,12 +998,12 @@ def synthesizeSplitProjLoansITree {E : Effect} {R : Type}
           | some dty =>
             (mergeGB R₁ R₂ τ₁ τ₂ τ d₁ d₂).map fun d => [((SlotKey.symProj σ Rs, dty), d)]
         match mergeRes with
-        | none => ITree.panic
+        | none => ITree.ub
         | some extraIn =>
           let argsForA := inSlots.map (lookupSlotDataVal (extraIn ++ inTable')) ++ inVals'.drop inSlots'.length
           backA argsForA
       k (ρ.setBack A.absId back)
-    | none => ITree.panic
+    | none => ITree.ub
 
 /-- Synthesize the updated backward closure of `A` after splitting `.projBorrows σ τ Rs` into
     `.projBorrows σ τ₁ R₁` and `.projBorrows σ τ₂ R₂` in `A.projs`. -/
@@ -1037,12 +1037,12 @@ def synthesizeSplitProjBorrowsITree {E : Effect} {R : Type}
                   | none => []
                 t₁ ++ t₂
           match splitRes with
-          | none => ITree.panic
+          | none => ITree.ub
           | some extraOut =>
             let outVals' := outSlots'.map (lookupSlotDataVal (extraOut ++ outTable)) ++ outVals.drop outSlots.length
             .ret outVals'
       k (ρ.setBack A.absId back)
-    | none => ITree.panic
+    | none => ITree.ub
 
 /-- Look up the region-projected give-back `DataVal` for region `r`. -/
 def projSymBRegVal? (regVals : List (RegionVar × DataVal)) (r : RegionVar) : Option DataVal :=
@@ -1093,7 +1093,7 @@ def synthesizeToAbsWithBorrowsITree {E : Effect} {R : Type}
           | none => none
         match collectHelperOutTable regVals v τ with
         | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
-        | none => ITree.panic
+        | none => ITree.ub
       k_r ((ρ.setVar (.sym σ) dv).setBack absId backHelper)
 
 /-- Synthesize the `SemEnv E` continuation transformer for `StateRelITree.joinNestedMutBor`
@@ -1138,7 +1138,7 @@ def synthesizeJoinNestedMutBorITree {E : Effect} {R : Type}
           | none => none
         match collectHelperOutTable regVals v₀ τ_in with
         | some outTable => .ret (A_main.outSlotData.map (lookupSlotDataVal outTable))
-        | none => ITree.panic
+        | none => ITree.ub
       let ρ' := (((ρ.setVar (.sym σ_pp) dv).setBack id_outer backOuter).setBack id_pipe backPipe).setBack id_main backMain
       k_r ρ'
 
@@ -1919,7 +1919,7 @@ inductive StateRelITree {E : Effect} {R : Type} :
   | toAbs {Ω_l : State} {u : Unnamed} {v : Val} {As : List RegionAbs} {k_r k_l : ContITree E R}
       (hlook : Ω_l (.unnamed u) = some v)
       (htoAbs : ToAbsITree
-        (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
+        (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub)
         v As k_r k_l)
       (hnodup : (As.map RegionAbs.absId).Nodup)
       (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)

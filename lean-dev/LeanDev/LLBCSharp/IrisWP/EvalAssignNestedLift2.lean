@@ -4346,10 +4346,10 @@ theorem stmt_assign_nested_sound
          (f_pool' : FracMap) (ls_pool' : List LLBCSharp.Loan) (ρ_final : SemEnv Eff),
         ⌜(∀ ℓ, S₀.Ω.containsLoan ℓ → L' ℓ = L ℓ) ∧
           ({ Ω := Ω''.set (.unnamed u) v_p, ρ := ρ_final } : LLBCSharp.EnvStateITree Eff).SemWF ∧
-          (∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-            LeanDev.ITree.Iris.wpMWith E Φ_panic
+          (∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+            LeanDev.ITree.Iris.wpMWithFail E Φ_fail
               (LLBCSharp.applyAssignITree S₀.Ω p rv v v_p u k S₀.ρ) Φ_itree =
-              LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ_final) Φ_itree) ∧
+              LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k ρ_final) Φ_itree) ∧
           (∀ σ, ¬ S₀.Ω.containsValsSym σ → S_sym' σ = S_sym σ) ∧
           ((Ω''.set (.unnamed u) v_p).abs.map LLBCSharp.RegionAbs.projs =
             S₀.Ω.abs.map LLBCSharp.RegionAbs.projs) ∧
@@ -4433,10 +4433,10 @@ theorem stmt_assign_nested_sound
           (∀ σ, σ ∈ v.allSyms → (SemEnv.bindValSyms v hv_rv (ρ_pre_fn hv_p)).getVar (.sym σ) = S₁.ρ.getVar (.sym σ)) ∧
           (∀ y : VarKey, (∀ σ, σ ∈ v.allSyms → y ≠ .sym σ) →
             (SemEnv.bindValSyms v hv_rv (ρ_pre_fn hv_p)).getVar y = (ρ_pre_fn hv_p).getVar y)) ∧
-        (∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-          LeanDev.ITree.Iris.wpMWith E Φ_panic
+        (∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+          LeanDev.ITree.Iris.wpMWithFail E Φ_fail
             (LLBCSharp.applyAssignITree S₀.Ω p rv v v_p u k S₀.ρ) Φ_itree =
-            LeanDev.ITree.Iris.wpMWith E Φ_panic
+            LeanDev.ITree.Iris.wpMWithFail E Φ_fail
               (k ((assignSymEnv rv v hv_rv (ρ_pre_fn hv_p)).setVar (.prog p.rootVar) hv_upd)) Φ_itree)⌝ ∗
       OwnValFrac γt L' S' S₁.ρ.vars f_res v v_llbc_rv hv_rv S_sym') $$ [Hvf_rv]
   · by_cases hbot : v_p.isBot = Bool.true
@@ -4450,13 +4450,13 @@ theorem stmt_assign_nested_sound
         have hwp_upd : translatePlaceUpdateITree S₀.Ω p (fun _ => .ret hv_rv)
             (assignSymEnv rv v hv_rv S₀.ρ) = LeanDev.ITree.ITree.ret hv_rv := by
           rw [hp_var]; rfl
-        have hwp_f : ∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-            LeanDev.ITree.Iris.wpMWith E Φ_panic
+        have hwp_f : ∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+            LeanDev.ITree.Iris.wpMWithFail E Φ_fail
               (LLBCSharp.applyAssignITree S₀.Ω p rv v v_p u k S₀.ρ) Φ_itree =
-              LeanDev.ITree.Iris.wpMWith E Φ_panic
+              LeanDev.ITree.Iris.wpMWithFail E Φ_fail
                 (k ((assignSymEnv rv v hv_rv (ρ_pre_fn hv_root)).setVar (.prog p.rootVar) hv_rv)) Φ_itree := by
-          intro R k Φ_panic Φ_itree
-          simpa only [ρ_pre_fn, hbot, ↓reduceIte] using wpWith_applyAssignITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs E Φ_panic S₀.Ω p rv v v_p u k S₀.ρ
+          intro R k Φ_fail Φ_itree
+          simpa only [ρ_pre_fn, hbot, ↓reduceIte] using wpWithFail_applyAssignITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs E Φ_fail S₀.Ω p rv v v_p u k S₀.ρ
             hv_root (fun hf => by rw [hbot] at hf; cases hf) hwp_rv (fun _ => hv_la) hwp_upd Φ_itree
         iexists hv_root, hv_rv; isplitl []
         · ipureintro; refine ⟨by rw [hh_here]; rfl, ?_, fun _ => hbind, hwp_f⟩
@@ -4466,14 +4466,14 @@ theorem stmt_assign_nested_sound
         obtain ⟨hv_upd, hhu_upd, hwp_upd⟩ := assign_translate_upd_ag
           hm_root (ρ_pre := ρ_pre_fn hv_root) hrel hρ_ne hρ_sym hr hroot hρ_r
           (by rw [hpre_eq]) (fun σ => by rw [hpre_eq]) (fun _ => hbind)
-        have hwp_f : ∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-            LeanDev.ITree.Iris.wpMWith E Φ_panic
+        have hwp_f : ∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+            LeanDev.ITree.Iris.wpMWithFail E Φ_fail
               (LLBCSharp.applyAssignITree S₀.Ω p rv v v_p u k S₀.ρ) Φ_itree =
-              LeanDev.ITree.Iris.wpMWith E Φ_panic
+              LeanDev.ITree.Iris.wpMWithFail E Φ_fail
                 (k ((assignSymEnv rv v hv_rv (ρ_pre_fn hv_root)).setVar (.prog p.rootVar) hv_upd)) Φ_itree := by
-          intro R k Φ_panic Φ_itree
+          intro R k Φ_fail Φ_itree
           rw [hpre_eq] at hwp_upd
-          simpa only [ρ_pre_fn, hbot, ↓reduceIte] using wpWith_applyAssignITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs E Φ_panic S₀.Ω p rv v v_p u k S₀.ρ
+          simpa only [ρ_pre_fn, hbot, ↓reduceIte] using wpWithFail_applyAssignITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs E Φ_fail S₀.Ω p rv v v_p u k S₀.ρ
             hv_root (fun hf => by rw [hbot] at hf; cases hf) hwp_rv (fun _ => hv_la) hwp_upd Φ_itree
         iexists hv_root, hv_upd; isplitl []
         · ipureintro; refine ⟨hhu_upd, ?_, fun _ => hbind, hwp_f⟩
@@ -4509,13 +4509,13 @@ theorem stmt_assign_nested_sound
               ite_eq_right (fun he => by cases he)]) σ
         · simp only [assignSymEnv, hb_rv, Bool.false_eq_true, ↓reduceIte, hpre_eq, SemEnv.getVar_setVar]
           rw [ite_eq_right (fun he => by cases he)]
-      have hwp_f : ∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-          LeanDev.ITree.Iris.wpMWith E Φ_panic
+      have hwp_f : ∀ {R : Type} (k : LLBCSharp.ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+          LeanDev.ITree.Iris.wpMWithFail E Φ_fail
             (LLBCSharp.applyAssignITree S₀.Ω p rv v v_p u k S₀.ρ) Φ_itree =
-            LeanDev.ITree.Iris.wpMWith E Φ_panic
+            LeanDev.ITree.Iris.wpMWithFail E Φ_fail
               (k ((assignSymEnv rv v hv_rv (ρ_pre_fn hv_p)).setVar (.prog p.rootVar) hv_upd)) Φ_itree := by
-        intro R k Φ_panic Φ_itree
-        simpa only [ρ_pre_fn, hbot, ↓reduceIte] using wpWith_applyAssignITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs E Φ_panic
+        intro R k Φ_fail Φ_itree
+        simpa only [ρ_pre_fn, hbot, ↓reduceIte] using wpWithFail_applyAssignITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs E Φ_fail
           S₀.Ω p rv v v_p u k S₀.ρ hv_p (fun _ => hwp_p) hwp_rv (fun _ => hv_la) hwp_upd₀ Φ_itree
       iexists hv_p, hv_upd; isplitl []; · ipureintro; refine ⟨hhu_upd, fun _ => hhu_p, fun _ => hbind, hwp_f⟩
       · iexact Hvf_rv
@@ -5270,7 +5270,7 @@ theorem evalAssignNestedSoundProp_holds {CtxWF : NestedResCtx GF → Prop} :
   have hnone' : Ω' (.unnamed u) = none := State.update_get?_none_of_none hupd hfresh
   have habs_facts := assign_abs_facts (v_p := v_p) (u := u) hrv hres hupd
   istart; unfold StmtGoalNested
-  iintro #HAll %ρ %ctx %Φ_panic %Ψ ⟨%hwf, %hctx⟩ Hfr Hwp
+  iintro #HAll %ρ %ctx %Φ_fail %Ψ ⟨%hwf, %hctx⟩ Hfr Hwp
   obtain ⟨hu', _⟩ := EvalRval.preserves_loanShr hrv hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   obtain ⟨hpwf_fin, hu_fin, hclean_fin⟩ :=
     assign_wf_gen hwf.wf hwf.uniqueLoanShr hwf.loanShrClean hrv hres hlook hupd hfresh
@@ -5333,9 +5333,9 @@ theorem evalAssignNestedSoundProp_holds {CtxWF : NestedResCtx GF → Prop} :
   imodintro
   unfold BranchPostNested; iright; iexists 0, (by simp), (by simp), ρ_final, ctx
   simp only [List.getElem_cons_zero]
-  isplitl []; · ipureintro; exact ⟨rfl, by simp, hwf_fin, hctx⟩
+  isplitl []; · ipureintro; exact ⟨rfl, hwf_fin, hctx⟩
   isplitl [Hfr']; · iexact Hfr'
-  irevert Hwp; rw [heq_wp k Φ_panic Ψ]; iintro Hwp; iexact Hwp
+  irevert Hwp; rw [heq_wp k Φ_fail Ψ]; iintro Hwp; iexact Hwp
 
 end NestedEvalAssignProp
 

@@ -127,7 +127,7 @@ theorem wp_choose {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (proved compositionally from `wp_choose` and its backward closure). -/
 theorem wp_call_choose {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : Int) :
     ⊢@{IProp GF} wpPure ⊤ (call_choose (x, y)) (fun r => iprop(⌜r = x + 1⌝)) := by
-  dsimp only [call_choose, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTy]
+  dsimp only [call_choose, LLBCSharp.toSymbolicTy]
   wp_step_later
   wp_bind
   ihave Hch := wp_choose (GF := GF) true x y

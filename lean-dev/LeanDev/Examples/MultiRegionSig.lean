@@ -110,15 +110,11 @@ theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     rw [hr]
     simp only [↓reduceIte]
     wp_bind
-    change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back₀ ()) (fun r : Int =>
-      wpPure ⊤ (if r = 15 then (back₁ ()).bind fun _ => ITree.ret () else ITree.panic)
-        (fun _ => iprop(True))))
     iapply wpWith_wand $$ [Hback₁] Hback₀
     iintro %x' %hx'
     rw [hx']
     simp only [show (10 + 5 : Int) = 15 from rfl, ↓reduceIte]
     wp_bind
-    change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back₁ ()) (fun _ : Unit => ITREE_WP (ITree.ret ()) {{ r, iprop(True) }}))
     iapply wpWith_wand $$ [] Hback₁
     iintro %u' %hu'
     wp_pures

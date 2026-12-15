@@ -3727,7 +3727,7 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
         · iexact Hrem_shr_out
         · iexact Hextra_shr_out
   · icases BI.and_elim_r $$ Hfull with Hrun
-    iintro %pipeIns %Φ_panic %Ψ %hlen_p Hwp_norm Hpend Hchild Hchild_shr
+    iintro %pipeIns %Φ_fail %Ψ %hlen_p Hwp_norm Hpend Hchild Hchild_shr
     irevert Hpend Hchild
     rw [← hnPendIn]
     iintro Hpend Hchild
@@ -3744,8 +3744,8 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
       rw [hpipeInTys_len]; exact hfa_in
     irevert Hwp_norm
     rw [normalizeBackIn_take_of_forall2_dag _ hfa_in', hpipeInTys_len, List.take_take, Nat.min_self]
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp
     ihave ⟨Hrem_waits, Hex_in_out⟩ :
         ([∗list] cid ∈ outerWaits, ctx₁.remAbs cid id_p []) ∗ extraOutsEval ctx₁ id_p (edgesExtraIns edges id_p) [] $$ [Hchild]
@@ -3866,8 +3866,8 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
       iintro _; dsimp only [shrTokBag]; ipureintro; trivial
     let emp_nis : List (LLBC.Val × ShrList) := []
     let emp_ls : List Loan := []
-    imod Hrun $$ %(pipeIns.take nPendIn) %emp_nis %Φ_panic
-      %(fun outs => LeanDev.ITree.Iris.wpMWith E Φ_panic (.ret (outs.drop nRem ++ outs.take nRem)) Ψ)
+    imod Hrun $$ %(pipeIns.take nPendIn) %emp_nis %Φ_fail
+      %(fun outs => LeanDev.ITree.Iris.wpMWithFail E Φ_fail (.ret (outs.drop nRem ++ outs.take nRem)) Ψ)
       %emp_ls %⟨hlen_take.trans hallIn_len.symm, .nil, fun ℓ hq => by simp [FracMap.empty] at hq⟩
       Hwp [] [] Hpend_abs Hch_abs Hch_shr_abs Hpm Hres Hex_in Hex_shr_in [] Hraw Hpsh [] with
       ⟨%outs, %ls_out, %⟨hallOut_eq, _, _⟩, Hwp_ret, Hbm, Hpout, Hpend_out, _Hres_out,
@@ -3892,8 +3892,8 @@ theorem pipe_entry_to_ConcreteAbsInterpDagPipeG {hlc : HasLC} {GF : BundledGFunc
         rw [List.drop_append_of_le_length (Nat.le_of_eq hdn.symm),
           List.drop_of_length_le (Nat.le_of_eq hdn), List.nil_append]
       irevert Hwp_ret
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro HΨ_fupd
       imod HΨ_fupd with HΨ
       irevert Hbm Hpout Hpend_out Hrem_out Hextra_out
@@ -6186,16 +6186,16 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
     (hpshr_in : rawShrTokBag (GF := GF) γt shrSymIn ∗ concreteProjShr γt r projShrIn ⊢
       absProjShrInputs γt S_sym A_out_ret_projs)
     (mainIns : List DataVal) (nestedIns nis_pipe nis_outl : List (LLBC.Val × ShrList))
-    (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+    (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
     (hlen_in : mainIns.length = loansIn.length + projMutIn.length +
       (if isInner then remPipeLen else 0) + (outlInEdges.map Prod.snd).sum)
     (hfa_in_all : List.Forall₂ DataValHasTy mainIns (fd.mainInDataTysDagAt r)) :
     ((∀ (allIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
         (ls_in : List Loan),
         ⌜allIns.length = (main_r.allInSlotData ctx₁.edgeChildTys).length ∧
           ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back allIns) Ψ -∗
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back allIns) Ψ -∗
         absMutLoanInputsNested γt L (regionAbsLoanMutTys main_r)
           (allIns.take main_r.numLoansMut) nestedIns -∗
         absProjMutInputs γt S_sym main_r.projs
@@ -6238,7 +6238,7 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
     projShrHeld ∗
     projMutHeld ∗
     resHeld ∗
-    LeanDev.ITree.Iris.wpMWith E Φ_panic
+    LeanDev.ITree.Iris.wpMWithFail E Φ_fail
       (normalizeBackIn (fd.mainInDataTysDagAt r)
         (fun ins => LeanDev.ITree.ITree.bind (v_back (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r ins))
           fun outs => .ret (permMainDagOut fd Ω₁ id_m r ins outs)) mainIns) Ψ ∗
@@ -6334,8 +6334,8 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
   irevert Hwp_norm
   rw [normalizeBackIn_take_of_forall2_dag _ (by rw [← hmain_in_len, List.take_length]; exact hfa_in_all),
     ← hmain_in_len, List.take_length]
-  dsimp only [LeanDev.ITree.Iris.wpMWith]
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+  dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+  rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
   iintro Hwp
   have hnLM_eq : ((Ω₁.findAbs? id_m).map (fun A => A.loansMutData.length)).getD nDirect - nDirect =
       ls_mut_p.length + outlMutSlots.length := by
@@ -6545,8 +6545,8 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
     iapply (dagMainWaitsShr_extract isInner hid_m.symm hwaits_eq hnd_waits hcov_edges hpipe_cons)
     iframe Hrem_shr_w Houtl_shr'
   irevert Hfull; rw [hmain_id, hmain_waits]; iintro Hfull
-  imod Hfull $$ %mainIns' %(nestedIns ++ nis_pipe ++ nis_outl) %Φ_panic
-    %(fun outVals => LeanDev.ITree.Iris.wpMWith E Φ_panic (.ret (permMainDagOut fd Ω₁ id_m r mainIns outVals)) Ψ)
+  imod Hfull $$ %mainIns' %(nestedIns ++ nis_pipe ++ nis_outl) %Φ_fail
+    %(fun outVals => LeanDev.ITree.Iris.wpMWithFail E Φ_fail (.ret (permMainDagOut fd Ω₁ id_m r mainIns outVals)) Ψ)
     %(regionPoolInLs shrs_ret paramShrs_flat r)
     %⟨hlen_perm, regionPoolInLs_nodup hnd_ret hnd_ext hdisj_ri r hne_r,
       fun ℓ hq => by
@@ -6558,8 +6558,8 @@ private theorem main_entry_run_dag {hlc : HasLC} {GF : BundledGFunctors}
     ⟨%outVals, %ls_out, %⟨hallOut_eq, hls_out, hcov_out⟩, Hwp_ret, Hbm, Hpout, _Hpend_out, Hres_out,
       Hch_out, Hch_shr_out, Hshr_out, Hpso, Hex_out, Hex_shr_out⟩
   · irevert Hwp_ret
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro HΨ_fupd
     imod HΨ_fupd with HΨ
     imodintro
@@ -7594,11 +7594,11 @@ private theorem main_entry_combine_dag {hlc : HasLC} {GF : BundledGFunctors}
       (∀ ℓ, (q_req ℓ).isSome = Bool.true → main_r.containsLoanShr ℓ = Bool.true) →
       (∀ e ∈ paramShrs_flat, e.ρ = r → q_req e.ℓ_ext = none) →
       ((∀ (allIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-          (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+          (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
           (ls_in : List Loan),
           ⌜allIns.length = (main_r.allInSlotData ctx₁.edgeChildTys).length ∧
             ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-          LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back allIns) Ψ -∗
+          LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back allIns) Ψ -∗
           absMutLoanInputsNested γt L (regionAbsLoanMutTys main_r)
             (allIns.take main_r.numLoansMut) nestedIns -∗
           absProjMutInputs γt S_sym main_r.projs
@@ -7642,10 +7642,10 @@ private theorem main_entry_combine_dag {hlc : HasLC} {GF : BundledGFunctors}
         projMutHeld ∗
         resHeld) ⊢
       (∀ (mainIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-          (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+          (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
         ⌜mainIns.length = loansIn.length + projMutIn.length +
           (if isInner then remPipeLen else 0) + (outlInEdges.map Prod.snd).sum⌝ -∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail
           (normalizeBackIn (fd.mainInDataTysDagAt r) (fun ins =>
             LeanDev.ITree.ITree.bind
               (v_back (permMainDagIn fd Ω₁ (if isInner then some id_p else none) id_m r ins))
@@ -7907,7 +7907,7 @@ theorem main_entry_to_ConcreteAbsInterpDagMainG {hlc : HasLC} {GF : BundledGFunc
         (rawHeld := rawHeld) (projShrHeld := projShrHeld) (E := E))
     (fun rawHeld appliedTable projShrHeld projMutHeld resHeld v_back hdom_req hreq_disj_ext => by
       iintro ⟨Hfull, Hpool, Hraw, Hpsh, Hpm, Hres⟩
-      iintro %mainIns %nestedIns %Φ_panic %Ψ %hlen_in Hwp_norm Hloans_in Hpmut_in Hrem Hrem_shr Houtl_in Houtl_shr Hraw_in Hpshr_in
+      iintro %mainIns %nestedIns %Φ_fail %Ψ %hlen_in Hwp_norm Hloans_in Hpmut_in Hrem Hrem_shr Houtl_in Houtl_shr Hraw_in Hpshr_in
       icases (main_entry_extract_in_dag hpipe_links_eq hpipe_mut_l hpipe_sym_l
           hpipe_tys_eq hpipe_rem_len hpipe_not_inner houtl_in_edges houtl_in_flat_ord houtl_in_ord
           houtl_in_valid _houtl_in_tys hinner_eq hloans_tys hpmut_tys hrem_def mainIns nestedIns hlen_in)
@@ -7923,7 +7923,7 @@ theorem main_entry_to_ConcreteAbsInterpDagMainG {hlc : HasLC} {GF : BundledGFunc
           hloans_tys hpmut_tys (hmain_r ▸ hfind_m) hfind_p hprojs_ret_only hprojs_ext_only
           hret_proj_len hpmut_in hremShr_def houtl_in_edges houtl_in_ord houtl_in_valid
           hid_m hwaits_eq hnd_waits hwait_nil hcov_edges hpipe_cons hcls_cov hne_r hLS_ret hnd_ret hnd_ext
-          hdisj_ri hreq_le hshr_perm_in hpshr_in mainIns nestedIns nis_pipe nis_outl Φ_panic Ψ hlen_in hfa_in_all)
+          hdisj_ri hreq_le hshr_perm_in hpshr_in mainIns nestedIns nis_pipe nis_outl Φ_fail Ψ hlen_in hfa_in_all)
         $$ [Hfull Hpool Hraw Hpsh Hpm Hres Hwp_norm Hloans_in' Hpmut_in'
           Hpipe_mut Hpipe_pmut Hpipe_pshr Hbase_pipe Hbase_outl Houtl_mut Houtl_pmut
           Houtl_pshr Hrem_shr Houtl_shr Hraw_in Hpshr_in] with

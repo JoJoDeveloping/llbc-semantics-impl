@@ -3188,7 +3188,7 @@ theorem RegionAbs.numOutSlots_eq (A : RegionAbs) :
 /-- Semantic interpretation of a region abstraction `A` and its ITree backward closure `v_back`,
     separating the pure-shared release specification (shared-loan inputs + `absProjShrInputs` +
     `projShrHeld` ==∗ outgoing shared-borrow tokens + `absProjShrOutputs`) from the full Iris view
-    shift consuming `wpMWith M Φ_panic (v_back loanHVs) Ψ`, mutable-loan inputs (`absMutLoanInputs`),
+    shift consuming `wpMWithFail M Φ_fail (v_back loanHVs) Ψ`, mutable-loan inputs (`absMutLoanInputs`),
     mutable projector inputs (`absProjMutInputs`), parked projector resources (`projShrHeld`,
     `projMutHeld`), active shared-loan tokens (`shrTokBag γt L S q_req`), frozen shared-loan tokens
     (`rawShrTokBag γt rawHeld`), and shared projector inputs (`absProjShrInputs`) to produce
@@ -3213,11 +3213,11 @@ def InterpAbs (γt : LLBC.ThreadId) (M : CoPset)
             ⌜ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             shrTokBag γt L S f_out ls_out ∗
             absProjShrOutputs γt S_sym A.projs) ∧
-     (∀ (loanHVs : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+     (∀ (loanHVs : List DataVal) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
         (ls_in : List LLBCSharp.Loan),
         ⌜loanHVs.length = A.numInSlots ∧
           ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-        LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back loanHVs) Ψ -∗
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (v_back loanHVs) Ψ -∗
         absMutLoanInputs γt L (regionAbsLoanMutTys A) (loanHVs.take A.numLoansMut) -∗
         absProjMutInputs γt S_sym A.projs (loanHVs.drop A.numLoansMut) -∗
         projMutHeld -∗
@@ -3248,8 +3248,8 @@ theorem InterpAbs.of_det {γt : LLBC.ThreadId} {M : CoPset}
       ⌜loanHVs.length = A.numInSlots⌝ -∗
       ∃ (retHVs : List DataVal),
         ⌜retHVs.length = A.numOutSlots ∧
-          ∀ (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
-            LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back loanHVs) Ψ =
+          ∀ (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
+            LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (v_back loanHVs) Ψ =
               iprop(|={M}=> Ψ retHVs)⌝ ∗
         (∀ (ls_in : List LLBCSharp.Loan),
           ⌜ls_in.Nodup ∧ ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in⌝ -∗
@@ -3302,9 +3302,9 @@ theorem InterpAbs.of_det {γt : LLBC.ThreadId} {M : CoPset}
       · isplitl []
         · iapply shrTokBag_empty
         · iapply (absProjShrOutputs_emp_of_noProjBorrows hnoPB); ipureintro; trivial
-  · iintro %loanHVs %Φ_panic %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hpmut Hpm Hshr Hraw Hpsh Hpsi
+  · iintro %loanHVs %Φ_fail %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hpmut Hpm Hshr Hraw Hpsh Hpsi
     icases Hfun $$ %loanHVs %hlen with ⟨%retHVs, ⟨%hlen_ret, %hwp⟩, Hvs⟩
-    irevert Hwp; rw [hwp Φ_panic Ψ]; iintro Hwp
+    irevert Hwp; rw [hwp Φ_fail Ψ]; iintro Hwp
     imod Hwp with HΨ
     imod Hvs $$ %ls_in %⟨hnodup, hcov⟩ Hmut Hpmut Hpm Hshr Hraw Hpsh Hpsi with
       ⟨%ls_out, %hls_out, Hout, Hpout, Hshr_out, Hpso⟩
@@ -3327,8 +3327,8 @@ theorem InterpAbs.of_det_noProjs {γt : LLBC.ThreadId} {M : CoPset}
       ⌜loanHVs.length = A.numLoansMut⌝ -∗
       ∃ (retHVs : List DataVal),
         ⌜retHVs.length = A.numBorrowsMut ∧
-          ∀ (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
-            LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back loanHVs) Ψ =
+          ∀ (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
+            LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (v_back loanHVs) Ψ =
               iprop(|={M}=> Ψ retHVs)⌝ ∗
         (∀ (ls_in : List LLBCSharp.Loan),
           ⌜ls_in.Nodup ∧ ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in⌝ -∗

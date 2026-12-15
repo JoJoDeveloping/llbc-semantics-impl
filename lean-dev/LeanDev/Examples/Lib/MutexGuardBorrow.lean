@@ -1,5 +1,5 @@
-import LeanDev.Examples.Lib.MutexGuard
 import LeanDev.Examples.Lib.MutexGuardSpecs
+import LeanDev.Examples.Lib.MutexGuard
 import LeanDev.LinkedProgNested
 
 /-!
@@ -1285,16 +1285,16 @@ theorem wpWith_mutex3Borrow_unpack {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
     [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexBorrowMagicSpecs MSpecs)
-    {E : CoPset} {Φ_panic : IProp GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
+    {E : CoPset} {Φ_fail : FailPost GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
     (hdom : c.domain = "mutex3")
     (hnop : ¬ (c.op = "lock_enter" ∨ c.op = "lock_exit"))
     (s : HoareMagicSpec GF SpecE c)
     (hs : mutex3BorrowLifeMagicSpec (hlc := hlc) (GF := GF) γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
       |={E}=> ∃ x : s.Idx, s.Pre x ∗
         (∀ r : SpecE.O c, s.Post x r ={E}=∗ Ψ r) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   refine BI.entails_trans (hm.1 γt c E Ψ hdom) ?_
   dsimp only [mutex3BorrowMagicSpecs]
   simp only [hnop, ↓reduceIte, MagicSpecs.ofHoare, hs]
@@ -1304,19 +1304,19 @@ theorem wpWith_mutex3Borrow_lock_unpack {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexBorrowMagicSpecs MSpecs)
-    {E : CoPset} {Φ_panic : IProp GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
+    {E : CoPset} {Φ_fail : FailPost GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
     (hdom : c.domain = "mutex3")
     (hop : c.op = "lock_enter" ∨ c.op = "lock_exit")
     (sH : HoareMagicSpec GF SpecE c)
     (hsH : mutex3LockScopedSpec (hlc := hlc) (GF := GF) c = some sH) :
     let sA := mutex3LockAtomicSpec (GF := GF) c
-    wpWith (MSpecs γt) E Φ_panic (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
       |={E}=>
         (|={E \ ↑LLBC.Iris.syncN, ∅}=> ∃ x : sA.Idx, sA.Pre x ∗
           (∀ r : SpecE.O c, sA.Post x r ={∅, E \ ↑LLBC.Iris.syncN}=∗ |={E}=> Ψ r)) ∨
         (∃ x : sH.Idx, sH.Pre x ∗ (∀ r : SpecE.O c, sH.Post x r ={E}=∗ Ψ r)) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   refine BI.entails_trans (hm.1 γt c E Ψ hdom) ?_
   dsimp only [mutex3BorrowMagicSpecs]
   simp only [hop, ↓reduceIte, atomicOrHoare, hsH, MagicSpecs.ofAtomic, MagicSpecs.ofHoare]
@@ -1330,15 +1330,15 @@ theorem wpWith_mutexguardBorrow_unpack {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexBorrowMagicSpecs MSpecs)
-    {E : CoPset} {Φ_panic : IProp GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
+    {E : CoPset} {Φ_fail : FailPost GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
     (hdom : c.domain = "mutexguard")
     (s : HoareMagicSpec GF SpecE c)
     (hs : mutexGuardBorrowMagicSpec (hlc := hlc) (GF := GF) γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
       |={E}=> ∃ x : s.Idx, s.Pre x ∗
         (∀ r : SpecE.O c, s.Post x r ={E}=∗ Ψ r) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   refine BI.entails_trans (hm.2 γt c E Ψ hdom) ?_
   simp only [MagicSpecs.ofHoare, hs]
   exact BI.entails_refl
@@ -1353,20 +1353,20 @@ theorem hasMutexBorrowMagicSpecs_of_gs_eq {hlc : HasLC} {GF : BundledGFunctors}
 
 /-! ### High-Level ITree Trigger Specs (`MutexBorrowMagicSpecsIn`) -/
 
-theorem wp_mutex3_new_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithAbort_mutex3_new_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
     let hv_x := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_x (eraseTyData (toSymbolicTy τ))⌝ -∗
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
         (fun mid => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_x, 0) ∗
           mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) := by
   iintro %hdt
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ _ _ (rfl : _ = "mutex3"))
   dsimp only [mutex3BorrowMagicSpecs]
   simp only [show ¬ (("new" : String) = "lock_enter" ∨ "new" = "lock_exit") by decide,
@@ -1379,16 +1379,36 @@ theorem wp_mutex3_new_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
     subst hm_eq
     imodintro; iframe Hmod Hlf
 
-theorem wp_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_mutex3_new_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    let hv_x := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_x (eraseTyData (toSymbolicTy τ))⌝ -∗
+      wpWithFail MSpec M Φ_fail (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
+        (fun mid => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_x, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_mutex3_new_borrow_trigger hm τ x
+
+theorem wp_mutex3_new_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    let hv_x := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_x (eraseTyData (toSymbolicTy τ))⌝ -∗
+      wpWith MSpec M Φ_panic (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
+        (fun mid => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_x, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_mutex3_new_borrow_trigger hm τ x
+
+theorem wpWithAbort_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid : Nat) (x : eraseTy (toSymbolicTy τ)) :
     let hv := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
       mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+      wpWithAbort MSpec M Φ_unwind Φ_abort (mutex3LockCore τ mid)
         (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗
           mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗
           mutexGuardCinvTokBorrow τ mid p.2 ∗
@@ -1396,7 +1416,7 @@ theorem wp_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
   intro hv
   iintro %hdt Hmod Hlf
   dsimp only [mutex3LockCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
   dsimp only [mutex3BorrowMagicSpecs]
   simp only [_root_.true_or, ↓reduceIte, atomicOrHoare, MagicSpecs.ofAtomic,
@@ -1414,7 +1434,7 @@ theorem wp_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
     imod Hmask
     have hhv_z : toDataVal (toSymbolicTy τ) (UnsafeCellLib.dataToEraseTy (toSymbolicTy τ) z) = hv := by
       rw [UnsafeCellLib.toDataVal_dataToEraseTy]; exact hz
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
     simp only [MagicSpecs.ofHoare, mutexGuardBorrowMagicSpec]
     imodintro; iexists ()
@@ -1427,70 +1447,120 @@ theorem wp_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
       · ipureintro; exact hp1
       · iframe Hmg Htok Hlf'
 
-theorem wp_guard_deref_mut_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid : Nat) (x : eraseTy (toSymbolicTy τ)) :
+    let hv := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
+      wpWithFail MSpec M Φ_fail (mutex3LockCore τ mid)
+        (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗
+          mutexGuardCinvTokBorrow τ mid p.2 ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half true)) :=
+  wpWithAbort_mutex3_lock_borrow_trigger hm τ mid x
+
+theorem wp_mutex3_lock_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid : Nat) (x : eraseTy (toSymbolicTy τ)) :
+    let hv := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
+      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+        (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗
+          mutexGuardCinvTokBorrow τ mid p.2 ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half true)) :=
+  wpWithAbort_mutex3_lock_borrow_trigger hm τ mid x
+
+theorem wpWithAbort_guard_deref_mut_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
     let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
     ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic (guardDerefMutCore τ (mid, mgid))
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDerefMutCore τ (mid, mgid))
         (fun tup =>
           iprop(⌜toDataVal (toSymbolicTy τ) tup.1 = hv_cur⌝ ∗
             ∀ x_new : eraseDataTy (eraseTyData (toSymbolicTy τ)),
               let hv_new := toDataValD (eraseTyData (toSymbolicTy τ)) x_new;
-              wpWith MSpec M Φ_panic (tup.2.1 x_new)
+              wpWithAbort MSpec M Φ_unwind Φ_abort (tup.2.1 x_new)
                 (fun rm' => iprop(⌜rm' = (mid, mgid)⌝ ∗
                   mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_new)))) := by
   intro hv_cur
   iintro Hmg
   dsimp only [guardDerefMutCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardBorrowMagicSpec]
   imodintro; iexists hv_cur
   isplitl [Hmg]; · iexact Hmg
   · iintro %z_cur %hz
-    rw [wpWith_ret]
+    rw [wpWithAbort_ret]
     imodintro; imodintro
     isplit
     · ipureintro; rw [UnsafeCellLib.toDataVal_dataToEraseTy]; exact hz
     · iintro %x_new
       dsimp only [SpecE.call]
-      rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+      rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
       iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
       simp only [MagicSpecs.ofHoare, mutexGuardBorrowMagicSpec]
       imodintro; iexists ()
       isplitl []; · ipureintro; trivial
       · iintro %_ Hmg'
-        rw [wpWith_ret]
+        rw [wpWithAbort_ret]
         imodintro; imodintro
         isplit
         · ipureintro; rfl
         · iexact Hmg'
 
-theorem wp_guard_drop_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_guard_deref_mut_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWithFail MSpec M Φ_fail (guardDerefMutCore τ (mid, mgid))
+        (fun tup => iprop(⌜toDataVal (toSymbolicTy τ) tup.1 = hv_cur⌝ ∗
+          ∀ x_new : eraseDataTy (eraseTyData (toSymbolicTy τ)),
+            wpWithFail MSpec M Φ_fail (tup.2.1 x_new)
+              (fun rm' => iprop(⌜rm' = (mid, mgid)⌝ ∗ mutexGuardModel mgid (1 : _root_.Iris.Qp).half (toDataValD (eraseTyData (toSymbolicTy τ)) x_new))))) :=
+  wpWithAbort_guard_deref_mut_borrow_trigger hm τ mid mgid x_cur
+
+theorem wp_guard_deref_mut_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWith MSpec M Φ_panic (guardDerefMutCore τ (mid, mgid))
+        (fun tup => iprop(⌜toDataVal (toSymbolicTy τ) tup.1 = hv_cur⌝ ∗
+          ∀ x_new : eraseDataTy (eraseTyData (toSymbolicTy τ)),
+            wpWith MSpec M Φ_panic (tup.2.1 x_new)
+              (fun rm' => iprop(⌜rm' = (mid, mgid)⌝ ∗ mutexGuardModel mgid (1 : _root_.Iris.Qp).half (toDataValD (eraseTyData (toSymbolicTy τ)) x_new))))) :=
+  wpWithAbort_guard_deref_mut_borrow_trigger hm τ mid mgid x_cur
+
+theorem wpWithAbort_guard_drop_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
     ⊢@{IProp GF}
       ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
       mutexGuardCinvTokBorrow τ mid mgid -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
-      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid))
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDropCore τ (mid, mgid))
         (fun _ => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) ∗
           mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) := by
   iintro %hdt Hmg Htok Hlf
   dsimp only [guardDropCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardBorrowMagicSpec]
   imodintro; iexists hv_cur
   isplitl [Hmg Htok]; · iframe Hmg Htok
   · iintro %r %hr
-    rw [wpWith_trigger_inr (E := SpecE)]
+    rw [wpWithAbort_trigger_inr (E := SpecE)]
     imodintro
     iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
     dsimp only [mutex3BorrowMagicSpecs]
@@ -1511,6 +1581,28 @@ theorem wp_guard_drop_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
       rw [UnsafeCellLib.toDataVal_dataToEraseTy, hr]
       iintro ⟨Hmod, Hlf'⟩
       imod Hmask; imodintro; iframe Hmod Hlf'
+
+theorem wpWithFail_guard_drop_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTokBorrow τ mid mgid -∗
+      mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
+      wpWithFail MSpec M Φ_fail (guardDropCore τ (mid, mgid))
+        (fun _ => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_guard_drop_borrow_trigger hm τ mid mgid hv_cur
+
+theorem wp_guard_drop_borrow_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexBorrowMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTokBorrow τ mid mgid -∗
+      mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
+      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid))
+        (fun _ => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_guard_drop_borrow_trigger hm τ mid mgid hv_cur
 
 end BorrowMagicSpecs
 
@@ -1844,8 +1936,6 @@ private theorem wp_mutex3_borrow_spin_loop {hlc : HasLC} {st : Stuckness} {E : C
       imod Hmask_back with HΦ
       imodintro
       pl_steps
-      iapply PL.Iris.wp_loop_brk_zero
-      iintro !>
       iexists r_raw, v, hv, vs_v, mgid
       isplitl []
       · ipureintro; exact ⟨rfl, hlen_v, hsym, hna, hr_eq⟩
@@ -1881,8 +1971,6 @@ private theorem wp_mutex3_borrow_spin_loop {hlc : HasLC} {st : Stuckness} {E : C
         · rw [hr_eq]; iexact HP_u
         imodintro
         pl_steps
-        iapply PL.Iris.wp_loop_brk_zero
-        iintro !>
         iexists r_raw, v, hv, vs_v, mgid
         isplitl []
         · ipureintro; exact ⟨rfl, hlen_v, hsym, hna, hr_eq⟩
@@ -1901,16 +1989,16 @@ private theorem wp_mutex3_borrow_spin_loop {hlc : HasLC} {st : Stuckness} {E : C
     icombine_half Ho_lk_acc' Ho_lk_park as Ho_lk'
     icombine_half Ho_m_acc Ho_m_park as Ho_m'
     imodintro
-    pl_steps
+    pl_step; pl_step; pl_step; pl_step; pl_step; pl_step
     iapply PL.Iris.wp_loop_cont_zero
     iintro !>
     iapply IH $$ Hbm_c [Hbcas_c] Ho_lk' Ho_m' Hreq
     · iexists PL.Cell.false; iexact Hbcas_c
 
-theorem mutex_new_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
+theorem mutex_new_borrow_wpWithFail {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
-    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_panic : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_fail : FailPost GF} {Φ : PL.Iris.RtVal → IProp GF}
     (τ : LLBC.Ty)
     (hadt_m : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
       (mutexSpec τ) = mutex3BorrowSemAdtEntry τ)
@@ -1927,7 +2015,7 @@ theorem mutex_new_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
       (b_x ↦sz τ.sizeof) -∗
       (⟨b_x, 0⟩ ↦slice vs_in) -∗
       ownValNoAdt v_arg_llbc vs_in -∗
-      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E Φ_fail
         (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
         (fun mid => iprop(
           ∀ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val),
@@ -2005,6 +2093,31 @@ theorem mutex_new_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
     rw [hhv_eq']
     iapply Hcont $$ %vs_ret %v_ret_llbc [] Hown_ret
     ipureintro; exact ⟨rfl, hlen_vs_ret, hsz_v_ret, hsym_ret⟩
+
+theorem mutex_new_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
+    {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_panic : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (τ : LLBC.Ty)
+    (hadt_m : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      (mutexSpec τ) = mutex3BorrowSemAdtEntry τ)
+    (v_arg_llbc : LLBC.Val) (hv_x : LLBCSharp.DataVal) (vs_in : PL.PLVal)
+    (hsym : LLBCSharp.IrisWP.SymTyMatchesOwn (toSymbolicTy τ) v_arg_llbc hv_x)
+    (hna : valHasNoAdt v_arg_llbc = Bool.true) (hlen_vs : vs_in.length = τ.sizeof)
+    {calleeEnv : PL.Iris.VarEnv} {b_x retBlock : PL.BlockId}
+    (h_x : calleeEnv "x" = some b_x) (h_ret : calleeEnv "ret" = some retBlock) (name : String := "mutex_new") :
+    ⊢@{IProp GF} (retBlock ↦sz (1 + τ.sizeof)) -∗ (⟨retBlock, 0⟩ ↦slice List.replicate (1 + τ.sizeof) .bot) -∗
+      (b_x ↦sz τ.sizeof) -∗ (⟨b_x, 0⟩ ↦slice vs_in) -∗ ownValNoAdt v_arg_llbc vs_in -∗
+      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+        (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
+        (fun mid => iprop(∀ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val),
+          ⌜vs_ret = .lit (.int 0) :: vs_in ∧ vs_ret.length = (mutexSpec τ).sizeof ∧
+            v_ret_llbc.sizeof = (mutexSpec τ).sizeof ∧
+            LLBCSharp.IrisWP.SymTyMatchesOwn (.adt (mutexSpec τ)) v_ret_llbc (.adt "Mutex" (.nat mid))⌝ -∗
+          LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗ |={E}=> Φ (.val vs_ret))) -∗
+      LLBC.Iris.LWP γt (PL.Iris.Expr.callWrap [b_x] retBlock (1 + τ.sizeof)
+        (PL.Iris.toRuntimeStmt calleeEnv (mutexNewPLDeclOf τ name).body)) st E Φ :=
+  mutex_new_borrow_wpWithFail hm (Φ_fail := .unwindOnly Φ_panic) τ hadt_m v_arg_llbc hv_x vs_in hsym hna hlen_vs h_x h_ret name
 
 private theorem mutex3_borrow_lock_proj_recover {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
@@ -2133,11 +2246,11 @@ private theorem mutex3_borrow_lock_proj_recover {hlc : HasLC} {GF : BundledGFunc
         have : ((1 : _root_.Iris.Qp).half).val = 1 / 2 := _root_.Iris.Qp.val_half 1
         grind)) $$ Hpk_l Hpk_h
 
-theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
+theorem mutex_lock_borrow_wpWithFail {hlc : HasLC} {st : Stuckness} {E : CoPset}
     (hsub : ↑LLBC.Iris.syncN ⊆ E)
     {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
-    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_panic : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_fail : FailPost GF} {Φ : PL.Iris.RtVal → IProp GF}
     (τ_in τ_sig : LLBC.Ty) (hbor_sig : τ_sig.hasBorrows = Bool.true)
     (hdt_eq : eraseTyData (toSymbolicTy τ_in) = eraseTyData (toSymbolicTy τ_sig))
     (hinv_eq : ∀ a m γ_rd γ_pk γ_sh_lk γ_m cid_lk,
@@ -2159,7 +2272,7 @@ theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
       (⟨b_m, 0⟩ ↦slice [.ptr a_m]) -∗
       (b_cas ↦sz 1) -∗
       (⟨b_cas, 0⟩ ↦slice [.bot]) -∗
-      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E Φ_fail
         (mutex3LockCore τ_sig mid)
         (fun p => iprop(
           ∀ (mgid : Nat) (ownAux_g : LLBC.ModelVal),
@@ -2186,7 +2299,7 @@ theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
   iapply LLBC.Iris.fupd_lwp
   irevert Hwp
   dsimp only [mutex3LockCore]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
   imod (wpWith_mutex3Borrow_lock_unpack hm
       (SpecCall.mk "mutex3" "lock_enter" [.adt "Mutex" (.nat mid)] (some (1, .bot τ_sig))
@@ -2212,7 +2325,7 @@ theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
     cast (congrArg eraseDataTy hdt_eq.symm)
   let Φ_after : eraseDataTy (eraseTyData (toSymbolicTy τ_in)) → IProp GF :=
     fun r => iprop(
-      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E Φ_fail
         (SpecE.call "mutexguard" "new"
           [.adt "Mutex" (.nat mid),
             toDataVal (toSymbolicTy τ_sig) (UnsafeCellLib.dataToEraseTy (toSymbolicTy τ_sig) (cast_r r))]
@@ -2296,7 +2409,7 @@ theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
         imod Hclose_log $$ %(cast_r r) [Hlf_done] with Hwp_new
         · isplitl []; · ipureintro; exact hclose'
           · iexact Hlf_done
-        dsimp only [Φ_after]; iexact Hwp_new
+        dsimp only [Φ_after]; imodintro; iexact Hwp_new
       · iright
         icases Hsc with ⟨%idx, ⟨%_, #Hcu, Hou, HL⟩, Hpost_sc⟩
         iexists idx
@@ -2379,10 +2492,44 @@ theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
       $$ HrdReg Hreg Hc_lk Hc_m [] Hproj
     · ipureintro; exact ⟨rfl, hshr⟩
 
-theorem guard_deref_mut_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
+theorem mutex_lock_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset} (hsub : ↑LLBC.Iris.syncN ⊆ E)
     {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_panic : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (τ_in τ_sig : LLBC.Ty) (hbor_sig : τ_sig.hasBorrows = Bool.true)
+    (hdt_eq : eraseTyData (toSymbolicTy τ_in) = eraseTyData (toSymbolicTy τ_sig))
+    (hinv_eq : ∀ a m γ_rd γ_pk γ_sh_lk γ_m cid_lk,
+      P_mutex3_borrow (hlc := hlc) (GF := GF) τ_in a m γ_rd γ_pk γ_sh_lk γ_m cid_lk =
+        P_mutex3_borrow (hlc := hlc) (GF := GF) τ_sig a m γ_rd γ_pk γ_sh_lk γ_m cid_lk)
+    (hadt_m : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      (mutexSpec τ_in) = mutex3BorrowSemAdtEntry τ_in)
+    (hadt_g : LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
+      (mutexGuardSpec 0 τ_in) = mutexGuardBorrowSemAdtEntry 0 τ_in)
+    {mid : Nat} {a_m : PL.Addr} {q : _root_.Iris.Qp} {shrAux_m : LLBC.ModelVal}
+    {calleeEnv : PL.Iris.VarEnv} {b_m b_cas retBlock : PL.BlockId}
+    (h_m : calleeEnv "m" = some b_m) (h_cas : calleeEnv "cas_ok" = some b_cas)
+    (h_ret : calleeEnv "ret" = some retBlock) (name : String := "mutex_lock") :
+    ⊢@{IProp GF} mutex3BorrowAdtShr τ_in γt q a_m (.nat mid) shrAux_m -∗
+      (retBlock ↦sz 1) -∗ (⟨retBlock, 0⟩ ↦slice [.bot]) -∗ (b_m ↦sz 1) -∗ (⟨b_m, 0⟩ ↦slice [.ptr a_m]) -∗
+      (b_cas ↦sz 1) -∗ (⟨b_cas, 0⟩ ↦slice [.bot]) -∗
+      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic (mutex3LockCore τ_sig mid)
+        (fun p => iprop(∀ (mgid : Nat) (ownAux_g : LLBC.ModelVal), ⌜p = (mid, mgid)⌝ -∗
+          LLBC.Iris.ownVal γt (.adt (mutexGuardSpec 0 τ_in) (.prod (.nat mid) (.nat mgid)) ownAux_g [.ptr a_m]) [.ptr a_m] -∗
+          (∀ u_m : LLBC.Val, ⌜u_m = LLBC.Val.adtShr (mutexSpec τ_in) (.nat mid) shrAux_m⌝ -∗
+            LLBCSharp.IrisWP.concreteProjShr γt 0
+              [(LLBCSharp.Ty.adt (mutexGuardSpec 0 τ_in),
+                LLBC.Val.adt (mutexGuardSpec 0 τ_in) (.prod (.nat mid) (.nat mgid)) ownAux_g [.ptr a_m])] ={E}=∗
+            LLBC.Iris.shrValCells γt q a_m u_m) -∗
+          |={E}=> Φ (.val [.ptr a_m]))) -∗
+      LLBC.Iris.LWP γt (PL.Iris.Expr.callWrap [b_m, b_cas] retBlock 1
+        (PL.Iris.toRuntimeStmt calleeEnv (mutexLockPLDeclOf name).body)) st E Φ :=
+  mutex_lock_borrow_wpWithFail hsub hm (Φ_fail := .unwindOnly Φ_panic) τ_in τ_sig hbor_sig hdt_eq hinv_eq
+    hadt_m hadt_g h_m h_cas h_ret name
+
+theorem guard_deref_mut_borrow_wpWithFail {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
+    {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_fail : FailPost GF} {Φ : PL.Iris.RtVal → IProp GF}
     (τ_in τ_sig : LLBC.Ty)
     (hdt_eq : eraseTyData (toSymbolicTy τ_in) = eraseTyData (toSymbolicTy τ_sig))
     {mid mgid : Nat} {ownAux_g : LLBC.ModelVal} {a_m a_g : PL.Addr}
@@ -2398,7 +2545,7 @@ theorem guard_deref_mut_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
       (⟨b_g, 0⟩ ↦slice [.ptr a_g]) -∗
       (b_mp ↦sz 1) -∗
       (⟨b_mp, 0⟩ ↦slice [.bot]) -∗
-      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E Φ_fail
         (SpecE.call "mutexguard" "mut_enter"
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
           (.data (eraseTyData (toSymbolicTy τ_sig))) (some (1, .bot τ_sig)))
@@ -2412,13 +2559,13 @@ theorem guard_deref_mut_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
             (a_m.shift 1 ↦slice vs_v) -∗
             ownValNoAdt v_v vs_v -∗
             (∀ (v_new : LLBC.Val) (hv_new : LLBCSharp.DataVal) (vs_new : PL.PLVal)
-                (Φ_exit : IProp GF) (Ψ_exit : Unit → IProp GF),
+                (Φ_exit : FailPost GF) (Ψ_exit : Unit → IProp GF),
               ⌜vs_new.length = τ_in.sizeof ∧
                 LLBCSharp.IrisWP.SymTyMatchesOwn (toSymbolicTy τ_in) v_new hv_new ∧
                 valHasNoAdt v_new = Bool.true⌝ -∗
               (a_m.shift 1 ↦slice vs_new) -∗
               ownValNoAdt v_new vs_new -∗
-              LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_exit
+              LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E Φ_exit
                 (SpecE.call "mutexguard" "mut_exit"
                   [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), hv_new]
                   (.data .unit) none)
@@ -2522,11 +2669,51 @@ theorem guard_deref_mut_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
     isplitl []; · ipureintro; exact ⟨rfl, rfl, rfl, hlen_new, hsym_new, hna_new⟩
     iframe Hsl_new Hown_new Ho_lk_h Ho_m_h Hmod_g Hreg Hmg_g' Hrd_g Hpk_g
 
-theorem guard_drop_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
-    (hsub : ↑LLBC.Iris.syncN ⊆ E)
+theorem guard_deref_mut_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_panic : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (τ_in τ_sig : LLBC.Ty) (hdt_eq : eraseTyData (toSymbolicTy τ_in) = eraseTyData (toSymbolicTy τ_sig))
+    {mid mgid : Nat} {ownAux_g : LLBC.ModelVal} {a_m a_g : PL.Addr}
+    {calleeEnv : PL.Iris.VarEnv} {b_g b_mp retBlock : PL.BlockId}
+    (h_g : calleeEnv "g" = some b_g) (h_mp : calleeEnv "m_ptr" = some b_mp)
+    (h_ret : calleeEnv "ret" = some retBlock) (name : String := "guard_deref_mut") :
+    ⊢@{IProp GF} mutexGuardBorrowAdtOwn τ_in γt (.prod (.nat mid) (.nat mgid)) ownAux_g [.ptr a_m] -∗
+      (a_g ↦cell .ptr a_m) -∗ (retBlock ↦sz 1) -∗ (⟨retBlock, 0⟩ ↦slice [.bot]) -∗
+      (b_g ↦sz 1) -∗ (⟨b_g, 0⟩ ↦slice [.ptr a_g]) -∗ (b_mp ↦sz 1) -∗ (⟨b_mp, 0⟩ ↦slice [.bot]) -∗
+      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+        (SpecE.call "mutexguard" "mut_enter" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ_sig))) (some (1, .bot τ_sig)))
+        (fun z_cur => iprop(∀ (v_v : LLBC.Val) (hv_cur : LLBCSharp.DataVal) (vs_v : PL.PLVal),
+          ⌜vs_v.length = τ_in.sizeof ∧ LLBCSharp.IrisWP.SymTyMatchesOwn (toSymbolicTy τ_in) v_v hv_cur ∧
+            valHasNoAdt v_v = Bool.true ∧ LLBC.toDataValD (eraseTyData (toSymbolicTy τ_sig)) z_cur = hv_cur⌝ -∗
+          (a_g ↦cell .ptr a_m) -∗ (a_m.shift 1 ↦slice vs_v) -∗ ownValNoAdt v_v vs_v -∗
+          (∀ (v_new : LLBC.Val) (hv_new : LLBCSharp.DataVal) (vs_new : PL.PLVal)
+              (Φ_exit : IProp GF) (Ψ_exit : Unit → IProp GF),
+            ⌜vs_new.length = τ_in.sizeof ∧ LLBCSharp.IrisWP.SymTyMatchesOwn (toSymbolicTy τ_in) v_new hv_new ∧
+              valHasNoAdt v_new = Bool.true⌝ -∗
+            (a_m.shift 1 ↦slice vs_new) -∗ ownValNoAdt v_new vs_new -∗
+            LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_exit
+              (SpecE.call "mutexguard" "mut_exit" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), hv_new]
+                (.data .unit) none) Ψ_exit ={E}=∗
+              Ψ_exit () ∗ mutexGuardBorrowAdtOwn τ_in γt (.prod (.nat mid) (.nat mgid)) ownAux_g [.ptr a_m]) -∗
+          |={E}=> Φ (.val [.ptr (a_m.shift 1)]))) -∗
+      LLBC.Iris.LWP γt (PL.Iris.Expr.callWrap [b_g, b_mp] retBlock 1
+        (PL.Iris.toRuntimeStmt calleeEnv (guardDerefMutPLDeclOf name).body)) st E Φ := by
+  iintro Hown Hag_c Hret_sz Hret_sl Hbg_sz Hbg_sl Hbmp_sz Hbmp_sl Hwp
+  iapply (guard_deref_mut_borrow_wpWithFail hm (Φ_fail := ⟨Φ_panic, iprop(False)⟩) τ_in τ_sig hdt_eq h_g h_mp h_ret name)
+    $$ Hown Hag_c Hret_sz Hret_sl Hbg_sz Hbg_sl Hbmp_sz Hbmp_sl [Hwp]
+  iapply (LeanDev.ITree.Iris.wpWith_wand (MSpecs := MSpecs γt) (M := E)) $$ [] Hwp
+  iintro %z_cur Hcont %v_v %hv_cur %vs_v %hp Hag_c' Hsl_v Hown_v Hclose
+  iapply Hcont $$ %v_v %hv_cur %vs_v %hp Hag_c' Hsl_v Hown_v
+  iintro %v_new %hv_new %vs_new %Φ_exit %Ψ_exit %hp_new Hsl_new Hown_new Hwp_exit
+  iapply Hclose $$ %v_new %hv_new %vs_new %⟨Φ_exit, iprop(False)⟩ %Ψ_exit %hp_new Hsl_new Hown_new Hwp_exit
+
+theorem guard_drop_borrow_wpWithFail {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    (hsub : ↑LLBC.Iris.syncN ⊆ E)
+    {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
+    {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_fail : FailPost GF} {Φ : PL.Iris.RtVal → IProp GF}
     (τ_in τ_sig : LLBC.Ty) (hbor_sig : τ_sig.hasBorrows = Bool.true)
     (hdt_eq : eraseTyData (toSymbolicTy τ_in) = eraseTyData (toSymbolicTy τ_sig))
     (hinv_eq : ∀ a m γ_rd γ_pk γ_sh_lk γ_m cid_lk,
@@ -2542,7 +2729,7 @@ theorem guard_drop_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
       (⟨retBlock, 0⟩ ↦slice [.bot]) -∗
       (b_g ↦sz 1) -∗
       (⟨b_g, 0⟩ ↦slice [.ptr a_m]) -∗
-      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic
+      LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E Φ_fail
         (guardDropCore τ_sig (mid, mgid))
         (fun _ => iprop(
           ∀ (γ_rd γ_pk γ_sh_lk γ_m : _root_.Iris.GName) (cid_lk : LLBC.CellId) (q_m : _root_.Iris.Qp),
@@ -2568,7 +2755,7 @@ theorem guard_drop_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
   iapply LLBC.Iris.fupd_lwp
   irevert Hwp
   dsimp only [guardDropCore]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
   let s_drop : HoareMagicSpec GF SpecE
       (SpecCall.mk "mutexguard" "drop"
@@ -2756,6 +2943,29 @@ theorem guard_drop_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
     pl_steps
     iapply HΨ $$ %γ_rd %γ_pk %γ_sh_lk %γ_m %cid_lk %q_m Hreg Ho_lk_full Ho_m_full
 
+theorem guard_drop_borrow_wp {hlc : HasLC} {st : Stuckness} {E : CoPset} (hsub : ↑LLBC.Iris.syncN ⊆ E)
+    {GF : BundledGFunctors} [instGS : LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF]
+    {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
+    (hm : HasMutexBorrowMagicSpecs MSpecs) {Φ_panic : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (τ_in τ_sig : LLBC.Ty) (hbor_sig : τ_sig.hasBorrows = Bool.true)
+    (hdt_eq : eraseTyData (toSymbolicTy τ_in) = eraseTyData (toSymbolicTy τ_sig))
+    (hinv_eq : ∀ a m γ_rd γ_pk γ_sh_lk γ_m cid_lk,
+      P_mutex3_borrow (hlc := hlc) (GF := GF) τ_in a m γ_rd γ_pk γ_sh_lk γ_m cid_lk =
+        P_mutex3_borrow (hlc := hlc) (GF := GF) τ_sig a m γ_rd γ_pk γ_sh_lk γ_m cid_lk)
+    {mid mgid : Nat} {ownAux_g : LLBC.ModelVal} {a_m : PL.Addr}
+    {calleeEnv : PL.Iris.VarEnv} {b_g retBlock : PL.BlockId}
+    (h_g : calleeEnv "g" = some b_g) (h_ret : calleeEnv "ret" = some retBlock) (name : String := "guard_drop") :
+    ⊢@{IProp GF} mutexGuardBorrowAdtOwn τ_in γt (.prod (.nat mid) (.nat mgid)) ownAux_g [.ptr a_m] -∗
+      (retBlock ↦sz 1) -∗ (⟨retBlock, 0⟩ ↦slice [.bot]) -∗ (b_g ↦sz 1) -∗ (⟨b_g, 0⟩ ↦slice [.ptr a_m]) -∗
+      LeanDev.ITree.Iris.wpWith (MSpecs γt) E Φ_panic (guardDropCore τ_sig (mid, mgid))
+        (fun _ => iprop(∀ (γ_rd γ_pk γ_sh_lk γ_m : _root_.Iris.GName) (cid_lk : LLBC.CellId) (q_m : _root_.Iris.Qp),
+          mutexGuardReg mgid (mid, γ_rd, γ_pk, γ_sh_lk, γ_m, cid_lk, a_m, q_m) -∗
+          _root_.Iris.CancelableInvariant.own γ_sh_lk q_m -∗
+          _root_.Iris.CancelableInvariant.own γ_m q_m -∗ |={E}=> Φ (.val [.lit .unit]))) -∗
+      LLBC.Iris.LWP γt (PL.Iris.Expr.callWrap [b_g] retBlock 1
+        (PL.Iris.toRuntimeStmt calleeEnv (guardDropPLDeclOf name).body)) st E Φ :=
+  guard_drop_borrow_wpWithFail hsub hm (Φ_fail := .unwindOnly Φ_panic) τ_in τ_sig hbor_sig hdt_eq hinv_eq h_g h_ret name
+
 end BorrowCoreLWP
 
 /-! ## Section 3: `ExternFnBodySoundNested` Wrappers for `τ = &'b mut Int` -/
@@ -2809,8 +3019,8 @@ def mutexBorrowNewSem (b : LLBC.RegionVar) : LLBCSharp.FnSem SpecE
   | [hv_x] =>
     ITree.bind
       (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot (.refMut b .int))))
-      fun mid => .ret (.adt "Mutex" (.nat mid), [])
-  | _ => ITree.panic
+      fun mid => .ret (.inl (.adt "Mutex" (.nat mid), []))
+  | _ => ITree.ub
 
 /-- Stage 1b/2b packager for `mutex_new<&'b mut Int>`. -/
 @[reducible] def mutexBorrowNewExternOf (b : LLBC.RegionVar) (name : String := "mutex_new") :
@@ -2823,9 +3033,9 @@ def mutexBorrowNewSem (b : LLBC.RegionVar) : LLBCSharp.FnSem SpecE
 def mutexBorrowLockSem (b : LLBC.RegionVar) : LLBCSharp.FnSem SpecE
   | [.adt "Mutex" (.nat mid)] =>
     ITree.bind (mutex3LockCore (.refMut b .int) mid) fun p =>
-      .ret (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)),
-        [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)])
-  | _ => ITree.panic
+      .ret (.inl (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)),
+        [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)]))
+  | _ => ITree.ub
 
 /-- Stage 1b/2b packager for `mutex_lock<'0, &'b mut Int>`. -/
 @[reducible] def mutexBorrowLockExternOf (b : LLBC.RegionVar) (name : String := "mutex_lock") :
@@ -2838,8 +3048,8 @@ def mutexBorrowLockSem (b : LLBC.RegionVar) : LLBCSharp.FnSem SpecE
 def guardBorrowDropSem (b : LLBC.RegionVar) : LLBCSharp.FnSem SpecE
   | [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))] =>
     ITree.bind (guardDropCore (.refMut b .int) (mid, mgid)) fun _ =>
-      .ret (.lit .unit, [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)])
-  | _ => ITree.panic
+      .ret (.inl (.lit .unit, [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)]))
+  | _ => ITree.ub
 
 /-- Stage 1b/2b packager for `guard_drop<'0, &'b mut Int>`. -/
 @[reducible] def guardBorrowDropExternOf (b : LLBC.RegionVar) (name : String := "guard_drop") :
@@ -2940,22 +3150,22 @@ theorem mutexBorrowNew_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           ITree.bind
             (SpecE.call "mutex3" "new" [.lit (.int n_x)] (.data (.adt "Mutex" .nat))
               (some (1, .bot (.refMut b .int))))
-            fun mid => .ret (.adt "Mutex" (.nat mid), []) := by
+            fun mid => .ret (.inl (.adt "Mutex" (.nat mid), [])) := by
       rw [hhv_in]; rfl
     irevert Hwp
-    unfold wpMWith
-    rw [hsem_unfold, wpWith_bind_eq,
+    unfold wpMWithFail
+    rw [hsem_unfold, wpWithFail_bind_eq,
       show (mutexNewPLDeclOf (.refMut b .int) name).retSz = 1 + (LLBC.Ty.refMut b .int).sizeof from rfl]
     iintro Hwp
-    iapply (mutex_new_borrow_wp hm' (.refMut b .int) (hadt.1 (.refMut b .int) rfl)
+    iapply (mutex_new_borrow_wpWithFail hm' (.refMut b .int) (hadt.1 (.refMut b .int) rfl)
         (.borrowMut ℓ_x (.lit (.int n_x))) (.lit (.int n_x)) [.ptr a_x] hsym_x hna_x hlen_x
         h_x h_ret name (Φ := LLBCSharp.IrisWP.funSpecPostNested γt E i))
       $$ Hret_sz Hret_sl [Hbx_sz] Hbx_sl Hown_noadt [Hwp]
     · dsimp only [mutexNewPLDeclOf, LLBC.Ty.sizeof]; iexact Hbx_sz
-    · iapply (LeanDev.ITree.Iris.wpWith_wand (GF := GF)
+    · iapply (LeanDev.ITree.Iris.wpWithFail_wand (GF := GF)
         (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs) (M := E)) $$ [] Hwp
       iintro %mid
-      rw [wpWith_ret]
+      rw [wpWithFail_ret]
       iintro HΨ_mid
       iintro %vs_ret %v_ret_llbc ⟨%hvs_ret_eq, %hlen_vs_ret, %hsz_v_ret, %hsym_ret⟩ Hown_ret
       imod HΨ_mid with HΨ
@@ -3110,24 +3320,24 @@ theorem mutexBorrowLock_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       have hsem_unfold :
           mutexBorrowLockSem b i.arg_hvs =
             ITree.bind (mutex3LockCore (.refMut b .int) mid) fun p =>
-              .ret (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)),
-                [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)]) := by
+              .ret (.inl (.adt "MutexGuard" (.prod (.nat p.1) (.nat p.2)),
+                [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)])) := by
         rw [hhv_m, hhv_m_eq]; rfl
       irevert Hwp
-      unfold wpMWith
-      rw [hsem_unfold, wpWith_bind_eq]
+      unfold wpMWithFail
+      rw [hsem_unfold, wpWithFail_bind_eq]
       iintro Hwp
-      iapply (mutex_lock_borrow_wp hsub hm' (.refMut b' .int) (.refMut b .int) rfl rfl
+      iapply (mutex_lock_borrow_wpWithFail hsub hm' (.refMut b' .int) (.refMut b .int) rfl rfl
           (P_mutex3_borrow_refMut_region_eq b' b .int)
           (hadt.1 (.refMut b' .int) rfl) (hadt.2.1 0 (.refMut b' .int) rfl)
           h_m h_cas h_ret name (Φ := LLBCSharp.IrisWP.funSpecPostNested γt E i))
         $$ Hshr_m Hret_sz Hret_sl [Hbm_sz] Hbm_sl [Hbcas_sz] Hbcas_sl [Hwp Hwand_tok]
       · iexact Hbm_sz
       · iexact Hbcas_sz
-      · iapply (LeanDev.ITree.Iris.wpWith_wand (GF := GF)
+      · iapply (LeanDev.ITree.Iris.wpWithFail_wand (GF := GF)
           (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs) (M := E)) $$ [Hwand_tok] Hwp
         iintro %p
-        rw [wpWith_ret]
+        rw [wpWithFail_ret]
         iintro HΨ_p
         iintro %mgid %ownAux_g %hp Hown_ret Hproj_fn
         subst hp
@@ -3251,12 +3461,12 @@ theorem mutexBorrowLock_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
                 · iexact Haddr_m'
               · dsimp only [LLBCSharp.IrisWP.rawShrTokBag]; ipureintro; trivial
             · unfold LLBCSharp.IrisWP.concreteProjShr; ipureintro; trivial
-          · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u ⟨_, _, _, Hproj_in⟩
+          · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u ⟨_, _, _, Hproj_in⟩
             have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
             subst hnil
             irevert Hwp_u
-            unfold wpMWith
-            rw [wpWith_ret]
+            unfold wpMWithFail
+            rw [wpWithFail_ret]
             iintro Hfupd_Ψ
             imod Hfupd_Ψ with HΨ_u
             ihave Hproj_in' : LLBCSharp.IrisWP.concreteProjShr (GF := GF) γt 0
@@ -3399,21 +3609,21 @@ theorem guardBorrowDrop_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     have hsem_unfold :
         guardBorrowDropSem b i.arg_hvs =
           ITree.bind (guardDropCore (.refMut b .int) (mid, mgid)) fun _ =>
-            .ret (.lit .unit, [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)]) := by
+            .ret (.inl (.lit .unit, [(fun _ => ITree.ret [] : LLBCSharp.BackClosure SpecE)])) := by
       rw [hhv_g]; rfl
     irevert Hwp
-    unfold wpMWith
-    rw [hsem_unfold, wpWith_bind_eq]
+    unfold wpMWithFail
+    rw [hsem_unfold, wpWithFail_bind_eq]
     iintro Hwp
-    iapply (guard_drop_borrow_wp hsub hm' (.refMut b' .int) (.refMut b .int) rfl rfl
+    iapply (guard_drop_borrow_wpWithFail hsub hm' (.refMut b' .int) (.refMut b .int) rfl rfl
         (P_mutex3_borrow_refMut_region_eq b' b .int) h_g h_ret name
         (Φ := LLBCSharp.IrisWP.funSpecPostNested γt E i))
       $$ Hown_guard Hret_sz Hret_sl [Hbg_sz] Hbg_sl [Hwp]
     · iexact Hbg_sz
-    · iapply (LeanDev.ITree.Iris.wpWith_wand (GF := GF)
+    · iapply (LeanDev.ITree.Iris.wpWithFail_wand (GF := GF)
         (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs) (M := E)) $$ [] Hwp
       iintro %_u
-      rw [wpWith_ret]
+      rw [wpWithFail_ret]
       iintro HΨ_u %γ_rd %γ_pk %γ_sh_lk %γ_m %cid_lk %q_m_ret #Hreg_ret Ho_lk_full Ho_m_full
       imod HΨ_u with HΨ
       imodintro
@@ -3514,12 +3724,12 @@ theorem guardBorrowDrop_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           isplitl [Hshr_emp]
           · iexact Hshr_emp
           · iapply hproj_out $$ Hreg_ret Ho_lk_full Ho_m_full
-        · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u ⟨_, _, Hshr_emp, _⟩
+        · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u ⟨_, _, Hshr_emp, _⟩
           have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
           subst hnil
           irevert Hwp_u
-          unfold wpMWith
-          rw [wpWith_ret]
+          unfold wpMWithFail
+          rw [wpWithFail_ret]
           iintro Hfupd_Ψ
           imod Hfupd_Ψ with HΨ_u
           imodintro

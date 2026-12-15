@@ -95,11 +95,12 @@ open LeanDev.ITree.Iris
 open _root_.Iris _root_.Iris.BI
 
 theorem wp_f {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x : Int) :
-    ⊢@{IProp GF} wpPure ⊤ (f (.inr x)) (fun r => iprop(⌜r.1 = ()⌝ ∗
-      wpPure ⊤ (r.2 ()) (fun r' => iprop(⌜r' = .inr 1⌝)))) := by
+    ⊢@{IProp GF} wpPure ⊤ (f (.inr x)) (fun r => iprop(∃ back, ⌜r = .inl ((), back)⌝ ∗
+      wpPure ⊤ (back ()) (fun r' => iprop(⌜r' = .inr 1⌝)))) := by
   dsimp only [f, LLBCSharp.toSymbolicTy, LLBCSharp.eraseTy]
   erw [wpPure_ret]
   imodintro
+  iexists _
   isplitl []
   · ipureintro; rfl
   · erw [wpPure_ret]
@@ -112,7 +113,9 @@ theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
   wp_bind
   ihave Hf := wp_f (GF := GF) 0
   iapply LeanDev.ITree.Iris.wp_wand $$ [] Hf
-  iintro %r ⟨_, Hback⟩
+  iintro %r ⟨%back, %hr, Hback⟩
+  subst hr
+  dsimp only
   wp_bind
   iapply LeanDev.ITree.Iris.wp_wand $$ [] Hback
   iintro %r' %hr'

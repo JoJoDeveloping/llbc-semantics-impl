@@ -127,7 +127,7 @@ private def mainMemSwapMutIntFnEnv : FnEnv EmptyE := fun name =>
 theorem mainMemSwapMutInt_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (mainMemSwapMutIntSem mainMemSwapMutIntFnEnv [])
-        (fun r => iprop(⌜r = (.lit (.int 57), [])⌝)) := by
+        (fun r => iprop(⌜r = .inl (.lit (.int 57), [])⌝)) := by
   istart
   unfold wpPure mainMemSwapMutIntSem
   dsimp only [Option.get]

@@ -2920,12 +2920,12 @@ def branchPostSingleNested {R : Type} (CtxWF : NestedResCtx GF → Prop)
     (γt : LLBC.ThreadId) (E : CoPset) (bMap : Var → Option PL.BlockId)
     (qTargets : FracMap) (L_ext : Loan → Option LLBC.Loan) (S_ext : ShrCtx) (S_sym_ext : SymCtx)
     (Ω_fin : State) (k : ContITree Eff R)
-    (Φ_panic : IProp GF) (Ψ : R → IProp GF) (w : PL.Iris.RtVal) : IProp GF :=
-  iprop((⌜w = .eff .panic⌝ ∗ Φ_panic) ∨
+    (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : R → IProp GF) (w : PL.Iris.RtVal) : IProp GF :=
+  iprop((⌜w = .eff .abort⌝ ∗ Φ_fail.onAbort) ∨
     ∃ (ρ' : SemEnv Eff) (ctx' : NestedResCtx GF),
       ⌜w = .unit ∧ NestedReorgBaseWF Ω_fin ρ' ∧ CtxWF ctx'⌝ ∗
       OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx' Ω_fin ρ' S_sym_ext ∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ') Ψ)
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k ρ') Ψ)
 
 theorem call_post_assign_core
     {γt : LLBC.ThreadId} {st : Iris.Stuckness} {E : CoPset} {env : PL.Iris.VarEnv}
@@ -2947,7 +2947,7 @@ theorem call_post_assign_core
     {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
     {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
     {newEdges : List (HandoffEdge GF)}
-    {R : Type} {k : ContITree Eff R} {Φ_panic : IProp GF} {Ψ : R → IProp GF}
+    {R : Type} {k : ContITree Eff R} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF}
     (CtxWF : NestedResCtx GF → Prop) (hCtxWF' : CtxWF ctx')
     (henv : EnvMatchesBMap bMap env)
     (hstep_n : EnvStepRel Ω₀ Ω_n)
@@ -3057,7 +3057,7 @@ theorem call_post_assign_core
       rawShrTokBag γt ((symBs.flatMap RetSymBLeafN.shrRets).map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) -∗
       LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
       OwnValFrac γt L' S' ρ_abs.vars f_ret v_out v_ret_llbc hv_ret S_sym' -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail
         (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
           (fun ρ_sym => LeanDev.ITree.ITree.bind
             (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
@@ -3067,7 +3067,7 @@ theorem call_post_assign_core
       LLBC.Iris.LWP γt
         ((LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)).store (.val (.val vs_ret))) st E
         (fun w => branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-          (Ω'.set (.unnamed u) v_p) k Φ_panic Ψ w) := by
+          (Ω'.set (.unnamed u) v_p) k Φ_fail Ψ w) := by
   intro f_ret
   let f_half := shrFoldNested (shrs.map fun e => (e.ρ, e.ℓ_out, if e.isInRet then e.q.half else e.q, e.u_pl))
   iintro Hint Habs_As Hraw_half Hraw_sb Hown_ret Hvf_ret Hwp_k
@@ -3272,7 +3272,7 @@ theorem call_post_assign_core
           (FracMap.add f_half f_pool') qTargets (dedupLoansN (ls_pool ++ shrs.map RetShrLeafN.ℓ_out))
           L_ext S_ext ((Ω_abs.set (.var dest.rootVar) w_root).set (.unnamed u) v_p) ρ_final -∗
         branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-          (Ω'.set (.unnamed u) v_p) k Φ_panic Ψ .unit) $$ [Hwp_k]
+          (Ω'.set (.unnamed u) v_p) k Φ_fail Ψ .unit) $$ [Hwp_k]
   · iintro %uMap' %fracsEnv'' %loanFracsEnv' Hown_fin
     have hρ_final_abs_sym : ∀ σ τ,
         (∃ A ∈ ((Ω_abs.set (.var dest.rootVar) w_root).set (.unnamed u) v_p).abs,

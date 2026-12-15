@@ -361,6 +361,9 @@ private theorem id_Ω_er_c_subst0_get?_cases {id : LLBCSharp.Ident} {v : LLBCSha
 private theorem idMutPair_exit_valid :
     GenDerivFlatExitValidExpandFanout idMutPairLoanOf idMutPairSymOf idFinalHint (θ_mutPair 2 3)
       idGenDeriv.hinitOfEF idGenDeriv.hexitOfEF := by
+  refine ⟨?_, fun p hp hpan => by
+    simp only [GenDeriv.SOfEF, idGenDeriv, List.mem_singleton] at hp
+    subst hp; cases hpan⟩
   intro p hp hret
   simp only [GenDeriv.SOfEF, GenDeriv.hinitOfEF, idGenDeriv] at hp ⊢
   simp only [List.mem_singleton] at hp
@@ -477,13 +480,14 @@ private theorem id_ret_get_eq₂ :
 
 theorem idMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
-      wpPure ⊤ (f_sem_id_mut_pair [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => iprop(
+      wpPure ⊤ (f_sem_id_mut_pair [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => Sum.casesOn r (fun r => iprop(
         ⌜r.1 = .pair (.lit (.int v₀)) (.lit (.int v₁))⌝ ∗
         ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
           (∀ (z₀ : Int), wpPure ⊤ (b₂ [.lit (.int z₀)])
             (fun outs => iprop(⌜outs = [.lit (.int z₀)]⌝))) ∗
           (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
-            (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝))))) := by
+            (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))
+        (fun _ => iprop(False))) := by
   istart
   unfold wpPure f_sem_id_mut_pair idMutPairSem synthGenFnSemFlatExpandFanout
   conv => arg 2; arg 3; norm_itree_lhs
@@ -545,13 +549,14 @@ private theorem mainIdMutPair_adequate (f_sem_id : FnSem EmptyE)
       (mainIdMutPairLinkedProg f_sem_id).fnEnv idMutPairSafeDecl.toSymbolicFunDecl f_sem_id)
     (hwp_id : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (v₀ v₁ : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
-        wpPure ⊤ (f_sem_id [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => iprop(
+        wpPure ⊤ (f_sem_id [.pair (.lit (.int v₀)) (.lit (.int v₁))]) (fun r => Sum.casesOn r (fun r => iprop(
           ⌜r.1 = .pair (.lit (.int v₀)) (.lit (.int v₁))⌝ ∗
           ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
             (∀ (z₀ : Int), wpPure ⊤ (b₂ [.lit (.int z₀)])
               (fun outs => iprop(⌜outs = [.lit (.int z₀)]⌝))) ∗
             (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
-              (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))) :
+              (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))
+          (fun _ => iprop(False)))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_id_mut_pair" [])
       (initPLProgRtState (mainIdMutPairLinkedProg f_sem_id).toPLProg)
@@ -563,7 +568,7 @@ private theorem mainIdMutPair_adequate (f_sem_id : FnSem EmptyE)
     simp [lp, mainIdMutPairLinkedProg, LinkedProgNested.allSigs, LLBC.FunDecl.sig, hne]
   have hsafe_wf : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = true := by
     intro fd hfd
-    simp only [lp, mainIdMutPairLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [lp, mainIdMutPairLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl
     · exact idMutPairSafeDecl_wf
     · decide
@@ -572,7 +577,7 @@ private theorem mainIdMutPair_adequate (f_sem_id : FnSem EmptyE)
   have hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem := by
     intro fd hfd
-    simp only [lp, mainIdMutPairLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+    simp only [lp, mainIdMutPairLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
     rcases hfd with rfl | rfl
     · exact ⟨f_sem_id,
         by simp only [lp, mainIdMutPairLinkedProg, LinkedProgNested.fnEnv, List.find?_nil,
@@ -601,37 +606,40 @@ private theorem mainIdMutPair_adequate (f_sem_id : FnSem EmptyE)
   isplitl []
   · ipureintro; exact fun _ h => nomatch h
   unfold mainIdMutPairSem
-  conv => arg 2; arg 3; congr; · cbv
+  conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]
   step_wp_itree_wp
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
+    (Φ₁ := fun r => Sum.casesOn r (fun r => iprop(⌜r.1 = .pair (.lit (.int 10)) (.lit (.int 20))⌝ ∗
       ∃ b₂ b₃, ⌜r.2 = [b₂, b₃]⌝ ∗
         (∀ (z₀ : Int), wpPure ⊤ (b₂ [.lit (.int z₀)])
           (fun outs => iprop(⌜outs = [.lit (.int z₀)]⌝))) ∗
         (∀ (z₁ : Int), wpPure ⊤ (b₃ [.lit (.int z₁)])
-          (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %b₃, %hbacks, Hb₂, Hb₃⟩
-    rcases res with ⟨rv, bs⟩
-    dsimp only at hres hbacks
-    subst hres; subst hbacks
-    step_wp_itree_wp
-    wp_bind
-    ispecialize Hb₂ $$ %(100 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100)]⌝))) $$ [Hb₃] Hb₂
-    iintro %outs₂ %houts₂
-    subst houts₂
-    step_wp_itree_wp
-    wp_bind
-    ispecialize Hb₃ $$ %(200 : Int)
-    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200)]⌝))) $$ [] Hb₃
-    iintro %outs₃ %houts₃
-    subst houts₃
-    step_wp_itree_wp
+          (fun outs => iprop(⌜outs = [.lit (.int z₁)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs
+    · icases Hres with ⟨%hres, %b₂, %b₃, %hbacks, Hb₂, Hb₃⟩
+      dsimp only at hres hbacks
+      subst hres; subst hbacks
+      step_wp_itree_wp
+      wp_bind
+      ispecialize Hb₂ $$ %(100 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 100)]⌝))) $$ [Hb₃] Hb₂
+      iintro %outs₂ %houts₂
+      subst houts₂
+      step_wp_itree_wp
+      wp_bind
+      ispecialize Hb₃ $$ %(200 : Int)
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 200)]⌝))) $$ [] Hb₃
+      iintro %outs₃ %houts₃
+      subst houts₃
+      step_wp_itree_wp
+    · iexfalso; iexact Hres
   · iapply (hwp_id 10 20)
 
 theorem id_mut_pair_adequate :

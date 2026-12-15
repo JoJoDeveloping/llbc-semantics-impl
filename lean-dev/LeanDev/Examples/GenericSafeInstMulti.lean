@@ -252,9 +252,9 @@ theorem swapMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (a b 
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_swap_mut_pair [.pair (.lit (.int a)) (.lit (.int b)),
           .pair (.lit (.int c)) (.lit (.int d))]) (fun r => iprop(
-        ⌜r.1 = .pair (.pair (.lit (.int c)) (.lit (.int d))) (.pair (.lit (.int a)) (.lit (.int b)))⌝ ∗
         ∃ b₀ b_pipe₂ b_main₂ b_pipe₃ b_main₃,
-          ⌜r.2 = [b₀, b_pipe₂, b_main₂, b_pipe₃, b_main₃]⌝ ∗
+          ⌜r = .inl (.pair (.pair (.lit (.int c)) (.lit (.int d))) (.pair (.lit (.int a)) (.lit (.int b))),
+            [b₀, b_pipe₂, b_main₂, b_pipe₃, b_main₃])⌝ ∗
           (∀ (u₀₀ u₀₁ u₁₀ u₁₁ : Int), wpPure ⊤
             (b₀ [.pair (.lit (.int u₀₀)) (.lit (.int u₀₁)), .pair (.lit (.int u₁₀)) (.lit (.int u₁₁))])
             (fun outs => iprop(⌜outs = [
@@ -279,33 +279,31 @@ theorem swapMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (a b 
   conv => arg 2; arg 3; norm_itree_lhs
   try wp_val
   imodintro
+  iexists _, _, _, _, _
   isplitl []
-  · ipureintro; trivial
-  · iexists _, _, _, _, _
-    isplitl []
-    · ipureintro; rfl
+  · ipureintro; rfl
+  · isplitl []
+    · iintro %u₀₀ %u₀₁ %u₁₀ %u₁₁
+      simp only [pickFinalRet, pickFinal, swapFinalHint_exit]
+      conv => arg 2; arg 3; norm_itree_lhs
+      try wp_val
     · isplitl []
-      · iintro %u₀₀ %u₀₁ %u₁₀ %u₁₁
-        simp only [pickFinalRet, pickFinal, swapFinalHint_exit]
+      · iintro %p₀ %p₁ %c₀ %c₁
         conv => arg 2; arg 3; norm_itree_lhs
         try wp_val
       · isplitl []
-        · iintro %p₀ %p₁ %c₀ %c₁
+        · iintro %wx %wy
+          simp only [pickFinalRet, pickFinal, swapFinalHint_exit]
           conv => arg 2; arg 3; norm_itree_lhs
           try wp_val
         · isplitl []
+          · iintro %p₀ %p₁ %c₀ %c₁
+            conv => arg 2; arg 3; norm_itree_lhs
+            try wp_val
           · iintro %wx %wy
             simp only [pickFinalRet, pickFinal, swapFinalHint_exit]
             conv => arg 2; arg 3; norm_itree_lhs
             try wp_val
-          · isplitl []
-            · iintro %p₀ %p₁ %c₀ %c₁
-              conv => arg 2; arg 3; norm_itree_lhs
-              try wp_val
-            · iintro %wx %wy
-              simp only [pickFinalRet, pickFinal, swapFinalHint_exit]
-              conv => arg 2; arg 3; norm_itree_lhs
-              try wp_val
 
 /-! ## Section 3: `f_mut2_mut_pair` (`fMut2GenDeriv` at `θ_mutPair 2 3`) -/
 
@@ -370,9 +368,9 @@ theorem fMut2MutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax 
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_fmut2_mut_pair [.pair (.lit (.int ax)) (.lit (.int bx)),
           .pair (.lit (.int cy)) (.lit (.int dy))]) (fun r => iprop(
-        ⌜r.1 = .pair (.pair (.lit (.int ax)) (.lit (.int bx))) (.pair (.lit (.int cy)) (.lit (.int dy)))⌝ ∗
         ∃ b₀ b₁ b_pipe₂ b_main₂ b_pipe₃ b_main₃,
-          ⌜r.2 = [b₀, b₁, b_pipe₂, b_main₂, b_pipe₃, b_main₃]⌝ ∗
+          ⌜r = .inl (.pair (.pair (.lit (.int ax)) (.lit (.int bx))) (.pair (.lit (.int cy)) (.lit (.int dy))),
+            [b₀, b₁, b_pipe₂, b_main₂, b_pipe₃, b_main₃])⌝ ∗
           (∀ (wx₀ wx₁ : Int), wpPure ⊤
             (b₀ [.pair (.lit (.int wx₀)) (.lit (.int wx₁))])
             (fun outs => iprop(⌜outs = [
@@ -400,38 +398,36 @@ theorem fMut2MutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax 
   conv => arg 2; arg 3; norm_itree_lhs
   try wp_val
   imodintro
+  iexists _, _, _, _, _, _
   isplitl []
-  · ipureintro; trivial
-  · iexists _, _, _, _, _, _
-    isplitl []
-    · ipureintro; rfl
+  · ipureintro; rfl
+  · isplitl []
+    · iintro %wx₀ %wx₁
+      simp only [pickFinalRet, pickFinal, fMut2FinalHint_exit]
+      conv => arg 2; arg 3; norm_itree_lhs
+      try wp_val
     · isplitl []
-      · iintro %wx₀ %wx₁
+      · iintro %wy₀ %wy₁
         simp only [pickFinalRet, pickFinal, fMut2FinalHint_exit]
         conv => arg 2; arg 3; norm_itree_lhs
         try wp_val
       · isplitl []
-        · iintro %wy₀ %wy₁
-          simp only [pickFinalRet, pickFinal, fMut2FinalHint_exit]
+        · iintro %p₀ %p₁ %c₀ %c₁
           conv => arg 2; arg 3; norm_itree_lhs
           try wp_val
         · isplitl []
-          · iintro %p₀ %p₁ %c₀ %c₁
+          · iintro %wx %wy
+            simp only [pickFinalRet, pickFinal, fMut2FinalHint_exit]
             conv => arg 2; arg 3; norm_itree_lhs
             try wp_val
           · isplitl []
+            · iintro %p₀ %p₁ %c₀ %c₁
+              conv => arg 2; arg 3; norm_itree_lhs
+              try wp_val
             · iintro %wx %wy
               simp only [pickFinalRet, pickFinal, fMut2FinalHint_exit]
               conv => arg 2; arg 3; norm_itree_lhs
               try wp_val
-            · isplitl []
-              · iintro %p₀ %p₁ %c₀ %c₁
-                conv => arg 2; arg 3; norm_itree_lhs
-                try wp_val
-              · iintro %wx %wy
-                simp only [pickFinalRet, pickFinal, fMut2FinalHint_exit]
-                conv => arg 2; arg 3; norm_itree_lhs
-                try wp_val
 
 /-! ## Section 4: `choose_mut_pair` (`chooseGenDeriv` at `θ_mutPair 2 3`) -/
 
@@ -695,9 +691,9 @@ theorem chooseMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax
       wpPure ⊤ (f_sem_choose_mut_pair [.lit (.bool false),
           .pair (.lit (.int ax)) (.lit (.int bx)),
           .pair (.lit (.int cy)) (.lit (.int dy))]) (fun r => iprop(
-        ⌜r.1 = .pair (.lit (.int cy)) (.lit (.int dy))⌝ ∗
         ∃ b₀ b_pipe₂ b_main₂ b_pipe₃ b_main₃,
-          ⌜r.2 = [b₀, b_pipe₂, b_main₂, b_pipe₃, b_main₃]⌝ ∗
+          ⌜r = .inl (.pair (.lit (.int cy)) (.lit (.int dy)),
+            [b₀, b_pipe₂, b_main₂, b_pipe₃, b_main₃])⌝ ∗
           (∀ (w₀ w₁ : Int), wpPure ⊤
             (b₀ [.pair (.lit (.int w₀)) (.lit (.int w₁))])
             (fun outs => iprop(⌜outs = [
@@ -721,32 +717,30 @@ theorem chooseMutPair_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (ax
   conv => arg 2; arg 3; norm_itree_lhs
   try wp_val
   imodintro
+  iexists _, _, _, _, _
   isplitl []
-  · ipureintro; trivial
-  · iexists _, _, _, _, _
-    isplitl []
-    · ipureintro; rfl
+  · ipureintro; rfl
+  · isplitl []
+    · iintro %w₀ %w₁
+      simp only [pickFinalRet, pickFinal, chooseFinalHint_exit]
+      conv => arg 2; arg 3; norm_itree_lhs
+      try wp_val
     · isplitl []
-      · iintro %w₀ %w₁
-        simp only [pickFinalRet, pickFinal, chooseFinalHint_exit]
+      · iintro %p₀ %p₁ %c₀
         conv => arg 2; arg 3; norm_itree_lhs
         try wp_val
       · isplitl []
-        · iintro %p₀ %p₁ %c₀
+        · iintro %wx %wy
+          simp only [pickFinalRet, pickFinal, chooseFinalHint_exit]
           conv => arg 2; arg 3; norm_itree_lhs
           try wp_val
         · isplitl []
+          · iintro %p₀ %p₁ %c₀
+            conv => arg 2; arg 3; norm_itree_lhs
+            try wp_val
           · iintro %wx %wy
             simp only [pickFinalRet, pickFinal, chooseFinalHint_exit]
             conv => arg 2; arg 3; norm_itree_lhs
             try wp_val
-          · isplitl []
-            · iintro %p₀ %p₁ %c₀
-              conv => arg 2; arg 3; norm_itree_lhs
-              try wp_val
-            · iintro %wx %wy
-              simp only [pickFinalRet, pickFinal, chooseFinalHint_exit]
-              conv => arg 2; arg 3; norm_itree_lhs
-              try wp_val
 
 end LeanDev.LLBC.GenericSafeMultiInst

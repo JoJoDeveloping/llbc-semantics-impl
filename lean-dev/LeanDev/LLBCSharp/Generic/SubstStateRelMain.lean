@@ -1378,11 +1378,11 @@ def synthStateRelGenITree {E : Effect} {R : Type}
   | Ω_l, _, .toAbs (u := u) (htoAbs := htoAbs) .., k_r =>
     let keptIds := (Ω_l.abs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId
     let m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     synthToAbsGenITree expandRefMut loanOf tps θ keptIds m_u htoAbs k_r
   | _, _, .toAbsSymB (u := u) (σ := σ) (τ := τ) (absId := absId) .., k_r =>
     let m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     if (substGTySym θ τ).hasBorrows = false then k_r
     else if expandRefMut then
       match substGTySym θ τ with
@@ -1470,6 +1470,8 @@ def synthStateRelGenITree {E : Effect} {R : Type}
   | _, _, .dropStaticMut .., k_r => k_r
   | _, _, .dropStaticLoanMut .., k_r => k_r
   | _, _, .dropStaticShr .., k_r => k_r
+  | _, _, .dropStaticLoanShr .., k_r => k_r
+  | _, _, .clearStaticAbs .., k_r => k_r
   | _, _, .introEmptyAbs (absId := absId) .., k_r =>
     fun ρ => k_r (ρ.setBack absId (fun _ => .ret []))
 
@@ -1546,6 +1548,9 @@ def StateRelGen.validForConcrete (expandRefMut : Bool) (loanOf : LLBCSharp.SymId
   | _, _, .dropStaticLoanMut (ℓ := ℓ) .. =>
     expandRefMut = true → ∀ σ, loanOf σ ≠ ℓ
   | _, _, .dropStaticShr .. => True
+  | _, _, .dropStaticLoanShr (ℓ := ℓ) .. =>
+    expandRefMut = true → ∀ σ, loanOf σ ≠ ℓ
+  | _, _, .clearStaticAbs .. => True
   | _, _, .introEmptyAbs .. => True
 
 theorem stateRelGen_erasedAbsEmptyVals {tps : List TyParamDecl} {θ : TySubst} :
@@ -1636,6 +1641,11 @@ theorem stateRelGen_erasedAbsEmptyVals {tps : List TyParamDecl} {θ : TySubst} :
   | _, _, .dropStaticShr (hnotInAbs := hna) (hupd := hupd) .., her => fun B hB hBer => by
     rw [updateHole?_insideAbs_false_abs hupd hna] at hB
     exact her B hB hBer
+  | _, _, .dropStaticLoanShr (hA := hA) (hnotImp := hnotImp) (huniq := huniq) .., her =>
+    erasedAbsEmptyVals_updateAbsVals tps θ her hA huniq
+      (by simp [GRegionAbs.isErased, hnotImp]) _
+  | _, _, .clearStaticAbs (A := A) .., her =>
+    erasedAbsEmptyVals_removeAbs_local A.absId her
   | _, _, .introEmptyAbs .., her =>
     erasedAbsEmptyVals_pushAbs her (fun _ => ⟨rfl, fun _ h => by cases h⟩)
 
@@ -1816,6 +1826,119 @@ theorem stateRelGen_dropStaticShr_substWith {E : Effect} {R : Type}
       (by simpa [substGHole_insideAbs hclean] using hnotInAbs)
       hAc_mem hAc_static hloan_c hupd_c
 
+theorem stateRelGen_dropStaticLoanShr_substWith {E : Effect} {R : Type}
+    (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
+    {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubst tps fnRegs θ)
+    {Ω_l : GState} {A : GRegionAbs} {ℓ : LLBC.Loan} {v : GVal} {pre suf : List GVal}
+    (hA : Ω_l.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hprojs : A.projs = [])
+    (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+    (hnoBor : Ω_l.containsBorrowShrRes ℓ = false)
+    (hdrop : v.isShrDropVal tps = true)
+    (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = true → Ω_l.hasLiveLoanShr ℓ' = true)
+    (hvc : expandRefMut = true → ∀ σ, loanOf σ ≠ ℓ)
+    (k_r : ContITree E R) :
+    LLBCSharp.StateRelITree
+      (substGStateWith expandRefMut loanOf tps θ Ω_l)
+      (substGStateWith expandRefMut loanOf tps θ (Ω_l.updateAbsVals A.absId (pre ++ suf)))
+      k_r k_r := by
+  have hAner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  obtain ⟨Ac, hsubA, hupd_eq⟩ :=
+    substGStateWith_updateAbsVals expandRefMut loanOf tps θ hA huniq hAner (pre ++ suf)
+  have hdrop_nil : Ac.vals.drop A.vals.length = [] := by
+    dsimp only [substGRegionAbsWith?] at hsubA
+    simp only [hAner, Bool.false_eq_true, ↓reduceIte, hprojs, List.filterMap_nil,
+      Option.some.injEq] at hsubA
+    subst hsubA
+    cases expandRefMut <;> simp
+  rw [hdrop_nil, List.append_nil, List.map_append] at hupd_eq
+  have hAc_id : Ac.absId = A.absId :=
+    substGRegionAbsWith?_absId expandRefMut loanOf tps θ _ hsubA
+  have hfind : (substGStateWith expandRefMut loanOf tps θ Ω_l).findAbs? Ac.absId = some Ac := by
+    rw [hAc_id]
+    have hf := substGStateWith_findAbs?_of_not_erased expandRefMut loanOf tps θ hA hAner
+    dsimp only [] at hf; rwa [hsubA] at hf
+  have hAc_vals : Ac.vals = pre.map (substGValWith expandRefMut loanOf θ) ++
+      [.loanShr ℓ (substGValWith expandRefMut loanOf θ v)] ++
+      suf.map (substGValWith expandRefMut loanOf θ) := by
+    dsimp only [substGRegionAbsWith?] at hsubA
+    simp only [hAner, Bool.false_eq_true, ↓reduceIte, hprojs, List.filterMap_nil,
+      Option.some.injEq] at hsubA
+    subst hsubA
+    cases expandRefMut <;> simp [hvals, substGValWith]
+  have hfresh_c := substGStateWith_freshLoan expandRefMut loanOf tps θ hvc hfreshLoan
+  rw [hupd_eq, ← hAc_id] at hfresh_c
+  rw [hupd_eq, ← hAc_id]
+  refine .absEndSharedLoanDrop hfind hAc_vals
+    (substGStateWith_not_containsBorrowShrRes expandRefMut loanOf tps θ hnoBor)
+    (substGValWith_isShrDropVal expandRefMut loanOf hval hdrop)
+    hfresh_c
+    (hAc_id ▸ substGStateWith_uniqueAbsAt expandRefMut loanOf tps θ huniq) ?_
+  intro ℓ' hℓ'
+  rw [substGValWith_containsBorrowShrRes] at hℓ'
+  exact substGStateWith_containsLoanShr_of_hasLiveLoanShr expandRefMut loanOf tps θ
+    (hborHasLoan ℓ' hℓ')
+
+theorem stateRelGen_clearStaticAbs_substWith {E : Effect} {R : Type}
+    (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
+    (tps : List TyParamDecl) (θ : TySubst)
+    {Ω_l : GState} {A : GRegionAbs}
+    (hA : Ω_l.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hempty : A.vals = [] ∧ A.projs = [])
+    (hwaits : A.waitsOn = [])
+    (hnoWaiter : ∀ C ∈ Ω_l.abs, A.absId ∉ C.waitsOn)
+    (hnoEdgeOut : ∀ C ∈ Ω_l.abs, C.absId ≠ A.absId → A.absId ∉ C.edgeOutIds)
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (k_r : ContITree E R) :
+    LLBCSharp.StateRelITree
+      (substGStateWith expandRefMut loanOf tps θ Ω_l)
+      (substGStateWith expandRefMut loanOf tps θ (Ω_l.removeAbs A.absId))
+      k_r k_r := by
+  have hAner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hrem := substGStateWith_removeAbs_of_not_erased expandRefMut loanOf tps θ
+    hA hAner (fun C hC _ => hnoWaiter C hC) hnoEdgeOut
+  cases hsubA : substGRegionAbsWith? expandRefMut loanOf tps θ
+      ((Ω_l.abs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId) A with
+  | none =>
+    dsimp only [substGRegionAbsWith?] at hsubA; simp [hAner] at hsubA
+  | some Ac =>
+    have hAc_id : Ac.absId = A.absId :=
+      substGRegionAbsWith?_absId expandRefMut loanOf tps θ _ hsubA
+    have hfind : (substGStateWith expandRefMut loanOf tps θ Ω_l).findAbs? Ac.absId = some Ac := by
+      rw [hAc_id]
+      have hf := substGStateWith_findAbs?_of_not_erased expandRefMut loanOf tps θ hA hAner
+      dsimp only [] at hf; rwa [hsubA] at hf
+    have hAc_empty : Ac.vals = [] ∧ Ac.projs = [] := by
+      dsimp only [substGRegionAbsWith?] at hsubA
+      simp only [hAner, Bool.false_eq_true, ↓reduceIte, hempty.1, hempty.2,
+        List.map_nil, List.filterMap_nil, Option.some.injEq] at hsubA
+      subst hsubA
+      cases expandRefMut <;> simp
+    have hAc_waits : Ac.waitsOn = [] := by
+      dsimp only [substGRegionAbsWith?] at hsubA
+      simp only [hAner, Bool.false_eq_true, ↓reduceIte, hwaits, List.filter_nil,
+        Option.some.injEq] at hsubA
+      subst hsubA; rfl
+    have hnoWaiter_c : ∀ C ∈ (substGStateWith expandRefMut loanOf tps θ Ω_l).abs, Ac.absId ∉ C.waitsOn := by
+      rw [hAc_id]
+      intro C hC hw
+      dsimp only [substGStateWith] at hC
+      rw [List.mem_filterMap] at hC
+      obtain ⟨Cg, hCg, hsubC⟩ := hC
+      dsimp only [substGRegionAbsWith?] at hsubC
+      split at hsubC
+      · cases hsubC
+      · cases hsubC
+        exact hnoWaiter Cg hCg (List.mem_filter.mp hw).1
+    rw [hrem, ← hAc_id]
+    exact .clearAbs hfind hAc_empty hAc_waits hnoWaiter_c
+      (hAc_id ▸ substGStateWith_uniqueAbsAt expandRefMut loanOf tps θ huniq)
+
 theorem stateRelGen_introEmptyAbs_substWith {E : Effect} {R : Type}
     (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → LLBC.Loan)
     {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
@@ -1965,6 +2088,13 @@ theorem stateRelGen_substWith {E : Effect} {R : Type}
   | _, _, .dropStaticShr hlook hnotInBor hnotInAbs hA hnotImp hregs hnoImpStatic hloan hupd, her, _, k_r =>
     stateRelGen_dropStaticShr_substWith expandRefMut loanOf tps θ her hlook hnotInBor hnotInAbs
       hA hnotImp hregs hnoImpStatic hloan hupd k_r
+  | _, _, .dropStaticLoanShr hA hnotImp _ hprojs _ hvals hnoBor hdrop hfreshLoan huniq hborHasLoan,
+      _, hvalid, k_r =>
+    stateRelGen_dropStaticLoanShr_substWith expandRefMut loanOf hval hA hnotImp hprojs
+      hvals hnoBor hdrop hfreshLoan huniq hborHasLoan hvalid k_r
+  | _, _, .clearStaticAbs hA hnotImp _ _ hempty hwaits hnoWaiter hnoEdgeOut huniq, _, _, k_r =>
+    stateRelGen_clearStaticAbs_substWith expandRefMut loanOf tps θ hA hnotImp hempty hwaits
+      hnoWaiter hnoEdgeOut huniq k_r
   | _, _, .introEmptyAbs hfresh hnoDangling hstaticReg, _, _, k_r =>
     stateRelGen_introEmptyAbs_substWith expandRefMut loanOf hval hfresh hnoDangling hstaticReg k_r
 

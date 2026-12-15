@@ -275,8 +275,12 @@ def ITree.trigger {E₁ E₂ : Effect.{u}} [sub : E₁ -< E₂] (i : E₁.I) : I
   let ⟨i₂, f⟩ := sub.map i
   .vis i₂ (fun o => .ret (f o))
 
-def ITree.panic {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} : ITree E R :=
-  let ⟨i, f⟩ := sub.map BaseE.I.panic
+def ITree.unwind {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} : ITree E R :=
+  let ⟨i, f⟩ := sub.map BaseE.I.unwind
+  .vis i (fun o => PEmpty.elim (f o))
+
+def ITree.abort {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} : ITree E R :=
+  let ⟨i, f⟩ := sub.map BaseE.I.abort
   .vis i (fun o => PEmpty.elim (f o))
 
 def ITree.ub {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} : ITree E R :=
@@ -284,13 +288,22 @@ def ITree.ub {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} : ITree E R :=
   .vis i (fun o => PEmpty.elim (f o))
 
 @[simp]
-theorem bind_panic {E : Effect.{u}} [sub : BaseE -< E] {R S : Type u} (k : R → ITree E S) :
-    ITree.bind (ITree.panic (E := E) (R := R)) k = ITree.panic := by
-  dsimp [ITree.panic]
+theorem bind_unwind {E : Effect.{u}} [sub : BaseE -< E] {R S : Type u} (k : R → ITree E S) :
+    ITree.bind (ITree.unwind (E := E) (R := R)) k = ITree.unwind := by
+  dsimp [ITree.unwind]
   rw [bind_vis]
   congr 1
   funext o
-  exact PEmpty.elim ((sub.map BaseE.I.panic).2 o)
+  exact PEmpty.elim ((sub.map BaseE.I.unwind).2 o)
+
+@[simp]
+theorem bind_abort {E : Effect.{u}} [sub : BaseE -< E] {R S : Type u} (k : R → ITree E S) :
+    ITree.bind (ITree.abort (E := E) (R := R)) k = ITree.abort := by
+  dsimp [ITree.abort]
+  rw [bind_vis]
+  congr 1
+  funext o
+  exact PEmpty.elim ((sub.map BaseE.I.abort).2 o)
 
 @[simp]
 theorem bind_ub {E : Effect.{u}} [sub : BaseE -< E] {R S : Type u} (k : R → ITree E S) :
@@ -301,9 +314,13 @@ theorem bind_ub {E : Effect.{u}} [sub : BaseE -< E] {R S : Type u} (k : R → IT
   funext o
   exact PEmpty.elim ((sub.map BaseE.I.ub).2 o)
 
-theorem panic_sumE {E : Effect.{u}} {R : Type u} :
-    (ITree.panic : ITree (BaseE ⊕ₑ E) R) =
-      ITree.vis (E := BaseE ⊕ₑ E) (Sum.inl BaseE.I.panic) PEmpty.elim := rfl
+theorem unwind_sumE {E : Effect.{u}} {R : Type u} :
+    (ITree.unwind : ITree (BaseE ⊕ₑ E) R) =
+      ITree.vis (E := BaseE ⊕ₑ E) (Sum.inl BaseE.I.unwind) PEmpty.elim := rfl
+
+theorem abort_sumE {E : Effect.{u}} {R : Type u} :
+    (ITree.abort : ITree (BaseE ⊕ₑ E) R) =
+      ITree.vis (E := BaseE ⊕ₑ E) (Sum.inl BaseE.I.abort) PEmpty.elim := rfl
 
 theorem ub_sumE {E : Effect.{u}} {R : Type u} :
     (ITree.ub : ITree (BaseE ⊕ₑ E) R) =
@@ -368,6 +385,228 @@ theorem translate_bind {E₁ E₂ : Effect.{u}} (h : E₁ -< E₂) {R S : Type u
     | ret r => simp [bind_ret, translate_ret]
     | later t' => simp [translate_later, bind_later, later_approx_succ, ih]
     | vis i k' => simp [translate_vis, bind_vis, vis_approx_succ, ih]
+
+private theorem translate_base_op (b : BaseE.I.{u}) {E₁ E₂ : Effect.{u}}
+    [sub₁ : BaseE -< E₁] [sub₂ : BaseE -< E₂] (h : E₁ -< E₂) {R : Type u}
+    (hmap : (h.map (sub₁.map b).1).1 = (sub₂.map b).1) :
+    ITree.translate h
+        (let ⟨i, f⟩ := sub₁.map b; ITree.vis i (fun o => PEmpty.elim (f o)) : ITree E₁ R) =
+      (let ⟨i, f⟩ := sub₂.map b; ITree.vis i (fun o => PEmpty.elim (f o)) : ITree E₂ R) := by
+  rcases h1 : sub₁.map b with ⟨i₁, f₁⟩
+  rcases h2 : sub₂.map b with ⟨i₂', f₂'⟩
+  dsimp only
+  rw [translate_vis]
+  rcases h3 : h.map i₁ with ⟨i₂, f₂⟩
+  dsimp only
+  have hi : i₂ = i₂' := by
+    rw [h1] at hmap
+    dsimp only at hmap
+    rw [h3, h2] at hmap
+    exact hmap
+  subst hi
+  congr 1
+  funext o
+  exact PEmpty.elim (f₁ (f₂ o))
+
+theorem translate_unwind_of_map {E₁ E₂ : Effect.{u}} [sub₁ : BaseE -< E₁] [sub₂ : BaseE -< E₂]
+    (h : E₁ -< E₂) {R : Type u}
+    (hmap : (h.map (sub₁.map BaseE.I.unwind).1).1 = (sub₂.map BaseE.I.unwind).1 := by rfl) :
+    ITree.translate h (ITree.unwind : ITree E₁ R) = (ITree.unwind : ITree E₂ R) :=
+  translate_base_op BaseE.I.unwind h hmap
+
+theorem translate_abort_of_map {E₁ E₂ : Effect.{u}} [sub₁ : BaseE -< E₁] [sub₂ : BaseE -< E₂]
+    (h : E₁ -< E₂) {R : Type u}
+    (hmap : (h.map (sub₁.map BaseE.I.abort).1).1 = (sub₂.map BaseE.I.abort).1 := by rfl) :
+    ITree.translate h (ITree.abort : ITree E₁ R) = (ITree.abort : ITree E₂ R) :=
+  translate_base_op BaseE.I.abort h hmap
+
+theorem translate_ub_of_map {E₁ E₂ : Effect.{u}} [sub₁ : BaseE -< E₁] [sub₂ : BaseE -< E₂]
+    (h : E₁ -< E₂) {R : Type u}
+    (hmap : (h.map (sub₁.map BaseE.I.ub).1).1 = (sub₂.map BaseE.I.ub).1 := by rfl) :
+    ITree.translate h (ITree.ub : ITree E₁ R) = (ITree.ub : ITree E₂ R) :=
+  translate_base_op BaseE.I.ub h hmap
+
+@[simp]
+theorem translate_unwind {E E₂ : Effect.{u}} [subB : BaseE -< E₂] [subE : E -< E₂] {R : Type u} :
+    ITree.translate (@instSubeffectSum BaseE E E₂ subB subE)
+      (ITree.unwind : ITree (BaseE ⊕ₑ E) R) = (ITree.unwind : ITree E₂ R) :=
+  translate_base_op BaseE.I.unwind _ rfl
+
+@[simp]
+theorem translate_abort {E E₂ : Effect.{u}} [subB : BaseE -< E₂] [subE : E -< E₂] {R : Type u} :
+    ITree.translate (@instSubeffectSum BaseE E E₂ subB subE)
+      (ITree.abort : ITree (BaseE ⊕ₑ E) R) = (ITree.abort : ITree E₂ R) :=
+  translate_base_op BaseE.I.abort _ rfl
+
+@[simp]
+theorem translate_ub {E E₂ : Effect.{u}} [subB : BaseE -< E₂] [subE : E -< E₂] {R : Type u} :
+    ITree.translate (@instSubeffectSum BaseE E E₂ subB subE)
+      (ITree.ub : ITree (BaseE ⊕ₑ E) R) = (ITree.ub : ITree E₂ R) :=
+  translate_base_op BaseE.I.ub _ rfl
+
+@[simp]
+theorem translate_unwind_base {E₂ : Effect.{u}} (h : BaseE -< E₂) {R : Type u} :
+    ITree.translate h (ITree.unwind : ITree BaseE R) = @ITree.unwind E₂ h R :=
+  @translate_base_op BaseE.I.unwind BaseE E₂ instSubeffectRefl h h R rfl
+
+@[simp]
+theorem translate_abort_base {E₂ : Effect.{u}} (h : BaseE -< E₂) {R : Type u} :
+    ITree.translate h (ITree.abort : ITree BaseE R) = @ITree.abort E₂ h R :=
+  @translate_base_op BaseE.I.abort BaseE E₂ instSubeffectRefl h h R rfl
+
+@[simp]
+theorem translate_ub_base {E₂ : Effect.{u}} (h : BaseE -< E₂) {R : Type u} :
+    ITree.translate h (ITree.ub : ITree BaseE R) = @ITree.ub E₂ h R :=
+  @translate_base_op BaseE.I.ub BaseE E₂ instSubeffectRefl h h R rfl
+
+@[simp]
+theorem translate_unwind_refl {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} :
+    ITree.translate (@instSubeffectRefl E) (ITree.unwind : ITree E R) = ITree.unwind :=
+  translate_base_op BaseE.I.unwind _ rfl
+
+@[simp]
+theorem translate_abort_refl {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} :
+    ITree.translate (@instSubeffectRefl E) (ITree.abort : ITree E R) = ITree.abort :=
+  translate_base_op BaseE.I.abort _ rfl
+
+@[simp]
+theorem translate_ub_refl {E : Effect.{u}} [sub : BaseE -< E] {R : Type u} :
+    ITree.translate (@instSubeffectRefl E) (ITree.ub : ITree E R) = ITree.ub :=
+  translate_base_op BaseE.I.ub _ rfl
+
+@[simp]
+theorem translate_unwind_inl {E₁ E' : Effect.{u}} [sub : BaseE -< E₁] {R : Type u} :
+    ITree.translate (@instSubeffectInl E₁ E₁ E' instSubeffectRefl) (ITree.unwind : ITree E₁ R) =
+      @ITree.unwind (E₁ ⊕ₑ E') (@instSubeffectInl BaseE E₁ E' sub) R :=
+  @translate_base_op BaseE.I.unwind E₁ (E₁ ⊕ₑ E') sub (@instSubeffectInl BaseE E₁ E' sub) _ R rfl
+
+@[simp]
+theorem translate_abort_inl {E₁ E' : Effect.{u}} [sub : BaseE -< E₁] {R : Type u} :
+    ITree.translate (@instSubeffectInl E₁ E₁ E' instSubeffectRefl) (ITree.abort : ITree E₁ R) =
+      @ITree.abort (E₁ ⊕ₑ E') (@instSubeffectInl BaseE E₁ E' sub) R :=
+  @translate_base_op BaseE.I.abort E₁ (E₁ ⊕ₑ E') sub (@instSubeffectInl BaseE E₁ E' sub) _ R rfl
+
+@[simp]
+theorem translate_ub_inl {E₁ E' : Effect.{u}} [sub : BaseE -< E₁] {R : Type u} :
+    ITree.translate (@instSubeffectInl E₁ E₁ E' instSubeffectRefl) (ITree.ub : ITree E₁ R) =
+      @ITree.ub (E₁ ⊕ₑ E') (@instSubeffectInl BaseE E₁ E' sub) R :=
+  @translate_base_op BaseE.I.ub E₁ (E₁ ⊕ₑ E') sub (@instSubeffectInl BaseE E₁ E' sub) _ R rfl
+
+@[simp]
+theorem translate_unwind_inr {E₁ E' : Effect.{u}} [sub : BaseE -< E₁] {R : Type u} :
+    ITree.translate (@instSubeffectInr E₁ E₁ E' instSubeffectRefl) (ITree.unwind : ITree E₁ R) =
+      @ITree.unwind (E' ⊕ₑ E₁) (@instSubeffectInr BaseE E₁ E' sub) R :=
+  @translate_base_op BaseE.I.unwind E₁ (E' ⊕ₑ E₁) sub (@instSubeffectInr BaseE E₁ E' sub) _ R rfl
+
+@[simp]
+theorem translate_abort_inr {E₁ E' : Effect.{u}} [sub : BaseE -< E₁] {R : Type u} :
+    ITree.translate (@instSubeffectInr E₁ E₁ E' instSubeffectRefl) (ITree.abort : ITree E₁ R) =
+      @ITree.abort (E' ⊕ₑ E₁) (@instSubeffectInr BaseE E₁ E' sub) R :=
+  @translate_base_op BaseE.I.abort E₁ (E' ⊕ₑ E₁) sub (@instSubeffectInr BaseE E₁ E' sub) _ R rfl
+
+@[simp]
+theorem translate_ub_inr {E₁ E' : Effect.{u}} [sub : BaseE -< E₁] {R : Type u} :
+    ITree.translate (@instSubeffectInr E₁ E₁ E' instSubeffectRefl) (ITree.ub : ITree E₁ R) =
+      @ITree.ub (E' ⊕ₑ E₁) (@instSubeffectInr BaseE E₁ E' sub) R :=
+  @translate_base_op BaseE.I.ub E₁ (E' ⊕ₑ E₁) sub (@instSubeffectInr BaseE E₁ E' sub) _ R rfl
+
+/-- One-step coalgebra for catching `BaseE.I.unwind` into `.inr ()` while passing `.abort`, `.ub`,
+    and external effects `E` through untouched. -/
+def ITree.catchUnwindStep {E : Effect.{u}} {R : Type u}
+    (t : ITree (BaseE.{u} ⊕ₑ E) R) :
+    ITreeF (BaseE.{u} ⊕ₑ E) (R ⊕ PUnit.{u + 1}) (ITree (BaseE.{u} ⊕ₑ E) R) :=
+  match t.unfold with
+  | .ret r => .ret (.inl r)
+  | .later t' => .later t'
+  | .vis (.inl .unwind) _ => .ret (.inr PUnit.unit)
+  | .vis (.inl .abort) _ => .vis (.inl .abort) PEmpty.elim
+  | .vis (.inl .ub) _ => .vis (.inl .ub) PEmpty.elim
+  | .vis (.inr e) k => .vis (.inr e) k
+
+/-- Coinductive `UnwindE` handler: maps `.ret r ↦ .ret (.inl r)` and `.unwind ↦ .ret (.inr ⟨⟩)`,
+    while leaving `.abort`, `.ub`, `.later`, and `E` effects intact. -/
+def ITree.catchUnwind {E : Effect.{u}} {R : Type u} :
+    ITree (BaseE.{u} ⊕ₑ E) R → ITree (BaseE.{u} ⊕ₑ E) (R ⊕ PUnit.{u + 1}) :=
+  CoInd.cofix (ITreeF (BaseE.{u} ⊕ₑ E) (R ⊕ PUnit.{u + 1})) ITree.catchUnwindStep
+
+@[simp]
+theorem catchUnwind_ret {E : Effect.{u}} {R : Type u} (r : R) :
+    (ITree.ret r : ITree (BaseE.{u} ⊕ₑ E) R).catchUnwind = ITree.ret (.inl r) := by
+  dsimp [ITree.catchUnwind]
+  rw [CoInd.cofix_eq]
+  simp only [ITree.catchUnwindStep, unfold_ret, ITreeF.map_ret]
+  rfl
+
+@[simp]
+theorem catchUnwind_later {E : Effect.{u}} {R : Type u} (t : ITree (BaseE.{u} ⊕ₑ E) R) :
+    (ITree.later t).catchUnwind = ITree.later t.catchUnwind := by
+  dsimp [ITree.catchUnwind]
+  rw [CoInd.cofix_eq]
+  simp only [ITree.catchUnwindStep, unfold_later, ITreeF.map_later]
+  rfl
+
+@[simp]
+theorem catchUnwind_vis_unwind {E : Effect.{u}} {R : Type u}
+    (k : (BaseE.{u} ⊕ₑ E).O (.inl .unwind) → ITree (BaseE.{u} ⊕ₑ E) R) :
+    (ITree.vis (E := BaseE.{u} ⊕ₑ E) (.inl .unwind) k).catchUnwind = ITree.ret (.inr PUnit.unit) := by
+  dsimp [ITree.catchUnwind]
+  rw [CoInd.cofix_eq]
+  dsimp only [ITree.catchUnwindStep]
+  erw [unfold_vis]
+  rfl
+
+@[simp]
+theorem catchUnwind_unwind {E : Effect.{u}} {R : Type u} :
+    (ITree.unwind : ITree (BaseE.{u} ⊕ₑ E) R).catchUnwind = ITree.ret (.inr PUnit.unit) := by
+  rw [unwind_sumE]
+  exact catchUnwind_vis_unwind PEmpty.elim
+
+@[simp]
+theorem catchUnwind_vis_abort {E : Effect.{u}} {R : Type u}
+    (k : (BaseE.{u} ⊕ₑ E).O (.inl .abort) → ITree (BaseE.{u} ⊕ₑ E) R) :
+    (ITree.vis (E := BaseE.{u} ⊕ₑ E) (.inl .abort) k).catchUnwind = ITree.abort := by
+  dsimp [ITree.catchUnwind]
+  rw [CoInd.cofix_eq]
+  dsimp only [ITree.catchUnwindStep]
+  erw [unfold_vis]
+  rw [abort_sumE]
+  exact congrArg (ITree.vis (E := BaseE.{u} ⊕ₑ E) (Sum.inl BaseE.I.abort))
+    (funext fun o => PEmpty.elim o)
+
+@[simp]
+theorem catchUnwind_abort {E : Effect.{u}} {R : Type u} :
+    (ITree.abort : ITree (BaseE.{u} ⊕ₑ E) R).catchUnwind = ITree.abort := by
+  rw [abort_sumE]
+  exact catchUnwind_vis_abort PEmpty.elim
+
+@[simp]
+theorem catchUnwind_vis_ub {E : Effect.{u}} {R : Type u}
+    (k : (BaseE.{u} ⊕ₑ E).O (.inl .ub) → ITree (BaseE.{u} ⊕ₑ E) R) :
+    (ITree.vis (E := BaseE.{u} ⊕ₑ E) (.inl .ub) k).catchUnwind = ITree.ub := by
+  dsimp [ITree.catchUnwind]
+  rw [CoInd.cofix_eq]
+  dsimp only [ITree.catchUnwindStep]
+  erw [unfold_vis]
+  rw [ub_sumE]
+  exact congrArg (ITree.vis (E := BaseE.{u} ⊕ₑ E) (Sum.inl BaseE.I.ub))
+    (funext fun o => PEmpty.elim o)
+
+@[simp]
+theorem catchUnwind_ub {E : Effect.{u}} {R : Type u} :
+    (ITree.ub : ITree (BaseE.{u} ⊕ₑ E) R).catchUnwind = ITree.ub := by
+  rw [ub_sumE]
+  exact catchUnwind_vis_ub PEmpty.elim
+
+@[simp]
+theorem catchUnwind_vis_inr {E : Effect.{u}} {R : Type u}
+    (e : E.I) (k : E.O e → ITree (BaseE.{u} ⊕ₑ E) R) :
+    (ITree.vis (E := BaseE.{u} ⊕ₑ E) (.inr e) k).catchUnwind =
+      ITree.vis (E := BaseE.{u} ⊕ₑ E) (.inr e) (fun o => (k o).catchUnwind) := by
+  dsimp [ITree.catchUnwind]
+  rw [CoInd.cofix_eq]
+  dsimp only [ITree.catchUnwindStep]
+  erw [unfold_vis]
+  rfl
 
 end Effects
 
@@ -518,6 +757,48 @@ theorem mrec_vis_inr {F : Type u} {Args Ret : F → Type u} {E : Effect.{u}}
       ITree.vis i (fun o => ITree.mrec D (k o)) := by
   rw [ITree.mrec, CoInd.cofix_eq]
   rfl
+
+@[simp]
+theorem mrec_unwind {F : Type u} {Args Ret : F → Type u} {E : Effect.{u}} [sub : BaseE -< E]
+    (D : (fn : F) → Args fn → ITree (CallE F Args Ret ⊕ₑ E) (Ret fn))
+    {R : Type u} :
+    ITree.mrec D (ITree.unwind : ITree (CallE F Args Ret ⊕ₑ E) R) = ITree.unwind := by
+  have hu : (ITree.unwind : ITree (CallE F Args Ret ⊕ₑ E) R) =
+      ITree.vis (Sum.inr (sub.map BaseE.I.unwind).1)
+        (fun o => PEmpty.elim ((sub.map BaseE.I.unwind).2 o)) := rfl
+  erw [hu, mrec_vis_inr]
+  dsimp [ITree.unwind]
+  congr 1
+  funext o
+  exact PEmpty.elim ((sub.map BaseE.I.unwind).2 o)
+
+@[simp]
+theorem mrec_abort {F : Type u} {Args Ret : F → Type u} {E : Effect.{u}} [sub : BaseE -< E]
+    (D : (fn : F) → Args fn → ITree (CallE F Args Ret ⊕ₑ E) (Ret fn))
+    {R : Type u} :
+    ITree.mrec D (ITree.abort : ITree (CallE F Args Ret ⊕ₑ E) R) = ITree.abort := by
+  have ha : (ITree.abort : ITree (CallE F Args Ret ⊕ₑ E) R) =
+      ITree.vis (Sum.inr (sub.map BaseE.I.abort).1)
+        (fun o => PEmpty.elim ((sub.map BaseE.I.abort).2 o)) := rfl
+  erw [ha, mrec_vis_inr]
+  dsimp [ITree.abort]
+  congr 1
+  funext o
+  exact PEmpty.elim ((sub.map BaseE.I.abort).2 o)
+
+@[simp]
+theorem mrec_ub {F : Type u} {Args Ret : F → Type u} {E : Effect.{u}} [sub : BaseE -< E]
+    (D : (fn : F) → Args fn → ITree (CallE F Args Ret ⊕ₑ E) (Ret fn))
+    {R : Type u} :
+    ITree.mrec D (ITree.ub : ITree (CallE F Args Ret ⊕ₑ E) R) = ITree.ub := by
+  have hub : (ITree.ub : ITree (CallE F Args Ret ⊕ₑ E) R) =
+      ITree.vis (Sum.inr (sub.map BaseE.I.ub).1)
+        (fun o => PEmpty.elim ((sub.map BaseE.I.ub).2 o)) := rfl
+  erw [hub, mrec_vis_inr]
+  dsimp [ITree.ub]
+  congr 1
+  funext o
+  exact PEmpty.elim ((sub.map BaseE.I.ub).2 o)
 
 @[simp]
 theorem mrec_bind {F : Type u} {Args Ret : F → Type u} {E : Effect.{u}}

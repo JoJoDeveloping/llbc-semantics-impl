@@ -6,7 +6,7 @@ import LeanDev.LLBCSharp.IrisWP.ReorgNestedWFBridge2
 # Stage 2b DAG `splitPendingMutBorrowMulti` Soundness — Final Assembly (`ReorgSoundSplitPendingMultiFinal`)
 
 Companion module to `ReorgSoundSplitPendingMulti` providing:
-- `wpWith_applyReorgSplitPendingMultiITree`
+- `wpWithFail_applyReorgSplitPendingMultiITree`
 - `splitPendingMulti_noDupPipeProj_of_projWF`
 - `reorg_splitPendingMutBorrowMulti_sound` (over `NestedReorgBaseWF`,
   `OwnStateNestedBaseFrameAt`, and `UniversalNestedCtxWF`)
@@ -963,9 +963,9 @@ private theorem foldlM_pipeBacks_eq {E : LeanDev.ITree.Effect} {Ω₂ : State} {
       · have hne : t'.pipeId ≠ t.pipeId := fun he => hnd.1 (he ▸ List.mem_map_of_mem ht'_tl)
         exact hhit t' ht'_tl A_p oldB hfp (by simp [ρ₁, SemEnv.getBack_setBack, hne, hbp])
 
-theorem wpWith_applyReorgSplitPendingMultiITree {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_applyReorgSplitPendingMultiITree {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : LeanDev.ITree.Effect} {R_eff : Type}
-    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E) (M : CoPset) (Φ_fail : LeanDev.ITree.Iris.FailPost GF)
     {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole} {absId : AbsId}
     {A_outer A_outer' : RegionAbs}
     {ℓ ℓ_b : Loan} {τ_in : Ty} {v_gb : Val} {targets : List SplitPendingTarget}
@@ -1007,9 +1007,9 @@ theorem wpWith_applyReorgSplitPendingMultiITree {hlc : HasLC} {GF : BundledGFunc
       let fullTable := ((SlotKey.loan ℓ, eraseTyData τ_in), dv_loan) :: remTable
       let fullArgs := (A_outer.allInSlotData edgeChildTys).map (lookupSlotDataVal fullTable)
       backOuter (fullArgs ++ remVals.drop (A_outer'.allInSlotData edgeChildTys).length)
-    LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic
+    LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail
         (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k ρ) Φ =
-      LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (k (ρ_pipes.setBack absId backOuter')) Φ := by
+      LeanDev.ITree.Iris.wpWithFail MSpecs M Φ_fail (k (ρ_pipes.setBack absId backOuter')) Φ := by
   intro edgeChildTys v_outer backOuter'
   obtain ⟨idx, hr⟩ := hroot
   unfold applyReorgSplitPendingMultiITree
@@ -1189,7 +1189,7 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
     {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
     {ℓ : Loan} {τ_in : Ty} {v_gb : Val}
     {targets : List SplitPendingTarget} {k : ContITree Eff R}
-    {ctx : NestedResCtx GF} {ρ : SemEnv Eff} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {ctx : NestedResCtx GF} {ρ : SemEnv Eff} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (htargets_ne : targets ≠ [])
     (htargets_nd : (targets.map SplitPendingTarget.pipeId).Nodup)
     (htargets_disj : targets.Pairwise (fun t₁ t₂ => t₁.R_reg.Disjoint t₂.R_reg))
@@ -1224,12 +1224,12 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
     (hwf : NestedReorgBaseWF Ω ρ) (hctxWF : UniversalNestedCtxWF ctx) :
     let Ω_fin := updateAbsListMulti Ω₂ targets v_gb τ_in;
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ' ctx',
         ⌜NestedReorgBaseWF Ω_fin ρ' ∧ UniversalNestedCtxWF ctx'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx' Ω_fin ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   intro Ω_fin
   let R_all := targets.flatMap SplitPendingTarget.R_reg
   let v_outer := (splitPendingByTyDag R_all v_gb τ_in).1
@@ -1746,11 +1746,11 @@ theorem reorg_splitPendingMutBorrowMulti_sound {R : Type} {γt : LLBC.ThreadId} 
       backOuter ((A_outer.allInSlotData Ω.edgeChildTysOf).map (lookupSlotDataVal fullTable) ++
         remVals.drop (A_outer'.allInSlotData Ω.edgeChildTysOf).length)
     let ρ' := ρ_pipes.setBack absId backOuter'
-    have hwp_eq : LeanDev.ITree.Iris.wpMWith M Φ_panic
+    have hwp_eq : LeanDev.ITree.Iris.wpMWithFail M Φ_fail
           (applyReorgSplitPendingMultiITree Ω h_loan h_borrow ℓ τ_in targets k ρ) Φ =
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      exact wpWith_applyReorgSplitPendingMultiITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs M Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      exact wpWithFail_applyReorgSplitPendingMultiITree LeanDev.ITree.Iris.HasMagicSpecs.mspecs M Φ_fail
         k ρ hf_v hfv_ret ⟨idx, hroot⟩ hbor hfind_outer hupd₁ hupd₂ hfind_outer' hback_outer hpipes_fold Φ
     have hvars_ρ : ∀ x, ρ'.vars.lookup? x = ρ.vars.lookup? x := fun _ => by
       dsimp only [ρ', SemEnv.setBack]; rw [hvars_pipes]

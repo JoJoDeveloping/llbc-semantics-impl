@@ -1621,7 +1621,7 @@ theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx} {ctx : NestedResCtx GF}
     (hsub : ↑LLBC.Iris.syncN ⊆ M)
-    {Ω Ω' : State} {ρ : SemEnv Eff} {R : Type} {Φ_panic : IProp GF}
+    {Ω Ω' : State} {ρ : SemEnv Eff} {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF}
     {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R} {Φ : R → IProp GF}
     {h : Hole} {ℓ : Loan} {v : Val}
     (hwf : NestedReorgBaseWF Ω ρ)
@@ -1633,10 +1633,10 @@ theorem reorg_endSharedLoan_nested_wp_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hnoTopBsr : h.insideAbs = Bool.true → v.hasTopBorrowShrRes = Bool.false)
     (hnotTopStatic : h.insideStaticAbs Ω = Bool.true → h.insideSharedValue = Bool.true) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgEndShrLoanITree Ω h k ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgEndShrLoanITree Ω h k ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgBaseWF Ω' ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx Ω' ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   dsimp only [applyReorgEndShrLoanITree]
   iintro Hst Hwp
   ihave Hres := reorg_endSharedLoan_nested_sound hsub hwf hlook hnoBor hupd hfresh huniq hnoTopBsr hnotTopStatic $$ Hst

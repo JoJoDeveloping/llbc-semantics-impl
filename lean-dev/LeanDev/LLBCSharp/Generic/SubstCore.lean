@@ -3337,6 +3337,75 @@ theorem substGStmtSym_staticShapeOk_of_validStaticTySubst {tps : List TyParamDec
   toSymbolicStmt_substGStmt_staticShapeOk_of_tp tps θ
     (fun _ => substGTySym_staticShapeOk_of_validStaticTySubst hval) s h
 
+theorem substGValWith_isShrDropVal_of_tp (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) (tps : List TyParamDecl) (θ : TySubst)
+    (hnb : ∀ τ : GTy, τ.hasBorrowsOf tps = false → (substGTySym θ τ).hasBorrows = false) :
+    ∀ (v : GVal), v.isShrDropVal tps = true →
+      (substGValWith expandRefMut loanOf θ v).isShrDropVal = true
+  | .lit l, _ => by cases l <;> rfl
+  | .unit, _ | .bot _, _ | .ignored _, _ | .borrowShr _ _, _ | .sym _ _, _ => rfl
+  | .symB _ τ, h => by
+      simp only [GVal.isShrDropVal, Bool.not_eq_true'] at h
+      have hb := hnb τ h
+      dsimp only [substGValWith]
+      cases expandRefMut
+      · simp [hb, LLBCSharp.Val.isShrDropVal]
+      · simp only [↓reduceIte]
+        cases hτ : substGTySym θ τ with
+        | refMut _ _ => simp [hτ, LLBCSharp.Ty.hasBorrows] at hb
+        | bool | int | unit | rawPtr _ | pair _ _ | sum _ _ | ref _ _ | unsafeCell _ | adt _ =>
+          simp only [hτ] at hb
+          simp [hb, LLBCSharp.Val.isShrDropVal]
+  | .left v _, h | .right _ v, h =>
+      substGValWith_isShrDropVal_of_tp expandRefMut loanOf tps θ hnb v h
+  | .pair v₀ v₁, h => by
+      simp only [GVal.isShrDropVal, Bool.and_eq_true] at h
+      simp [substGValWith, LLBCSharp.Val.isShrDropVal,
+        substGValWith_isShrDropVal_of_tp expandRefMut loanOf tps θ hnb v₀ h.1,
+        substGValWith_isShrDropVal_of_tp expandRefMut loanOf tps θ hnb v₁ h.2]
+  | .loanShr _ _, h | .loanMut _ _, h | .borrowMut _ _, h | .resBorrowMut _ _, h => by cases h
+
+theorem substGValWith_isShrDropVal (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar}
+    {θ : TySubst} (hval : ValidTySubst tps fnRegs θ) {v : GVal}
+    (h : v.isShrDropVal tps = true) :
+    (substGValWith expandRefMut loanOf θ v).isShrDropVal = true :=
+  substGValWith_isShrDropVal_of_tp expandRefMut loanOf tps θ
+    (fun _ => substGTySym_hasBorrows_false_of_hasBorrowsOf_false hval) v h
+
+theorem substGStateWith_containsLoanShr_of_hasLiveLoanShr (expandRefMut : Bool)
+    (loanOf : LLBCSharp.SymId → LLBC.Loan) (tps : List TyParamDecl) (θ : TySubst)
+    {Ω : GState} {ℓ : LLBC.Loan} (h : Ω.hasLiveLoanShr ℓ = true) :
+    (substGStateWith expandRefMut loanOf tps θ Ω).containsLoanShr ℓ := by
+  simp only [GState.hasLiveLoanShr, Bool.or_eq_true, List.any_eq_true] at h
+  rcases h with ⟨id, _, hlook_ln⟩ | ⟨B, hB, hB_ln⟩
+  · cases hl : Ω.lookupIdent? id with
+    | none => rw [hl] at hlook_ln; cases hlook_ln
+    | some w =>
+      rw [hl] at hlook_ln
+      refine Or.inl ⟨id, substGValWith expandRefMut loanOf θ w, ?_, ?_⟩
+      · change (substGStateWith expandRefMut loanOf tps θ Ω) id = _
+        rw [substGStateWith_lookupIdent?, hl]; rfl
+      · rwa [substGValWith_containsLoanShr_eq]
+  · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hB_ln
+    have hner : B.isErased tps θ = false := by simp [GRegionAbs.isErased, hB_ln.1]
+    let keptIds := (Ω.abs.filter (fun C => !C.isErased tps θ)).map GRegionAbs.absId
+    cases hsubB : substGRegionAbsWith? expandRefMut loanOf tps θ keptIds B with
+    | none =>
+      dsimp only [substGRegionAbsWith?] at hsubB; simp [hner] at hsubB
+    | some Bc =>
+      refine Or.inr ⟨Bc, List.mem_filterMap.mpr ⟨B, hB, hsubB⟩, ?_⟩
+      dsimp only [substGRegionAbsWith?] at hsubB
+      simp only [hner, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hsubB
+      subst hsubB
+      dsimp only [GRegionAbs.containsLoanShr] at hB_ln
+      obtain ⟨vg, hvg, hvg_ln⟩ := List.any_eq_true.mp hB_ln.2
+      dsimp only [LLBCSharp.RegionAbs.containsLoanShr]
+      rw [List.any_eq_true]
+      refine ⟨substGValWith expandRefMut loanOf θ vg, ?_, ?_⟩
+      · exact List.mem_append_left _ (List.mem_map_of_mem hvg)
+      · rwa [substGValWith_containsLoanShr_eq]
+
 end LeanDev.LLBCSharp.Generic
 
 

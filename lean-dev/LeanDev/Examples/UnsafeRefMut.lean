@@ -619,22 +619,18 @@ theorem refmut_client_adequate :
       isplitl []
       · ipureintro
         exact ⟨refMutLinkedProg_safeSound instRM, fun ef hef => refMutLinkedProg_externs_sound ef hef⟩
-      · dsimp only [LeanDev.ITree.Iris.wp]
-        have hsem_eq : LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRefmutDecl) main_refmut [] =
-            LeanDev.ITree.ITree.bind (main_refmut ()) (fun () => .ret (.lit .unit, [])) :=
-          wrapFnToSem_nil_unit_eq rfl rfl rfl HEq.rfl
+      · have hsem_eq : LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRefmutDecl) main_refmut [] =
+            LeanDev.ITree.ITree.bind (main_refmut ()).catchUnwind (fun
+              | .inl () => .ret (.inl (.lit .unit, []))
+              | .inr () => .ret (.inr [])) :=
+          wrapFnToSem_llbc_nil_unit_eq rfl rfl HEq.rfl
         rw [hsem_eq]
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-        simp only [LeanDev.ITree.Iris.wpWith_ret]
-        ihave Hwp_f : LeanDev.ITree.Iris.wp
-            (@refMutAllMagicSpecs .hasLC RefMutS
-              (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt)
-            ⊤ (main_refmut ()) (fun r => iprop(⌜r = ()⌝)) $$ []
-        · iapply (@wp_main_refmut .hasLC RefMutS
+        iapply (wp_bind_catchUnwind_lit_of_wp (fun () => .unit) ()
+          (@refMutAllMagicSpecs .hasLC RefMutS
             (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt)
-        iapply (LeanDev.ITree.Iris.wpWith_wand (MSpecs := @refMutAllMagicSpecs .hasLC RefMutS
-          (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt) (M := ⊤)) $$ [] Hwp_f
-        iintro %x %hx; subst hx; imodintro; ipureintro; trivial)
+          ⊤ (main_refmut ()) (fun u => by cases u; rfl))
+        iapply (@wp_main_refmut .hasLC RefMutS
+          (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt))
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for Client 2 (`forget_refmut_main`). -/
 theorem forget_refmut_adequate :
@@ -659,22 +655,18 @@ theorem forget_refmut_adequate :
       isplitl []
       · ipureintro
         exact ⟨refMutLinkedProg_safeSound instRM, fun ef hef => refMutLinkedProg_externs_sound ef hef⟩
-      · dsimp only [LeanDev.ITree.Iris.wp]
-        have hsem_eq : LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl forgetRefmutDecl) forget_refmut_main [] =
-            LeanDev.ITree.ITree.bind (forget_refmut_main ()) (fun () => .ret (.lit .unit, [])) :=
-          wrapFnToSem_nil_unit_eq rfl rfl rfl HEq.rfl
+      · have hsem_eq : LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl forgetRefmutDecl) forget_refmut_main [] =
+            LeanDev.ITree.ITree.bind (forget_refmut_main ()).catchUnwind (fun
+              | .inl () => .ret (.inl (.lit .unit, []))
+              | .inr () => .ret (.inr [])) :=
+          wrapFnToSem_llbc_nil_unit_eq rfl rfl HEq.rfl
         rw [hsem_eq]
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-        simp only [LeanDev.ITree.Iris.wpWith_ret]
-        ihave Hwp_f : LeanDev.ITree.Iris.wp
-            (@refMutAllMagicSpecs .hasLC RefMutS
-              (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt)
-            ⊤ (forget_refmut_main ()) (fun r => iprop(⌜r = ()⌝)) $$ []
-        · iapply (@wp_forget_refmut_main .hasLC RefMutS
+        iapply (wp_bind_catchUnwind_lit_of_wp (fun () => .unit) ()
+          (@refMutAllMagicSpecs .hasLC RefMutS
             (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt)
-        iapply (LeanDev.ITree.Iris.wpWith_wand (MSpecs := @refMutAllMagicSpecs .hasLC RefMutS
-          (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt) (M := ⊤)) $$ [] Hwp_f
-        iintro %x %hx; subst hx; imodintro; ipureintro; trivial)
+          ⊤ (forget_refmut_main ()) (fun u => by cases u; rfl))
+        iapply (@wp_forget_refmut_main .hasLC RefMutS
+          (lpNestedGS refMutLinkedProg) (@PL.Iris.PLGS.invGS .hasLC RefMutS _) instRM γt))
 
 private def externSigToStr (sig : LLBC.FunSig) : String :=
   let regionsStr :=

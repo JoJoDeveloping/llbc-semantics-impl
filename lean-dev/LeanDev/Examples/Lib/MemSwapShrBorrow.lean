@@ -469,8 +469,8 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
               (by simp) (by simp)) $$ Haddr_a Haddr_b Hsl_a Hsl_b
             with ⟨%hℓ_ne, Hsl_a, Hsl_b⟩
           irevert Hwp
-          dsimp only [memSwapBorrowSem, LeanDev.ITree.Iris.wpMWith, Pure.pure]
-          rw [LeanDev.ITree.Iris.wpWith_ret]
+          dsimp only [memSwapBorrowSem, LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, Pure.pure]
+          rw [LeanDev.ITree.Iris.wpWithAbort_ret]
           iintro HΨ_fupd
           simp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimePlace, PL.Iris.toRuntimeRval,
             PL.Iris.toRuntimeOperand, ha_lu, hb_lu, htmp_lu, hret_lu]
@@ -614,7 +614,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
               cases projMutHVs with
               | cons _ _ => irevert Hloans; simp [LLBCSharp.IrisWP.absMutLoanInputsNested]; iintro %hfalse; exact False.elim hfalse
               | nil =>
-                irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith, Pure.pure]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro >Hwp
+                irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, Pure.pure]; rw [LeanDev.ITree.Iris.wpWithAbort_ret]; iintro >Hwp
                 iexists [hv_b]
                 isplitl []; · ipureintro; cases (LLBCSharp.outerRegionsOfInnerDagTys [LLBCSharp.Ty.refMut 0 (LLBCSharp.Ty.ref b (LLBCSharp.toSymbolicTy τ_in)), LLBCSharp.Ty.refMut 1 (LLBCSharp.Ty.ref b (LLBCSharp.toSymbolicTy τ_in))] LLBCSharp.Ty.unit b).contains 0 <;> simp [LLBCSharp.Ty.nestedMutInnerDataTysForOuterDag]
                 isplitl [Hwp]; · iexact Hwp
@@ -662,7 +662,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
               cases projMutHVs with
               | cons _ _ => irevert Hloans; simp [LLBCSharp.IrisWP.absMutLoanInputsNested]; iintro %hfalse; exact False.elim hfalse
               | nil =>
-                irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith, Pure.pure]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro >Hwp
+                irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, Pure.pure]; rw [LeanDev.ITree.Iris.wpWithAbort_ret]; iintro >Hwp
                 iexists [hv_a]
                 isplitl []; · ipureintro; cases (LLBCSharp.outerRegionsOfInnerDagTys [LLBCSharp.Ty.refMut 0 (LLBCSharp.Ty.ref b (LLBCSharp.toSymbolicTy τ_in)), LLBCSharp.Ty.refMut 1 (LLBCSharp.Ty.ref b (LLBCSharp.toSymbolicTy τ_in))] LLBCSharp.Ty.unit b).contains 1 <;> simp [LLBCSharp.Ty.nestedMutInnerDataTysForOuterDag]
                 isplitl [Hwp]; · iexact Hwp
@@ -721,7 +721,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
                 rw [hsum_zero]
                 iintro %pipeIns %Φ_p %Φ %hpure Hwp Hpend Houtl HoutlShr
                 have hpipe_nil : pipeIns = [] := List.eq_nil_of_length_eq_zero hpure; subst hpipe_nil
-                irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith, Pure.pure]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro >Hwp
+                irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, Pure.pure]; rw [LeanDev.ITree.Iris.wpWithAbort_ret]; iintro >Hwp
                 irevert Hpend
                 simp only [List.cons_append, List.nil_append, LLBCSharp.IrisWP.concreteDagPendingProjInputs,
                   LLBCSharp.giveBackDataTyDag?, LLBCSharp.giveBackDataTy?,
@@ -759,7 +759,7 @@ theorem memSwapBorrowExternOf_externFnBodySound_ref
                 cases nestedIns with
                 | cons _ _ => irevert Hloans; simp [LLBCSharp.IrisWP.absMutLoanInputsNested]; iintro %hfalse; exact False.elim hfalse
                 | nil =>
-                  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith, Pure.pure]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro >Hwp
+                  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail, Pure.pure]; rw [LeanDev.ITree.Iris.wpWithAbort_ret]; iintro >Hwp
                   irevert HremShr; simp only [↓reduceIte]; iintro ⟨Htok_a2_out, Htok_b2_out⟩
                   iexists []
                   have hbeq0' : (0 == b) = Bool.false := beq_false_of_ne hb0.symm

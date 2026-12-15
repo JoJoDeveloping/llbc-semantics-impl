@@ -2404,16 +2404,16 @@ theorem wpWith_mutex3_unpack {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LL
     [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexGuardMagicSpecs MSpecs)
-    {E : CoPset} {Φ_panic : IProp GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
+    {E : CoPset} {Φ_fail : FailPost GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
     (hdom : c.domain = "mutex3")
     (hnop : ¬ (c.op = "lock_enter" ∨ c.op = "lock_exit"))
     (s : HoareMagicSpec GF SpecE c)
     (hs : mutex3LifeMagicSpec (hlc := hlc) (GF := GF) γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
       |={E}=> ∃ x : s.Idx, s.Pre x ∗
         (∀ r : SpecE.O c, s.Post x r ={E}=∗ Ψ r) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   refine BI.entails_trans (hm.1 γt c E Ψ hdom) ?_
   dsimp only [mutex3MagicSpecs]
   simp only [hnop, ↓reduceIte, MagicSpecs.ofHoare, hs]
@@ -2423,19 +2423,19 @@ theorem wpWith_mutex3_lock_unpack {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexGuardMagicSpecs MSpecs)
-    {E : CoPset} {Φ_panic : IProp GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
+    {E : CoPset} {Φ_fail : FailPost GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
     (hdom : c.domain = "mutex3")
     (hop : c.op = "lock_enter" ∨ c.op = "lock_exit")
     (sH : HoareMagicSpec GF SpecE c)
     (hsH : mutex3LockScopedSpec (hlc := hlc) (GF := GF) c = some sH) :
     let sA := mutex3LockAtomicSpec (GF := GF) c
-    wpWith (MSpecs γt) E Φ_panic (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
       |={E}=>
         (|={E \ ↑LLBC.Iris.syncN, ∅}=> ∃ x : sA.Idx, sA.Pre x ∗
           (∀ r : SpecE.O c, sA.Post x r ={∅, E \ ↑LLBC.Iris.syncN}=∗ |={E}=> Ψ r)) ∨
         (∃ x : sH.Idx, sH.Pre x ∗ (∀ r : SpecE.O c, sH.Post x r ={E}=∗ Ψ r)) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   refine BI.entails_trans (hm.1 γt c E Ψ hdom) ?_
   dsimp only [mutex3MagicSpecs]
   simp only [hop, ↓reduceIte, atomicOrHoare, hsH, MagicSpecs.ofAtomic, MagicSpecs.ofHoare]
@@ -2449,15 +2449,15 @@ theorem wpWith_mutexguard_unpack {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
     [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasMutexGuardMagicSpecs MSpecs)
-    {E : CoPset} {Φ_panic : IProp GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
+    {E : CoPset} {Φ_fail : FailPost GF} (c : SpecCall) {Ψ : SpecE.O c → IProp GF}
     (hdom : c.domain = "mutexguard")
     (s : HoareMagicSpec GF SpecE c)
     (hs : mutexGuardMagicSpec (hlc := hlc) (GF := GF) γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (SpecE.call c.domain c.op c.args c.ret c.extra) Ψ ⊢
       |={E}=> ∃ x : s.Idx, s.Pre x ∗
         (∀ r : SpecE.O c, s.Post x r ={E}=∗ Ψ r) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   refine BI.entails_trans (hm.2 γt c E Ψ hdom) ?_
   simp only [MagicSpecs.ofHoare, hs]
   exact BI.entails_refl
@@ -2496,20 +2496,20 @@ theorem mutexGuardCinvTok_agree {hlc : HasLC} {GF : BundledGFunctors}
 
 /-! ### High-Level ITree Trigger Specs (`MutexGuardMagicSpecsIn`) -/
 
-theorem wp_mutex3_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithAbort_mutex3_new_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
     let hv_x := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_x (eraseTyData (toSymbolicTy τ))⌝ -∗
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
         (fun mid => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_x, 0) ∗
           mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) := by
   iintro %hdt
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ _ _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [show ¬ (("new" : String) = "lock_enter" ∨ "new" = "lock_exit") by decide,
@@ -2522,21 +2522,41 @@ theorem wp_mutex3_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.L
     subst hm_eq
     imodintro; iframe Hmod Hlf
 
-theorem wp_mutex3_into_inner_unlocked_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_mutex3_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    let hv_x := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_x (eraseTyData (toSymbolicTy τ))⌝ -∗
+      wpWithFail MSpec M Φ_fail (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
+        (fun mid => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_x, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_mutex3_new_trigger hm τ x
+
+theorem wp_mutex3_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    let hv_x := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_x (eraseTyData (toSymbolicTy τ))⌝ -∗
+      wpWith MSpec M Φ_panic (SpecE.call "mutex3" "new" [hv_x] (.data (.adt "Mutex" .nat)) (some (1, .bot τ)))
+        (fun mid => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_x, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_mutex3_new_trigger hm τ x
+
+theorem wpWithAbort_mutex3_into_inner_unlocked_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid : Nat) (hv : LLBCSharp.DataVal) :
     ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
       mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)]
           (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
         (fun z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)) := by
   iintro %hdt Hmod Hlf
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ _ _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [show ¬ (("into_inner" : String) = "lock_enter" ∨ "into_inner" = "lock_exit") by decide,
@@ -2550,21 +2570,43 @@ theorem wp_mutex3_into_inner_unlocked_trigger {hlc : HasLC} {GF : BundledGFuncto
   · iintro %z %hz
     imodintro; ipureintro; exact hz
 
-theorem wp_mutex3_into_inner_leaked_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_mutex3_into_inner_unlocked_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid : Nat) (hv : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)) :=
+  wpWithAbort_mutex3_into_inner_unlocked_trigger hm τ mid hv
+
+theorem wp_mutex3_into_inner_unlocked_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid : Nat) (hv : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
+      wpWith MSpec M Φ_panic
+        (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)) :=
+  wpWithAbort_mutex3_into_inner_unlocked_trigger hm τ mid hv
+
+theorem wpWithAbort_mutex3_into_inner_leaked_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (hv : LLBCSharp.DataVal) :
     ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗
       mutexGuardCinvTok τ mid mgid -∗
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)]
           (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
         (fun z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)) := by
   iintro %hdt Hmg Htok
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ _ _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [show ¬ (("into_inner" : String) = "lock_enter" ∨ "into_inner" = "lock_exit") by decide,
@@ -2578,17 +2620,39 @@ theorem wp_mutex3_into_inner_leaked_trigger {hlc : HasLC} {GF : BundledGFunctors
   · iintro %z %hz
     imodintro; ipureintro; exact hz
 
-theorem wp_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_mutex3_into_inner_leaked_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗ mutexGuardCinvTok τ mid mgid -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)) :=
+  wpWithAbort_mutex3_into_inner_leaked_trigger hm τ mid mgid hv
+
+theorem wp_mutex3_into_inner_leaked_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗ mutexGuardCinvTok τ mid mgid -∗
+      wpWith MSpec M Φ_panic
+        (SpecE.call "mutex3" "into_inner" [.adt "Mutex" (.nat mid)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)) :=
+  wpWithAbort_mutex3_into_inner_leaked_trigger hm τ mid mgid hv
+
+theorem wpWithAbort_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (mid : Nat) (x : eraseTy (toSymbolicTy τ)) :
     let hv := toDataVal (toSymbolicTy τ) x;
     ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
       mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
-      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+      wpWithAbort MSpec M Φ_unwind Φ_abort (mutex3LockCore τ mid)
         (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗
           mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗
           mutexGuardCinvTok τ mid p.2 ∗
@@ -2596,7 +2660,7 @@ theorem wp_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
   intro hv
   iintro %hdt Hmod Hlf
   dsimp only [mutex3LockCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [_root_.true_or, ↓reduceIte, atomicOrHoare, MagicSpecs.ofAtomic,
@@ -2615,7 +2679,7 @@ theorem wp_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
     imod Hmask
     have hhv_z : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z) = hv := by
       rw [toDataVal_dataToEraseTy]; exact hz
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
     simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
     imodintro; iexists ()
@@ -2628,10 +2692,34 @@ theorem wp_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
       · ipureintro; exact hp1
       · iframe Hmg Htok Hlf'
 
-theorem wp_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (mid : Nat) (x : eraseTy (toSymbolicTy τ)) :
+    let hv := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
+      wpWithFail MSpec M Φ_fail (mutex3LockCore τ mid)
+        (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗
+          mutexGuardCinvTok τ mid p.2 ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half true)) :=
+  wpWithAbort_mutex3_lock_trigger hm τ hnb mid x
+
+theorem wp_mutex3_lock_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (mid : Nat) (x : eraseTy (toSymbolicTy τ)) :
+    let hv := toDataVal (toSymbolicTy τ) x;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) -∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false -∗
+      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+        (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗
+          mutexGuardCinvTok τ mid p.2 ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half true)) :=
+  wpWithAbort_mutex3_lock_trigger hm τ hnb mid x
+
+theorem wpWithAbort_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid : Nat) (Q : LLBCSharp.DataVal → Nat → IProp GF) :
     ⊢@{IProp GF}
       (|={M \ ↑LLBC.Iris.syncN, ∅}=>
@@ -2644,12 +2732,12 @@ theorem wp_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
               mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗
               mutexGuardCinvTok τ mid mgid -∗
               |={M}=> Q hv mgid)) -∗
-      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+      wpWithAbort MSpec M Φ_unwind Φ_abort (mutex3LockCore τ mid)
         (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗
           ∃ hv : LLBCSharp.DataVal, Q hv p.2)) := by
   iintro Hau
   dsimp only [mutex3LockCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [_root_.true_or, ↓reduceIte, atomicOrHoare, MagicSpecs.ofAtomic,
@@ -2669,7 +2757,7 @@ theorem wp_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
     imodintro
     have hhv_z : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z) = hv := by
       rw [toDataVal_dataToEraseTy]; exact hz
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
     simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
     imodintro; iexists ()
@@ -2683,10 +2771,34 @@ theorem wp_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
       · ipureintro; exact hp1
       · iexists hv; iexact HQ
 
-theorem wp_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid : Nat) (Q : LLBCSharp.DataVal → Nat → IProp GF) :
+    ⊢@{IProp GF} (|={M \ ↑LLBC.Iris.syncN, ∅}=> ∃ hv : LLBCSharp.DataVal,
+        ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗
+        mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false ∗
+        (mutex3LockFlag mid (1 : _root_.Iris.Qp).half true ={∅, M \ ↑LLBC.Iris.syncN}=∗
+          ∀ mgid : Nat, mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗ mutexGuardCinvTok τ mid mgid -∗ |={M}=> Q hv mgid)) -∗
+      wpWithFail MSpec M Φ_fail (mutex3LockCore τ mid) (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ ∃ hv : LLBCSharp.DataVal, Q hv p.2)) :=
+  wpWithAbort_mutex3_lock_atomic_trigger hm τ mid Q
+
+theorem wp_mutex3_lock_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid : Nat) (Q : LLBCSharp.DataVal → Nat → IProp GF) :
+    ⊢@{IProp GF} (|={M \ ↑LLBC.Iris.syncN, ∅}=> ∃ hv : LLBCSharp.DataVal,
+        ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗
+        mutex3Model mid (1 : _root_.Iris.Qp).half (hv, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false ∗
+        (mutex3LockFlag mid (1 : _root_.Iris.Qp).half true ={∅, M \ ↑LLBC.Iris.syncN}=∗
+          ∀ mgid : Nat, mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv -∗ mutexGuardCinvTok τ mid mgid -∗ |={M}=> Q hv mgid)) -∗
+      wpWith MSpec M Φ_panic (mutex3LockCore τ mid) (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ ∃ hv : LLBCSharp.DataVal, Q hv p.2)) :=
+  wpWithAbort_mutex3_lock_atomic_trigger hm τ mid Q
+
+theorem wpWithAbort_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp)
     (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
     (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv))
@@ -2696,7 +2808,7 @@ theorem wp_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
         (scopeMutexBody3 mid P L_inv) -∗
       _root_.Iris.CancelableInvariant.own γ_u q_u -∗
       L_inv -∗
-      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+      wpWithAbort MSpec M Φ_unwind Φ_abort (mutex3LockCore τ mid)
         (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗
           ∃ hv : LLBCSharp.DataVal,
             ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗
@@ -2706,7 +2818,7 @@ theorem wp_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
             mutexGuardCinvTok τ mid p.2)) := by
   iintro #Hcu Hou HL
   dsimp only [mutex3LockCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [_root_.true_or, ↓reduceIte, atomicOrHoare, MagicSpecs.ofHoare, mutex3LockScopedSpec]
@@ -2722,7 +2834,7 @@ theorem wp_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
     have hhv_z : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z) =
         toDataValD (eraseTyData (toSymbolicTy τ)) z :=
       toDataVal_dataToEraseTy (toSymbolicTy τ) z
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
     simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
     imodintro; iexists ()
@@ -2736,85 +2848,157 @@ theorem wp_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLB
         isplitl []; · ipureintro; exact hdt
         iframe Hou' HP Hmg Htok
 
-theorem wp_guard_deref_mut_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) :
+    ⊢@{IProp GF} _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ L_inv -∗
+      wpWithFail MSpec M Φ_fail (mutex3LockCore τ mid)
+        (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ ∃ hv : LLBCSharp.DataVal,
+          ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗ _root_.Iris.CancelableInvariant.own γ_u q_u ∗
+          P hv ∗ mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗ mutexGuardCinvTok τ mid p.2)) :=
+  wpWithAbort_mutex3_lock_scoped_trigger hm τ mid γ_u q_u P L_inv hp hl
+
+theorem wp_mutex3_lock_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) :
+    ⊢@{IProp GF} _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ L_inv -∗
+      wpWith MSpec M Φ_panic (mutex3LockCore τ mid)
+        (fun p : Nat × Nat => iprop(⌜p.1 = mid⌝ ∗ ∃ hv : LLBCSharp.DataVal,
+          ⌜LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗ _root_.Iris.CancelableInvariant.own γ_u q_u ∗
+          P hv ∗ mutexGuardModel p.2 (1 : _root_.Iris.Qp).half hv ∗ mutexGuardCinvTok τ mid p.2)) :=
+  wpWithAbort_mutex3_lock_scoped_trigger hm τ mid γ_u q_u P L_inv hp hl
+
+theorem wpWithAbort_guard_deref_mut_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
     let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic (guardDerefMutCore τ (mid, mgid))
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDerefMutCore τ (mid, mgid))
         (fun tup =>
           iprop(⌜toDataVal (toSymbolicTy τ) tup.1 = hv_cur⌝ ∗
             ∀ x_new : eraseDataTy (eraseTyData (toSymbolicTy τ)),
               let hv_new := toDataValD (eraseTyData (toSymbolicTy τ)) x_new;
-              wpWith MSpec M Φ_panic (tup.2.1 x_new)
+              wpWithAbort MSpec M Φ_unwind Φ_abort (tup.2.1 x_new)
                 (fun rm' => iprop(⌜rm' = (mid, mgid)⌝ ∗
                   mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_new)))) := by
   intro hv_cur
   iintro Hmg
   dsimp only [guardDerefMutCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
   isplitl [Hmg]
   · iexact Hmg
   · iintro %z_cur %hz
-    rw [wpWith_ret]
+    rw [wpWithAbort_ret]
     imodintro
     imodintro
     isplit
     · ipureintro; rw [toDataVal_dataToEraseTy]; exact hz
     · iintro %x_new
       dsimp only [SpecE.call]
-      rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+      rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
       iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
       simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
       imodintro; iexists ()
       isplitl []
       · ipureintro; trivial
       · iintro %_ Hmg'
-        rw [wpWith_ret]
+        rw [wpWithAbort_ret]
         imodintro
         imodintro
         isplit
         · ipureintro; rfl
         · iexact Hmg'
 
-theorem wp_guard_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_guard_deref_mut_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWithFail MSpec M Φ_fail (guardDerefMutCore τ (mid, mgid))
+        (fun tup => iprop(⌜toDataVal (toSymbolicTy τ) tup.1 = hv_cur⌝ ∗
+          ∀ x_new : eraseDataTy (eraseTyData (toSymbolicTy τ)),
+            wpWithFail MSpec M Φ_fail (tup.2.1 x_new)
+              (fun rm' => iprop(⌜rm' = (mid, mgid)⌝ ∗ mutexGuardModel mgid (1 : _root_.Iris.Qp).half (toDataValD (eraseTyData (toSymbolicTy τ)) x_new))))) :=
+  wpWithAbort_guard_deref_mut_trigger hm τ mid mgid x_cur
+
+theorem wp_guard_deref_mut_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWith MSpec M Φ_panic (guardDerefMutCore τ (mid, mgid))
+        (fun tup => iprop(⌜toDataVal (toSymbolicTy τ) tup.1 = hv_cur⌝ ∗
+          ∀ x_new : eraseDataTy (eraseTyData (toSymbolicTy τ)),
+            wpWith MSpec M Φ_panic (tup.2.1 x_new)
+              (fun rm' => iprop(⌜rm' = (mid, mgid)⌝ ∗ mutexGuardModel mgid (1 : _root_.Iris.Qp).half (toDataValD (eraseTyData (toSymbolicTy τ)) x_new))))) :=
+  wpWithAbort_guard_deref_mut_trigger hm τ mid mgid x_cur
+
+theorem wpWithAbort_guard_deref_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
     let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic (guardDerefCore τ (mid, mgid))
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDerefCore τ (mid, mgid))
         (fun x_out => iprop(⌜toDataVal (toSymbolicTy τ) x_out = hv_cur⌝ ∗
           mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) := by
   intro hv_cur
   iintro Hmg
   dsimp only [guardDerefCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
   isplitl [Hmg]
   · iexact Hmg
   · iintro %z_cur ⟨%hz, Hmg'⟩
-    rw [wpWith_ret]
+    rw [wpWithAbort_ret]
     imodintro
     imodintro
     isplit
     · ipureintro; rw [toDataVal_dataToEraseTy]; exact hz
     · iexact Hmg'
 
-theorem wp_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_guard_deref_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWithFail MSpec M Φ_fail (guardDerefCore τ (mid, mgid))
+        (fun x_out => iprop(⌜toDataVal (toSymbolicTy τ) x_out = hv_cur⌝ ∗ mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) :=
+  wpWithAbort_guard_deref_trigger hm τ mid mgid x_cur
+
+theorem wp_guard_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWith MSpec M Φ_panic (guardDerefCore τ (mid, mgid))
+        (fun x_out => iprop(⌜toDataVal (toSymbolicTy τ) x_out = hv_cur⌝ ∗ mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) :=
+  wpWithAbort_guard_deref_trigger hm τ mid mgid x_cur
+
+theorem wpWithAbort_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
     let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
     ⊢@{IProp GF}
@@ -2822,13 +3006,13 @@ theorem wp_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.L
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
       mutexGuardCinvTok τ mid mgid -∗
       mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
-      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid))
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDropCore τ (mid, mgid))
         (fun _ : Unit => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) ∗
           mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) := by
   intro hv_cur
   iintro %hdt Hmg Htok Hlf
   dsimp only [guardDropCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
@@ -2837,7 +3021,7 @@ theorem wp_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.L
   · iintro %z_cur %hz
     have hhv_z : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z_cur) = hv_cur := by
       rw [toDataVal_dataToEraseTy]; exact hz
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     imodintro
     iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
     dsimp only [mutex3MagicSpecs]
@@ -2856,10 +3040,34 @@ theorem wp_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.L
       imod Hmask
       imodintro; iframe Hmod Hlf'
 
-theorem wp_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
+      wpWithFail MSpec M Φ_fail (guardDropCore τ (mid, mgid))
+        (fun _ : Unit => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_guard_drop_trigger hm τ mid mgid x_cur
+
+theorem wp_guard_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      mutex3LockFlag mid (1 : _root_.Iris.Qp).half true -∗
+      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid))
+        (fun _ : Unit => iprop(mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) ∗ mutex3LockFlag mid (1 : _root_.Iris.Qp).half false)) :=
+  wpWithAbort_guard_drop_trigger hm τ mid mgid x_cur
+
+theorem wpWithAbort_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) (Q : IProp GF) :
     let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
     ⊢@{IProp GF}
@@ -2870,11 +3078,11 @@ theorem wp_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC
         mutex3LockFlag mid (1 : _root_.Iris.Qp).half true ∗
         (mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) -∗
           (mutex3LockFlag mid (1 : _root_.Iris.Qp).half false ={∅, M \ ↑LLBC.Iris.syncN}=∗ |={M}=> Q))) -∗
-      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid)) (fun _ : Unit => Q) := by
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDropCore τ (mid, mgid)) (fun _ : Unit => Q) := by
   intro hv_cur
   iintro %hdt Hmg Htok Hau
   dsimp only [guardDropCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
@@ -2883,7 +3091,7 @@ theorem wp_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC
   · iintro %z_cur %hz
     have hhv_z : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z_cur) = hv_cur := by
       rw [toDataVal_dataToEraseTy]; exact hz
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     imodintro
     iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
     dsimp only [mutex3MagicSpecs]
@@ -2901,10 +3109,36 @@ theorem wp_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC
     · iintro %o ⟨Hmod, Hlf'⟩
       iapply Hclose $$ Hmod Hlf'
 
-theorem wp_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
+theorem wpWithFail_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) (Q : IProp GF) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      (|={M \ ↑LLBC.Iris.syncN, ∅}=> mutex3LockFlag mid (1 : _root_.Iris.Qp).half true ∗
+        (mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) -∗
+          (mutex3LockFlag mid (1 : _root_.Iris.Qp).half false ={∅, M \ ↑LLBC.Iris.syncN}=∗ |={M}=> Q))) -∗
+      wpWithFail MSpec M Φ_fail (guardDropCore τ (mid, mgid)) (fun _ : Unit => Q) :=
+  wpWithAbort_guard_drop_atomic_trigger hm τ mid mgid x_cur Q
+
+theorem wp_guard_drop_atomic_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (x_cur : eraseTy (toSymbolicTy τ)) (Q : IProp GF) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      (|={M \ ↑LLBC.Iris.syncN, ∅}=> mutex3LockFlag mid (1 : _root_.Iris.Qp).half true ∗
+        (mutex3Model mid (1 : _root_.Iris.Qp).half (hv_cur, 0) -∗
+          (mutex3LockFlag mid (1 : _root_.Iris.Qp).half false ={∅, M \ ↑LLBC.Iris.syncN}=∗ |={M}=> Q))) -∗
+      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid)) (fun _ : Unit => Q) :=
+  wpWithAbort_guard_drop_atomic_trigger hm τ mid mgid x_cur Q
+
+theorem wpWithAbort_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid γ_u : Nat) (q_u : _root_.Iris.Qp)
     (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
     (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv))
@@ -2919,12 +3153,12 @@ theorem wp_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC
         (scopeMutexBody3 mid P L_inv) -∗
       _root_.Iris.CancelableInvariant.own γ_u q_u -∗
       P hv_cur -∗
-      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid))
+      wpWithAbort MSpec M Φ_unwind Φ_abort (guardDropCore τ (mid, mgid))
         (fun _ : Unit => iprop(_root_.Iris.CancelableInvariant.own γ_u q_u ∗ L_inv)) := by
   intro hv_cur
   iintro %hdt Hmg Htok #Hcu Hou HP
   dsimp only [guardDropCore, SpecE.call]
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_bind_eq, wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
@@ -2933,7 +3167,7 @@ theorem wp_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC
   · iintro %z_cur %hz
     have hhv_z : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z_cur) = hv_cur := by
       rw [toDataVal_dataToEraseTy]; exact hz
-    rw [hhv_z, wpWith_trigger_inr (E := SpecE)]
+    rw [hhv_z, wpWithAbort_trigger_inr (E := SpecE)]
     imodintro
     iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
     dsimp only [mutex3MagicSpecs]
@@ -2949,60 +3183,128 @@ theorem wp_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC
     · iintro %o ⟨Hou', HL⟩
       imodintro; iframe Hou' HL
 
+theorem wpWithFail_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv)
+    (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ P hv_cur -∗
+      wpWithFail MSpec M Φ_fail (guardDropCore τ (mid, mgid))
+        (fun _ : Unit => iprop(_root_.Iris.CancelableInvariant.own γ_u q_u ∗ L_inv)) :=
+  wpWithAbort_guard_drop_scoped_trigger hm τ mid mgid γ_u q_u P L_inv hp hl x_cur
 
-theorem wp_guard_mut_enter_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wp_guard_drop_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv)
+    (x_cur : eraseTy (toSymbolicTy τ)) :
+    let hv_cur := toDataVal (toSymbolicTy τ) x_cur;
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ P hv_cur -∗
+      wpWith MSpec M Φ_panic (guardDropCore τ (mid, mgid))
+        (fun _ : Unit => iprop(_root_.Iris.CancelableInvariant.own γ_u q_u ∗ L_inv)) :=
+  wpWithAbort_guard_drop_scoped_trigger hm τ mid mgid γ_u q_u P L_inv hp hl x_cur
+
+
+theorem wpWithAbort_guard_mut_enter_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
     ⊢@{IProp GF}
       mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutexguard" "mut_enter" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
           (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
         (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) := by
   iintro Hmg
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
   isplitl [Hmg]; · iexact Hmg
   · iintro %r %hr; imodintro; ipureintro; exact hr
 
-theorem wp_guard_mut_exit_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wpWithFail_guard_mut_enter_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutexguard" "mut_enter" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) :=
+  wpWithAbort_guard_mut_enter_trigger hm τ mid mgid hv_cur
+
+theorem wp_guard_mut_enter_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWith MSpec M Φ_panic
+        (SpecE.call "mutexguard" "mut_enter" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) :=
+  wpWithAbort_guard_mut_enter_trigger hm τ mid mgid hv_cur
+
+theorem wpWithAbort_guard_mut_exit_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (mid mgid : Nat) (hv_new : LLBCSharp.DataVal) :
     ⊢@{IProp GF}
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutexguard" "mut_exit"
           [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), hv_new] (.data .unit) none)
         (fun _ : Unit => mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_new) := by
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists ()
   isplitl []; · ipureintro; trivial
   · iintro %_ Hmg'; imodintro; iexact Hmg'
 
-theorem wp_guard_deref_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+theorem wpWithFail_guard_mut_exit_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (mid mgid : Nat) (hv_new : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutexguard" "mut_exit" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), hv_new] (.data .unit) none)
+        (fun _ : Unit => mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_new) :=
+  wpWithAbort_guard_mut_exit_trigger hm mid mgid hv_new
+
+theorem wp_guard_mut_exit_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (mid mgid : Nat) (hv_new : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} wpWith MSpec M Φ_panic
+        (SpecE.call "mutexguard" "mut_exit" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid)), hv_new] (.data .unit) none)
+        (fun _ : Unit => mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_new) :=
+  wpWithAbort_guard_mut_exit_trigger hm mid mgid hv_new
+
+theorem wpWithAbort_guard_deref_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      wpWith MSpec M Φ_panic
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutexguard" "deref" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
           (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
         (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝ ∗
           mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) := by
   iintro Hmg
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
@@ -3013,32 +3315,75 @@ theorem wp_guard_deref_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
     · ipureintro; exact hr
     · iexact Hmg'
 
-theorem wp_guard_drop_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+theorem wpWithFail_guard_deref_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
     (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
-      mutexGuardCinvTok τ mid mgid -∗
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutexguard" "deref" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝ ∗
+          mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) :=
+  wpWithAbort_guard_deref_call_trigger hm τ mid mgid hv_cur
+
+theorem wp_guard_deref_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗
       wpWith MSpec M Φ_panic
+        (SpecE.call "mutexguard" "deref" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝ ∗
+          mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur)) :=
+  wpWithAbort_guard_deref_call_trigger hm τ mid mgid hv_cur
+
+theorem wpWithAbort_guard_drop_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutexguard" "drop" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
           (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
         (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) := by
   iintro Hmg Htok
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.2 _ M _ (rfl : _ = "mutexguard"))
   simp only [MagicSpecs.ofHoare, mutexGuardMagicSpec]
   imodintro; iexists hv_cur
   isplitl [Hmg Htok]; · iframe Hmg Htok
   · iintro %r %hr; imodintro; ipureintro; exact hr
 
+theorem wpWithFail_guard_drop_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutexguard" "drop" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) :=
+  wpWithAbort_guard_drop_call_trigger hm τ mid mgid hv_cur
 
-theorem wp_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+theorem wp_guard_drop_call_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid mgid : Nat) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} mutexGuardModel mgid (1 : _root_.Iris.Qp).half hv_cur -∗ mutexGuardCinvTok τ mid mgid -∗
+      wpWith MSpec M Φ_panic
+        (SpecE.call "mutexguard" "drop" [.adt "MutexGuard" (.prod (.nat mid) (.nat mgid))]
+          (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun r => iprop(⌜LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) r = hv_cur⌝)) :=
+  wpWithAbort_guard_drop_call_trigger hm τ mid mgid hv_cur
+
+
+theorem wpWithAbort_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
     (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp)
     (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
     (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv))
@@ -3048,7 +3393,7 @@ theorem wp_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors
         (scopeMutexBody3 mid P L_inv) -∗
       _root_.Iris.CancelableInvariant.own γ_u q_u -∗
       L_inv -∗
-      wpWith MSpec M Φ_panic
+      wpWithAbort MSpec M Φ_unwind Φ_abort
         (SpecE.call "mutex3" "lock_enter" [.adt "Mutex" (.nat mid)]
           (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
         (fun z => iprop(⌜LLBCSharp.DataValHasTy
@@ -3058,7 +3403,7 @@ theorem wp_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors
           P (LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) z))) := by
   iintro #Hcu Hou HL
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [_root_.true_or, ↓reduceIte, atomicOrHoare, MagicSpecs.ofHoare, mutex3LockScopedSpec]
@@ -3074,27 +3419,46 @@ theorem wp_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors
     isplitl []; · ipureintro; exact hdt
     iframe Hou' HP
 
-theorem wp_mutex3_lock_exit_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp)
-    (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
-    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv))
-    (hl : BI.Timeless (PROP := IProp GF) L_inv) (hv_cur : LLBCSharp.DataVal) :
-    ⊢@{IProp GF}
-      ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
-      _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u
-        (scopeMutexBody3 mid P L_inv) -∗
-      _root_.Iris.CancelableInvariant.own γ_u q_u -∗
-      P hv_cur -∗
+theorem wpWithFail_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) :
+    ⊢@{IProp GF} _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ L_inv -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutex3" "lock_enter" [.adt "Mutex" (.nat mid)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun z => iprop(⌜LLBCSharp.DataValHasTy (LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) z) (eraseTyData (toSymbolicTy τ))⌝ ∗
+          _root_.Iris.CancelableInvariant.own γ_u q_u ∗ P (LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) z))) :=
+  wpWithAbort_mutex3_lock_enter_scoped_trigger hm τ mid γ_u q_u P L_inv hp hl
+
+theorem wp_mutex3_lock_enter_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) :
+    ⊢@{IProp GF} _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ L_inv -∗
       wpWith MSpec M Φ_panic
-        (SpecE.call "mutex3" "lock_exit" [.adt "Mutex" (.nat mid), hv_cur]
-          (.data .unit) (some (1, .bot τ)))
+        (SpecE.call "mutex3" "lock_enter" [.adt "Mutex" (.nat mid)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
+        (fun z => iprop(⌜LLBCSharp.DataValHasTy (LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) z) (eraseTyData (toSymbolicTy τ))⌝ ∗
+          _root_.Iris.CancelableInvariant.own γ_u q_u ∗ P (LLBC.toDataValD (eraseTyData (toSymbolicTy τ)) z))) :=
+  wpWithAbort_mutex3_lock_enter_scoped_trigger hm τ mid γ_u q_u P L_inv hp hl
+
+theorem wpWithAbort_mutex3_lock_exit_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ P hv_cur -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (SpecE.call "mutex3" "lock_exit" [.adt "Mutex" (.nat mid), hv_cur] (.data .unit) (some (1, .bot τ)))
         (fun _ : Unit => iprop(_root_.Iris.CancelableInvariant.own γ_u q_u ∗ L_inv)) := by
   iintro %hdt #Hcu Hou HP
   dsimp only [SpecE.call]
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hm.1 _ M _ (rfl : _ = "mutex3"))
   dsimp only [mutex3MagicSpecs]
   simp only [_root_.or_true, ↓reduceIte, atomicOrHoare, MagicSpecs.ofHoare, mutex3LockScopedSpec]
@@ -3107,6 +3471,32 @@ theorem wp_mutex3_lock_exit_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
     iframe Hcu Hou HP
   · iintro %_ ⟨Hou', HL⟩
     imodintro; iframe Hou' HL
+
+theorem wpWithFail_mutex3_lock_exit_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ P hv_cur -∗
+      wpWithFail MSpec M Φ_fail
+        (SpecE.call "mutex3" "lock_exit" [.adt "Mutex" (.nat mid), hv_cur] (.data .unit) (some (1, .bot τ)))
+        (fun _ : Unit => iprop(_root_.Iris.CancelableInvariant.own γ_u q_u ∗ L_inv)) :=
+  wpWithAbort_mutex3_lock_exit_scoped_trigger hm τ mid γ_u q_u P L_inv hp hl hv_cur
+
+theorem wp_mutex3_lock_exit_scoped_trigger {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [MutexGuardGpreS GF] {γt : LLBC.ThreadId}
+    {MSpec : MagicSpecs GF SpecE} (hm : MutexGuardMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (mid γ_u : Nat) (q_u : _root_.Iris.Qp) (P : LLBCSharp.DataVal → IProp GF) (L_inv : IProp GF)
+    (hp : ∀ hv, BI.Timeless (PROP := IProp GF) (P hv)) (hl : BI.Timeless (PROP := IProp GF) L_inv) (hv_cur : LLBCSharp.DataVal) :
+    ⊢@{IProp GF} ⌜LLBCSharp.DataValHasTy hv_cur (eraseTyData (toSymbolicTy τ))⌝ -∗
+      _root_.Iris.CancelableInvariant.cinv (userAmgN .@ mid) γ_u (scopeMutexBody3 mid P L_inv) -∗
+      _root_.Iris.CancelableInvariant.own γ_u q_u -∗ P hv_cur -∗
+      wpWith MSpec M Φ_panic
+        (SpecE.call "mutex3" "lock_exit" [.adt "Mutex" (.nat mid), hv_cur] (.data .unit) (some (1, .bot τ)))
+        (fun _ : Unit => iprop(_root_.Iris.CancelableInvariant.own γ_u q_u ∗ L_inv)) :=
+  wpWithAbort_mutex3_lock_exit_scoped_trigger hm τ mid γ_u q_u P L_inv hp hl hv_cur
 
 
 end SpecsAndPL

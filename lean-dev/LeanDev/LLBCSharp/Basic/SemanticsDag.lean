@@ -1876,4 +1876,325 @@ theorem FinalSymDag.abs_spec {fd : FunDecl} {absIds : List AbsId}
     exact FinalSymDag.mk_abs_spec hlenAbs hlenPipe hnodupAll hnodupRegions hwsDag
       hstaticDisj hnoStaticReg hA_sig
 
+/-! ## 5. Stage 1b vs. DAG Agreement & Panic-Edge Structural Extraction Lemmas -/
+
+theorem Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false :
+    ∀ {τ : Ty}, τ.hasNestedMut = Bool.false → τ.nestedMutShapeOk = τ.flatMut
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .ref _ _, _ | .unsafeCell _, _ | .adt _, _ => rfl
+  | .pair _ _, hn | .sum _ _, hn => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at hn
+    simp [Ty.nestedMutShapeOk, Ty.flatMut,
+      Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false hn.1,
+      Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false hn.2]
+  | .refMut _ τ_in, hn => by
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hn
+    have ih := Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false hn.2
+    dsimp only [Ty.nestedMutShapeOk, Ty.flatMut]; rw [ih]
+    rcases hn.1 with hnb | hnf
+    · simp [hnb, ← ih, Ty.hasBorrows_false_imp_nestedMutShapeOk hnb]
+    · cases hb : τ_in.hasBorrows
+      · simp [← ih, Ty.hasBorrows_false_imp_nestedMutShapeOk hb]
+      · simp [hnf]
+
+theorem Ty.collectNestedOuterRegions_eq_nil_of_hasNestedMut_false (ρ : RegionVar)
+    {τ : Ty} (hn : τ.hasNestedMut = Bool.false) : τ.collectNestedOuterRegions ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at hn
+    simp [Ty.collectNestedOuterRegions, ih₀ hn.1, ih₁ hn.2]
+  | ref _ _ ih | unsafeCell _ ih => exact ih hn
+  | refMut ρ' τ_in ih =>
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hn
+    have hc : (ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ) = Bool.false := by
+      rcases hn.1 with hnb | hnf
+      · simp [hnb]
+      · simp [hnf]
+    simp [Ty.collectNestedOuterRegions, hc, ih hn.2]
+
+theorem Ty.collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false (ρ : RegionVar)
+    {τ : Ty} (hn : τ.hasNestedMut = Bool.false) : τ.collectNestedOuterRegionsDag ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff] at hn
+    simp [Ty.collectNestedOuterRegionsDag, ih₀ hn.1, ih₁ hn.2]
+  | ref _ _ ih | unsafeCell _ ih => exact ih hn
+  | refMut ρ' τ_in ih =>
+    simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hn
+    have hc : (ρ' != ρ && τ_in.hasBorrows && τ_in.nestedMutShapeOk && τ_in.containsRegion ρ) = Bool.false := by
+      rw [Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false hn.2]
+      rcases hn.1 with hnb | hnf
+      · simp [hnb]
+      · simp [hnf]
+    simp [Ty.collectNestedOuterRegionsDag, hc, ih hn.2]
+
+theorem Ty.collectNestedOuterRegionsDag_eq_of_noNestedMutInSum (ρ : RegionVar) :
+    ∀ {τ : Ty}, τ.noNestedMutInSum = Bool.true →
+      τ.collectNestedOuterRegionsDag ρ = τ.collectNestedOuterRegions ρ
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ => rfl
+  | .pair _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      Ty.collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ h.1,
+      Ty.collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ h.2]
+  | .sum _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      Ty.collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.1.1.1,
+      Ty.collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h.1.1.2,
+      Ty.collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.1.1.1,
+      Ty.collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h.1.1.2]
+  | .ref _ _, h | .unsafeCell _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      Ty.collectNestedOuterRegionsDag_eq_nil_of_hasNestedMut_false ρ h,
+      Ty.collectNestedOuterRegions_eq_nil_of_hasNestedMut_false ρ h]
+  | .refMut _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [Ty.collectNestedOuterRegionsDag, Ty.collectNestedOuterRegions,
+      Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.1,
+      Ty.collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ h.2]
+
+theorem Ty.nestedMutInnerDataTysAtDag_eq_of_noNestedMutInSum (ρ : RegionVar) :
+    ∀ {τ : Ty}, τ.noNestedMutInSum = Bool.true →
+      τ.nestedMutInnerDataTysAtDag ρ = τ.nestedMutInnerDataTysAt ρ
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _
+  | .sum _ _, _ | .ref _ _, _ | .unsafeCell _, _ => rfl
+  | .pair _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at h
+    simp [Ty.nestedMutInnerDataTysAtDag, Ty.nestedMutInnerDataTysAt,
+      Ty.nestedMutInnerDataTysAtDag_eq_of_noNestedMutInSum ρ h.1,
+      Ty.nestedMutInnerDataTysAtDag_eq_of_noNestedMutInSum ρ h.2]
+  | .refMut _ _, h => by
+    simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [Ty.nestedMutInnerDataTysAtDag, Ty.nestedMutInnerDataTysAt,
+      Ty.nestedMutShapeOk_eq_flatMut_of_hasNestedMut_false h.1, giveBackDataTyDag?]
+
+private theorem flatMap_congr_mem {α β : Type _} {f g : α → List β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x = g x) → xs.flatMap f = xs.flatMap g
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.flatMap_cons]
+    rw [h x List.mem_cons_self, flatMap_congr_mem (fun y hy => h y (List.mem_cons_of_mem x hy))]
+
+private theorem nestedInnerRegions_eq_of (fd : FunDecl) :
+    fd.nestedInnerRegions = nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy := by
+  dsimp only [FunDecl.nestedInnerRegions, nestedInnerRegionsOf]; congr 1; funext ρ
+  simp [isNestedInnerRegion, outerRegionsOfInner, List.flatMap_map, Function.comp_def]
+
+theorem outerRegionsOfInnerDagTys_eq_of_wellShapedNested2Sig
+    {regions : List RegionVar} {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) (ρ : RegionVar) :
+    outerRegionsOfInnerDagTys paramTys retTy ρ = outerRegionsOfInnerTys paramTys retTy ρ := by
+  have hp := wellShapedNested2Sig_params_noNestedMutInSum hne hws
+  have hr := wellShapedNested2Sig_ret_noNestedMutInSum hne hws
+  simp only [outerRegionsOfInnerDagTys, outerRegionsOfInnerDag,
+    outerRegionsOfInnerTys, outerRegionsOfInner, List.flatMap_map]
+  congr 1; rw [Ty.collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ hr]; congr 1
+  exact flatMap_congr_mem (fun τ hτ => Ty.collectNestedOuterRegionsDag_eq_of_noNestedMutInSum ρ (hp τ hτ))
+
+theorem nestedInnerRegionsDagOf_eq_of_wellShapedNested2Sig
+    {regions : List RegionVar} {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    nestedInnerRegionsDagOf regions paramTys retTy = nestedInnerRegionsOf regions paramTys retTy := by
+  dsimp only [nestedInnerRegionsDagOf, nestedInnerRegionsOf]; congr 1; funext ρ
+  have heq := outerRegionsOfInnerDagTys_eq_of_wellShapedNested2Sig hne hws ρ
+  dsimp only [isNestedInnerRegionDag, isNestedInnerRegion, outerRegionsOfInnerDagTys,
+    outerRegionsOfInnerTys] at heq ⊢
+  rw [heq]
+
+theorem FunDecl.nestedInnerRegionsDag_eq_of_wellShapedNested2Sig {fd : FunDecl}
+    (hne : fd.nestedInnerRegions ≠ [])
+    (hws : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) :
+    fd.nestedInnerRegionsDag = fd.nestedInnerRegions := by
+  have hni_eq := nestedInnerRegions_eq_of fd
+  rw [FunDecl.nestedInnerRegionsDag, hni_eq]
+  exact nestedInnerRegionsDagOf_eq_of_wellShapedNested2Sig (hni_eq ▸ hne) hws
+
+theorem FunDecl.remSlotTysPanicFor_eq_stage1b {fd : FunDecl}
+    (hne : fd.nestedInnerRegions ≠ [])
+    (hws : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
+    (ρ : RegionVar) :
+    fd.remSlotTysPanicFor ρ =
+      if fd.nestedInnerRegions.contains ρ then
+        (fd.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAt ρ)
+      else [] := by
+  have hp := wellShapedNested2Sig_params_noNestedMutInSum (nestedInnerRegions_eq_of fd ▸ hne) hws
+  dsimp only [FunDecl.remSlotTysPanicFor]
+  rw [FunDecl.nestedInnerRegionsDag_eq_of_wellShapedNested2Sig hne hws]
+  split
+  · exact flatMap_congr_mem (fun τ hτ => Ty.nestedMutInnerDataTysAtDag_eq_of_noNestedMutInSum ρ (hp τ hτ))
+  · rfl
+
+theorem InstSigPanic.not_isStatic {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs}
+    (h : InstSigPanic Ω regions paramTys argVals retTy As) :
+    ∀ A ∈ As, A.isStatic = Bool.false := by
+  cases h with
+  | mk _ _ _ _ _ _ _ _ _ _ hnoStatic _ _ =>
+    intro A hA; obtain ⟨⟨_, ρ⟩, hmem, rfl⟩ := List.mem_map.mp hA
+    have hne : ρ ≠ staticRegion := fun heq => by
+      subst heq; rw [List.contains_iff_mem.mpr (List.of_mem_zip hmem).2] at hnoStatic; cases hnoStatic
+    simp [RegionAbs.isStatic, hne]
+  | mkNested _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStatic _ _ =>
+    exact fun _ hA => not_isStatic_of_mem_buildNestedAbsList hnoStatic hA
+
+theorem InstSigPanic.filter_not_isStatic {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs}
+    (h : InstSigPanic Ω regions paramTys argVals retTy As) : As.filter (!·.isStatic) = As :=
+  List.filter_eq_self.mpr fun A hA => by simp [h.not_isStatic A hA]
+
+theorem InstSigDagPanic.not_isStatic {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
+    {argVals : List Val} {retTy : Ty} {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (h : InstSigDagPanic Ω regions paramTys argVals retTy outlives As) :
+    ∀ A ∈ As, A.isStatic = Bool.false := by
+  cases h with
+  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnoStatic _ _ =>
+    exact fun _ hA => not_isStatic_of_mem_buildDagAbsList hnoStatic hA
+
+theorem InstSigDagPanic.filter_not_isStatic {Ω : State} {regions : List RegionVar}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (h : InstSigDagPanic Ω regions paramTys argVals retTy outlives As) : As.filter (!·.isStatic) = As :=
+  List.filter_eq_self.mpr fun A hA => by simp [h.not_isStatic A hA]
+
+theorem FinalSymPanic.not_isStatic {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (h : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω_fin) : ∀ A ∈ Ω_fin.abs, A.isStatic = Bool.false := by
+  cases h with
+  | mk hA_sig _ _ hnoStatic _ =>
+    subst hA_sig; intro A hA; rw [FunDecl.finalSymState_abs] at hA
+    obtain ⟨⟨_, ρ⟩, hmem, rfl⟩ := List.mem_map.mp hA
+    have hne : ρ ≠ staticRegion := fun heq => by
+      subst heq; rw [List.contains_iff_mem.mpr (List.of_mem_zip hmem).2] at hnoStatic; cases hnoStatic
+    simp [RegionAbs.isStatic, hne]
+  | mkNested _ _ _ _ _ _ _ _ _ hA_sig hnoStatic _ =>
+    subst hA_sig; intro A hA; rw [FunDecl.finalSymState_abs] at hA
+    exact not_isStatic_of_mem_buildNestedAbsList hnoStatic hA
+
+theorem FinalSymPanic.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (h : FinalSymPanic fd absIds A_ext Ω₀ Ω' Ω_fin) :
+    ∀ A ∈ Ω_fin.abs, A.noPureShr =
+      (if fd.nestedInnerRegions.isEmpty then !fd.isPureShrCallee
+       else (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) := by
+  cases h with
+  | mk hA_sig hnested _ _ _ =>
+    subst hA_sig; intro A hA; rw [FunDecl.finalSymState_abs, List.mem_map] at hA
+    obtain ⟨⟨_, _⟩, _, rfl⟩ := hA; simp [hnested]
+  | mkNested hnested _ _ _ _ _ _ _ _ hA_sig _ _ =>
+    subst hA_sig; intro A hA; rw [FunDecl.finalSymState_abs] at hA
+    have hne : fd.nestedInnerRegions.isEmpty = false := by simp [hnested]
+    rw [hne]; exact mem_buildNestedAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ A hA
+
+theorem FinalSymDagPanic.not_isStatic {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (h : FinalSymDagPanic fd absIds A_ext Ω₀ Ω' Ω_fin) : ∀ A ∈ Ω_fin.abs, A.isStatic = Bool.false := by
+  cases h with
+  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig hnoStatic _ =>
+    subst hA_sig; intro A hA; rw [FunDecl.finalSymState_abs] at hA
+    exact not_isStatic_of_mem_buildDagAbsList hnoStatic hA
+
+theorem FinalSymDagPanic.noPureShr_eq {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (h : FinalSymDagPanic fd absIds A_ext Ω₀ Ω' Ω_fin) :
+    ∀ A ∈ Ω_fin.abs, A.noPureShr = (fd.hasNonStaticMutSignature || !fd.isPureShrCallee) := by
+  cases h with
+  | mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hA_sig _ _ =>
+    subst hA_sig; intro A hA; rw [FunDecl.finalSymState_abs] at hA
+    exact mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _ A hA
+
+theorem buildDagAbsList_abs_spec
+    {regions : List RegionVar} {paramTys : List Ty} {retTy : Ty}
+    {absIds pipeIds : List AbsId} {outlives : List (RegionVar × RegionVar)}
+    {pipeVals mainVals : RegionVar → List Val} {pipeProjs mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys : RegionVar → List DataTy}
+    {outerEdgeTys outlivesEdgeTys : RegionVar → RegionVar → List DataTy} {noPureShr : Bool}
+    (hndReg : regions.Nodup) (hlenMain : absIds.length = regions.length)
+    (hlenPipe : pipeIds.length = (nestedInnerRegionsDagOf regions paramTys retTy).length)
+    (hnodupAll : (absIds ++ pipeIds).Nodup)
+    (hwsDag : wellShapedDagSig regions paramTys retTy outlives = Bool.true) :
+    let As := buildDagAbsList regions (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
+      (outerRegionsOfInnerDagTys paramTys retTy) outlives
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    As.length = regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
+    (As.map RegionAbs.absId).Nodup ∧ (∀ A ∈ As, A.noPureShr = noPureShr) ∧
+    (∀ A ∈ As, ∀ w ∈ A.waitsOn, ∃ B ∈ As, B.absId = w) ∧
+    (∃ rank : AbsId → Nat, ∀ A ∈ As, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
+    (∀ P ∈ As, ∀ cid ∈ P.consumers, ∃ C ∈ As, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+    (∀ C ∈ As, ∀ w ∈ C.waitsOn, ∃ P ∈ As, P.absId = w ∧ C.absId ∈ P.consumers) ∧
+    (∀ P ∈ As, ∀ (cid : AbsId) (tys : List DataTy), (cid, tys) ∈ P.edgeOutTys →
+      P.edgeOutTysFor cid = tys) := by
+  have hndNi := nestedInnerRegionsDagOf_nodup hndReg paramTys retTy
+  have hsub : ∀ ρ ∈ nestedInnerRegionsDagOf regions paramTys retTy, ρ ∈ regions :=
+    fun _ h => (List.mem_filter.mp h).1
+  have hlen₀ := buildDagAbsList_length regions (nestedInnerRegionsDagOf regions paramTys retTy)
+    absIds pipeIds (outerRegionsOfInnerDagTys paramTys retTy) outlives
+    pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    hndReg hndNi hsub
+  have ⟨hnd₀, _⟩ := buildDagAbsList_nodup_absId regions
+    (nestedInnerRegionsDagOf regions paramTys retTy) absIds pipeIds
+    (outerRegionsOfInnerDagTys paramTys retTy) outlives
+    pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    hndReg hsub hndNi hlenMain hlenPipe hnodupAll
+  have hrank := buildDagAbsList_waitsOn_ranked_of_ws regions paramTys retTy absIds pipeIds outlives
+    pipeVals pipeProjs mainVals mainProjs pipeChildTys outerEdgeTys outlivesEdgeTys noPureShr
+    hndReg hlenMain hlenPipe hnodupAll hwsDag hsub
+  have hmatch := buildDagAbsList_consumers_match_waitsOn
+    (outerOf := outerRegionsOfInnerDagTys paramTys retTy) (outlives := outlives)
+    (pipeVals := pipeVals) (pipeProjs := pipeProjs) (mainVals := mainVals) (mainProjs := mainProjs)
+    (pipeChildTys := pipeChildTys) (outerEdgeTys := outerEdgeTys) (outlivesEdgeTys := outlivesEdgeTys)
+    (noPureShr := noPureShr) hlenMain hlenPipe hnodupAll hndReg hndNi hsub
+  exact ⟨hlen₀, hnd₀, mem_buildDagAbsList_noPureShr _ _ _ _ _ _ _ _ _ _ _ _ _ _,
+    hrank.1, hrank.2, hmatch.1, hmatch.2.1, hmatch.2.2⟩
+
+theorem InstSigDagPanic.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
+    {argVals : List Val} {retTy : Ty} {outlives : List (RegionVar × RegionVar)} {As : List RegionAbs}
+    (h : InstSigDagPanic Ω regions paramTys argVals retTy outlives As) :
+    As.length = regions.length + (nestedInnerRegionsDagOf regions paramTys retTy).length ∧
+    (As.map RegionAbs.absId).Nodup ∧ (∃ noPureShr : Bool, ∀ A ∈ As, A.noPureShr = noPureShr) ∧
+    (∀ A ∈ As, ∀ w ∈ A.waitsOn, ∃ B ∈ As, B.absId = w) ∧
+    (∃ rank : AbsId → Nat, ∀ A ∈ As, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
+    (∀ P ∈ As, ∀ cid ∈ P.consumers, ∃ C ∈ As, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+    (∀ C ∈ As, ∀ w ∈ C.waitsOn, ∃ P ∈ As, P.absId = w ∧ C.absId ∈ P.consumers) ∧
+    (∀ P ∈ As, ∀ (cid : AbsId) (tys : List DataTy), (cid, tys) ∈ P.edgeOutTys →
+      P.edgeOutTysFor cid = tys) := by
+  cases h with
+  | @mk A_in _ _ P_in _ _ _ _ hnodupReg hlen hlenPipe hnodupAbs
+      _ _ _ _ _ _ hwsDag _ pipeChildTys outlEdgeTys noPureShr _ _ _ =>
+    have hsp := buildDagAbsList_abs_spec (pipeVals := fun _ => []) (pipeProjs := P_in)
+      (mainVals := fun ρ => (A_in ρ).1) (mainProjs := fun ρ => (A_in ρ).2)
+      (pipeChildTys := pipeChildTys) (outerEdgeTys := fun _ _ => []) (outlivesEdgeTys := outlEdgeTys)
+      (noPureShr := noPureShr) hnodupReg hlen hlenPipe hnodupAbs hwsDag
+    exact ⟨hsp.1, hsp.2.1, ⟨noPureShr, hsp.2.2.1⟩, hsp.2.2.2.1, hsp.2.2.2.2.1,
+      hsp.2.2.2.2.2.1, hsp.2.2.2.2.2.2.1, hsp.2.2.2.2.2.2.2⟩
+
+theorem FinalSymDagPanic.abs_spec {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω_fin : State}
+    (h : FinalSymDagPanic fd absIds A_ext Ω₀ Ω' Ω_fin) (hlenAbs : absIds.length = fd.regions.length)
+    (hnodupRegions : fd.regions.Nodup)
+    (hwsDag : wellShapedDagSig fd.regions (fd.params.map Prod.snd) fd.retTy fd.outlives = Bool.true) :
+    Ω_fin.abs.length = fd.regions.length + fd.nestedInnerRegionsDag.length ∧
+    (Ω_fin.abs.map RegionAbs.absId).Nodup ∧
+    (∀ A ∈ Ω_fin.abs, A.noPureShr = (fd.hasNonStaticMutSignature || !fd.isPureShrCallee)) ∧
+    (∀ A ∈ Ω_fin.abs, ∀ w ∈ A.waitsOn, ∃ B ∈ Ω_fin.abs, B.absId = w) ∧
+    (∃ rank : AbsId → Nat, ∀ A ∈ Ω_fin.abs, ∀ w ∈ A.waitsOn, rank w < rank A.absId) ∧
+    (∀ P ∈ Ω_fin.abs, ∀ cid ∈ P.consumers, ∃ C ∈ Ω_fin.abs, C.absId = cid ∧ P.absId ∈ C.waitsOn) ∧
+    (∀ C ∈ Ω_fin.abs, ∀ w ∈ C.waitsOn, ∃ P ∈ Ω_fin.abs, P.absId = w ∧ C.absId ∈ P.consumers) := by
+  cases h with
+  | mk _ _ hlenPipe hnodupAll _ _ _ _ _ _ _ _ _ _ _ _ hA_sig _ _ =>
+    rw [FunDecl.finalSymState_abs]; subst hA_sig; dsimp only
+    have houter_eq : fd.outerRegionsOfInnerDag = outerRegionsOfInnerDagTys (fd.params.map Prod.snd) fd.retTy :=
+      outerRegionsOfInnerDag_eq_tys fd.params fd.retTy
+    have hni_eq : fd.nestedInnerRegionsDag = nestedInnerRegionsDagOf fd.regions (fd.params.map Prod.snd) fd.retTy := by
+      simp [FunDecl.nestedInnerRegionsDag, nestedInnerRegionsDagOf, isNestedInnerRegionDag,
+        outerRegionsOfInnerDag_eq_tys]
+    rw [hni_eq, houter_eq]; rw [hni_eq] at hlenPipe
+    refine (fun hsp =>
+      ⟨hsp.1, hsp.2.1, hsp.2.2.1, hsp.2.2.2.1, hsp.2.2.2.2.1, hsp.2.2.2.2.2.1, hsp.2.2.2.2.2.2.1⟩)
+      (buildDagAbsList_abs_spec hnodupRegions hlenAbs hlenPipe hnodupAll hwsDag)
+
 end LeanDev.LLBCSharp

@@ -90,8 +90,9 @@ theorem pl_adequate_of_itree_wpWith
       LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
     (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
-      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x =>
-        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, [])))
+      f_sem [] = LeanDev.ITree.ITree.bind t_main.catchUnwind (fun
+        | .inl x  => .ret (.inl (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, []))
+        | .inr () => .ret (.inr [])))
     (hwp : ∀ [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
         LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ t_main (fun x => iprop(⌜φ x⌝)))
@@ -104,6 +105,82 @@ theorem pl_adequate_of_itree_wpWith
       (fun v _ => PLCallPostPlain fd φ v) :=
   LLBCSharp.IrisWP.pl_safe_of_borrowChecksSem_wp_plain MSpecs
     hbc (findFun?_of_mem_of_nodup hnodup hmem) hparams hnb hsem φ hwp
+
+/-- Unwind- and abort-tolerant end-to-end Iris `.NotStuck` adequacy for a 0-parameter
+    plain-returning function `fd` in a borrow-checked `LLBC` program `prog`. -/
+theorem pl_safe_allow_unwind_abort_of_itree_wp
+    {Eff : LeanDev.ITree.Effect}
+    (MSpecs : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      LeanDev.ITree.Iris.MagicSpecs LLBC.Iris.LLBCS Eff)
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv Eff}
+    {fd : LLBC.FunDecl}
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff)
+      (LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy))}
+    (allowUnwind allowAbort : Prop)
+    {φ : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy) → Prop}
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main.catchUnwind (fun
+        | .inl x  => .ret (.inl (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, []))
+        | .inr () => .ret (.inr [])))
+    (hwp : ∀ [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpWithAbort (@MSpecs inst) ⊤ iprop(⌜allowUnwind⌝) iprop(⌜allowAbort⌝)
+          t_main (fun x => iprop(⌜φ x⌝)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => PLCallPostPlain fd φ v ∨ (allowUnwind ∧ v = .eff .panic) ∨
+        (allowAbort ∧ v = .eff .abort)) :=
+  LLBCSharp.IrisWP.pl_safe_of_borrowChecksSem_wpWithFail_plain MSpecs
+    hbc (findFun?_of_mem_of_nodup hnodup hmem) hparams hnb hsem allowUnwind allowAbort φ hwp
+
+/-- Specialization of `pl_safe_allow_unwind_abort_of_itree_wp` proving termination at `.eff .abort`
+    (`allowUnwind = False`, `allowAbort = True`, `φ := fun _ => False`). -/
+theorem pl_adequate_abort_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl}
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+      (LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy))}
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main.catchUnwind (fun
+        | .inl x  => .ret (.inl (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, []))
+        | .inr () => .ret (.inr [])))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPureWithAbort ⊤ iprop(False) iprop(True)
+          t_main (fun _ => iprop(False)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => v = .eff .abort) := by
+  have had := pl_safe_allow_unwind_abort_of_itree_wp
+    (fun [_] => LeanDev.ITree.Iris.MagicSpecs.empty)
+    False True (φ := fun _ => False) hbc hmem hsem
+    (by
+      intro inst
+      have h := @hwp inst
+      dsimp only [LeanDev.ITree.Iris.wpPureWithAbort] at h
+      exact h)
+    hnodup hparams hnb
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨_, _, _, _, _, _, _, _, _, hf⟩ | ⟨hf, _⟩ | ⟨_, hv⟩
+    · exact False.elim hf
+    · exact False.elim hf
+    · exact hv
 
 /-- Direct end-to-end Iris `.NotStuck` adequacy for any 0-parameter plain-returning function `fd`
     in a borrow-checked `LLBC` program `prog` verified via `ITree.Iris.wpPure`. -/
@@ -118,8 +195,9 @@ theorem pl_adequate_of_itree_wp
       LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
     (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
-      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x =>
-        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, [])))
+      f_sem [] = LeanDev.ITree.ITree.bind t_main.catchUnwind (fun
+        | .inl x  => .ret (.inl (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, []))
+        | .inr () => .ret (.inr [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
         LeanDev.ITree.Iris.wpPure ⊤ t_main (fun x => iprop(⌜φ x⌝)))
@@ -145,8 +223,9 @@ theorem pl_adequate_lit_of_itree_wp
       LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
     (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
-      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x =>
-        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, [])))
+      f_sem [] = LeanDev.ITree.ITree.bind t_main.catchUnwind (fun
+        | .inl x  => .ret (.inl (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, []))
+        | .inr () => .ret (.inr [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
         LeanDev.ITree.Iris.wpPure ⊤ t_main (fun x =>
@@ -172,7 +251,14 @@ theorem pl_adequate_unit_of_itree_wp
       LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
     (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
-      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun () => .ret (.lit .unit, [])))
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()).catchUnwind (fun s =>
+        LLBCSharp.wrapFnToSem.match_1 (E := LeanDev.ITree.EmptyE)
+          { LLBCSharp.toSymbolicFunDecl fd with params := [], retTy := .unit }
+          (fun _ => LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+            (LLBCSharp.FnOutcome LeanDev.ITree.EmptyE))
+          s
+          (fun _ => .ret (.inl (.lit .unit, [])))
+          (fun _ => .ret (.inr []))))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
         LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
@@ -186,13 +272,9 @@ theorem pl_adequate_unit_of_itree_wp
   rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hparams hret
   subst hret
-  have hsem' : ∃ f_sem, fnEnv name = some f_sem ∧
-      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun x =>
-        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy .unit) x, [])) := by
-    rcases hsem with ⟨f_sem, hfn, hbind⟩
-    refine ⟨f_sem, hfn, hbind.trans ?_⟩
-    congr 1
-  exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) .unit hbc hmem hsem'
+  rcases hsem with ⟨f_sem, hfn, hbind⟩
+  exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) .unit hbc hmem
+    ⟨f_sem, hfn, hbind.trans (by congr 1; funext z; cases z <;> rfl)⟩
     (by
       intro inst
       exact (@hwp inst).trans (LeanDev.ITree.Iris.wp_mono fun _ => by
@@ -209,7 +291,14 @@ theorem pl_adequate_int_of_itree_wp
       LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
     (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
-      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()).catchUnwind (fun s =>
+        LLBCSharp.wrapFnToSem.match_1 (E := LeanDev.ITree.EmptyE)
+          { LLBCSharp.toSymbolicFunDecl fd with params := [], retTy := .int }
+          (fun _ => LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+            (LLBCSharp.FnOutcome LeanDev.ITree.EmptyE))
+          s
+          (fun m => .ret (.inl (.lit (.int m), [])))
+          (fun _ => .ret (.inr []))))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
         LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
@@ -223,12 +312,199 @@ theorem pl_adequate_int_of_itree_wp
   rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hparams hret
   subst hret
-  exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) (.int n) hbc hmem hsem
+  rcases hsem with ⟨f_sem, hfn, hbind⟩
+  exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) (.int n) hbc hmem
+    ⟨f_sem, hfn, hbind.trans (by congr 1; funext z; cases z <;> rfl)⟩
     (by
       intro inst
       exact (@hwp inst).trans (LeanDev.ITree.Iris.wp_mono fun _ => by
         dsimp only; iintro %hx; subst hx; ipureintro; rfl))
     (hnodup := hnodup) (hparams := hparams) (hnb := rfl)
+
+/-- Unwind- and abort-tolerant Iris `.NotStuck` adequacy for a `()`-returning entry point
+    (works directly with `⟨_, prog_fnEnv_main, rfl⟩`). -/
+theorem pl_safe_allow_unwind_abort_unit_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl}
+    (allowUnwind allowAbort : Prop)
+    (φ : Unit → Prop)
+    (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Unit)
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()).catchUnwind (fun s =>
+        LLBCSharp.wrapFnToSem.match_1 (E := LeanDev.ITree.EmptyE)
+          { LLBCSharp.toSymbolicFunDecl fd with params := [], retTy := .unit }
+          (fun _ => LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+            (LLBCSharp.FnOutcome LeanDev.ITree.EmptyE))
+          s
+          (fun _ => .ret (.inl (.lit .unit, [])))
+          (fun _ => .ret (.inr []))))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPureWithAbort ⊤ iprop(⌜allowUnwind⌝) iprop(⌜allowAbort⌝)
+          (f_main ()) (fun r => iprop(⌜φ r⌝)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hret : fd.retTy = .unit := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => (φ () ∧ v = .val [.lit .unit]) ∨ (allowUnwind ∧ v = .eff .panic) ∨
+        (allowAbort ∧ v = .eff .abort)) := by
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
+  simp only at hparams hret
+  subst hret
+  rcases hsem with ⟨f_sem, hfn, hbind⟩
+  have had := pl_safe_allow_unwind_abort_of_itree_wp
+    (fun [_] => LeanDev.ITree.Iris.MagicSpecs.empty)
+    (t_main := f_main ()) allowUnwind allowAbort (φ := φ)
+    hbc hmem
+    ⟨f_sem, hfn, hbind.trans (by congr 1; funext z; cases z <;> rfl)⟩
+    (by
+      intro inst
+      have h := @hwp inst
+      dsimp only [LeanDev.ITree.Iris.wpPureWithAbort] at h
+      exact h)
+    hnodup hparams rfl
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨vs_ret, v_ret_llbc, hv_ret, u, hw, _, hp, hvc, hval, hφ⟩ | hp | ha
+    · cases u
+      exact .inl ⟨hφ, plCallPostPlain_eq_lit (τ := .unit) hw hp hvc hval⟩
+    · exact .inr (.inl hp)
+    · exact .inr (.inr ha)
+
+/-- Unwind- and abort-tolerant Iris `.NotStuck` adequacy for an `int`-returning entry point
+    (works directly with `⟨_, prog_fnEnv_main, rfl⟩`). -/
+theorem pl_safe_allow_unwind_abort_int_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl}
+    (allowUnwind allowAbort : Prop)
+    (φ : Int → Prop)
+    (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Int)
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()).catchUnwind (fun s =>
+        LLBCSharp.wrapFnToSem.match_1 (E := LeanDev.ITree.EmptyE)
+          { LLBCSharp.toSymbolicFunDecl fd with params := [], retTy := .int }
+          (fun _ => LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+            (LLBCSharp.FnOutcome LeanDev.ITree.EmptyE))
+          s
+          (fun m => .ret (.inl (.lit (.int m), [])))
+          (fun _ => .ret (.inr []))))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPureWithAbort ⊤ iprop(⌜allowUnwind⌝) iprop(⌜allowAbort⌝)
+          (f_main ()) (fun r => iprop(⌜φ r⌝)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hret : fd.retTy = .int := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => (∃ m, φ m ∧ v = .val [.lit (.int m)]) ∨ (allowUnwind ∧ v = .eff .panic) ∨
+        (allowAbort ∧ v = .eff .abort)) := by
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
+  simp only at hparams hret
+  subst hret
+  rcases hsem with ⟨f_sem, hfn, hbind⟩
+  have had := pl_safe_allow_unwind_abort_of_itree_wp
+    (fun [_] => LeanDev.ITree.Iris.MagicSpecs.empty)
+    (t_main := f_main ()) allowUnwind allowAbort (φ := φ)
+    hbc hmem
+    ⟨f_sem, hfn, hbind.trans (by congr 1; funext z; cases z <;> rfl)⟩
+    (by
+      intro inst
+      have h := @hwp inst
+      dsimp only [LeanDev.ITree.Iris.wpPureWithAbort] at h
+      exact h)
+    hnodup hparams rfl
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨vs_ret, v_ret_llbc, hv_ret, m, hw, _, hp, hvc, hval, hφ⟩ | hp | ha
+    · exact .inl ⟨m, hφ, plCallPostPlain_eq_lit (τ := .int) hw hp hvc hval⟩
+    · exact .inr (.inl hp)
+    · exact .inr (.inr ha)
+
+/-- Specialization proving `.eff .abort` termination for a `()`-returning entry point
+    (works directly with `⟨_, prog_fnEnv_main, rfl⟩`). -/
+theorem pl_adequate_abort_unit_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl}
+    (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Unit)
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()).catchUnwind (fun s =>
+        LLBCSharp.wrapFnToSem.match_1 (E := LeanDev.ITree.EmptyE)
+          { LLBCSharp.toSymbolicFunDecl fd with params := [], retTy := .unit }
+          (fun _ => LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+            (LLBCSharp.FnOutcome LeanDev.ITree.EmptyE))
+          s
+          (fun _ => .ret (.inl (.lit .unit, [])))
+          (fun _ => .ret (.inr []))))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPureWithAbort ⊤ iprop(False) iprop(True)
+          (f_main ()) (fun _ => iprop(False)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hret : fd.retTy = .unit := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => v = .eff .abort) := by
+  have had := pl_safe_allow_unwind_abort_unit_of_itree_wp
+    False True (fun _ => False) f_main hbc hmem hsem hwp hnodup hparams hret
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨hf, _⟩ | ⟨hf, _⟩ | ⟨_, hv⟩
+    · exact False.elim hf
+    · exact False.elim hf
+    · exact hv
+
+/-- Specialization proving `.eff .abort` termination for an `int`-returning entry point
+    (works directly with `⟨_, prog_fnEnv_main, rfl⟩`). -/
+theorem pl_adequate_abort_int_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl}
+    (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Int)
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()).catchUnwind (fun s =>
+        LLBCSharp.wrapFnToSem.match_1 (E := LeanDev.ITree.EmptyE)
+          { LLBCSharp.toSymbolicFunDecl fd with params := [], retTy := .int }
+          (fun _ => LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+            (LLBCSharp.FnOutcome LeanDev.ITree.EmptyE))
+          s
+          (fun m => .ret (.inl (.lit (.int m), [])))
+          (fun _ => .ret (.inr []))))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPureWithAbort ⊤ iprop(False) iprop(True)
+          (f_main ()) (fun _ => iprop(False)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
+    (hparams : fd.params = [] := by rfl)
+    (hret : fd.retTy = .int := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => v = .eff .abort) := by
+  have had := pl_safe_allow_unwind_abort_int_of_itree_wp
+    False True (fun _ => False) f_main hbc hmem hsem hwp hnodup hparams hret
+  exact adequate_mono had fun v _ h => by
+    rcases h with ⟨_, hf, _⟩ | ⟨hf, _⟩ | ⟨_, hv⟩
+    · exact False.elim hf
+    · exact False.elim hf
+    · exact hv
 
 end
 

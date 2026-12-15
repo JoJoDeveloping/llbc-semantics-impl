@@ -27,6 +27,44 @@ open _root_.Iris.ProgramLogic
 
 section BodySoundness
 
+private theorem wpWithFail_refcell3_unpack {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : HasRefMutMagicSpecs MSpecs)
+    {M : CoPset} {Φ_fail : FailPost GF}
+    (op : String) (args : List DataVal) (ret : SpecRetShape) (extra : Option (Qp × LLBC.Val))
+    (Φ : ret.TypeOf → IProp GF)
+    (spec : HoareMagicSpec GF SpecE ⟨"refcell3", op, args, extra, ret⟩)
+    (hspec : refCell3MagicSpec (hlc := hlc) (GF := GF) γt ⟨"refcell3", op, args, extra, ret⟩ = some spec) :
+    wpWithFail (MSpecs γt) M Φ_fail (SpecE.call "refcell3" op args ret extra) Φ ⊢
+      |={M}=> ∃ i : spec.Idx, spec.Pre i ∗
+        (∀ x : ret.TypeOf, spec.Post i x -∗ |={M}=> Φ x) := by
+  simp only [UnsafeAutomation.wpWithFail_specE_call]
+  iintro Hrun
+  imod (hm γt ⟨"refcell3", op, args, extra, ret⟩ M Φ (.inl rfl)) $$ Hrun with Hspec
+  irevert Hspec
+  simp [refMutAllMagicSpecs, MagicSpecs.ofDomains, MagicSpecs.ofHoare, hspec]
+  iintro H; iexact H
+
+private theorem wpWithFail_refmut_unpack {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : HasRefMutMagicSpecs MSpecs)
+    {M : CoPset} {Φ_fail : FailPost GF}
+    (op : String) (args : List DataVal) (ret : SpecRetShape) (extra : Option (Qp × LLBC.Val))
+    (Φ : ret.TypeOf → IProp GF)
+    (spec : HoareMagicSpec GF SpecE ⟨"refmut", op, args, extra, ret⟩)
+    (hspec : refMutMagicSpec (hlc := hlc) (GF := GF) γt ⟨"refmut", op, args, extra, ret⟩ = some spec) :
+    wpWithFail (MSpecs γt) M Φ_fail (SpecE.call "refmut" op args ret extra) Φ ⊢
+      |={M}=> ∃ i : spec.Idx, spec.Pre i ∗
+        (∀ x : ret.TypeOf, spec.Post i x -∗ |={M}=> Φ x) := by
+  simp only [UnsafeAutomation.wpWithFail_specE_call]
+  iintro Hrun
+  imod (hm γt ⟨"refmut", op, args, extra, ret⟩ M Φ (.inr rfl)) $$ Hrun with Hspec
+  irevert Hspec
+  simp [refMutAllMagicSpecs, MagicSpecs.ofDomains, MagicSpecs.ofHoare, hspec]
+  iintro H; iexact H
+
 /-! ### `refcell_new` & `refcell_into_inner` Soundness -/
 
 theorem refcell3New_externFnBodySound {hlc : HasLC} {st : Stuckness}
@@ -80,10 +118,10 @@ theorem refcell3New_externFnBodySound {hlc : HasLC} {st : Stuckness}
       LLBCSharp.EraseReturn (E := SpecE) (refcellNewSigOf τ name).toSymbolicStub := by
     simp [LLBCSharp.EraseReturn, refcellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       LLBCSharp.eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, refCellSpec]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [refcell3NewCore]
   iintro Hwp
-  imod (wpWith_refcell3_unpack hm'
+  imod (wpWithFail_refcell3_unpack hm'
       "new" [toDataVal (toSymbolicTy τ) x] (.data (.adt "RefCell" .nat)) (some (1, .bot τ)) _
       { Idx := DataVal,
         Pre := fun hv => iprop(⌜hv = toDataVal (toSymbolicTy τ) x ∧
@@ -246,11 +284,11 @@ theorem refcell3IntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have hret_eq : eraseTy (toSymbolicTy τ) =
       LLBCSharp.EraseReturn (E := SpecE) (refcellIntoInnerSigOf τ name).toSymbolicStub := by
     simp [LLBCSharp.EraseReturn, refcellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [refcell3IntoInnerCore]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
-  imod (wpWith_refcell3_unpack hm'
+  imod (wpWithFail_refcell3_unpack hm'
       "into_inner" [.adt "RefCell" (.nat x)] (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)) _
       { Idx := Sum DataVal (Nat × DataVal),
         Pre := fun
@@ -305,7 +343,7 @@ theorem refcell3IntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     | inl hv_s => dsimp only at hhv_eq'; rw [← hhv_eq']; ipureintro; exact hz_out
     | inr p => rcases p with ⟨rmid_s, hv_s⟩; dsimp only at hhv_eq'; rw [← hhv_eq']; ipureintro; exact hz_out
   imod Hpost with Hcont
-  irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+  irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
   iapply LLBC.Iris.lwp_of_wp
@@ -538,6 +576,115 @@ private theorem refcell3_cas_step {hlc : HasLC} {st : Stuckness} {E : CoPset}
     icases refCell3Model_agree $$ Hm_in Hm_bad with %heq_bad
     exfalso; injection heq_bad with _ hflag_bad; cases hflag_bad
 
+private theorem refcell3_cas_fail_step {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RefMutGpreS GF]
+    (hsub : ↑LLBC.Iris.syncN ⊆ E)
+    (τ : LLBC.Ty) (I_T : LLBC.Iris.SemTyInterp hlc GF)
+    (γt : LLBC.ThreadId) (rcid γ_rd γ_pk γ_sh_f γ_rc : _root_.Iris.GName)
+    (a_rc : PL.Addr) (cid_f cid_v : LLBC.CellId) (q : _root_.Iris.Qp)
+    (P_tok : IProp GF)
+    (hrefute_unb :
+      ∀ hv_x,
+        ⊢@{IProp GF}
+          P_tok -∗
+          refCellRdReg rcid γ_rd -∗
+          refCell3Model rcid (1 : _root_.Iris.Qp).half (hv_x, 0) -∗
+          (γ_rd ↪●MAP (∅ : GhostKit.NatMapF (_root_.Iris.Qp × LLBC.Val))) -∗
+          False) :
+    ⊢@{IProp GF}
+      refCellRdReg rcid γ_rd -∗
+      _root_.Iris.CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_f) γ_sh_f
+        (LLBC.Iris.P_pcell a_rc .int cid_f γ_sh_f) -∗
+      _root_.Iris.CancelableInvariant.cinv ((LLBC.Iris.libSyncN .@ (0 : Nat)) .@ rcid) γ_rc
+        (P_refcell3 τ I_T γt rcid γ_rd γ_pk γ_sh_f γ_rc cid_f cid_v) -∗
+      _root_.Iris.CancelableInvariant.own γ_sh_f q -∗
+      _root_.Iris.CancelableInvariant.own γ_rc q -∗
+      P_tok -∗
+      WP (PL.Iris.Expr.cas (.val (.val [.ptr a_rc]))
+          (.val (.val [.lit (.int 0)])) (.val (.val [.lit (.int (-1))]))) @ st; E
+        [{ fun rv => iprop((⌜rv = .val [.true]⌝ ∗ False) ∨
+            (⌜rv = .val [.false]⌝ ∗
+              (_root_.Iris.CancelableInvariant.own γ_sh_f q ∗
+                _root_.Iris.CancelableInvariant.own γ_rc q ∗
+                P_tok))) }] := by
+  letI := I_T.timeless_own
+  haveI : ∀ γt c v, BI.Timeless (PROP := IProp GF) (cellInnerPerm I_T γt c v) := fun γt c v => by
+    unfold cellInnerPerm; infer_instance
+  iintro #HrdReg #Hcf #Hrc Hof Horc HP_tok
+  iapply (_root_.Iris.twp.atomic (s := st) (E₁ := E)
+      (E₂ := (E \ ↑((LLBC.Iris.libSyncN .@ (0 : Nat)) .@ rcid)) \ ↑(LLBC.Iris.pcellN .@ cid_f)))
+  have hsub_rc := CoPset.subseteq_trans (libSyncN_tag_sub_syncN 0 rcid) hsub
+  have hsub_f := pcellN_cid_sub_diff_libSyncN cid_f 0 rcid hsub
+  imod _root_.Iris.CancelableInvariant.acc hsub_rc $$ Hrc Horc with ⟨HP_rc, Horc, Hclose_rc⟩
+  iunfold P_refcell3 at HP_rc
+  icases HP_rc with (HP_unb | HP_mut | HP_leak)
+  · icases HP_unb with >⟨%_, %hv_x, %_, %_, _, _, Hm_rc, Hrd_map, _⟩
+    iexfalso
+    iapply (hrefute_unb hv_x) $$ HP_tok HrdReg Hm_rc Hrd_map
+  · icases HP_mut with >⟨%hv_m, %rmid_m, %q_m, Hff, Hm_rc, Hrd_map, Hpk_m, Hof_m, Horc_m⟩
+    imod _root_.Iris.CancelableInvariant.acc hsub_f $$ Hcf Hof with ⟨HP_f, Hof, Hclose_f⟩
+    iunfold LLBC.Iris.P_pcell at HP_f
+    icases HP_f with (>⟨%vs_f, %q_f, %_, Ha_f, Haf, Hpk_f⟩ | >⟨%_, Haf_none, -, -⟩)
+    · icases LLBC.Iris.pcellAuth_frag_agree $$ Haf Hff with %heq_f
+      injection heq_f with heq_f'
+      subst heq_f'
+      irevert Ha_f
+      rw [(PL.Iris.pointsToSlice_singleton a_rc (.own 1) (PL.Cell.lit (PL.Lit.int (-1)))).to_eq]
+      iintro Ha_f
+      imodintro
+      iapply (PL.Iris.twp_cas_ne (by decide)) $$ Ha_f
+      iintro Ha_f
+      irevert Ha_f
+      rw [← (PL.Iris.pointsToSlice_singleton a_rc (.own 1) (PL.Cell.lit (PL.Lit.int (-1)))).to_eq]
+      iintro Ha_f
+      imod Hclose_f $$ [Ha_f Haf Hpk_f] with -
+      · unfold LLBC.Iris.P_pcell; ileft
+        iexists [PL.Cell.lit (PL.Lit.int (-1))], q_f
+        isplitl []; · ipureintro; rfl
+        iframe Ha_f Haf Hpk_f
+      imod Hclose_rc $$ [Hff Hm_rc Hrd_map Hpk_m Hof_m Horc_m] with -
+      · unfold P_refcell3; iright; ileft
+        iexists hv_m, rmid_m, q_m
+        iframe Hff Hm_rc Hrd_map Hpk_m Hof_m Horc_m
+      imodintro
+      iright
+      isplitl []; · ipureintro; rfl
+      iframe Hof Horc HP_tok
+    · icases LLBC.Iris.pcellAuth_frag_agree $$ Haf_none Hff with %habs
+      cases habs
+  · icases HP_leak with >⟨%v_l, %hv_l, %rmid_l, %q_l, %hplain_l, Hff, HI_l, Hm_rc, Hrd_map, Hrm_l, Hpk_l⟩
+    imod _root_.Iris.CancelableInvariant.acc hsub_f $$ Hcf Hof with ⟨HP_f, Hof, Hclose_f⟩
+    iunfold LLBC.Iris.P_pcell at HP_f
+    icases HP_f with (>⟨%vs_f, %q_f, %_, Ha_f, Haf, Hpk_f⟩ | >⟨%_, Haf_none, -, -⟩)
+    · icases LLBC.Iris.pcellAuth_frag_agree $$ Haf Hff with %heq_f
+      injection heq_f with heq_f'
+      subst heq_f'
+      irevert Ha_f
+      rw [(PL.Iris.pointsToSlice_singleton a_rc (.own 1) (PL.Cell.lit (PL.Lit.int (-1)))).to_eq]
+      iintro Ha_f
+      imodintro
+      iapply (PL.Iris.twp_cas_ne (by decide)) $$ Ha_f
+      iintro Ha_f
+      irevert Ha_f
+      rw [← (PL.Iris.pointsToSlice_singleton a_rc (.own 1) (PL.Cell.lit (PL.Lit.int (-1)))).to_eq]
+      iintro Ha_f
+      imod Hclose_f $$ [Ha_f Haf Hpk_f] with -
+      · unfold LLBC.Iris.P_pcell; ileft
+        iexists [PL.Cell.lit (PL.Lit.int (-1))], q_f
+        isplitl []; · ipureintro; rfl
+        iframe Ha_f Haf Hpk_f
+      imod Hclose_rc $$ [Hff HI_l Hm_rc Hrd_map Hrm_l Hpk_l] with -
+      · unfold P_refcell3; iright; iright
+        iexists v_l, hv_l, rmid_l, q_l
+        isplitl []; · ipureintro; exact hplain_l
+        iframe Hff HI_l Hm_rc Hrd_map Hrm_l Hpk_l
+      imodintro
+      iright
+      isplitl []; · ipureintro; rfl
+      iframe Hof Horc HP_tok
+    · icases LLBC.Iris.pcellAuth_frag_agree $$ Haf_none Hff with %habs
+      cases habs
+
 
 theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] [RefMutGpreS GF]
@@ -602,24 +749,209 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       LLBCSharp.Ty.hasNonStaticMutBorrows,
       LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, LLBC.AdtSpec.model,
       LLBC.ModelTy.LeanTy, refMutSpec, refCellSpec, hm_any, LLBCSharp.eraseTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [refcell3BorrowMutCore]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
-  imod (wpWith_refcell3_unpack hm'
+  imod (wpWithFail_refcell3_unpack hm'
       "mut_enter" [.adt "RefCell" (.nat x)] (.optData (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)) _
-      { Idx := DataVal,
-        Pre := fun hv => iprop(⌜eraseTyData (toSymbolicTy τ) = eraseTyData (toSymbolicTy τ) ∧
-            DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗
-            refCell3Model x (1 : _root_.Iris.Qp).half (hv, 0)),
-        Post := fun hv res =>
-          match res with
-          | none => iprop(False)
-          | some z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝) }
+      { Idx := RefCell3MutEnterIdx,
+        Pre := fun
+          | .idle hv => iprop(⌜eraseTyData (toSymbolicTy τ) = eraseTyData (toSymbolicTy τ) ∧
+              DataValHasTy hv (eraseTyData (toSymbolicTy τ))⌝ ∗
+              refCell3Model x (1 : _root_.Iris.Qp).half (hv, 0))
+          | .activeModel hv flag => iprop(⌜flag ≠ 0⌝ ∗
+              refCell3Model x (1 : _root_.Iris.Qp).half (hv, flag))
+          | .activeGuard rmid => refMutGuardCinvTok τ γt x rmid,
+        Post := fun
+          | .idle hv, res =>
+            match res with
+            | none => iprop(False)
+            | some z => iprop(⌜toDataValD (eraseTyData (toSymbolicTy τ)) z = hv⌝)
+          | .activeModel hv flag, res =>
+            match res with
+            | none => refCell3Model x (1 : _root_.Iris.Qp).half (hv, flag)
+            | some _ => iprop(False)
+          | .activeGuard rmid, res =>
+            match res with
+            | none => refMutGuardCinvTok τ γt x rmid
+            | some _ => iprop(False) }
       (by
         simp [refCell3MagicSpec]
-        exact funext fun _ => funext fun r => by cases r <;> rfl))
-      $$ Hwp with ⟨%hv_orig, ⟨%_, Hm_in⟩, Hpost_me⟩
+        exact ⟨funext fun idx => by cases idx <;> rfl,
+          funext fun idx => funext fun r => by cases idx <;> cases r <;> rfl⟩))
+      $$ Hwp with ⟨%idx_me, Hpre_me, Hpost_me⟩
+  have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
+  have hno_ns_stub :
+      (refcellBorrowMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false := by
+    simp [refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+      LLBCSharp.Ty.hasNonStaticMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
+      LLBC.TyList.hasMutBorrowsIn, refMutSpec, refCellSpec, hm_any]
+  have hfail_branch :
+      ∀ (P_tok : IProp GF)
+        (_hrefute : ∀ hv_x,
+          ⊢@{IProp GF}
+            P_tok -∗
+            refCellRdReg rcid_x γ_rd -∗
+            refCell3Model rcid_x (1 : _root_.Iris.Qp).half (hv_x, 0) -∗
+            (γ_rd ↪●MAP (∅ : GhostKit.NatMapF (_root_.Iris.Qp × LLBC.Val))) -∗
+            False),
+        ⊢@{IProp GF}
+          (ℓ_pl ↦addr a_rc) -∗
+          refCellRdReg rcid_x γ_rd -∗
+          _root_.Iris.CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_f) γ_sh_f
+            (LLBC.Iris.P_pcell a_rc .int cid_f γ_sh_f) -∗
+          _root_.Iris.CancelableInvariant.cinv (LLBC.Iris.pcellN .@ cid_v) γ_sh_v
+            (LLBC.Iris.P_pcell (a_rc.shift 1) τ cid_v γ_sh_v) -∗
+          _root_.Iris.CancelableInvariant.cinv ((LLBC.Iris.libSyncN .@ (0 : Nat)) .@ rcid_x) γ_rc
+            (P_refcell3 τ (LLBC.Iris.evalTySem lp.adtEnv τ) γt rcid_x γ_rd γ_pk γ_sh_f γ_rc cid_f cid_v) -∗
+          P_tok -∗
+          (P_tok -∗ |={E}=> i.Ψ_itree (.inr [])) -∗
+          _root_.Iris.CancelableInvariant.own γ_sh_f q -∗
+          _root_.Iris.CancelableInvariant.own γ_sh_v q -∗
+          _root_.Iris.CancelableInvariant.own γ_rc q -∗
+          ((ℓ_pl ↦shr[γt]{q} Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in) -∗
+            LLBCSharp.IrisWP.shrLoanTokFrac γt ℓ_pl F_in.toShrFrac
+              (Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in)) -∗
+          (retBlock ↦sz (refcell3BorrowMutExternOf τ hnb name).plDecl.retSz) -∗
+          (⟨retBlock, 0⟩ ↦slice List.replicate (refcell3BorrowMutExternOf τ hnb name).plDecl.retSz .bot) -∗
+          (b_r ↦sz 1) -∗
+          (⟨b_r, 0⟩ ↦slice [.ptr a_rc]) -∗
+          PL.Iris.ownBlocks ([b_ok].zip
+            ((refcell3BorrowMutExternOf τ hnb name).plDecl.locals.map fun p => List.replicate p.2 .bot)) -∗
+          |={E}=> LLBC.Iris.LWP γt
+            (PL.Iris.Expr.callWrap [b_r, b_ok] retBlock
+              (refcell3BorrowMutExternOf τ hnb name).plDecl.retSz
+              (PL.Iris.toRuntimeStmt calleeEnv (refcell3BorrowMutExternOf τ hnb name).plDecl.body))
+            st E (funSpecPost γt E i) := by
+    intro P_tok hrefute
+    iintro #Haddr' #HrdReg' #Hcf' #Hcv' #Hrc' HP_tok Hpost_none Hof Hov Horc Hrest Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc_blk
+    imodintro
+    iapply LLBC.Iris.lwp_of_wp
+    iapply _root_.Iris.wp_fupd
+    irevert Hret_sz Hret_sl Hloc_blk
+    dsimp only [refcell3BorrowMutExternOf, ExternFun.ofFnLean, refcellBorrowMutPLDeclOf,
+      List.replicate, List.map, List.zip, List.zipWith]
+    iintro Hret_sz Hret_sl Hloc_blk
+    irevert Hloc_blk
+    rw [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+    iintro ⟨Hbok_sz, Hbok_sl, _⟩
+    iapply (wp_refcell_borrow_mut_pl_body_either (st := st) (E := E) (a_rc := a_rc)
+        (P_ok := iprop(False))
+        (P_fail := iprop(_root_.Iris.CancelableInvariant.own γ_sh_f q ∗
+          _root_.Iris.CancelableInvariant.own γ_rc q ∗ P_tok))
+        (Φ := fun rv => iprop(|={E}=> funSpecPost γt E i rv)) hr hok hret)
+      $$ Hret_sz Hret_sl [Hbr_sz Hbr_sl Hbok_sz Hbok_sl] [Hof Horc HP_tok]
+    · rw [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+      iframe Hbr_sz Hbr_sl Hbok_sz Hbok_sl
+    · iapply (refcell3_cas_fail_step hsub τ (LLBC.Iris.evalTySem lp.adtEnv τ) γt rcid_x
+        γ_rd γ_pk γ_sh_f γ_rc a_rc cid_f cid_v q P_tok hrefute) $$
+        HrdReg' Hcf' Hrc' Hof Horc HP_tok
+    · iintro !>
+      isplit
+      · iintro Hfalse; iexfalso; iexact Hfalse
+      · iintro ⟨Hof_f, Horc_f, HP_tok_f⟩
+        imod Hpost_none $$ HP_tok_f with HΨ_unw
+        have hno_mut_stub :
+            (refcell3BorrowMutExternOf τ hnb name).sig.toSymbolicStub.hasMutSignature = Bool.false := by
+          simp [refcell3BorrowMutExternOf, ExternFun.ofFnLean, refcellBorrowMutSigOf,
+            LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+            LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+            LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, refMutSpec, refCellSpec, hm_any]
+        have hno_mut_sig : i.fd.hasMutSignature = Bool.false := by rwa [hi_fd]
+        have hproj_sig : i.fd.hasProjSig = Bool.true := by
+          rw [hi_fd]
+          simp [refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,
+            LLBCSharp.Ty.hasProjTy, toSymbolicTy, refMutSpec]
+          left; left; intro h; cases h
+        have hreg0 : i.fd.regions = [0] := by rw [hi_fd]; rfl
+        have harg_llbc : i.arg_llbcs = [Val.borrowShr ℓ_pl] := by assumption
+        have hshr_args : i.shrArgs =
+            [(0, ℓ_pl, F_in, Val.adtShr (refCellSpec τ) (ModelVal.nat rcid_x) shrAux_in)] := by
+          assumption
+        ihave Hshr_full :
+            LLBC.Iris.shrValCells γt q a_rc (Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in) $$
+              [Hof_f Hov Horc_f]
+        · dsimp only [LLBC.Iris.shrValCells]
+          erw [hadt.1 τ]
+          unfold refCell3SemAdtEntry refCell3AdtShr
+          iexists rcid_x, γ_rd, γ_pk, γ_sh_f, γ_sh_v, γ_rc, cid_f, cid_v
+          isplitl []; · ipureintro; exact ⟨rfl, hshr_aux, hsend_I⟩
+          iframe HrdReg' Hcf' Hof_f Hcv' Hov Hrc' Horc_f
+        ihave Hshr_tok :
+            (ℓ_pl ↦shr[γt]{q} Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in) $$ [Hshr_full]
+        · unfold LLBC.Iris.shrLoanTok
+          iexists a_rc; iframe Haddr' Hshr_full
+        ihave Htok_in :
+            LLBCSharp.IrisWP.shrLoanTokFrac γt ℓ_pl F_in.toShrFrac
+              (Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in) $$ [Hrest Hshr_tok]
+        · iapply Hrest; iexact Hshr_tok
+        ihave Hbag_out :
+            LLBCSharp.IrisWP.rawShrTokBag γt
+              [(ℓ_pl, F_in.toShrFrac, Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in)] $$ [Htok_in]
+        · unfold LLBCSharp.IrisWP.rawShrTokBag LLBCSharp.IrisWP.rawShrTok
+          isplitr []
+          · iexists a_rc; iframe Htok_in Haddr'
+          · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
+        imodintro
+        iapply (UnsafeAutomation.extern_post_panic_proj_single hreg0 hno_mut_sig hproj_sig)
+          $$ [HΨ_unw] [Hbag_out]
+        · imodintro; iexact HΨ_unw
+        · rw [hi_fd, harg_llbc, hshr_args]
+          dsimp only [refcell3BorrowMutExternOf, ExternFun.ofFnLean,
+            refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+            LLBC.FunSig.emitBack,
+            LLBCSharp.IrisWP.llbcBorrowsOutListAt, LLBCSharp.IrisWP.llbcBorrowsOutAt,
+            LLBCSharp.IrisWP.llbcMutProjSlotsAt, LLBCSharp.IrisWP.adtShrSlotsAt,
+            LLBCSharp.IrisWP.shrTokAt,
+            List.flatMap, List.flatten, List.append, List.zip, List.zipWith, List.map,
+            List.filter, Bool.not]
+          simp only [beq_self_eq_true, List.map_cons, List.map_nil, List.nil_append]
+          iapply (UnsafeAutomation.concreteAbsInterpProjG_shr_single (Eff := SpecE) (γt := γt) (E := E) (r := 0)
+            (shrIn := [])
+            (shrOut := [(ℓ_pl, F_in.toShrFrac, Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in)])
+            (LLBCSharp.IrisWP.rawShrTokBag γt
+              [(ℓ_pl, F_in.toShrFrac, Val.adtShr (refCellSpec τ) (.nat rcid_x) shrAux_in)])
+            (by iintro ⟨Hbag, _⟩; imodintro; iexact Hbag)) $$ Hbag_out
+  cases idx_me with
+  | activeModel hv_orig flag =>
+    icases Hpre_me with ⟨%hflag_ne, Hm_in⟩
+    iapply (hfail_branch (refCell3Model rcid_x (1 : _root_.Iris.Qp).half (hv_orig, flag))
+      (fun hv_x => by
+        iintro Hm1 _ Hm0 _
+        icases refCell3Model_agree $$ Hm1 Hm0 with %heq
+        injection heq with _ hfl
+        exact False.elim (hflag_ne hfl)))
+      $$ Haddr HrdReg Hcf Hcv Hrc Hm_in [Hpost_me] Hof Hov Horc Hrest Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc_blk
+    iintro Hm_in
+    imod Hpost_me $$ %none Hm_in with Hpost_n
+    irevert Hpost_n
+    dsimp only [ExternFun.fnLeanFailPost, refcell3BorrowMutExternOf, ExternFun.ofFnLean]
+    rw [wpWithFail_unwind]
+    simp only [hno_ns_stub, Bool.false_eq_true, ↓reduceIte]
+    iintro Hpost_n; iexact Hpost_n
+  | activeGuard rmid =>
+    iapply (hfail_branch (refMutGuardCinvTok τ γt rcid_x rmid)
+      (fun _ => by
+        iintro Htok HrdReg0 _ Hmap_e
+        icases unpack_refMutGuardCinvTok $$ Htok with
+          ⟨%_, %_, %_, %γ_rd', %_, %_, %_, %_, %_, -, #HrdReg', Hrm_frag', -, -, -⟩
+        icases refCellRdReg_agree $$ HrdReg0 HrdReg' with %hγ_eq
+        subst hγ_eq
+        icases _root_.Iris.ghost_map_lookup $$ Hmap_e Hrm_frag' with %hlook
+        rw [_root_.Iris.Std.LawfulPartialMap.get?_empty (M := GhostKit.NatMapF)] at hlook
+        cases hlook))
+      $$ Haddr HrdReg Hcf Hcv Hrc Hpre_me [Hpost_me] Hof Hov Horc Hrest Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc_blk
+    iintro Htok
+    imod Hpost_me $$ %none Htok with Hpost_n
+    irevert Hpost_n
+    dsimp only [ExternFun.fnLeanFailPost, refcell3BorrowMutExternOf, ExternFun.ofFnLean]
+    rw [wpWithFail_unwind]
+    simp only [hno_ns_stub, Bool.false_eq_true, ↓reduceIte]
+    iintro Hpost_n; iexact Hpost_n
+  | idle hv_orig =>
+  icases Hpre_me with ⟨%_, Hm_in⟩
   imodintro
   iapply LLBC.Iris.lwp_of_wp
   iapply _root_.Iris.wp_fupd
@@ -666,7 +998,7 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hv_eq : toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z_out) = hv_orig := by
       rw [toDataVal_dataToEraseTy, hz_out]
     irevert Hwp_new; rw [hv_eq]; iintro Hwp_new
-    imod (wpWith_refmut_unpack hm'
+    imod (wpWithFail_refmut_unpack hm'
         "new" [.adt "RefCell" (.nat rcid_x), hv_orig] (.data (.adt "RefMut" (.prod .nat .nat)))
         (some (1, .bot τ)) _
         { Idx := Unit,
@@ -868,13 +1200,13 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
         · iframe Hreg Hcv Hrc HrdReg Hcf Haddr Hrest Hproj_in
         imodintro; isplitl [Hbag]; · iexact Hbag
         · unfold LLBCSharp.IrisWP.concreteProjShr; ipureintro; trivial
-      · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u ⟨_, _, _, Hproj_in⟩
+      · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u ⟨_, _, _, Hproj_in⟩
         have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
         subst hnil
         irevert Hwp_u
         dsimp only [LLBCSharp.IrisWP.unitBackITree]
-        unfold wpMWith
-        rw [wpWith_ret]
+        unfold wpMWithFail
+        rw [wpWithFail_ret]
         iintro Hfupd_Ψ
         imod Hfupd_Ψ with HΨ_u
         imod hrecover $$ [Hreg Hcv Hrc HrdReg Hcf Haddr Hrest Hproj_in] with Hbag
@@ -1273,13 +1605,14 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         LLBCSharp.EraseReturnNested (E := SpecE) (refmutDerefMutSigOf τ name).toSymbolicStub :=
       (eraseReturnNested_refmutDerefMut (E := SpecE) hmut_sig hreg10 hi_1 hi_0
         hin1 hout1 hpin0 hpout0 hmin0 hmout0).symm
-    unfold wpMWith
-    rw [wpWith_bind_eq]
-    erw [wpWith_cast_ret _ hret_eq]
+    simp only [hmut_sig, ↓reduceIte]
+    unfold wpMWithFail
+    rw [wpWithFail_bind_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [refmutDerefMutCore]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
-    imod (wpWith_refmut_unpack hm'
+    imod (wpWithFail_refmut_unpack hm'
         "mut_enter" [.adt "RefMut" (.prod (.nat x.1) (.nat x.2))]
         (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)) _
         { Idx := LLBCSharp.DataVal,
@@ -1295,9 +1628,9 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     ispecialize Hpost_enter $$ %z_cur []
     · ipureintro; exact hz_cur
     imod Hpost_enter with Hwp_ret
-    irevert Hwp_ret; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hwp_ret; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with Hwp_ret2
-    irevert Hwp_ret2; rw [wpWith_ret]; iintro HΨ
+    irevert Hwp_ret2; rw [wpWithFail_ret]; iintro HΨ
     imodintro
     iapply LLBC.Iris.lwp_of_wp
     iapply _root_.Iris.wp_fupd
@@ -1438,7 +1771,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         unfold LLBCSharp.IrisWP.ConcreteAbsInterpOuterNestedG
         isplit
         · iintro %hfalse; cases hfalse
-        · iintro %loanHVs %nestedIns %Φ_panic %Ψ %hlen_lh Hwp_b Hmut_in _ _ _
+        · iintro %loanHVs %nestedIns %Φ_fail %Ψ %hlen_lh Hwp_b Hmut_in _ _ _
           obtain ⟨hv_new, rfl⟩ := UnsafeAutomation.list_exists_1_of_len_eq (by simpa using hlen_lh)
           have hnot_nest : LLBCSharp.IrisWP.isNestedMutSlot (toSymbolicTy τ) = Bool.false := by
             simp [LLBCSharp.IrisWP.isNestedMutSlot, hnb]
@@ -1465,10 +1798,10 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
               rw [ITree.bind_assoc]
               congr 1; funext _; rw [ITree.bind_ret]; rfl
             irevert Hwp_b
-            unfold wpMWith
-            rw [hb1, wpWith_bind_eq]
+            unfold wpMWithFail
+            rw [hb1, wpWithFail_bind_eq]
             iintro Hwp_b
-            imod (wpWith_refmut_unpack hm'
+            imod (wpWithFail_refmut_unpack hm'
                 "mut_exit" [.adt "RefMut" (.prod (.nat x.1) (.nat x.2)), hv_new]
                 (.data .unit) none _
                 { Idx := Unit,
@@ -1479,7 +1812,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
               Hrm_mod Hrm_cli with ⟨Hrm_mod', Hrm_cli'⟩
             ispecialize Hpost_exit $$ %() Hrm_cli'
             imod Hpost_exit with Hwp_ret_b
-            irevert Hwp_ret_b; rw [wpWith_ret]; iintro Hfupd_Ψ
+            irevert Hwp_ret_b; rw [wpWithFail_ret]; iintro Hfupd_Ψ
             imod Hfupd_Ψ with HΨ_b
             iunfold LLBC.Iris.mutLoanTok at Hmut_new
             icases Hmut_new with ⟨%a_v, #Haddr_v, Hcells_v⟩
@@ -1613,7 +1946,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           unfold LLBCSharp.IrisWP.ConcreteAbsInterpPipeG
           isplit
           · iintro %hfalse; cases hfalse
-          · iintro %pipeIns %Φ_panic %Ψ %hlen_p Hwp_p Hpin Hchild _Hchild_shr
+          · iintro %pipeIns %Φ_fail %Ψ %hlen_p Hwp_p Hpin Hchild _Hchild_shr
             have hlen_p0 : pipeIns.length = 0 := by
               simpa [LLBCSharp.giveBackDataTy?, LLBCSharp.combineAdtBackTys,
                 LLBCSharp.giveBackDataTyList?, LLBCSharp.combinePairBackTy,
@@ -1626,8 +1959,8 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
                 LLBCSharp.wrapBackClosure_toDataTupleD]
               exact ITree.bind_ret () _
             irevert Hwp_p
-            unfold wpMWith
-            rw [hb_pipe, wpWith_ret]
+            unfold wpMWithFail
+            rw [hb_pipe, wpWithFail_ret]
             iintro Hfupd_Ψ
             imod Hfupd_Ψ with HΨ_p
             irevert Hpin
@@ -1716,7 +2049,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           unfold LLBCSharp.IrisWP.ConcreteAbsInterpMainNestedG
           isplit
           · iintro %hfalse; cases hfalse
-          · iintro %mainIns %Φ_panic %Ψ %hlen_m Hwp_m _ _ Hrem _Hrem_shr _ _
+          · iintro %mainIns %Φ_fail %Ψ %hlen_m Hwp_m _ _ Hrem _Hrem_shr _ _
             have hnil_m : mainIns = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_m)
             subst hnil_m
             have hb_main : v_back0_main [] = ITree.ret [] := by
@@ -1725,8 +2058,8 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
                 LLBCSharp.wrapBackClosure_toDataTupleD]
               exact ITree.bind_ret () _
             irevert Hwp_m
-            unfold wpMWith
-            rw [hb_main, wpWith_ret]
+            unfold wpMWithFail
+            rw [hb_main, wpWithFail_ret]
             iintro Hfupd_Ψ
             imod Hfupd_Ψ with HΨ_m
             imodintro
@@ -2023,11 +2356,11 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         LLBCSharp.Ty.hasNonStaticMutBorrows,
         LLBC.AdtSpec.hasMutBorrowsIn, LLBC.TyList.hasMutBorrowsIn, refMutSpec, hm_any,
         LLBCSharp.eraseTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [refmutDropCore]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
-    imod (wpWith_refmut_unpack hm'
+    imod (wpWithFail_refmut_unpack hm'
         "drop" [.adt "RefMut" (.prod (.nat x.1) (.nat x.2))]
         (.data (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)) _
         { Idx := LLBCSharp.DataVal,
@@ -2053,7 +2386,7 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     irevert Hwp_exit
     rw [toDataVal_dataToEraseTy, hz_cur]
     iintro Hwp_exit
-    imod (wpWith_refcell3_unpack hm'
+    imod (wpWithFail_refcell3_unpack hm'
         "mut_exit" [.adt "RefCell" (.nat x.1), hv_cur]
         (.data .unit) (some (1, .bot τ)) _
         { Idx := Unit,
@@ -2187,13 +2520,13 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         imodintro
         isplitl [Hbag]; · iexact Hbag
         · iapply hproj_emit; iframe Hreg Hof_full Hov_full Horc_full
-      · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp_u _
+      · iintro %loanHVs %Φ_fail %Ψ %hlen_lh Hwp_u _
         have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen_lh)
         subst hnil
         irevert Hwp_u
         dsimp only [LLBCSharp.IrisWP.unitBackITree]
-        unfold wpMWith
-        rw [wpWith_ret]
+        unfold wpMWithFail
+        rw [wpWithFail_ret]
         iintro Hfupd_Ψ
         imod Hfupd_Ψ with HΨ_u
         imodintro

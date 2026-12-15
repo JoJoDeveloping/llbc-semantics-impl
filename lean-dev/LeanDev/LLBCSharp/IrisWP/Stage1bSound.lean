@@ -7,6 +7,8 @@ import LeanDev.LLBCSharp.IrisWP.EvalAssignNestedLift2
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallFinal
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallMkNested
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallFront
+import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallPanic
+import LeanDev.LLBCSharp.IrisWP.StmtSoundDagCallPanic
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedExpandSum
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
 
@@ -444,7 +446,7 @@ theorem funSpecPreBody_to_nested {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset
     funSpecPreBody γt E fnEnv i ⊢
       funSpecPreBodyNested γt E fnEnv
         ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
-          i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩ := by
+          i.hlen_pls, i.Φ_fail, i.Ψ_itree⟩ := by
   unfold funSpecPreBody funSpecPreBodyNested
   simp only [hflat, ↓reduceIte]
   iintro ⟨%f_sem, %⟨hfn, hl1, hl2, htm, hshr⟩, Hargs, Hraw, Hwp⟩
@@ -488,6 +490,13 @@ theorem stage1b_stmt_hooks {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBC
   callDagSound := stmt_callSymbolic_dag_sound GF Eff prog
     (fun fn fd hf => ⟨(hprog_wf fn fd hf).2.1,
       fun hne τ hτ => List.all_eq_true.mp ((hprog_wf fn fd hf).2.2.2.2.2 hne) τ hτ⟩)
+  callWithPanic := stmt_callSymbolicNestedWithPanic_sound GF Eff prog
+    (fun fn fd hf =>
+      let ⟨h1, h2, h3, h4, h5, _⟩ := hprog_wf fn fd hf
+      ⟨h1, h2, h3, h4, h5⟩)
+  callDagWithPanic := stmt_callSymbolicDagWithPanic_sound GF Eff prog
+    (fun fn fd hf => ⟨(hprog_wf fn fd hf).2.1,
+      fun hne τ hτ => List.all_eq_true.mp ((hprog_wf fn fd hf).2.2.2.2.2 hne) τ hτ⟩)
   expandSum := expandSymSum_nested_sound (GF := GF) (Eff := Eff)
     (fun _ hctx ℓ₁ k₁ hk₁ => hctx.loanChildSlot_isChildOut ℓ₁ k₁ hk₁)
 
@@ -512,13 +521,13 @@ theorem stage1b_stmt_inv {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS
     (S_ext := S_ext) (S_sym_ext := S_sym_ext) hsub hregs henv
     (stage1b_stmt_hooks GF Eff prog hprog_wf) heval
   unfold StmtNestedInvGoal
-  iintro #Hspecs %ρ %Φ_panic %Ψ %hpre Hfr Hwp
+  iintro #Hspecs %ρ %Φ_fail %Ψ %hpre Hfr Hwp
   irevert Hstmt; unfold StmtGoalNested; iintro Hstmt
   rw [show (fun w => BranchNestedInvPost (fun ctx _ => UniversalNestedCtxWF ctx) γt E bMap qTargets
-      L_ext S_ext S_sym_ext S K Φ_panic Ψ w) =
+      L_ext S_ext S_sym_ext S K Φ_fail Ψ w) =
     (fun w => BranchPostNested UniversalNestedCtxWF γt E bMap qTargets
-      L_ext S_ext S_sym_ext S K Φ_panic Ψ w) from rfl]
-  iapply Hstmt $$ Hspecs %ρ %ctx %Φ_panic %Ψ %hpre Hfr Hwp
+      L_ext S_ext S_sym_ext S K Φ_fail Ψ w) from rfl]
+  iapply Hstmt $$ Hspecs %ρ %ctx %Φ_fail %Ψ %hpre Hfr Hwp
 
 theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st : Iris.Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
@@ -602,7 +611,7 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
       arg_hvs := i.arg_hvs
       shrArgs := i.shrArgs
       hlen_pls := i.hlen_pls
-      Φ_panic := i.Φ_panic
+      Φ_fail := i.Φ_fail
       Ψ_itree := i.Ψ_itree }
   have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by
     obtain ⟨hnest, hwf, hself, hout⟩ := hflat_prog i.fnName i.fd i.hfd
@@ -616,7 +625,7 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
       obtain ⟨hnest, hwf, hself, hout⟩ := hflat_prog j.fnName j.fd j.hfd
       exact isStage1aFlatSig_of_nestedInnerRegions_nil hnest hwf hself hout
     let j₀ : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog_sym :=
-      ⟨j.fnName, j.fd, j.hfd, j.arg_pls, j.arg_llbcs, j.arg_hvs, j.shrArgs, j.hlen_pls, j.Φ_panic, j.Ψ_itree⟩
+      ⟨j.fnName, j.fd, j.hfd, j.arg_pls, j.arg_llbcs, j.arg_hvs, j.shrArgs, j.hlen_pls, j.Φ_fail, j.Ψ_itree⟩
     have hpre_eq := funSpecPreNested_eq_funSpecPre γt E fnEnv j hflat_j
     have hpost_eq := funSpecPostNested_eq_funSpecPost γt E j hflat_j
     irevert Hpre_j; rw [hpre_eq]; iintro Hpre_j

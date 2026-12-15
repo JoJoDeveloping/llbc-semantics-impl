@@ -681,7 +681,7 @@ theorem ToAbsITree_exec {E : Effect} {R : Type}
 
 theorem ToAbsITree_exec_var {E : Effect} {R : Type} {key : VarKey} {v : Val}
     {As : List RegionAbs} {k k_out : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal}
-    (ht : ToAbsITree (fun ρ => match ρ.getVar key with | some dv => ITree.ret dv | none => ITree.panic)
+    (ht : ToAbsITree (fun ρ => match ρ.getVar key with | some dv => ITree.ret dv | none => ITree.ub)
       v As k k_out)
     (hvar : ρ.getVar key = some dv_u) (hag : ValLiveAgreeData v dv_u dv_u) :
     ∃ ρ' : SemEnv E,
@@ -948,7 +948,7 @@ theorem synthesizeToAbsWithBorrowsITree_eq {E : Effect} {R : Type}
           | none => none
         match collectHelperOutTable regVals v τ with
         | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
-        | none => ITree.panic) := by
+        | none => ITree.ub) := by
   simp only [synthesizeToAbsWithBorrowsITree, hf, ITree.bind_ret]
   rfl
 
@@ -967,11 +967,17 @@ section IrisWPRules
 
 open Iris
 
+theorem wpWithFail_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {t₁ t₂ : ITree (BaseE ⊕ₑ E) R} (h : t₁ = t₂) (Φ : R → IProp GF) :
+    wpWithFail MSpecs M Φ_fail t₁ Φ = wpWithFail MSpecs M Φ_fail t₂ Φ := by
+  subst h; rfl
+
 theorem wpWith_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
     {t₁ t₂ : ITree (BaseE ⊕ₑ E) R} (h : t₁ = t₂) (Φ : R → IProp GF) :
-    wpWith MSpecs M Φ_panic t₁ Φ = wpWith MSpecs M Φ_panic t₂ Φ := by
-  subst h; rfl
+    wpWith MSpecs M Φ_panic t₁ Φ = wpWith MSpecs M Φ_panic t₂ Φ :=
+  wpWithFail_eval_ret MSpecs M (.unwindOnly Φ_panic) h Φ
 
 theorem wp_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
@@ -979,12 +985,19 @@ theorem wp_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     wp MSpecs M t₁ Φ = wp MSpecs M t₂ Φ := by
   subst h; rfl
 
+theorem wpWithFail_bind_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R S : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {t : ITree (BaseE ⊕ₑ E) R} {r : R} (ht : t = ITree.ret r)
+    (k : R → ITree (BaseE ⊕ₑ E) S) (Φ : S → IProp GF) :
+    wpWithFail MSpecs M Φ_fail (t.bind k) Φ = wpWithFail MSpecs M Φ_fail (k r) Φ := by
+  rw [ht, ITree.bind_ret]
+
 theorem wpWith_bind_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R S : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
     {t : ITree (BaseE ⊕ₑ E) R} {r : R} (ht : t = ITree.ret r)
     (k : R → ITree (BaseE ⊕ₑ E) S) (Φ : S → IProp GF) :
-    wpWith MSpecs M Φ_panic (t.bind k) Φ = wpWith MSpecs M Φ_panic (k r) Φ := by
-  rw [ht, ITree.bind_ret]
+    wpWith MSpecs M Φ_panic (t.bind k) Φ = wpWith MSpecs M Φ_panic (k r) Φ :=
+  wpWithFail_bind_eval_ret MSpecs M (.unwindOnly Φ_panic) ht k Φ
 
 theorem wp_bind_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R S : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
@@ -993,13 +1006,29 @@ theorem wp_bind_eval_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF
     wp MSpecs M (t.bind k) Φ = wp MSpecs M (k r) Φ := by
   rw [ht, ITree.bind_ret]
 
+theorem wpWithFail_evalHoleITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {h : Hole} {f : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {ρ : SemEnv E} {dv : DataVal}
+    (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
+    (hf : evalHoleITree (E := E) h = some f) (he : evalHolePrevData? ρ.vars h = some dv) :
+    wpWithFail MSpecs M Φ_fail ((f ρ).bind k) Φ = wpWithFail MSpecs M Φ_fail (k dv) Φ :=
+  wpWithFail_bind_eval_ret MSpecs M Φ_fail (evalHoleITree_eq_ret hf he) k Φ
+
 theorem wpWith_evalHoleITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
     {h : Hole} {f : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {ρ : SemEnv E} {dv : DataVal}
     (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
     (hf : evalHoleITree (E := E) h = some f) (he : evalHolePrevData? ρ.vars h = some dv) :
     wpWith MSpecs M Φ_panic ((f ρ).bind k) Φ = wpWith MSpecs M Φ_panic (k dv) Φ :=
-  wpWith_bind_eval_ret MSpecs M Φ_panic (evalHoleITree_eq_ret hf he) k Φ
+  wpWithFail_evalHoleITree MSpecs M (.unwindOnly Φ_panic) k Φ hf he
+
+theorem wpWithFail_holeToITreeState {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {Ω : State} {h : Hole} {f : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
+    {ρ : SemEnv E} {dv : DataVal} (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
+    (hf : holeToITreeState (E := E) Ω h = some f) (he : readHoleStateData? Ω ρ.vars h = some dv) :
+    wpWithFail MSpecs M Φ_fail ((f ρ).bind k) Φ = wpWithFail MSpecs M Φ_fail (k dv) Φ :=
+  wpWithFail_bind_eval_ret MSpecs M Φ_fail (holeToITreeState_eq_ret hf he) k Φ
 
 theorem wpWith_holeToITreeState {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1007,7 +1036,15 @@ theorem wpWith_holeToITreeState {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen
     {ρ : SemEnv E} {dv : DataVal} (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
     (hf : holeToITreeState (E := E) Ω h = some f) (he : readHoleStateData? Ω ρ.vars h = some dv) :
     wpWith MSpecs M Φ_panic ((f ρ).bind k) Φ = wpWith MSpecs M Φ_panic (k dv) Φ :=
-  wpWith_bind_eval_ret MSpecs M Φ_panic (holeToITreeState_eq_ret hf he) k Φ
+  wpWithFail_holeToITreeState MSpecs M (.unwindOnly Φ_panic) k Φ hf he
+
+theorem wpWithFail_translateValITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {Ω : State} {v : Val} {f : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
+    {ρ : SemEnv E} {dv : DataVal} (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
+    (ht : TranslateValITree (E := E) Ω v f) (he : EvalValDefaultData Ω ρ.vars v (some dv)) :
+    wpWithFail MSpecs M Φ_fail ((f ρ).bind k) Φ = wpWithFail MSpecs M Φ_fail (k dv) Φ :=
+  wpWithFail_bind_eval_ret MSpecs M Φ_fail (TranslateValITree_eq_ret ht he) k Φ
 
 theorem wpWith_translateValITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1015,7 +1052,18 @@ theorem wpWith_translateValITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_ge
     {ρ : SemEnv E} {dv : DataVal} (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
     (ht : TranslateValITree (E := E) Ω v f) (he : EvalValDefaultData Ω ρ.vars v (some dv)) :
     wpWith MSpecs M Φ_panic ((f ρ).bind k) Φ = wpWith MSpecs M Φ_panic (k dv) Φ :=
-  wpWith_bind_eval_ret MSpecs M Φ_panic (TranslateValITree_eq_ret ht he) k Φ
+  wpWithFail_translateValITree MSpecs M (.unwindOnly Φ_panic) k Φ ht he
+
+theorem wpWithFail_holeOrValITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {Ω : State} {h : Hole} {v : Val} {f : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
+    {ρ : SemEnv E} {dv : DataVal} (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
+    (hov : HoleOrValITree (E := E) Ω h v f)
+    (he : match holeToITreeState (E := E) Ω h with
+      | some _ => readHoleStateData? Ω ρ.vars h = some dv
+      | none => EvalValDefaultData Ω ρ.vars v (some dv)) :
+    wpWithFail MSpecs M Φ_fail ((f ρ).bind k) Φ = wpWithFail MSpecs M Φ_fail (k dv) Φ :=
+  wpWithFail_bind_eval_ret MSpecs M Φ_fail (HoleOrValITree_eq_ret hov he) k Φ
 
 theorem wpWith_holeOrValITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1026,7 +1074,20 @@ theorem wpWith_holeOrValITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen h
       | some _ => readHoleStateData? Ω ρ.vars h = some dv
       | none => EvalValDefaultData Ω ρ.vars v (some dv)) :
     wpWith MSpecs M Φ_panic ((f ρ).bind k) Φ = wpWith MSpecs M Φ_panic (k dv) Φ :=
-  wpWith_bind_eval_ret MSpecs M Φ_panic (HoleOrValITree_eq_ret hov he) k Φ
+  wpWithFail_holeOrValITree MSpecs M (.unwindOnly Φ_panic) k Φ hov he
+
+theorem wpWithFail_holeUpdateITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {h : Hole} {rhs : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {id_root id_root' : Ident}
+    {f_upd : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {ρ : SemEnv E} {dv_v dv_upd : DataVal}
+    (k : DataVal → ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF)
+    (hf : holeUpdateITree (E := E) h rhs = some (id_root, f_upd))
+    (hrhs : rhs ρ = ITree.ret dv_v)
+    (he : holeUpdateData? ρ.vars h dv_v = some (id_root', dv_upd)) :
+    id_root = id_root' ∧
+      wpWithFail MSpecs M Φ_fail ((f_upd ρ).bind k) Φ = wpWithFail MSpecs M Φ_fail (k dv_upd) Φ :=
+  let ⟨hid, hupd⟩ := holeUpdateITree_root_and_eq_ret hf hrhs he
+  ⟨hid, wpWithFail_bind_eval_ret MSpecs M Φ_fail hupd k Φ⟩
 
 theorem wpWith_holeUpdateITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1038,8 +1099,16 @@ theorem wpWith_holeUpdateITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen 
     (he : holeUpdateData? ρ.vars h dv_v = some (id_root', dv_upd)) :
     id_root = id_root' ∧
       wpWith MSpecs M Φ_panic ((f_upd ρ).bind k) Φ = wpWith MSpecs M Φ_panic (k dv_upd) Φ :=
-  let ⟨hid, hupd⟩ := holeUpdateITree_root_and_eq_ret hf hrhs he
-  ⟨hid, wpWith_bind_eval_ret MSpecs M Φ_panic hupd k Φ⟩
+  wpWithFail_holeUpdateITree MSpecs M (.unwindOnly Φ_panic) k Φ hf hrhs he
+
+theorem wpWithFail_bindValSymsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {v : Val} {m_val : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {k : ContITree E R}
+    {ρ : SemEnv E} {dv : DataVal} (Φ : R → IProp GF)
+    (hm : m_val ρ = ITree.ret dv) (hag : ValLiveAgreeData v dv dv) :
+    wpWithFail MSpecs M Φ_fail (bindValSymsITree v m_val k ρ) Φ =
+      wpWithFail MSpecs M Φ_fail (k (SemEnv.bindValSyms v dv ρ)) Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (bindValSymsITree_eq_semEnv hm hag) Φ
 
 theorem wpWith_bindValSymsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1048,7 +1117,22 @@ theorem wpWith_bindValSymsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen
     (hm : m_val ρ = ITree.ret dv) (hag : ValLiveAgreeData v dv dv) :
     wpWith MSpecs M Φ_panic (bindValSymsITree v m_val k ρ) Φ =
       wpWith MSpecs M Φ_panic (k (SemEnv.bindValSyms v dv ρ)) Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (bindValSymsITree_eq_semEnv hm hag) Φ
+  wpWithFail_bindValSymsITree MSpecs M (.unwindOnly Φ_panic) Φ hm hag
+
+theorem wpWithFail_toAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v : Val} {As : List RegionAbs}
+    {k k_out : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal} (Φ : R → IProp GF)
+    (ht : ToAbsITree m_u v As k k_out)
+    (hm : ∀ ρ_cur : SemEnv E, ρ_cur.vars = ρ.vars → m_u ρ_cur = ITree.ret dv_u)
+    (hag : ValLiveAgreeData v dv_u dv_u) :
+    ∃ ρ' : SemEnv E,
+      wpWithFail MSpecs M Φ_fail (k_out ρ) Φ = wpWithFail MSpecs M Φ_fail (k ρ') Φ ∧
+      ρ'.vars = ρ.vars ∧
+      (∀ a, a ∉ As.map RegionAbs.absId → ρ'.getBack a = ρ.getBack a) ∧
+      (∀ A ∈ As, (ρ'.getBack A.absId).isSome = Bool.true) := by
+  rcases ToAbsITree_exec ht hm hag with ⟨ρ', hk, hvars, hpres, hbacks⟩
+  exact ⟨ρ', wpWithFail_eval_ret MSpecs M Φ_fail hk Φ, hvars, hpres, hbacks⟩
 
 theorem wpWith_toAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1061,9 +1145,19 @@ theorem wpWith_toAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc G
       wpWith MSpecs M Φ_panic (k_out ρ) Φ = wpWith MSpecs M Φ_panic (k ρ') Φ ∧
       ρ'.vars = ρ.vars ∧
       (∀ a, a ∉ As.map RegionAbs.absId → ρ'.getBack a = ρ.getBack a) ∧
-      (∀ A ∈ As, (ρ'.getBack A.absId).isSome = Bool.true) := by
-  rcases ToAbsITree_exec ht hm hag with ⟨ρ', hk, hvars, hpres, hbacks⟩
-  exact ⟨ρ', wpWith_eval_ret MSpecs M Φ_panic hk Φ, hvars, hpres, hbacks⟩
+      (∀ A ∈ As, (ρ'.getBack A.absId).isSome = Bool.true) :=
+  wpWithFail_toAbsITree MSpecs M (.unwindOnly Φ_panic) Φ ht hm hag
+
+theorem wpWithFail_synthesizeToAbsSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {τ : Ty} {absId : AbsId}
+    {k : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal} (Φ : R → IProp GF)
+    (hm : m_u ρ = ITree.ret dv_u) :
+    wpWithFail MSpecs M Φ_fail (synthesizeToAbsSymBITree m_u τ absId k ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k (ρ.setBack absId fun _ =>
+          ITree.ret (τ.distinctRegions.filterMap (fun r => symGiveBackData? [r] τ dv_u)))) Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (synthesizeToAbsSymBITree_eq hm) Φ
 
 theorem wpWith_synthesizeToAbsSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1074,7 +1168,27 @@ theorem wpWith_synthesizeToAbsSymBITree {hlc : HasLC} {GF : BundledGFunctors} [I
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack absId fun _ =>
           ITree.ret (τ.distinctRegions.filterMap (fun r => symGiveBackData? [r] τ dv_u)))) Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (synthesizeToAbsSymBITree_eq hm) Φ
+  wpWithFail_synthesizeToAbsSymBITree MSpecs M (.unwindOnly Φ_panic) Φ hm
+
+theorem wpWithFail_synthesizeMergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    (A₀ A₁ A : RegionAbs) (k : ContITree E R) (ρ : SemEnv E) (Φ : R → IProp GF)
+    {back₁ back₀ : BackClosure E}
+    (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀) :
+    wpWithFail MSpecs M Φ_fail (synthesizeMergeAbsITree A₀ A₁ A k ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k (ρ.setBack A.absId fun inVals =>
+          let inTable := A.inSlotData.zip inVals
+          let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
+          (back₁ argsFor₁).bind fun outVals₁ =>
+            let outTable₁ := A₁.outSlotData.zip outVals₁
+            let argsFor₀ := A₀.inSlotData.map
+              (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
+            (back₀ argsFor₀).bind fun outVals₀ =>
+              let outTable₀ := A₀.outSlotData.zip outVals₀
+              ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
+        Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (synthesizeMergeAbsITree_eq A₀ A₁ A k ρ h₁ h₀) Φ
 
 theorem wpWith_synthesizeMergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1094,7 +1208,23 @@ theorem wpWith_synthesizeMergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [In
               let outTable₀ := A₀.outSlotData.zip outVals₀
               ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
         Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (synthesizeMergeAbsITree_eq A₀ A₁ A k ρ h₁ h₀) Φ
+  wpWithFail_synthesizeMergeAbsITree MSpecs M (.unwindOnly Φ_panic) A₀ A₁ A k ρ Φ h₁ h₀
+
+theorem wpWithFail_synthesizeAbsPermITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    (A : RegionAbs) (vals' : List Val) (k : ContITree E R) (ρ : SemEnv E) (Φ : R → IProp GF)
+    {backA : BackClosure E} (hA : ρ.getBack A.absId = some backA) :
+    let A' : RegionAbs := { A with vals := vals' }
+    wpWithFail MSpecs M Φ_fail (synthesizeAbsPermITree A vals' k ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k (ρ.setBack A.absId fun inVals' =>
+          let inTable' := A'.inSlotData.zip inVals'
+          let argsForA := A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length
+          (backA argsForA).bind fun outVals =>
+            let outTable := A.outSlotData.zip outVals
+            ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)))
+        Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (synthesizeAbsPermITree_eq A vals' k ρ hA) Φ
 
 theorem wpWith_synthesizeAbsPermITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1110,7 +1240,27 @@ theorem wpWith_synthesizeAbsPermITree {hlc : HasLC} {GF : BundledGFunctors} [Inv
             let outTable := A.outSlotData.zip outVals
             ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)))
         Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (synthesizeAbsPermITree_eq A vals' k ρ hA) Φ
+  wpWithFail_synthesizeAbsPermITree MSpecs M (.unwindOnly Φ_panic) A vals' k ρ Φ hA
+
+theorem wpWithFail_mergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {A₀ A₁ A : RegionAbs} {k k_out : ContITree E R} (hm : MergeAbsITree A₀ A₁ A k k_out)
+    {ρ : SemEnv E} (Φ : R → IProp GF) {back₁ back₀ : BackClosure E}
+    (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀) :
+    wpWithFail MSpecs M Φ_fail (k_out ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k (ρ.setBack A.absId fun inVals =>
+          let inTable := A.inSlotData.zip inVals
+          let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
+          (back₁ argsFor₁).bind fun outVals₁ =>
+            let outTable₁ := A₁.outSlotData.zip outVals₁
+            let argsFor₀ := A₀.inSlotData.map
+              (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
+            (back₀ argsFor₀).bind fun outVals₀ =>
+              let outTable₀ := A₀.outSlotData.zip outVals₀
+              ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
+        Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (MergeAbsITree_eq hm h₁ h₀) Φ
 
 theorem wpWith_mergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1130,7 +1280,26 @@ theorem wpWith_mergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hl
               let outTable₀ := A₀.outSlotData.zip outVals₀
               ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
         Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (MergeAbsITree_eq hm h₁ h₀) Φ
+  wpWithFail_mergeAbsITree MSpecs M (.unwindOnly Φ_panic) hm Φ h₁ h₀
+
+theorem wpWithFail_synthesizeMergeAbsITree_ret {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_fail : FailPost GF) (A₀ A₁ A : RegionAbs) (k : ContITree E R) (ρ : SemEnv E)
+    (Φ : R → IProp GF) {back₁ back₀ : BackClosure E} {f₁ f₀ : List DataVal → List DataVal}
+    (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀)
+    (hf₁ : ∀ xs, back₁ xs = ITree.ret (f₁ xs)) (hf₀ : ∀ xs, back₀ xs = ITree.ret (f₀ xs)) :
+    wpWithFail MSpecs M Φ_fail (synthesizeMergeAbsITree A₀ A₁ A k ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k (ρ.setBack A.absId fun inVals =>
+          let inTable := A.inSlotData.zip inVals
+          let outVals₁ := f₁ (A₁.inSlotData.map (lookupSlotDataVal inTable))
+          let outTable₁ := A₁.outSlotData.zip outVals₁
+          let outVals₀ := f₀ (A₀.inSlotData.map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable)))
+          let outTable₀ := A₀.outSlotData.zip outVals₀
+          ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
+        Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (synthesizeMergeAbsITree_eq_ret A₀ A₁ A k ρ h₁ h₀ hf₁ hf₀) Φ
 
 theorem wpWith_synthesizeMergeAbsITree_ret {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
@@ -1149,7 +1318,24 @@ theorem wpWith_synthesizeMergeAbsITree_ret {hlc : HasLC} {GF : BundledGFunctors}
           let outTable₀ := A₀.outSlotData.zip outVals₀
           ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
         Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (synthesizeMergeAbsITree_eq_ret A₀ A₁ A k ρ h₁ h₀ hf₁ hf₀) Φ
+  wpWithFail_synthesizeMergeAbsITree_ret MSpecs M (.unwindOnly Φ_panic) A₀ A₁ A k ρ Φ h₁ h₀ hf₁ hf₀
+
+theorem wpWithFail_synthesizeAbsPermITree_ret {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_fail : FailPost GF) (A : RegionAbs) (vals' : List Val) (k : ContITree E R)
+    (ρ : SemEnv E) (Φ : R → IProp GF) {backA : BackClosure E}
+    {fA : List DataVal → List DataVal} (hA : ρ.getBack A.absId = some backA)
+    (hfA : ∀ xs, backA xs = ITree.ret (fA xs)) :
+    let A' : RegionAbs := { A with vals := vals' }
+    wpWithFail MSpecs M Φ_fail (synthesizeAbsPermITree A vals' k ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k (ρ.setBack A.absId fun inVals' =>
+          let inTable' := A'.inSlotData.zip inVals'
+          let outVals := fA (A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length)
+          let outTable := A.outSlotData.zip outVals
+          ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)))
+        Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (synthesizeAbsPermITree_eq_ret A vals' k ρ hA hfA) Φ
 
 theorem wpWith_synthesizeAbsPermITree_ret {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
@@ -1166,7 +1352,32 @@ theorem wpWith_synthesizeAbsPermITree_ret {hlc : HasLC} {GF : BundledGFunctors}
           let outTable := A.outSlotData.zip outVals
           ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)))
         Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (synthesizeAbsPermITree_eq_ret A vals' k ρ hA hfA) Φ
+  wpWithFail_synthesizeAbsPermITree_ret MSpecs M (.unwindOnly Φ_panic) A vals' k ρ Φ hA hfA
+
+theorem wpWithFail_synthesizeToAbsWithBorrowsITree {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_fail : FailPost GF) (σ : SymId) (τ : Ty) (absId : AbsId) (v : Val) (As : List RegionAbs)
+    {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {k_r : ContITree E R}
+    {ρ : SemEnv E} {dv : DataVal} (Φ : R → IProp GF)
+    (hf : f_v ρ = ITree.ret dv) (regions : List RegionVar := []) :
+    let A_helper : RegionAbs :=
+      { absId := absId
+        regions := regions
+        vals := As.flatMap RegionAbs.vals
+        projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) }
+    wpWithFail MSpecs M Φ_fail (synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k_r ((ρ.setVar (.sym σ) dv).setBack absId fun inVals =>
+          let inTable := A_helper.inSlotData.zip inVals
+          let regVals := τ.distinctRegions.filterMap fun r =>
+            match giveBackDataTy? [r] τ with
+            | some dty => some (r, lookupSlotDataVal inTable (.symProj σ [r], dty))
+            | none => none
+          match collectHelperOutTable regVals v τ with
+          | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
+          | none => ITree.ub))
+        Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (synthesizeToAbsWithBorrowsITree_eq σ τ absId v As hf regions) Φ
 
 theorem wpWith_synthesizeToAbsWithBorrowsITree {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
@@ -1189,9 +1400,40 @@ theorem wpWith_synthesizeToAbsWithBorrowsITree {hlc : HasLC} {GF : BundledGFunct
             | none => none
           match collectHelperOutTable regVals v τ with
           | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
-          | none => ITree.panic))
+          | none => ITree.ub))
         Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (synthesizeToAbsWithBorrowsITree_eq σ τ absId v As hf regions) Φ
+  wpWithFail_synthesizeToAbsWithBorrowsITree MSpecs M (.unwindOnly Φ_panic) σ τ absId v As Φ hf regions
+
+theorem wpWithFail_synthesizeToAbsWithBorrowsITree_of_holeOrVal {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_fail : FailPost GF) {Ω : State} {h : Hole} (σ : SymId) (τ : Ty) (absId : AbsId)
+    (v : Val) (As : List RegionAbs)
+    {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {k_r : ContITree E R}
+    {ρ : SemEnv E} {dv : DataVal} (Φ : R → IProp GF)
+    (hov : HoleOrValITree (E := E) Ω h v f_v)
+    (he : match holeToITreeState (E := E) Ω h with
+      | some _ => readHoleStateData? Ω ρ.vars h = some dv
+      | none => EvalValDefaultData Ω ρ.vars v (some dv))
+    (regions : List RegionVar := []) :
+    let A_helper : RegionAbs :=
+      { absId := absId
+        regions := regions
+        vals := As.flatMap RegionAbs.vals
+        projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) }
+    wpWithFail MSpecs M Φ_fail (synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions ρ) Φ =
+      wpWithFail MSpecs M Φ_fail
+        (k_r ((ρ.setVar (.sym σ) dv).setBack absId fun inVals =>
+          let inTable := A_helper.inSlotData.zip inVals
+          let regVals := τ.distinctRegions.filterMap fun r =>
+            match giveBackDataTy? [r] τ with
+            | some dty => some (r, lookupSlotDataVal inTable (.symProj σ [r], dty))
+            | none => none
+          match collectHelperOutTable regVals v τ with
+          | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
+          | none => ITree.ub))
+        Φ :=
+  wpWithFail_synthesizeToAbsWithBorrowsITree MSpecs M Φ_fail σ τ absId v As Φ
+    (HoleOrValITree_eq_ret hov he) regions
 
 theorem wpWith_synthesizeToAbsWithBorrowsITree_of_holeOrVal {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
@@ -1219,10 +1461,20 @@ theorem wpWith_synthesizeToAbsWithBorrowsITree_of_holeOrVal {hlc : HasLC} {GF : 
             | none => none
           match collectHelperOutTable regVals v τ with
           | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
-          | none => ITree.panic))
+          | none => ITree.ub))
         Φ :=
-  wpWith_synthesizeToAbsWithBorrowsITree MSpecs M Φ_panic σ τ absId v As Φ
-    (HoleOrValITree_eq_ret hov he) regions
+  wpWithFail_synthesizeToAbsWithBorrowsITree_of_holeOrVal MSpecs M (.unwindOnly Φ_panic) σ τ absId v As Φ hov he regions
+
+theorem wpWithFail_substSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_fail : FailPost GF)
+    {σ_new σ_old : SymId} {k_r : ContITree E R} {ρ : SemEnv E} {dv : DataVal}
+    (Φ : R → IProp GF) (hlook : ρ.getVar (.sym σ_old) = some dv) :
+    wpWithFail MSpecs M Φ_fail
+      (match ρ.getVar (.sym σ_old) with
+        | some dv => k_r (ρ.setVar (.sym σ_new) dv)
+        | none => k_r ρ) Φ =
+      wpWithFail MSpecs M Φ_fail (k_r (ρ.setVar (.sym σ_new) dv)) Φ :=
+  wpWithFail_eval_ret MSpecs M Φ_fail (substSymBITree_eq hlook) Φ
 
 theorem wpWith_substSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -1233,7 +1485,7 @@ theorem wpWith_substSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen h
         | some dv => k_r (ρ.setVar (.sym σ_new) dv)
         | none => k_r ρ) Φ =
       wpWith MSpecs M Φ_panic (k_r (ρ.setVar (.sym σ_new) dv)) Φ :=
-  wpWith_eval_ret MSpecs M Φ_panic (substSymBITree_eq hlook) Φ
+  wpWithFail_substSymBITree MSpecs M (.unwindOnly Φ_panic) Φ hlook
 
 end IrisWPRules
 

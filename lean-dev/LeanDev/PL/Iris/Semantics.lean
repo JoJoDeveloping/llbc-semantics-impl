@@ -27,9 +27,10 @@ def evalBinOp : BinOp → Int → Int → PLVal
 namespace EctxItem
 
 /-- An `EctxItem` unconditionally bubbles all effects `eff : Effect` unless it is
-    `.loop` (which catches `brk`/`cont`) or `.callWrap` (which catches `ret` and only bubbles `panic`). -/
+    `.loop` (which catches `brk`/`cont`), `.callWrap` (which catches `ret` and bubbles `panic`/`abort`),
+    `.threadRootCtx` (which catches `panic` and bubbles `abort`), or `.onUnwind` (which catches `panic`). -/
 def isBubbleCtx : EctxItem → Bool
-  | .loop _ | .callWrap _ _ _ | .threadRootCtx _ => false
+  | .loop _ | .callWrap _ _ _ | .threadRootCtx _ | .onUnwind _ => false
   | _ => true
 
 @[simp] theorem isBubbleCtx_proj (off : Offset) : (EctxItem.proj off).isBubbleCtx = true := rfl
@@ -70,6 +71,8 @@ def isBubbleCtx : EctxItem → Bool
     (EctxItem.forkChanArgCtx v f b a).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_threadRootCtx (a_chan : Addr) :
     (EctxItem.threadRootCtx a_chan).isBubbleCtx = false := rfl
+@[simp] theorem isBubbleCtx_onUnwind (e_unwind : Expr) :
+    (EctxItem.onUnwind e_unwind).isBubbleCtx = false := rfl
 
 end EctxItem
 
@@ -213,6 +216,11 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       HeadStep (.loop (.val (.eff .panic)) body) σ []
                (.val (.eff .panic)) σ []
 
+  /-- Loop bubbles `abort`. -/
+  | loopAbortS {body : Expr} {σ : RtState} :
+      HeadStep (.loop (.val (.eff .abort)) body) σ []
+               (.val (.eff .abort)) σ []
+
   /-- Loop bubbles `return`. -/
   | loopRetS {body : Expr} {σ : RtState} :
       HeadStep (.loop (.val (.eff .ret)) body) σ []
@@ -243,6 +251,11 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
   | callWrapPanicS {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat} {σ : RtState} :
       HeadStep (.callWrap localBlocks retBlock retSz (.val (.eff .panic))) σ []
                (.val (.eff .panic)) σ []
+
+  /-- `callWrap` bubbles `abort` (`.eff .abort`) without deallocating frame blocks. -/
+  | callWrapAbortS {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat} {σ : RtState} :
+      HeadStep (.callWrap localBlocks retBlock retSz (.val (.eff .abort))) σ []
+               (.val (.eff .abort)) σ []
 
   /-- 1-step atomic single-cell load: requires `mc.state = .idle` at `addr` and returns `[mc.val]`. -/
   | atomicLoadS {addr : Addr} {mcs : List MemCell} {mc : MemCell} {σ : RtState}
@@ -306,6 +319,27 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       HeadStep (.threadRoot a_chan (.val (.eff .panic))) σ []
                (Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int (-1))])))
                σ []
+
+  /-- Channel thread root abort termination: bubbles `.eff .abort` without writing to `a_chan`. -/
+  | threadRootAbortS {a_chan : Addr} {σ : RtState} :
+      HeadStep (.threadRoot a_chan (.val (.eff .abort))) σ []
+               (.val (.eff .abort)) σ []
+
+  /-- `onUnwind` discards `e_unwind` when `e_call` evaluates to a normal value `.val v`. -/
+  | onUnwindValS {v : PLVal} {e_unwind : Expr} {σ : RtState} :
+      HeadStep (.onUnwind (.val (.val v)) e_unwind) σ []
+               (.val (.val v)) σ []
+
+  /-- `onUnwind` catches unwinding `.eff .panic` and steps to `e_unwind`. -/
+  | onUnwindPanicS {e_unwind : Expr} {σ : RtState} :
+      HeadStep (.onUnwind (.val (.eff .panic)) e_unwind) σ []
+               e_unwind σ []
+
+  /-- `onUnwind` bubbles any non-panic effect `eff ≠ .panic` (such as `.abort`). -/
+  | onUnwindBubbleS {eff : Effect} {e_unwind : Expr} {σ : RtState}
+      (hne : eff ≠ .panic) :
+      HeadStep (.onUnwind (.val (.eff eff)) e_unwind) σ []
+               (.val (.eff eff)) σ []
 
   /-- Upward bubbling of any effect `eff : Effect` through any bubbling context item `Ki`. -/
   | bubbleEff {Ki : EctxItem} {eff : Effect} {e : Expr} {σ : RtState}

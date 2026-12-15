@@ -3304,7 +3304,7 @@ private theorem ownAbsEntryNested_mergeAbs_lift
             List.map_map]
           exact List.map_congr_left fun p _ => mergeAbs_inSlotData_loans_eq hlen_in p.1 p.2
         let Ψ₁ : List DataVal → IProp GF := fun outVals₁ =>
-          LeanDev.ITree.Iris.wpMWith (E := Eff) E Φ_panic
+          LeanDev.ITree.Iris.wpMWithFail (E := Eff) E Φ_panic
             (LeanDev.ITree.ITree.bind
               (f₀ (A₀.inSlotData.map (lookupSlotDataVal
                 (cancelProjOutTable A₀ A₁ (A₁.outSlotData.zip outVals₁) ++ A₁.outSlotData.zip outVals₁ ++ inTable))))
@@ -3313,8 +3313,8 @@ private theorem ownAbsEntryNested_mergeAbs_lift
                   (lookupSlotDataVal (A₀.outSlotData.zip outVals₀ ++ A₁.outSlotData.zip outVals₁))))
             Ψ
         irevert Hwp
-        dsimp only [LeanDev.ITree.Iris.wpMWith, back]
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail, back]
+        rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
         iintro Hwp₁
         icases (rawShrTokBag_append raw₀ raw₁).mp $$ Hraw with ⟨Hraw₀, Hraw₁⟩
         icases (shrTokBag_add γt L S (fun ℓ => optQpSub (q_req₀ ℓ) (c ℓ)) q_req₁ ls_in).1 $$ Hbag with ⟨Hq₀', Hq₁⟩
@@ -3411,13 +3411,13 @@ private theorem ownAbsEntryNested_mergeAbs_lift
             List.map_map]
           exact List.map_congr_left fun p _ => mergeAbs_lookup_loan_cancelProj hlen_in hlen_o1 p.1 p.2
         let Ψ₀ : List DataVal → IProp GF := fun outVals₀ =>
-          LeanDev.ITree.Iris.wpMWith (E := Eff) E Φ_panic
+          LeanDev.ITree.Iris.wpMWithFail (E := Eff) E Φ_panic
             (LeanDev.ITree.ITree.ret (A.outSlotData.map
               (lookupSlotDataVal (A₀.outSlotData.zip outVals₀ ++ outTable₁))))
             Ψ
         irevert HΨ₁
-        dsimp only [Ψ₁, LeanDev.ITree.Iris.wpMWith]
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+        dsimp only [Ψ₁, LeanDev.ITree.Iris.wpMWithFail]
+        rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
         iintro Hwp₀
         have hsplit₁ : FracMap.add c keep₁ = f_out₁ := by
           funext ℓ; simp only [FracMap.add_apply, c, keep₁]; split <;> simp
@@ -3558,8 +3558,8 @@ private theorem ownAbsEntryNested_mergeAbs_lift
         have htake_nout0 : outHVs₀.take A₀.numOutSlots = outHVs₀ :=
           List.take_of_length_le (Nat.le_of_eq hlen_o0)
         irevert HΨ₀
-        dsimp only [Ψ₀, LeanDev.ITree.Iris.wpMWith]
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+        dsimp only [Ψ₀, LeanDev.ITree.Iris.wpMWithFail]
+        rw [LeanDev.ITree.Iris.wpWithFail_ret]
         iintro HΨ_fupd
         imod HΨ_fupd with HΨ
         let outTable₀ := A₀.outSlotData.zip outHVs₀
@@ -3888,7 +3888,7 @@ private theorem ownAbsEntry_mergeAbs_lift
           List.map_map]
         exact List.map_congr_left fun p _ => mergeAbs_inSlotData_loans_eq hlen_in p.1 p.2
       let Ψ₁ : List DataVal → IProp GF := fun outVals₁ =>
-        LeanDev.ITree.Iris.wpMWith (E := Eff) E Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) E Φ_panic
           (LeanDev.ITree.ITree.bind
             (f₀ (A₀.inSlotData.map (lookupSlotDataVal
               (cancelProjOutTable A₀ A₁ (A₁.outSlotData.zip outVals₁) ++ A₁.outSlotData.zip outVals₁ ++ inTable))))
@@ -3897,8 +3897,8 @@ private theorem ownAbsEntry_mergeAbs_lift
                 (lookupSlotDataVal (A₀.outSlotData.zip outVals₀ ++ A₁.outSlotData.zip outVals₁))))
           Ψ
       irevert Hwp
-      dsimp only [LeanDev.ITree.Iris.wpMWith, back]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail, back]
+      rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
       iintro Hwp₁
       icases (shrTokBag_add γt L S (fun ℓ => optQpSub (q_req₀ ℓ) (c ℓ)) q_req₁ ls_in).1 $$ Hbag with ⟨Hq₀', Hq₁⟩
       icases hshr_1 $$ Hpsi with ⟨HU_in₀, Hpsi₁⟩
@@ -3950,13 +3950,13 @@ private theorem ownAbsEntry_mergeAbs_lift
           List.map_map]
         exact List.map_congr_left fun p _ => mergeAbs_lookup_loan_cancelProj hlen_in hlen_o1 p.1 p.2
       let Ψ₀ : List DataVal → IProp GF := fun outVals₀ =>
-        LeanDev.ITree.Iris.wpMWith (E := Eff) E Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) E Φ_panic
           (LeanDev.ITree.ITree.ret (A.outSlotData.map
             (lookupSlotDataVal (A₀.outSlotData.zip outVals₀ ++ outTable₁))))
           Ψ
       irevert HΨ₁
-      dsimp only [Ψ₁, LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+      dsimp only [Ψ₁, LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
       iintro Hwp₀
       have hsplit₁ : FracMap.add c keep₁ = f_out₁ := by
         funext ℓ; simp only [FracMap.add_apply, c, keep₁]; split <;> simp
@@ -4046,8 +4046,8 @@ private theorem ownAbsEntry_mergeAbs_lift
           Hwp₀ Hlm0_in Hpmut0 Hpm₀ Hq₀ Hraw₀ Hpsh₀ Hpsi₀ with
         ⟨%outHVs₀, %ls_o0, ⟨%hlen_o0, %hnd_o0, %hcov_o0⟩, HΨ₀, Hbm0, Hpout0, Hsh_o0, Hpso0⟩
       irevert HΨ₀
-      dsimp only [Ψ₀, LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [Ψ₀, LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro HΨ_fupd
       imod HΨ_fupd with HΨ
       let outTable₀ := A₀.outSlotData.zip outHVs₀
@@ -4144,7 +4144,7 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {ctx : NestedResCtx GF}
     (hctx : UniversalNestedCtxWF ctx)
     {Ω_l : State} {ρ : SemEnv Eff} {A₀ A₁ A : RegionAbs} {k_r k_l : ContITree Eff R}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ)
     (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
     (hne : A₀.absId ≠ A₁.absId) (hm : MergeAbsITree A₀ A₁ A k_r k_l)
@@ -4175,12 +4175,12 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hchild₀ : A₀.childOutTys = []) (hchild₁ : A₁.childOutTys = [])
     {S_sym_ext : SymCtx} :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (k_l ρ) Φ ={M}=∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_l ρ) Φ ={M}=∗
       ∃ ρ' ctx', ⌜NestedReorgBaseWF (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A) ρ' ∧
           UniversalNestedCtxWF ctx'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx'
           (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   let Ω₁ := Ω_l.removeAbs A₀.absId; let Ω₂ := Ω₁.removeAbs A₁.absId; let Ω_r := Ω₂.pushAbs A
   have hmem₀ := List.mem_of_find?_eq_some hA₀; have hmem₁ := List.mem_of_find?_eq_some hA₁
   have hmem₁' : A₁ ∈ Ω₁.abs := List.mem_filter.mpr ⟨hmem₁, by simp [hne.symm]⟩

@@ -2384,6 +2384,26 @@ theorem lwp_panic {γt : ThreadId} {env : PL.Iris.VarEnv} :
     Φ (.eff .panic) ⊢ LWP γt (toRuntimeStmt env .panic) s E Φ :=
   wp_panic.trans lwp_of_wp
 
+/-- `Stmt.abort` (`TWP`): evaluates immediately to `.eff .abort`. -/
+theorem twp_abort {env : PL.Iris.VarEnv} :
+    Φ (.eff .abort) ⊢ WP (toRuntimeStmt env .abort) @ s; E [{ Φ }] := by
+  simp only [toRuntimeStmt_abort]; exact PL.Iris.twp_val
+
+/-- `Stmt.abort` (`LTWP`). -/
+theorem ltwp_abort {γt : ThreadId} {env : PL.Iris.VarEnv} :
+    Φ (.eff .abort) ⊢ LTWP γt (toRuntimeStmt env .abort) s E Φ :=
+  twp_abort.trans ltwp_of_twp
+
+/-- `Stmt.abort` (`WP`): evaluates immediately to `.eff .abort`. -/
+theorem wp_abort {env : PL.Iris.VarEnv} :
+    Φ (.eff .abort) ⊢ WP (toRuntimeStmt env .abort) @ s; E {{ Φ }} := by
+  simp only [toRuntimeStmt_abort]; exact PL.Iris.wp_val
+
+/-- `Stmt.abort` (`LWP`). -/
+theorem lwp_abort {γt : ThreadId} {env : PL.Iris.VarEnv} :
+    Φ (.eff .abort) ⊢ LWP γt (toRuntimeStmt env .abort) s E Φ :=
+  wp_abort.trans lwp_of_wp
+
 /-- `Stmt.brk i` (`TWP`): evaluates immediately to `.eff (.brk i)`. -/
 theorem twp_brk {env : PL.Iris.VarEnv} {i : Nat} :
     Φ (.eff (.brk i)) ⊢ WP (toRuntimeStmt env (.brk i)) @ s; E [{ Φ }] := by
@@ -2473,6 +2493,74 @@ theorem lwp_seq {γt : ThreadId} {env : PL.Iris.VarEnv} {s₀ s₁ : Stmt} :
   cases w with
   | val _ => iintro !>; iapply Hw $$ Hth
   | eff _ => iintro !>; iframe Hth Hw
+
+/-- Upward effect bubbling (`LTWP`) through any bubbling context item `Ki`. -/
+theorem ltwp_bubble_eff {γt : ThreadId} {Ki : PL.Iris.EctxItem} {eff : PL.Iris.Effect}
+    (hKi : Ki.isBubbleCtx = Bool.true) :
+    Φ (.eff eff) ⊢ LTWP γt (Ki.fillItem (.val (.eff eff))) s E Φ :=
+  (PL.Iris.twp_bubble_eff hKi).trans ltwp_of_twp
+
+/-- Upward effect bubbling (`LWP`) through any bubbling context item `Ki`. -/
+theorem lwp_bubble_eff {γt : ThreadId} {Ki : PL.Iris.EctxItem} {eff : PL.Iris.Effect}
+    (hKi : Ki.isBubbleCtx = Bool.true) :
+    ▷ Φ (.eff eff) ⊢ LWP γt (Ki.fillItem (.val (.eff eff))) s E Φ := by
+  unfold LWP
+  iintro HΦ Hth
+  iapply (PL.Iris.wp_bubble_eff hKi)
+  iintro !>
+  iframe Hth HΦ
+
+/-- Upward effect bubbling (`LWP`) stepping to `LWP γt (.val (.eff eff)) s E Φ`. -/
+theorem lwp_bubble_eff_lwp {γt : ThreadId} {Ki : PL.Iris.EctxItem} {eff : PL.Iris.Effect}
+    (hKi : Ki.isBubbleCtx = Bool.true) :
+    ▷ LWP γt (.val (.eff eff)) s E Φ ⊢ LWP γt (Ki.fillItem (.val (.eff eff))) s E Φ := by
+  unfold LWP
+  iintro Hwp Hth
+  iapply (PL.Iris.wp_pure_step (φ := Ki.isBubbleCtx = Bool.true) hKi)
+  iintro !>
+  iapply Hwp $$ Hth
+
+/-- Compositional bind rule for `PL.Iris.Expr.onUnwind e_call e_unwind` (`LTWP`). -/
+theorem ltwp_onUnwind_bind {γt : ThreadId} {e_call e_unwind : PL.Iris.Expr} :
+    LTWP γt e_call s E (fun w =>
+      match w with
+      | .val v      => Φ (.val v)
+      | .eff .panic => LTWP γt e_unwind s E Φ
+      | .eff eff    => Φ (.eff eff)) ⊢
+      LTWP γt (.onUnwind e_call e_unwind) s E Φ := by
+  unfold LTWP
+  iintro Hcall Hth
+  iapply PL.Iris.twp_onUnwind_bind
+  iapply twp.wand $$ (Hcall $$ Hth)
+  iintro %w ⟨Hth, Hw⟩
+  cases w with
+  | val v => dsimp only; iframe Hth Hw
+  | eff eff =>
+    by_cases hne : eff = .panic
+    · subst hne; iapply Hw $$ Hth
+    · cases eff <;> try exact False.elim (hne rfl)
+      all_goals (dsimp only; iframe Hth Hw)
+
+/-- Compositional bind rule for `PL.Iris.Expr.onUnwind e_call e_unwind` (`LWP`). -/
+theorem lwp_onUnwind_bind {γt : ThreadId} {e_call e_unwind : PL.Iris.Expr} :
+    LWP γt e_call s E (fun w =>
+      match w with
+      | .val v      => iprop(▷ Φ (.val v))
+      | .eff .panic => iprop(▷ LWP γt e_unwind s E Φ)
+      | .eff eff    => iprop(▷ Φ (.eff eff))) ⊢
+      LWP γt (.onUnwind e_call e_unwind) s E Φ := by
+  unfold LWP
+  iintro Hcall Hth
+  iapply PL.Iris.wp_onUnwind_bind
+  iapply wp_wand $$ (Hcall $$ Hth)
+  iintro %w ⟨Hth, Hw⟩
+  cases w with
+  | val v => iintro !>; iframe Hth Hw
+  | eff eff =>
+    by_cases hne : eff = .panic
+    · subst hne; iintro !>; iapply Hw $$ Hth
+    · cases eff <;> try exact False.elim (hne rfl)
+      all_goals (iintro !>; iframe Hth Hw)
 
 /-- `Stmt.ite cond s₀ s₁` (`TWP`). -/
 theorem twp_ite {env : PL.Iris.VarEnv} {cond : Operand} {s₀ s₁ : Stmt} :
@@ -2887,6 +2975,7 @@ theorem twp_loop {env : PL.Iris.VarEnv} {body : Stmt} :
       | .eff (.cont 0) => WP (toRuntimeStmt env (.loop body)) @ s; E [{ Φ }]
       | .eff (.cont (i + 1)) => Φ (.eff (.cont i))
       | .eff .panic => Φ (.eff .panic)
+      | .eff .abort => Φ (.eff .abort)
       | .eff .ret => Φ (.eff .ret) }] ⊢
       WP (toRuntimeStmt env (.loop body)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_loop]
@@ -2910,6 +2999,7 @@ theorem twp_loop {env : PL.Iris.VarEnv} {body : Stmt} :
       | zero => iapply PL.Iris.twp_loop_cont_zero $$ Hw
       | succ i => iapply PL.Iris.twp_loop_cont_succ $$ Hw
     | panic => iapply PL.Iris.twp_loop_panic $$ Hw
+    | abort => iapply PL.Iris.twp_loop_abort $$ Hw
     | ret => iapply PL.Iris.twp_loop_ret $$ Hw
 
 /-- `Stmt.loop body` unfolding rule (`LTWP`). -/
@@ -2922,6 +3012,7 @@ theorem ltwp_loop {γt : ThreadId} {env : PL.Iris.VarEnv} {body : Stmt} :
       | .eff (.cont 0) => LTWP γt (toRuntimeStmt env (.loop body)) s E Φ
       | .eff (.cont (i + 1)) => Φ (.eff (.cont i))
       | .eff .panic => Φ (.eff .panic)
+      | .eff .abort => Φ (.eff .abort)
       | .eff .ret => Φ (.eff .ret)) ⊢
       LTWP γt (toRuntimeStmt env (.loop body)) s E Φ := by
   unfold LTWP
@@ -2939,6 +3030,7 @@ theorem ltwp_loop {γt : ThreadId} {env : PL.Iris.VarEnv} {body : Stmt} :
       | zero => iapply Hw $$ Hth
       | succ i => dsimp only; iframe Hth Hw
     | panic => dsimp only; iframe Hth Hw
+    | abort => dsimp only; iframe Hth Hw
     | ret => dsimp only; iframe Hth Hw
 
 /-- `Stmt.loop body` unfolding rule (`WP`). -/
@@ -2951,6 +3043,7 @@ theorem wp_loop {env : PL.Iris.VarEnv} {body : Stmt} :
       | .eff (.cont 0) => ▷ WP (toRuntimeStmt env (.loop body)) @ s; E {{ Φ }}
       | .eff (.cont (i + 1)) => ▷ Φ (.eff (.cont i))
       | .eff .panic => ▷ Φ (.eff .panic)
+      | .eff .abort => ▷ Φ (.eff .abort)
       | .eff .ret => ▷ Φ (.eff .ret) }} ⊢
       WP (toRuntimeStmt env (.loop body)) @ s; E {{ Φ }} := by
   simp only [toRuntimeStmt_loop]
@@ -2974,6 +3067,7 @@ theorem wp_loop {env : PL.Iris.VarEnv} {body : Stmt} :
       | zero => iapply PL.Iris.wp_loop_cont_zero $$ Hw
       | succ i => iapply PL.Iris.wp_loop_cont_succ $$ Hw
     | panic => iapply PL.Iris.wp_loop_panic $$ Hw
+    | abort => iapply PL.Iris.wp_loop_abort $$ Hw
     | ret => iapply PL.Iris.wp_loop_ret $$ Hw
 
 /-- `Stmt.loop body` unfolding rule (`LWP`). -/
@@ -2986,6 +3080,7 @@ theorem lwp_loop {γt : ThreadId} {env : PL.Iris.VarEnv} {body : Stmt} :
       | .eff (.cont 0) => iprop(▷ LWP γt (toRuntimeStmt env (.loop body)) s E Φ)
       | .eff (.cont (i + 1)) => iprop(▷ Φ (.eff (.cont i)))
       | .eff .panic => iprop(▷ Φ (.eff .panic))
+      | .eff .abort => iprop(▷ Φ (.eff .abort))
       | .eff .ret => iprop(▷ Φ (.eff .ret))) ⊢
       LWP γt (toRuntimeStmt env (.loop body)) s E Φ := by
   unfold LWP
@@ -3006,6 +3101,7 @@ theorem lwp_loop {γt : ThreadId} {env : PL.Iris.VarEnv} {body : Stmt} :
       | zero => iintro !>; iapply Hw $$ Hth
       | succ i => iintro !>; iframe Hth Hw
     | panic => iintro !>; iframe Hth Hw
+    | abort => iintro !>; iframe Hth Hw
     | ret => iintro !>; iframe Hth Hw
 
 /-- Assign store step (`LTWP`, 2-step `PL` store, arbitrary mask `E`) when `v_new` is held in
@@ -3929,6 +4025,266 @@ theorem lwp_call_ownVal {γt : ThreadId} {env : PL.Iris.VarEnv} {dest : Place} {
     iapply (ltwp_assign_from_ownVal_store hlook hloan_old hupd hsz hisLLBC_ret hnotShr) $$
       Hha Hown Hloc_pt HΦ
 
+private theorem ltwp_store_call_ownVal {γt : ThreadId} {env : PL.Iris.VarEnv} {dest : Place}
+    {fnName : FunName} {args : List Operand} {Ψ : PL.Iris.RtVal → IProp GF} :
+    LTWP γt (PL.Iris.Expr.call fnName (args.map (toRuntimeOperand env))) s E (fun w_call =>
+      match w_call with
+      | .val vs =>
+        iprop(∃ (v_ret : Val),
+          ⌜v_ret.isLLBC = Bool.true⌝ ∗
+          ownVal γt v_ret vs ∗
+          LTWP γt (toRuntimePlace env dest) s E (fun w_p =>
+            iprop(∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+              ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+                v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_ret = some v_loc' ∧
+                v_ret.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+              HasHoleAddr loc v_loc vh a ∗
+              (loc ↦llbc[γt] v_loc) ∗
+              (∀ u_old, (loc ↦llbc[γt] v_loc') -∗ (u_old ↦anon[γt] v_old) -∗ Ψ .unit))))
+      | .eff eff => LTWP γt (.val (.eff eff)) s E Ψ) ⊢
+    LTWP γt (.store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))) s E Ψ := by
+  rw [← show (PL.Iris.EctxItem.storeR (toRuntimePlace env dest)).fillItem
+        (.call fnName (args.map (toRuntimeOperand env))) =
+      .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env))) from rfl]
+  iintro Hcall
+  iapply (ltwp_bind_fillItem (.storeR (toRuntimePlace env dest)))
+  iapply ltwp_wand $$ Hcall
+  iintro %w_call Hw
+  cases w_call with
+  | val vs =>
+    icases Hw with ⟨%v_ret, %hisLLBC_ret, Hown, Hp⟩
+    dsimp only [PL.Iris.EctxItem.fillItem]
+    rw [← show (PL.Iris.EctxItem.storeL vs).fillItem (toRuntimePlace env dest) =
+        .store (toRuntimePlace env dest) (.val (.val vs)) from rfl]
+    iapply (ltwp_bind_fillItem (.storeL vs))
+    iapply ltwp_wand $$ [Hp] [Hown]
+    · iexact Hp
+    · iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΨ⟩
+      obtain ⟨rfl, hlook, hloan_old, hupd, hsz, hnotShr⟩ := hpure
+      dsimp only [PL.Iris.EctxItem.fillItem]
+      iapply (ltwp_assign_from_ownVal_store hlook hloan_old hupd hsz hisLLBC_ret hnotShr) $$
+        Hha Hown Hloc_pt HΨ
+  | eff eff =>
+    unfold LTWP
+    iintro Hth
+    iapply (PL.Iris.twp_pure_step (φ := (PL.Iris.EctxItem.storeR (toRuntimePlace env dest)).isBubbleCtx = Bool.true) rfl)
+    iapply Hw $$ Hth
+
+private theorem lwp_store_call_ownVal {γt : ThreadId} {env : PL.Iris.VarEnv} {dest : Place}
+    {fnName : FunName} {args : List Operand} {Ψ : PL.Iris.RtVal → IProp GF} :
+    LWP γt (PL.Iris.Expr.call fnName (args.map (toRuntimeOperand env))) s E (fun w_call =>
+      match w_call with
+      | .val vs =>
+        iprop(∃ (v_ret : Val),
+          ⌜v_ret.isLLBC = Bool.true⌝ ∗
+          ownVal γt v_ret vs ∗
+          LTWP γt (toRuntimePlace env dest) s E (fun w_p =>
+            iprop(∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+              ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+                v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_ret = some v_loc' ∧
+                v_ret.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+              HasHoleAddr loc v_loc vh a ∗
+              (loc ↦llbc[γt] v_loc) ∗
+              (∀ u_old, (loc ↦llbc[γt] v_loc') -∗ (u_old ↦anon[γt] v_old) -∗ Ψ .unit))))
+      | .eff eff => iprop(▷ LWP γt (.val (.eff eff)) s E Ψ)) ⊢
+    LWP γt (.store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))) s E Ψ := by
+  rw [← show (PL.Iris.EctxItem.storeR (toRuntimePlace env dest)).fillItem
+        (.call fnName (args.map (toRuntimeOperand env))) =
+      .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env))) from rfl]
+  iintro Hcall
+  iapply (lwp_bind_fillItem (.storeR (toRuntimePlace env dest)))
+  iapply lwp_wand $$ Hcall
+  iintro %w_call Hw
+  cases w_call with
+  | val vs =>
+    icases Hw with ⟨%v_ret, %hisLLBC_ret, Hown, Hp⟩
+    dsimp only [PL.Iris.EctxItem.fillItem]
+    rw [← show (PL.Iris.EctxItem.storeL vs).fillItem (toRuntimePlace env dest) =
+        .store (toRuntimePlace env dest) (.val (.val vs)) from rfl]
+    iapply (lwp_bind_fillItem (.storeL vs))
+    iapply lwp_wand $$ [Hp] [Hown]
+    · iapply ltwp_to_lwp; iexact Hp
+    · iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΨ⟩
+      obtain ⟨rfl, hlook, hloan_old, hupd, hsz, hnotShr⟩ := hpure
+      dsimp only [PL.Iris.EctxItem.fillItem]
+      iapply ltwp_to_lwp
+      iapply (ltwp_assign_from_ownVal_store hlook hloan_old hupd hsz hisLLBC_ret hnotShr) $$
+        Hha Hown Hloc_pt HΨ
+  | eff eff =>
+    iapply (lwp_bubble_eff_lwp (Ki := .storeR (toRuntimePlace env dest)) rfl) $$ Hw
+
+/-- `Stmt.call dest fnName args onUnwind` (`LTWP`, arbitrary mask `E`) supporting normal return
+    (`w_call = .val vs`), unwinding panic (`w_call = .eff .panic`, skipping `dest` via `storeR`
+    `bubbleEff` and stepping to `toRuntimeStmt env onUnwind`), and non-unwinding abort
+    (`w_call = .eff .abort`, skipping `dest` and `onUnwind`). -/
+theorem ltwp_call_ownVal_onUnwind {γt : ThreadId} {env : PL.Iris.VarEnv} {dest : Place}
+    {fnName : FunName} {args : List Operand} {onUnwind : Stmt} :
+    LTWP γt (PL.Iris.Expr.call fnName (args.map (toRuntimeOperand env))) s E (fun w_call =>
+      match w_call with
+      | .val vs =>
+        iprop(∃ (v_ret : Val),
+          ⌜v_ret.isLLBC = Bool.true⌝ ∗
+          ownVal γt v_ret vs ∗
+          LTWP γt (toRuntimePlace env dest) s E (fun w_p =>
+            iprop(∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+              ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+                v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_ret = some v_loc' ∧
+                v_ret.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+              HasHoleAddr loc v_loc vh a ∗
+              (loc ↦llbc[γt] v_loc) ∗
+              (∀ u_old, (loc ↦llbc[γt] v_loc') -∗ (u_old ↦anon[γt] v_old) -∗ Φ .unit))))
+      | .eff .panic =>
+        LTWP γt (toRuntimeStmt env onUnwind) s E Φ
+      | .eff .abort =>
+        Φ (.eff .abort)
+      | _ =>
+        iprop(False)) ⊢
+    LTWP γt (toRuntimeStmt env (.call dest fnName args onUnwind)) s E Φ := by
+  by_cases hpanic : onUnwind = .panic
+  · subst hpanic
+    simp only [toRuntimeStmt_call, toRuntimeStmt_panic]
+    iintro Hcall
+    iapply ltwp_store_call_ownVal
+    iapply ltwp_wand $$ Hcall
+    iintro %w_call Hw
+    cases w_call with
+    | val vs => iexact Hw
+    | eff eff =>
+      cases eff with
+      | panic =>
+        iexact Hw
+      | abort =>
+        iapply ltwp_value' $$ Hw
+      | ret | brk _ | cont _ =>
+        iexfalso; iexact Hw
+  · have hon : toRuntimeStmt env (.call dest fnName args onUnwind) =
+        PL.Iris.Expr.onUnwind (.store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env))))
+          (toRuntimeStmt env onUnwind) := by
+      rw [toRuntimeStmt_call_onUnwind]
+      cases onUnwind <;> first | exact False.elim (hpanic rfl) | rfl
+    rw [hon]
+    iintro Hcall
+    iapply ltwp_onUnwind_bind
+    iapply ltwp_store_call_ownVal
+    iapply ltwp_wand $$ Hcall
+    iintro %w_call Hw
+    cases w_call with
+    | val vs =>
+      icases Hw with ⟨%v_ret, %hisLLBC_ret, Hown, Hp⟩
+      iexists v_ret
+      isplit; · ipureintro; exact hisLLBC_ret
+      iframe Hown
+      iapply ltwp_wand $$ Hp
+      iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+      iexists a, loc, v_loc, v_loc', v_old, vh
+      isplit; · ipureintro; exact hpure
+      iframe Hha Hloc_pt
+      iintro %u_old Hloc_pt' Hanon_pt
+      iapply HΦ $$ %u_old Hloc_pt' Hanon_pt
+    | eff eff =>
+      cases eff with
+      | panic =>
+        dsimp only
+        iapply ltwp_value'
+        dsimp only
+        iexact Hw
+      | abort =>
+        dsimp only
+        iapply ltwp_value'
+        dsimp only
+        iexact Hw
+      | ret | brk _ | cont _ =>
+        iexfalso; iexact Hw
+
+/-- `Stmt.call dest fnName args onUnwind` (`LWP`, arbitrary mask `E`) supporting normal return
+    (`w_call = .val vs`, storing into `dest` and proving `Φ .unit`), unwinding panic
+    (`w_call = .eff .panic`, skipping `dest` via `storeR` `bubbleEff` and stepping to
+    `LWP γt (toRuntimeStmt env onUnwind) s E Φ`), and non-unwinding abort
+    (`w_call = .eff .abort`, skipping `dest` and `onUnwind` and proving `Φ (.eff .abort)`). -/
+theorem lwp_call_ownVal_onUnwind {γt : ThreadId} {env : PL.Iris.VarEnv} {dest : Place}
+    {fnName : FunName} {args : List Operand} {onUnwind : Stmt} :
+    LWP γt (PL.Iris.Expr.call fnName (args.map (toRuntimeOperand env))) s E (fun w_call =>
+      match w_call with
+      | .val vs =>
+        iprop(∃ (v_ret : Val),
+          ⌜v_ret.isLLBC = Bool.true⌝ ∗
+          ownVal γt v_ret vs ∗
+          LTWP γt (toRuntimePlace env dest) s E (fun w_p =>
+            iprop(∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+              ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+                v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_ret = some v_loc' ∧
+                v_ret.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+              HasHoleAddr loc v_loc vh a ∗
+              (loc ↦llbc[γt] v_loc) ∗
+              (∀ u_old, (loc ↦llbc[γt] v_loc') -∗ (u_old ↦anon[γt] v_old) -∗ Φ .unit))))
+      | .eff .panic =>
+        iprop(▷ LWP γt (toRuntimeStmt env onUnwind) s E Φ)
+      | .eff .abort =>
+        iprop(▷ Φ (.eff .abort))
+      | _ =>
+        iprop(False)) ⊢
+    LWP γt (toRuntimeStmt env (.call dest fnName args onUnwind)) s E Φ := by
+  by_cases hpanic : onUnwind = .panic
+  · subst hpanic
+    simp only [toRuntimeStmt_call, toRuntimeStmt_panic]
+    iintro Hcall
+    iapply lwp_store_call_ownVal
+    iapply lwp_wand $$ Hcall
+    iintro %w_call Hw
+    cases w_call with
+    | val vs => iexact Hw
+    | eff eff =>
+      cases eff with
+      | panic =>
+        iexact Hw
+      | abort =>
+        iintro !>
+        iapply lwp_value' $$ Hw
+      | ret | brk _ | cont _ =>
+        iexfalso; iexact Hw
+  · have hon : toRuntimeStmt env (.call dest fnName args onUnwind) =
+        PL.Iris.Expr.onUnwind (.store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env))))
+          (toRuntimeStmt env onUnwind) := by
+      rw [toRuntimeStmt_call_onUnwind]
+      cases onUnwind <;> first | exact False.elim (hpanic rfl) | rfl
+    rw [hon]
+    iintro Hcall
+    iapply lwp_onUnwind_bind
+    iapply lwp_store_call_ownVal
+    iapply lwp_wand $$ Hcall
+    iintro %w_call Hw
+    cases w_call with
+    | val vs =>
+      icases Hw with ⟨%v_ret, %hisLLBC_ret, Hown, Hp⟩
+      iexists v_ret
+      isplit; · ipureintro; exact hisLLBC_ret
+      iframe Hown
+      iapply ltwp_wand $$ Hp
+      iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+      iexists a, loc, v_loc, v_loc', v_old, vh
+      isplit; · ipureintro; exact hpure
+      iframe Hha Hloc_pt
+      iintro %u_old Hloc_pt' Hanon_pt !>
+      iapply HΦ $$ %u_old Hloc_pt' Hanon_pt
+    | eff eff =>
+      cases eff with
+      | panic =>
+        dsimp only
+        iintro !>
+        iapply lwp_value'
+        dsimp only
+        iintro !>
+        iexact Hw
+      | abort =>
+        dsimp only
+        iintro !>
+        iapply lwp_value'
+        dsimp only
+        iintro !>
+        iexact Hw
+      | ret | brk _ | cont _ =>
+        iexfalso; iexact Hw
+
 /-- `callWrap` bubbles `panic` (`TWP`). -/
 theorem twp_callWrap_panic {localBlocks : List PL.BlockId} {retBlock : PL.BlockId} {retSz : Nat} :
     Φ (.eff .panic) ⊢
@@ -3956,6 +4312,36 @@ theorem lwp_callWrap_panic {γt : ThreadId} {localBlocks : List PL.BlockId}
   unfold LWP
   iintro HΦ Hth
   iapply wp_callWrap_panic
+  iintro !>
+  iframe Hth HΦ
+
+/-- `callWrap` bubbles `abort` (`TWP`). -/
+theorem twp_callWrap_abort {localBlocks : List PL.BlockId} {retBlock : PL.BlockId} {retSz : Nat} :
+    Φ (.eff .abort) ⊢
+      WP (PL.Iris.Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort))) @ s; E [{ Φ }] :=
+  PL.Iris.twp_callWrap_abort
+
+/-- `callWrap` bubbles `abort` (`LTWP`). -/
+theorem ltwp_callWrap_abort {γt : ThreadId} {localBlocks : List PL.BlockId}
+    {retBlock : PL.BlockId} {retSz : Nat} :
+    Φ (.eff .abort) ⊢
+      LTWP γt (PL.Iris.Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort))) s E Φ :=
+  twp_callWrap_abort.trans ltwp_of_twp
+
+/-- `callWrap` bubbles `abort` (`WP`). -/
+theorem wp_callWrap_abort {localBlocks : List PL.BlockId} {retBlock : PL.BlockId} {retSz : Nat} :
+    ▷ Φ (.eff .abort) ⊢
+      WP (PL.Iris.Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort))) @ s; E {{ Φ }} :=
+  PL.Iris.wp_callWrap_abort
+
+/-- `callWrap` bubbles `abort` (`LWP`). -/
+theorem lwp_callWrap_abort {γt : ThreadId} {localBlocks : List PL.BlockId}
+    {retBlock : PL.BlockId} {retSz : Nat} :
+    ▷ Φ (.eff .abort) ⊢
+      LWP γt (PL.Iris.Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort))) s E Φ := by
+  unfold LWP
+  iintro HΦ Hth
+  iapply wp_callWrap_abort
   iintro !>
   iframe Hth HΦ
 
@@ -5002,5 +5388,3 @@ theorem llbc_pl_adequacy_prog
 end PLProgAdequacy
 
 end LeanDev.LLBC.Iris
-
-

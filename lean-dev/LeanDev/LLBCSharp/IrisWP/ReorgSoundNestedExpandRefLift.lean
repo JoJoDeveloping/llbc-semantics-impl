@@ -153,7 +153,7 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     {m : SymMode} {Ω Ω₁ : State} {ρ : SemEnv Eff}
     {h : Hole} {ownerId : AbsId} {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty}
     {R_reg : List RegionVar} {A_owner : RegionAbs} {pre suf : List AbsProj}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hlook : Ω.lookup h = some (.symB σ (.refMut r τ₀)))
@@ -170,12 +170,12 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hnotAbs : h.insideAbs = Bool.false)
     (hctx : UniversalNestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (applyReorgExpandSymRefMutITree Ω h ownerId ℓ σ σ₀ R_reg τ₀ k ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω₁.updateAbs ownerId (A_owner.vals ++ [.loanMut ℓ τ₀]) (pre ++ suf)) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
           (Ω₁.updateAbs ownerId (A_owner.vals ++ [.loanMut ℓ τ₀]) (pre ++ suf)) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
   let w_new := Val.borrowMut ℓ (.sym σ₀ τ₀)
   let Ω' := Ω₁.updateAbs ownerId (A_owner.vals ++ [.loanMut ℓ τ₀]) (pre ++ suf)
   obtain ⟨id₀, v_r, v_r', hr, hget, hvl, hvu, hΩ₁⟩ :=
@@ -463,8 +463,8 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     rw [hρ₂_vars]; simp [SemEnv.setVar, DataEnv.lookup?_set]
   have hwf' := hwf.preserves_expandSymRefMut hm hlook hnoBor hfreshLoan hfresh₀ hupd huniq howner
     huniqOwner hprojs hmemReg hnoOther hnotAbs hρ_old_cs ⟨hv, hρ₀_get, hwt_hv⟩
-  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]
-  rw [wpWith_applyReorgExpandSymRefMutITree _ M Φ_panic Ω h ownerId ℓ σ σ₀ R_reg τ₀ k ρ
+  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+  rw [wpWithFail_applyReorgExpandSymRefMutITree _ M Φ_fail Ω h ownerId ℓ σ σ₀ R_reg τ₀ k ρ
     hf_h hfρ howner_orig (hAid ▸ hbackA)]
   rw [← hρ₂_def]
   iintro Hwp
@@ -2163,7 +2163,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     {m : SymMode} {Ω Ω₁ : State} {ρ : SemEnv Eff}
     {h : Hole} {ownerId : AbsId} {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty}
     {A_owner : RegionAbs}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hlook : Ω.lookup h = some (.symB σ (.ref r τ₀)))
@@ -2177,12 +2177,12 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     (hhasOwn : (A_owner.projs.any fun p => p.isProjLoans && (p.symId == σ) && (r ∈ p.regions)) = Bool.true)
     (habsShr : h.insideAbs = Bool.true → h.insideSharedValue = Bool.true) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (applyReorgExpandSymRefITree Ω h σ σ₀ r τ₀ k ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω₁.expandSymRefProjs ownerId ℓ σ σ₀ r τ₀) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
           (Ω₁.expandSymRefProjs ownerId ℓ σ σ₀ r τ₀) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
   let w_new := Val.borrowShr ℓ τ₀
   let Ω' := Ω₁.expandSymRefProjs ownerId ℓ σ σ₀ r τ₀
   have hσ_mem : σ ∈ stateValSymBs Ω := mem_stateValSymBs_of_lookup hlook (by simp [valContainsSymB])
@@ -2672,8 +2672,8 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hρ₀_vars : ρ₂.vars.lookup? (.sym σ₀) = some hv := hρ₀_get
   have hwf' := hwf.preserves_expandSymRef hm hlook hflat hnoMut hfreshLoan hfresh₀ hupd huniq
     howner huniqOwner hhasOwn habsShr hρ_old_cs ⟨hv, hρ₀_get, hwt_hv⟩
-  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]
-  rw [wpWith_applyReorgExpandSymRefITree _ M Φ_panic Ω h σ σ₀ r τ₀ k ρ hf_h hfρ hwrap]
+  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+  rw [wpWithFail_applyReorgExpandSymRefITree _ M Φ_fail Ω h σ σ₀ r τ₀ k ρ hf_h hfρ hwrap]
   iintro Hwp
   icases Hcont $$ %ρ₂ %hρ₂_vars with ⟨Henv', Hsb'⟩
   let L' : Loan → LLBC.Loan := fun ℓ' => if ℓ' == ℓ then ℓ_pl else L ℓ'

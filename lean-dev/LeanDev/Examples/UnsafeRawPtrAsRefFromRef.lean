@@ -430,19 +430,19 @@ private theorem fromRefBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   iintro #Haddr Hrem
   iapply (concreteAbsInterpG_shr_release (hlc := hlc) (GF := GF) (Eff := RawPtrShrE)
     γt E ℓ_pl F q a v_in_llbc v_back ?_) $$ Haddr Hrem
-  intro Φ_panic Ψ
+  intro Φ_fail Ψ
   iintro Hwp
   irevert Hwp
-  dsimp only [wpMWith]
+  dsimp only [wpMWithFail]
   erw [hv_eq [], hms, show shrPtrMagicSpecs γt = MagicSpecs.ofHoareAll (shrPtrMagicSpec γt) from rfl,
-    wpWith_hoareAll_bind_trigger_eq]
+    wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [shrPtrMagicSpec]
   iintro Hmagic
   imod Hmagic with ⟨%_, ⟨%_, Hcells⟩, Hpost⟩
   ispecialize Hpost $$ %() [//]
   imod Hpost with Hcont
   irevert Hcont
-  rw [wpWith_ret]
+  rw [wpWithFail_ret]
   iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
@@ -472,7 +472,7 @@ theorem fromRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
   erw [show ∀ P : IProp GF,
       (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
       (letI := PL.Iris.PLGS.invGS (hlc := hlc) (GF := GF); iprop(|={E}=> P)) from fun _ => rfl]
-  erw [cast_eq, wpWith_hoareAll_bind_trigger_eq]
+  erw [cast_eq, wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [shrPtrMagicSpec]
   iintro Hmagic
   imod Hmagic with ⟨%_, _, Hpost⟩
@@ -482,7 +482,7 @@ theorem fromRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
   iintro Hcells
   ispecialize Hpost $$ %(a, q, v_in_llbc) [Hcells]
   · iframe Hcells; ipureintro; exact hplain_in
-  irevert Hpost; erw [wpWith_ret]; iintro Hcont; imod Hcont with Hfupd_Ψ
+  irevert Hpost; erw [wpWithFail_ret]; iintro Hcont; imod Hcont with Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
   ihave Hbr_blocks : PL.Iris.ownBlocks [(b_r, [.ptr a])] $$ [Hbr_sz Hbr_sl]
@@ -577,7 +577,7 @@ private theorem asRefBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
   isplit
   · iintro %hpure; cases hpure
-  iintro %loanHVs %Φ_panic %Ψ %hlen_l Hwp _ Hshr_in
+  iintro %loanHVs %Φ_fail %Ψ %hlen_l Hwp _ Hshr_in
   have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
   subst hnil
   irevert Hshr_in
@@ -592,9 +592,9 @@ private theorem asRefBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   icases LLBC.Iris.loanAddrTok_agree_wand $$ Haddr Haddr_in' with %ha_in'
   subst ha_in'
   irevert Hwp
-  dsimp only [wpMWith]
+  dsimp only [wpMWithFail]
   erw [hv_eq [], hms, show shrPtrMagicSpecs γt = MagicSpecs.ofHoareAll (shrPtrMagicSpec γt) from rfl,
-    wpWith_hoareAll_bind_trigger_eq]
+    wpWithFail_hoareAll_bind_trigger_eq]
   dsimp only [shrPtrMagicSpec]
   iintro Hmagic
   imod Hmagic with ⟨%_, _, Hpost⟩
@@ -602,7 +602,7 @@ private theorem asRefBack_concreteAbsInterpG_ty {hlc : HasLC} {E : CoPset}
   · iexact Hcells
   imod Hpost with Hcont
   irevert Hcont
-  rw [wpWith_ret]
+  rw [wpWithFail_ret]
   iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
@@ -643,7 +643,7 @@ theorem asRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     erw [show ∀ P : IProp GF,
         (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
         (letI := PL.Iris.PLGS.invGS (hlc := hlc) (GF := GF); iprop(|={E}=> P)) from fun _ => rfl]
-    erw [cast_eq, wpWith_hoareAll_bind_trigger_eq]
+    erw [cast_eq, wpWithFail_hoareAll_bind_trigger_eq]
     dsimp only [shrPtrMagicSpec]
     iintro Hmagic
     imod Hmagic with ⟨%idx, ⟨%hpty, Hcells⟩, Hpost⟩
@@ -658,7 +658,7 @@ theorem asRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     · iframe Haddr_fresh Hcells
     ispecialize Hpost $$ %(x_out, q, v_out) []
     · ipureintro; rfl
-    irevert Hpost; erw [wpWith_ret]; iintro Hcont; imod Hcont with Hfupd_Ψ
+    irevert Hpost; erw [wpWithFail_ret]; iintro Hcont; imod Hcont with Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     ihave Hbp_blocks : PL.Iris.ownBlocks [(b_p, [.ptr a_pl])] $$ [Hbp_sz Hbp_sl]

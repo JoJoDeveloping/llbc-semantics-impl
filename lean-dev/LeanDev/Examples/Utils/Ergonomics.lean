@@ -99,6 +99,8 @@ abbrev seq (ss : List Stmt) : Stmt :=
 abbrev skip : Stmt := .skip
 abbrev ret : Stmt := .ret
 abbrev panic : Stmt := .panic
+abbrev unwind : Stmt := .panic
+abbrev abort : Stmt := .abort
 abbrev break_n (i : Nat) : Stmt := .brk i
 abbrev continue_n (i : Nat) : Stmt := .cont i
 abbrev ifthen (cond : Operand) (then_ alt : Stmt) : Stmt := .ite cond then_ alt
@@ -106,6 +108,8 @@ abbrev matchon (cond : Place) (inl inr : Stmt) : Stmt := .matchSum cond inl inr
 abbrev print (pl : Place) : Stmt := .output pl
 abbrev looping (s : Stmt) : Stmt := .loop s
 abbrev call (dest : Place) (fnName : FunName) (args : List Operand) : Stmt := .call dest fnName args
+abbrev callUnwind (dest : Place) (fnName : FunName) (args : List Operand) (onUnwind : Stmt) : Stmt :=
+  .call dest fnName args onUnwind
 abbrev assert_ (cond : Operand) : Stmt := ifthen cond skip panic
 
 abbrev b (v : Bool) : Operand := .lit (.bool v)

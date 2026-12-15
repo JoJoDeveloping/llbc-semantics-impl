@@ -498,7 +498,42 @@ def safeFuns : List LLBC.FunDecl := [mainCellRcDecl]
 def symProg : LLBCSharp.Prog :=
   LLBCSharp.toSymbolicProg safeFuns ++ externFuns.map (fun ef => ef.sig.toSymbolicStub)
 
-#compile_llbc (eff := SpecE) (fnEnv := externFnEnv)
+private theorem noUnwind_cast_itree {α β : Type} {h : α = β} {P : β → Prop}
+    {t : ITree (BaseE ⊕ₑ SpecE) α} (ht : ITree.NoUnwindWith (fun a => P (cast h a)) t) :
+    ITree.NoUnwindWith P (cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) h) t) := by
+  subst h; exact ht
+
+def cellIntoInnerRcFn :
+    LLBCSharp.FnLean SpecE (cellIntoInnerSigOf (.adt (rcSpec .int)) "cell_into_inner").toSymbolicStub :=
+  cellIntoInnerFnOf (.adt (rcSpec .int)) "cell_into_inner"
+
+theorem cellIntoInnerRcFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind cellIntoInnerRcFn := by
+  intro cid
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, cellIntoInnerRcFn, cellIntoInnerFnOf,
+    cellIntoInnerCore, SpecE.call]
+  apply noUnwind_cast_itree (h := rfl)
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => LLBCSharp.noUnwindWith_ret trivial
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def cellReplaceRcFn :
+    LLBCSharp.FnLean SpecE (cellReplaceSigOf (.adt (rcSpec .int)) "cell_replace").toSymbolicStub :=
+  cellReplaceFnOf (.adt (rcSpec .int)) rfl "cell_replace"
+
+theorem cellReplaceRcFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind cellReplaceRcFn := by
+  intro args
+  dsimp only [LLBCSharp.HasDeepNoUnwind.deepNoUnwind, cellReplaceRcFn, cellReplaceFnOf,
+    cellReplaceCore, SpecE.call]
+  apply noUnwind_cast_itree (h := rfl)
+  refine LLBCSharp.noUnwindWith_bind (P := fun _ => True) ?_ fun _ _ => LLBCSharp.noUnwindWith_ret trivial
+  exact LLBCSharp.noUnwindWith_vis_inr _ fun _ => LLBCSharp.noUnwindWith_ret trivial
+
+def compileFnEnv : LLBCSharp.FnEnv SpecE :=
+  LLBCSharp.buildFnEnv
+    [("cell_into_inner", LLBCSharp.wrapFnToSem _ cellIntoInnerRcFn),
+     ("cell_replace", LLBCSharp.wrapFnToSem _ cellReplaceRcFn)]
+    externFnEnv
+
+#compile_llbc (eff := SpecE) (fnEnv := compileFnEnv)
   symProg (LLBCSharp.toSymbolicFunDecl mainCellRcDecl)
 
 noncomputable def linkedProg : LinkedProg SpecE where
@@ -530,7 +565,8 @@ theorem wp_main_cell_rc {hlc : HasLC} {GF : BundledGFunctors}
     (γt : LLBC.ThreadId) :
     ⊢@{IProp GF}
       wp (rcCellMagicSpecs γt) ⊤ (main_cell_rc ()) (fun r => iprop(⌜r = 106⌝)) := by
-  dsimp only [main_cell_rc, toSymbolicTy, toDataVal, eraseTyData, eraseDataTy, dataToEraseTy]
+  dsimp only [main_cell_rc, cellIntoInnerRcFn, cellReplaceRcFn,
+    toSymbolicTy, toDataVal, eraseTyData, eraseDataTy, dataToEraseTy]
   wp_apply (wp_rc_new_trigger (rcMagicSpecsIn_rcCell γt) .int (7 : Int))
   iintro %p1 #Hctx1
   wp_apply (wp_cell_new_trigger (cellMagicSpecsIn_rcCell γt) rcIntTy p1)

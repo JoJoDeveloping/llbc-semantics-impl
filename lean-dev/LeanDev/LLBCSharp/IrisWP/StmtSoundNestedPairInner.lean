@@ -241,6 +241,24 @@ theorem flattenDataValToTys_pair_of_match {s₀ s₁ : DataTy} {ts₀ ts₁ : Li
   rw [h0_nil]
   exact ⟨rfl, hl0, hl1⟩
 
+theorem wrapNestedMainBack_wpWithFail {hlc : HasLC} {GF : BundledGFunctors} {E : CoPset}
+    {Eff : LeanDev.ITree.Effect} [_root_.Iris.InvGS_gen hlc GF]
+    [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF Eff) (Φ_fail : LeanDev.ITree.Iris.FailPost GF)
+    {srcTys tgtTys : List DataTy} (b : BackClosure Eff) (inVals : List DataVal)
+    (Φ : List DataVal → IProp GF) :
+    LeanDev.ITree.Iris.wpWithFail MSpecs E Φ_fail (b inVals)
+      (fun outVals => Φ (flattenDataValsToTys srcTys tgtTys outVals)) ⊢
+    LeanDev.ITree.Iris.wpWithFail MSpecs E Φ_fail (wrapNestedMainBack srcTys tgtTys b inVals) Φ := by
+  dsimp only [wrapNestedMainBack]
+  rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+  iintro Hwp
+  iapply (LeanDev.ITree.Iris.wpWithFail_wand (MSpecs := MSpecs) (M := E) (Φ_fail := Φ_fail)) $$ [] Hwp
+  iintro %outVals Hphi
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
+  imodintro
+  iexact Hphi
+
 theorem wrapNestedMainBack_wpWith {hlc : HasLC} {GF : BundledGFunctors} {E : CoPset}
     {Eff : LeanDev.ITree.Effect} [_root_.Iris.InvGS_gen hlc GF]
     [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -249,15 +267,39 @@ theorem wrapNestedMainBack_wpWith {hlc : HasLC} {GF : BundledGFunctors} {E : CoP
     (Φ : List DataVal → IProp GF) :
     LeanDev.ITree.Iris.wpWith MSpecs E Φ_panic (b inVals)
       (fun outVals => Φ (flattenDataValsToTys srcTys tgtTys outVals)) ⊢
-    LeanDev.ITree.Iris.wpWith MSpecs E Φ_panic (wrapNestedMainBack srcTys tgtTys b inVals) Φ := by
-  dsimp only [wrapNestedMainBack]
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  iintro Hwp
-  iapply (LeanDev.ITree.Iris.wpWith_wand (MSpecs := MSpecs) (M := E) (Φ_panic := Φ_panic)) $$ [] Hwp
-  iintro %outVals Hphi
-  rw [LeanDev.ITree.Iris.wpWith_ret]
-  imodintro
-  iexact Hphi
+    LeanDev.ITree.Iris.wpWith MSpecs E Φ_panic (wrapNestedMainBack srcTys tgtTys b inVals) Φ :=
+  wrapNestedMainBack_wpWithFail MSpecs (.unwindOnly Φ_panic) b inVals Φ
+
+theorem wrapNestedMainBack_ite_wpMWithFail {hlc : HasLC} {GF : BundledGFunctors} {E : CoPset}
+    {Eff : LeanDev.ITree.Effect} [_root_.Iris.InvGS_gen hlc GF]
+    [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    (srcTys tgtTys : List DataTy) (bm : BackClosure Eff) (inVals : List DataVal)
+    (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF) :
+    LeanDev.ITree.Iris.wpMWithFail E Φ_fail (bm inVals)
+      (fun outVals => iprop(⌜outVals.length = srcTys.length⌝ ∗
+        Ψ (flattenDataValsToTys srcTys tgtTys outVals))) ⊢
+    LeanDev.ITree.Iris.wpMWithFail E Φ_fail
+      ((if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm) inVals) Ψ := by
+  by_cases heq : (srcTys == tgtTys) = Bool.true
+  · simp only [heq, ↓reduceIte]
+    have hst : srcTys = tgtTys := beq_iff_eq.mp heq
+    iintro Hwp
+    iapply (LeanDev.ITree.Iris.wpWithFail_wand (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs)
+      (M := E) (Φ_fail := Φ_fail)) $$ [] Hwp
+    iintro %outVals ⟨%hlen, Hpsi⟩
+    have hself : flattenDataValsToTys srcTys tgtTys outVals = outVals := by
+      rw [← hst]; exact flattenDataValsToTys_self srcTys outVals hlen
+    rw [hself]
+    iexact Hpsi
+  · have hf : (srcTys == tgtTys) = Bool.false := Bool.eq_false_iff.mpr heq
+    simp only [hf, Bool.false_eq_true, ↓reduceIte]
+    iintro Hwp
+    iapply (wrapNestedMainBack_wpWithFail (E := E) (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs)
+      (Φ_fail := Φ_fail) (srcTys := srcTys) (tgtTys := tgtTys))
+    iapply (LeanDev.ITree.Iris.wpWithFail_wand (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs)
+      (M := E) (Φ_fail := Φ_fail)) $$ [] Hwp
+    iintro %outVals ⟨_, Hpsi⟩
+    iexact Hpsi
 
 theorem wrapNestedMainBack_ite_wpMWith {hlc : HasLC} {GF : BundledGFunctors} {E : CoPset}
     {Eff : LeanDev.ITree.Effect} [_root_.Iris.InvGS_gen hlc GF]
@@ -268,27 +310,8 @@ theorem wrapNestedMainBack_ite_wpMWith {hlc : HasLC} {GF : BundledGFunctors} {E 
       (fun outVals => iprop(⌜outVals.length = srcTys.length⌝ ∗
         Ψ (flattenDataValsToTys srcTys tgtTys outVals))) ⊢
     LeanDev.ITree.Iris.wpMWith E Φ_panic
-      ((if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm) inVals) Ψ := by
-  by_cases heq : (srcTys == tgtTys) = Bool.true
-  · simp only [heq, ↓reduceIte]
-    have hst : srcTys = tgtTys := beq_iff_eq.mp heq
-    iintro Hwp
-    iapply (LeanDev.ITree.Iris.wpWith_wand (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs)
-      (M := E) (Φ_panic := Φ_panic)) $$ [] Hwp
-    iintro %outVals ⟨%hlen, Hpsi⟩
-    have hself : flattenDataValsToTys srcTys tgtTys outVals = outVals := by
-      rw [← hst]; exact flattenDataValsToTys_self srcTys outVals hlen
-    rw [hself]
-    iexact Hpsi
-  · have hf : (srcTys == tgtTys) = Bool.false := Bool.eq_false_iff.mpr heq
-    simp only [hf, Bool.false_eq_true, ↓reduceIte]
-    iintro Hwp
-    iapply (wrapNestedMainBack_wpWith (E := E) (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs)
-      (Φ_panic := Φ_panic) (srcTys := srcTys) (tgtTys := tgtTys))
-    iapply (LeanDev.ITree.Iris.wpWith_wand (MSpecs := LeanDev.ITree.Iris.HasMagicSpecs.mspecs)
-      (M := E) (Φ_panic := Φ_panic)) $$ [] Hwp
-    iintro %outVals ⟨_, Hpsi⟩
-    iexact Hpsi
+      ((if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm) inVals) Ψ :=
+  wrapNestedMainBack_ite_wpMWithFail srcTys tgtTys bm inVals (.unwindOnly Φ_panic) Ψ
 
 theorem bindCallBacksNestedAux_of_eq {Eff : LeanDev.ITree.Effect} {fd : FunDecl}
     {rs : List RegionVar} {As₁ As₂ : List RegionAbs} {bs : List (BackClosure Eff)}

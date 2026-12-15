@@ -591,9 +591,12 @@ private theorem id_ret_get_eq :
   simp only [Std.DTreeMap.Const.get?_filterMap, Std.DTreeMap.Const.get?_alter]; decide
 
 private abbrev mutRetSpec {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] (x : Int) (r : DataVal × List (BackClosure EmptyE)) : IProp GF :=
-  iprop(⌜r.1 = .lit (.int x)⌝ ∗ ∃ back, ⌜r.2 = [back]⌝ ∗
-    (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun (outs : List DataVal) => iprop(⌜outs = [.lit (.int z)]⌝))))
+    [LLBC.Iris.LLBCGS hlc GF] (x : Int) (r : FnOutcome EmptyE) : IProp GF :=
+  Sum.casesOn r
+    (fun r =>
+      iprop(⌜r.1 = .lit (.int x)⌝ ∗ ∃ back, ⌜r.2 = [back]⌝ ∗
+        (∀ z : Int, wpPure ⊤ (back [.lit (.int z)]) (fun (outs : List DataVal) => iprop(⌜outs = [.lit (.int z)]⌝)))))
+    (fun _ => iprop(False))
 
 private theorem initAbs1_not_isStatic :
     Option.any LLBCSharp.RegionAbs.isStatic
@@ -609,7 +612,7 @@ private theorem fSemIdMut_wp {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LL
   step_wp_itree; rw [id_ret_get_eq]; step_wp_itree
   imodintro; isplitl []; · ipureintro; trivial
   iexists _; isplitl []; · ipureintro; rfl
-  iintro %z
+  iintro %z; unfold wpPure
   have h102 : ((SlotKey.loan 102, DataTy.int) == (SlotKey.loan 102, DataTy.int)) = true := rfl
   dsimp only [LLBCSharp.normalizeBackIn]
   rw [(by decide : LLBCSharp.Ty.mutBorrowDataTysAt 2 (substGFunDecl (θ_mutInt 2) idGenDecl).toSymbolicFunDecl.retTy = [DataTy.int])]
@@ -625,55 +628,59 @@ private theorem fSemApplyIdTwiceMut_wp_gen {hlc : HasLC} {GF : BundledGFunctors}
   conv => arg 2; arg 3; congr; · whnf
   step_wp_itree; rw [hid]; dsimp only; wp_step_later; wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False)) (Φ₁ := mutRetSpec x))
-  · iintro %r1 ⟨%hr1, %b1, %hb1, Hb1⟩
-    rcases r1 with ⟨rv1, bs1⟩; dsimp only at hr1 hb1; subst hr1; subst hb1
+  · iintro %r1 Hr1
+    rcases r1 with ⟨rv1, bs1⟩ | pbs1; rotate_left 1; · iexfalso; iexact Hr1
+    icases Hr1 with ⟨%hr1, %b1, %hb1, Hb1⟩
+    dsimp only at hr1 hb1; subst hr1; subst hb1
     step_wp_itree; rw [hid]; dsimp only; wp_step_later; wp_bind
     ihave Hw2 : wpPure ⊤ (fSemIdMut [.lit (.int x)]) (mutRetSpec x) $$ []; · iapply (fSemIdMut_wp x)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False)) (Φ₁ := mutRetSpec x)) $$ [Hb1] Hw2
-    iintro %r2 ⟨%hr2, %b2, %hb2, Hb2⟩
-    rcases r2 with ⟨rv2, bs2⟩; dsimp only at hr2 hb2; subst hr2; subst hb2
+    iintro %r2 Hr2
+    rcases r2 with ⟨rv2, bs2⟩ | pbs2; rotate_left 1; · iexfalso; iexact Hr2
+    icases Hr2 with ⟨%hr2, %b2, %hb2, Hb2⟩
+    dsimp only at hr2 hb2; subst hr2; subst hb2
     step_wp_itree; rw [applyIdTwice_ret_get_eq]; step_wp_itree
     imodintro; isplitl []; · ipureintro; trivial
     iexists _; isplitl []; · ipureintro; rfl
-    iintro %z
-    have h100 : ((SlotKey.loan 100, DataTy.int) == (SlotKey.loan 100, DataTy.int)) = true := rfl
+    iintro %z; unfold wpPure
     have h101 : ((SlotKey.loan 101, DataTy.int) == (SlotKey.loan 101, DataTy.int)) = true := rfl
-    have h102 : ((SlotKey.loan 102, DataTy.int) == (SlotKey.loan 102, DataTy.int)) = true := rfl
-    have h103 : ((SlotKey.loan 103, DataTy.int) == (SlotKey.loan 103, DataTy.int)) = true := rfl
     have h104 : ((SlotKey.loan 104, DataTy.int) == (SlotKey.loan 104, DataTy.int)) = true := rfl
     dsimp only [LLBCSharp.normalizeBackIn]
     rw [(by decide : LLBCSharp.Ty.mutBorrowDataTysAt 2 (substGFunDecl (θ_mutInt 2) applyIdTwiceGenDecl).toSymbolicFunDecl.retTy = [DataTy.int])]
     simp only [LLBCSharp.toDataTupleD, LLBCSharp.fromDataTupleD, LLBCSharp.lookupSlotDataVal,
       List.zip, List.zipWith, List.findSome?, List.map, List.drop, List.append_nil, h101, h104, ↓reduceIte]
     step_wp_itree; wp_bind
-    simp only [List.headD, fromDataValD, ofDataValD, Option.getD, toDataValD, h103, ↓reduceIte]
+    simp only [List.headD, fromDataValD, ofDataValD, Option.getD, toDataValD]
     ispecialize Hb2 $$ %z
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List DataVal) => iprop(⌜outs = [.lit (.int z)]⌝))) $$ [Hb1] Hb2
     iintro %outs2 %houts2; subst houts2; step_wp_itree; wp_bind
     simp only [LLBCSharp.cancelProjOutTable, List.zipWith, List.findSome?, List.filterMap,
-      List.cons_append, List.nil_append, h102, ↓reduceIte]
+      List.cons_append, List.nil_append]
     ispecialize Hb1 $$ %z
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
       (Φ₁ := fun (outs : List DataVal) => iprop(⌜outs = [.lit (.int z)]⌝))) $$ [] Hb1
     iintro %outs1 %houts1; subst houts1
     simp only [List.zipWith, List.findSome?, List.cons_append, List.nil_append,
-      initAbs1_not_isStatic, Bool.false_eq_true, h100, h101, ↓reduceIte]
+      initAbs1_not_isStatic, Bool.false_eq_true, ↓reduceIte]
     step_wp_itree
   · iapply (fSemIdMut_wp x)
 
 private theorem mainIdTwiceMutInt_wp_gen {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] (fnEnv : FnEnv EmptyE)
     (happly : fnEnv "apply_id_twice" = some fSemApplyIdTwiceMut) :
-    ⊢@{IProp GF} wpPure ⊤ (mainIdTwiceMutIntSem fnEnv []) (fun r => iprop(⌜r.1 = .lit (.int 42)⌝)) := by
+    ⊢@{IProp GF} wpPure ⊤ (mainIdTwiceMutIntSem fnEnv [])
+      (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 42)) (fun _ => False)⌝)) := by
   istart
   unfold wpPure mainIdTwiceMutIntSem
   conv => arg 2; arg 3; congr; · whnf
   dsimp only [Option.get]; step_wp_itree; rw [happly]; dsimp only
   wp_step_later; wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False)) (Φ₁ := mutRetSpec 10))
-  · iintro %r1 ⟨%hr1, %b1, %hb1, Hb1⟩
-    rcases r1 with ⟨rv1, bs1⟩; dsimp only at hr1 hb1; subst hr1; subst hb1
+  · iintro %r1 Hr1
+    rcases r1 with ⟨rv1, bs1⟩ | pbs1; rotate_left 1; · iexfalso; iexact Hr1
+    icases Hr1 with ⟨%hr1, %b1, %hb1, Hb1⟩
+    dsimp only at hr1 hb1; subst hr1; subst hb1
     step_wp_itree; wp_bind
     ispecialize Hb1 $$ %(42 : Int)
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))

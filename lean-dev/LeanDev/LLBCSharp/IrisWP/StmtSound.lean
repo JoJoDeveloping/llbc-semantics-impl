@@ -1951,17 +1951,17 @@ theorem applyAssignITree_recover_abs_sym {hlc : HasLC} {GF : BundledGFunctors}
     {p : Place} {rv : Rval} {v v_p : Val} {u : Unnamed}
     {σ : SymId} {hv₀ : DataVal}
     (hv_disj : v.containsSym σ = Bool.false) (hρ₀ : ρ₀.getVar (.sym σ) = some hv₀)
-    (heq_wp : ∀ {R : Type} (k : ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (applyAssignITree Ω₀ p rv v v_p u k ρ₀) Φ_itree =
-        LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ_final) Φ_itree) :
+    (heq_wp : ∀ {R : Type} (k : ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (applyAssignITree Ω₀ p rv v v_p u k ρ₀) Φ_itree =
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k ρ_final) Φ_itree) :
     ⊢ (|={E}=> ⌜ρ_final.getVar (.sym σ) = some hv₀⌝ : IProp GF) := by
   let Ψ : Option DataVal → IProp GF := fun r => iprop(⌜r = some hv₀⌝)
-  have h1 := heq_wp (fun ρ => .ret (ρ.getVar (.sym σ))) iprop(False) Ψ
-  have h2 := heq_wp (fun _ => .ret (some hv₀)) iprop(False) Ψ
+  have h1 := heq_wp (fun ρ => .ret (ρ.getVar (.sym σ))) LeanDev.ITree.Iris.FailPost.none Ψ
+  have h2 := heq_wp (fun _ => .ret (some hv₀)) LeanDev.ITree.Iris.FailPost.none Ψ
   rw [applyAssignITree_const_sym hv_disj _ _ (fun _ hρ => by rw [hρ]) ρ₀ hρ₀] at h1
   have h3 := h1.symm.trans h2
-  dsimp only [LeanDev.ITree.Iris.wpMWith] at h3
-  rw [LeanDev.ITree.Iris.wpWith_ret, LeanDev.ITree.Iris.wpWith_ret] at h3
+  dsimp only [LeanDev.ITree.Iris.wpMWithFail] at h3
+  rw [LeanDev.ITree.Iris.wpWithFail_ret, LeanDev.ITree.Iris.wpWithFail_ret] at h3
   have H0 : ⊢ (|={E}=> Ψ (some hv₀) : IProp GF) := by istart; imodintro; ipureintro; rfl
   rw [← h3] at H0
   istart
@@ -1990,9 +1990,9 @@ theorem applyAssignITree_recover_abs_symWT {hlc : HasLC} {GF : BundledGFunctors}
     (hsym_abs : ∀ σ τ, (∃ A ∈ Ω₀.abs, ∃ w ∈ A.vals, valContainsSymWithTy w σ τ = Bool.true) →
       ∃ hv₀, ρ₀.getVar (.sym σ) = some hv₀ ∧ DataValHasTy hv₀ (eraseTyData τ))
     (hv_disj : ∀ σ, (∃ A ∈ Ω_fin.abs, A.containsValsSym σ = Bool.true) → v.containsSym σ = Bool.false)
-    (heq_wp : ∀ {R : Type} (k : ContITree Eff R) (Φ_panic : IProp GF) (Φ_itree : R → IProp GF),
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (applyAssignITree Ω₀ p rv v v_p u k ρ₀) Φ_itree =
-        LeanDev.ITree.Iris.wpMWith E Φ_panic (k ρ_final) Φ_itree) :
+    (heq_wp : ∀ {R : Type} (k : ContITree Eff R) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Φ_itree : R → IProp GF),
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (applyAssignITree Ω₀ p rv v v_p u k ρ₀) Φ_itree =
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail (k ρ_final) Φ_itree) :
     ⊢ (|={E}=> ⌜∀ σ τ, (∃ A ∈ Ω_fin.abs, ∃ w ∈ A.vals, valContainsSymWithTy w σ τ = Bool.true) →
         ∃ hv, ρ_final.getVar (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)⌝ : IProp GF) := by
   let pairs : List (SymId × Ty) := Ω_fin.abs.flatMap (fun A => A.vals.flatMap valAllSymTys)
@@ -2036,8 +2036,8 @@ structure FunSpecIdx {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc
   arg_hvs : List DataVal
   shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)
   hlen_pls : arg_pls.length = fd.params.length
-  Φ_panic : IProp GF
-  Ψ_itree : FnRetData Eff → IProp GF
+  Φ_fail : LeanDev.ITree.Iris.FailPost GF
+  Ψ_itree : FnOutcome Eff → IProp GF
 
 def funSpecFn {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {Eff : LeanDev.ITree.Effect} {prog : Prog}
@@ -2063,7 +2063,7 @@ def funSpecPre {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGFu
     ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
       ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) ∗
     rawShrTokBag γt (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-    ▷ LeanDev.ITree.Iris.wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree)
+    ▷ LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (f_sem i.arg_hvs) i.Ψ_itree)
 
 def funSpecPost {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -2081,7 +2081,7 @@ def funSpecPost {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGF
         ShrTokMatch shrRets (llbcShrLeaves i.fd.retTy v_ret_llbc hv_ret)⌝ ∗
       LLBC.Iris.ownVal γt v_ret_llbc vs_ret ∗
       rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
-      (|={E}=> i.Ψ_itree (hv_ret, if hasMut then backHVs else [])) ∗
+      (|={E}=> i.Ψ_itree (.inl (hv_ret, if hasMut then backHVs else []))) ∗
       ([∗list] p ∈ i.fd.regions.zip (if hasMut then backHVs else i.fd.regions.map fun _ => unitBackITree),
         if i.fd.hasProjSig then
           ConcreteAbsInterpProjG γt E p.1
@@ -2097,7 +2097,25 @@ def funSpecPost {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : BundledGF
             (llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
             ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
             (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)))
-  | .eff .panic => iprop(|={E}=> i.Φ_panic)
+  | .eff .panic =>
+    let hasMut := i.fd.hasNonStaticMutSignature
+    iprop(∃ (panicBacks : List (BackClosure Eff)),
+      ⌜panicBacks.length = (if hasMut then i.fd.regions.length else 0)⌝ ∗
+      (|={E}=> i.Ψ_itree (.inr (if hasMut then panicBacks else []))) ∗
+      ([∗list] p ∈ i.fd.regions.zip (if hasMut then panicBacks else i.fd.regions.map fun _ => unitBackITree),
+        if i.fd.hasProjSig then
+          ConcreteAbsInterpProjG γt E p.1
+            [] [] []
+            (llbcBorrowsOutListAt p.1 i.fd.params i.arg_llbcs)
+            ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
+            ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
+            [] (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)
+        else
+          ConcreteAbsInterpG γt E
+            []
+            ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+            [] (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)))
+  | .eff .abort => iprop(|={E}=> i.Φ_fail.onAbort)
   | _ => iprop(False)
 
 abbrev ProgFnSpecs {hlc : HasLC} (γt : LLBC.ThreadId) (st : Iris.Stuckness) (E : CoPset)

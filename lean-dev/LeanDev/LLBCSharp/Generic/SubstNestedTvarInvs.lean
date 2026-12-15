@@ -782,17 +782,17 @@ theorem holeOrValITree_holeOrFallback_n2 {E : Effect} {Ω : LLBCSharp.State}
     | loanShr _ _ | ignored _ =>
       simp only [hv] at hs'; rw [hf_h] at hs'; cases hs'
 
-theorem toAbsGen_hasNoLoansOrBorrows_of_nil {tps : List TyParamDecl} :
-    ∀ {v : GVal} {As : List GRegionAbs}, ToAbsGen tps v As → As = [] →
-      v.hasNoLoansOrBorrows tps = true
-  | _, _, .empty hp, _ => hp
-  | _, _, .sumLeft h, he => by simp [GVal.hasNoLoansOrBorrows, toAbsGen_hasNoLoansOrBorrows_of_nil h he]
-  | _, _, .sumRight h, he => by simp [GVal.hasNoLoansOrBorrows, toAbsGen_hasNoLoansOrBorrows_of_nil h he]
-  | _, _, .pair h₀ h₁ _, he => by
-    simp only [List.append_eq_nil_iff] at he
-    simp [GVal.hasNoLoansOrBorrows,
-      toAbsGen_hasNoLoansOrBorrows_of_nil h₀ he.1,
-      toAbsGen_hasNoLoansOrBorrows_of_nil h₁ he.2]
+theorem toAbsGen_hasNoLoansOrBorrows_of_nil {tps : List TyParamDecl}
+    {v : GVal} {As : List GRegionAbs} (h : ToAbsGen tps v As) (he : As = []) :
+    v.hasNoLoansOrBorrows tps = true := by
+  induction h with
+  | empty hp => exact hp
+  | sumLeft _ ih => simpa [GVal.hasNoLoansOrBorrows] using ih he
+  | sumRight _ ih => simpa [GVal.hasNoLoansOrBorrows] using ih he
+  | pair _ _ _ ih₀ ih₁ =>
+    obtain ⟨he₀, he₁⟩ := List.append_eq_nil_iff.mp he
+    simp [GVal.hasNoLoansOrBorrows, ih₀ he₀, ih₁ he₁]
+  | plain | sharedBorrow | sharedLoan | mutLoan | mutBorrow | symB => cases he
 
 theorem substGValNested2_hasNoLoansOrBorrows_n2 (outerLoanOf : LLBCSharp.SymId → LLBC.Loan)
     (θ : TySubst) {tps : List TyParamDecl} :

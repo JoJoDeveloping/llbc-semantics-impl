@@ -144,13 +144,13 @@ private theorem funSpecPre_changeProg {hlc : HasLC} (γt : LLBC.ThreadId) (E : C
     (hllbcs : i₁.arg_llbcs = i₂.arg_llbcs)
     (hhvs : i₁.arg_hvs = i₂.arg_hvs)
     (hshr : i₁.shrArgs = i₂.shrArgs)
-    (hpanic : i₁.Φ_panic = i₂.Φ_panic)
+    (hfail : i₁.Φ_fail = i₂.Φ_fail)
     (hpsi : i₁.Ψ_itree = i₂.Ψ_itree)
     (hfnEnv : fnEnv₁ i₁.fnName = fnEnv₂ i₂.fnName) :
     LLBCSharp.IrisWP.funSpecPre γt E fnEnv₁ i₁ =
       LLBCSharp.IrisWP.funSpecPre γt E fnEnv₂ i₂ := by
   unfold LLBCSharp.IrisWP.funSpecPre
-  rw [hfd_eq, hllbcs, hhvs, hshr, hpanic, hpsi, hpls, hfnEnv]
+  rw [hfd_eq, hllbcs, hhvs, hshr, hfail, hpsi, hpls, hfnEnv]
 
 private theorem funSpecPost_changeProg {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset)
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
@@ -161,14 +161,18 @@ private theorem funSpecPost_changeProg {hlc : HasLC} (γt : LLBC.ThreadId) (E : 
     (hfd_eq : i₁.fd = i₂.fd)
     (hllbcs : i₁.arg_llbcs = i₂.arg_llbcs)
     (hshr : i₁.shrArgs = i₂.shrArgs)
-    (hpanic : i₁.Φ_panic = i₂.Φ_panic)
+    (hfail : i₁.Φ_fail = i₂.Φ_fail)
     (hpsi : i₁.Ψ_itree = i₂.Ψ_itree) :
     LLBCSharp.IrisWP.funSpecPost γt E i₁ = LLBCSharp.IrisWP.funSpecPost γt E i₂ := by
   funext w
   unfold LLBCSharp.IrisWP.funSpecPost
   cases w with
   | val vs_ret => rw [hfd_eq, hllbcs, hshr, hpsi]
-  | eff e => cases e <;> simp [hpanic]
+  | eff e =>
+    cases e with
+    | panic => rw [hfd_eq, hllbcs, hshr, hpsi]
+    | abort => rw [hfail]
+    | ret | brk _ | cont _ => rfl
 
 /-- Lift `ExternFnBodySound` on a flat subprogram `lp_sub := lp.toFlatSubProg externs safes fnEnv`
     (sharing `lp.adtEnv` definitionally) to `ExternFnBodySoundNested` on `lp` for `ef.toNested`. -/
@@ -211,16 +215,16 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
     obtain ⟨hj_nest, hj_sem, hj_flat⟩ := hflat_sym j₀.fnName j₀.fd j₀.hfd
     let j : LLBCSharp.IrisWP.FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg :=
       ⟨j₀.fnName, j₀.fd, hj_nest, j₀.arg_pls, j₀.arg_llbcs, j₀.arg_hvs, j₀.shrArgs,
-        j₀.hlen_pls, j₀.Φ_panic, j₀.Ψ_itree⟩
+        j₀.hlen_pls, j₀.Φ_fail, j₀.Ψ_itree⟩
     have hpre_eq := LLBCSharp.IrisWP.funSpecPreNested_eq_funSpecPre γt' E' lp.fnEnv j hj_flat
     have hpost_eq := LLBCSharp.IrisWP.funSpecPostNested_eq_funSpecPost γt' E' j hj_flat
     have hpre_chg := funSpecPre_changeProg γt' E' (fnEnv₁ := lp_sub.fnEnv) (fnEnv₂ := lp.fnEnv)
       j₀ ⟨j.fnName, j.fd, hj_nest, j.arg_pls, j.arg_llbcs, j.arg_hvs, j.shrArgs,
-        j.hlen_pls, j.Φ_panic, j.Ψ_itree⟩
+        j.hlen_pls, j.Φ_fail, j.Ψ_itree⟩
       rfl rfl rfl rfl rfl rfl rfl hj_sem
     have hpost_chg := funSpecPost_changeProg γt' E'
       j₀ ⟨j.fnName, j.fd, hj_nest, j.arg_pls, j.arg_llbcs, j.arg_hvs, j.shrArgs,
-        j.hlen_pls, j.Φ_panic, j.Ψ_itree⟩
+        j.hlen_pls, j.Φ_fail, j.Ψ_itree⟩
       rfl rfl rfl rfl rfl
     irevert Hpre_j₀
     rw [hpre_chg, ← hpre_eq, hpost_chg, ← hpost_eq,
@@ -234,7 +238,7 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
     iapply HAll_γt $$ %j Hpre_j
   let i₀ : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) lp_sub.toSymbolicProg :=
     ⟨i.fnName, i.fd, (by rw [hi_fn, hi_fd]; exact hef_sub_sym),
-      i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs, i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩
+      i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs, i.hlen_pls, i.Φ_fail, i.Ψ_itree⟩
   have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by
     rw [hi_fd]; exact hef_flat
   have hpre_rw : LLBCSharp.IrisWP.funSpecPreBodyNested γt E lp.fnEnv i ⊢
@@ -254,7 +258,7 @@ theorem externFnBodySound_toNested_of_sub {hlc : HasLC} {st : Stuckness}
   have hpost_eq := LLBCSharp.IrisWP.funSpecPostNested_eq_funSpecPost γt E i hflat_i
   have hpost_chg := funSpecPost_changeProg γt E
     ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
-      i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩ i₀ rfl rfl rfl rfl rfl
+      i.hlen_pls, i.Φ_fail, i.Ψ_itree⟩ i₀ rfl rfl rfl rfl rfl
   dsimp only [ExternFun.toNested_plDecl]
   rw [hpost_eq, hpost_chg]
   have hsound' :

@@ -36,20 +36,20 @@ theorem branchPostSingleNested_to_BranchPostNested {R : Type}
     {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     {Ω_fin : State} {k : ContITree Eff R}
-    {Φ_panic : IProp GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal} :
-    branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext Ω_fin k Φ_panic Ψ w ⊢
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal} :
+    branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext Ω_fin k Φ_fail Ψ w ⊢
       BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-        [(.unit, Ω_fin)] [k] Φ_panic Ψ w := by
+        [(.unit, Ω_fin)] [k] Φ_fail Ψ w := by
   dsimp only [branchPostSingleNested, BranchPostNested]
   iintro H
-  icases H with (⟨%hw, Hpan⟩ | ⟨%ρ', %ctx', ⟨%hw, %hwf, %hctx⟩, Hfr, Hwp⟩)
+  icases H with (⟨%hw, Hab⟩ | ⟨%ρ', %ctx', ⟨%hw, %hwf, %hctx⟩, Hfr, Hwp⟩)
   · ileft; isplitl []; · ipureintro; exact hw
-    · iexact Hpan
+    · iexact Hab
   · iright
     iexists 0, (by simp), (by simp), ρ', ctx'
     dsimp only [List.getElem_cons_zero]
     isplitl []
-    · ipureintro; refine ⟨hw, by simp, hwf, hctx⟩
+    · ipureintro; exact ⟨hw, hwf, hctx⟩
     · iframe Hfr Hwp
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -4978,12 +4978,6 @@ private theorem projOutputNested_containsSym_fresh_nl {Ω : State} {τ : Ty} {v_
         rw [hw] at hcw; simp [Val.containsSym] at hcw
       · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hw; cases hw
 
-private theorem wellTypedArgsNested_length_eq {Ω : State} {regions : List RegionVar} :
-    ∀ {vs : List Val} {τs : List Ty},
-      WellTypedArgsNested Ω regions vs τs → vs.length = τs.length
-  | _, _, .nil => rfl
-  | _, _, .cons _ h => by simp [wellTypedArgsNested_length_eq h]
-
 private theorem list_sum_countBorrowMut_pos {ℓ : Loan} :
     ∀ {vs : List Val}, 1 ≤ (vs.map (Val.countBorrowMut ℓ)).sum →
       ∃ v ∈ vs, 1 ≤ v.countBorrowMut ℓ
@@ -6695,7 +6689,7 @@ theorem call_nested_post_assign_hook
     fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool' ls_pool inSymBs
     Ω₀ Ω_n Ω_abs Ω' ρ_n ρ_backs dest h u fd args argVals As v_out v_p
     arg_llbcs v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs
-    resBor resLoan remAbs outerChildEdge remAbsShr outerChildEdgeShr R k Φ_panic Ψ
+    resBor resLoan remAbs outerChildEdge remAbsShr outerChildEdgeShr R k Φ_fail Ψ
     hCtx_pres hCtxWF henv hstep_n hL_ext_dom0 hpin₀ hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀
     hproj₀ hwaits₀ hpend₀ hslot₀ habs_nr₀ hstatic₀ hparams_noRef hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hpure
     hargs hinst hchild_call habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
@@ -7212,7 +7206,7 @@ theorem call_nested_post_assign_hook
         nestedCallRegionsPred γt E resBor resLoan remAbs outerChildEdge
           remAbsShr outerChildEdgeShr
           fd arg_llbcs v_ret_llbc shrRets allShrs backHVs -∗
-        LeanDev.ITree.Iris.wpMWith E Φ_panic
+        LeanDev.ITree.Iris.wpMWithFail E Φ_fail
           (bindValSymsValITree (v_out.expandShrLoans As) hv_ret
             (fun ρ_sym => LeanDev.ITree.ITree.bind
               (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret hv_ret) ρ_sym)
@@ -7222,7 +7216,7 @@ theorem call_nested_post_assign_hook
         LLBC.Iris.LWP γt
           ((LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)).store (.val (.val vs_ret))) st E
           (fun w => branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
-            (Ω'.set (.unnamed u) v_p) k Φ_panic Ψ w) by
+            (Ω'.set (.unnamed u) v_p) k Φ_fail Ψ w) by
     dsimp only [nestedCallRegionsPred] at hstep
     exact hstep
   iintro Hint Hown_ret Hshr_rets Hconc Hwp_k
@@ -7238,7 +7232,7 @@ theorem call_nested_post_assign_hook
     (st := st) (ctx := ctx) (ctx' := ctx') (fracsEnv' := fracsEnv') (loanFracsEnv := loanFracsEnv)
     (fracsAbsReq := fracsAbsReq) (fracsAbsOut := fracsAbsOut) (f_pool' := f_pool')
     (ls_pool := ls_pool) (inSymBs := inSymBs) (ρ_n := ρ_n) (vs_ret := vs_ret)
-    (hv_ret := hv_ret) (dv_p := dv_p) (newEdges := newEdges) (k := k) (Φ_panic := Φ_panic) (Ψ := Ψ)
+    (hv_ret := hv_ret) (dv_p := dv_p) (newEdges := newEdges) (k := k) (Φ_fail := Φ_fail) (Ψ := Ψ)
     CtxWF hCtxWF' henv hstep_n hρ_backs_prog hρ_backs_sym hρ_backs_anon
     hρ_backs_back_old hρ_peek_dest habs_n_wf habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
     hret_llbc_wf htm_ret hpin' hΩ_fin hu_fin hclean_fin hebor_fin hsbor_fin

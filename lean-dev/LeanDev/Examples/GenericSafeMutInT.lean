@@ -176,6 +176,8 @@ private theorem idNestedMut_hbc (prog : LLBCSharp.Prog) (fnEnv : FnEnv EmptyE) :
     (noReorgHint idGenDecl.tyParams) (noRelHint idGenDecl.tyParams)
     prog fnEnv θ_id_n2 n2LoanOf_inj id_n2_wf idGenDeriv idFinalHint ?_
     id_n2_eval_valid id_n2_exit_valid
+    (hexit_panic_v := fun p hp hpan => by
+      simp only [idGenDeriv, GenDeriv.SOf, List.mem_singleton] at hp; subst hp; cases hpan)
   intro σ ℓ hc
   dsimp only [GenDeriv.Ω₀Of, idGenDeriv] at hc
   cases hc
@@ -187,6 +189,9 @@ private theorem pairSwapNestedMut_hbc (prog : LLBCSharp.Prog) (fnEnv : FnEnv Emp
     (noReorgHint pairSwapGenDecl.tyParams) (noRelHint pairSwapGenDecl.tyParams)
     prog fnEnv θ_swap_n2 n2LoanOf_inj swap_n2_wf pairSwapGenDeriv pairSwapFinalHint ?_
     swap_n2_eval_valid swap_n2_exit_valid
+    (hexit_panic_v := fun p hp hpan => by
+      change p ∈ [(.ret, pairSwap_Ω_exit)] at hp
+      simp only [List.mem_singleton] at hp; subst hp; cases hpan)
   intro σ ℓ hc; cases hc
 
 /-! ## Section 2: Concrete Callers (`main_id_nested_mut_int`, `main_pair_swap_nested_mut_int`) -/
@@ -298,14 +303,15 @@ noncomputable def f_sem_pair_swap_nested_mut : FnSem EmptyE :=
 private theorem idNestedMut_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (x : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_id_nested_mut [.lit (.int x)])
-        (fun res => iprop(⌜res.1 = .lit (.int x)⌝ ∗
+        (fun res => Sum.casesOn res (fun res => iprop(⌜res.1 = .lit (.int x)⌝ ∗
           ∃ b₂ b_p b₃, ⌜res.2 = [b₂, b_p, b₃]⌝ ∗
           □ (∀ y : Int, wpPure ⊤ (b₂ [.lit (.int y)])
             (fun r => iprop(⌜r = [.lit (.int y), .lit (.int y)]⌝))) ∗
           □ (∀ (a b : Int), wpPure ⊤ (b_p [.lit (.int a), .lit (.int b)])
             (fun r => iprop(⌜r = [.lit (.int a)]⌝))) ∗
           □ (∀ y : Int, wpPure ⊤ (b₃ [.lit (.int y)])
-            (fun r => iprop(⌜r = [.lit (.int y)]⌝))))) := by
+            (fun r => iprop(⌜r = [.lit (.int y)]⌝)))))
+          (fun _ => iprop(False))) := by
   have hΩ₀_abs : (substGStateNested2 n2LoanOf idGenDecl.tyParams θ_id_n2 id_Ω₀).abs =
       [{ absId := 3, regions := [2],
          vals := [.borrowMut 1001 (.ignored (.refMut 3 .int)), .loanMut 1000 (.refMut 3 .int)],
@@ -363,7 +369,7 @@ private theorem idNestedMut_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBC
     try wp_val
 
 private def mainIdNestedMutIntBody (f_sem_id : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
+    ITree (BaseE ⊕ₑ EmptyE) (FnOutcome EmptyE) := by
   mk_multi_caller_body (mainIdNestedMutIntSem (fun nm => if nm == "id" then some f_sem_id else none) [])
 
 private theorem mainIdNestedMutIntBody_eq (f_sem_id : FnSem EmptyE) :
@@ -374,19 +380,20 @@ private theorem mainIdNestedMutInt_wp (f_sem_id : FnSem EmptyE)
     (hwp_id : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (x : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
         wpPure ⊤ (f_sem_id [.lit (.int x)])
-          (fun res => iprop(⌜res.1 = .lit (.int x)⌝ ∗
+          (fun res => Sum.casesOn res (fun res => iprop(⌜res.1 = .lit (.int x)⌝ ∗
             ∃ b₂ b_p b₃, ⌜res.2 = [b₂, b_p, b₃]⌝ ∗
             □ (∀ y : Int, wpPure ⊤ (b₂ [.lit (.int y)])
               (fun r => iprop(⌜r = [.lit (.int y), .lit (.int y)]⌝))) ∗
             □ (∀ (a b : Int), wpPure ⊤ (b_p [.lit (.int a), .lit (.int b)])
               (fun r => iprop(⌜r = [.lit (.int a)]⌝))) ∗
             □ (∀ y : Int, wpPure ⊤ (b₃ [.lit (.int y)])
-              (fun r => iprop(⌜r = [.lit (.int y)]⌝))))))
+              (fun r => iprop(⌜r = [.lit (.int y)]⌝)))))
+            (fun _ => iprop(False))))
     [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainIdNestedMutIntSem (fun nm => if nm == "id" then some f_sem_id else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 40)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 40)) (fun _ => False)⌝)) := by
   istart
   rw [mainIdNestedMutIntBody_eq f_sem_id]
   dsimp only [mainIdNestedMutIntBody]
@@ -394,16 +401,18 @@ private theorem mainIdNestedMutInt_wp (f_sem_id : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun res => iprop(⌜res.1 = .lit (.int 10)⌝ ∗
+    (Φ₁ := fun res => Sum.casesOn res (fun res => iprop(⌜res.1 = .lit (.int 10)⌝ ∗
       ∃ b₂ b_p b₃, ⌜res.2 = [b₂, b_p, b₃]⌝ ∗
       □ (∀ y : Int, wpPure ⊤ (b₂ [.lit (.int y)])
         (fun r => iprop(⌜r = [.lit (.int y), .lit (.int y)]⌝))) ∗
       □ (∀ (a b : Int), wpPure ⊤ (b_p [.lit (.int a), .lit (.int b)])
         (fun r => iprop(⌜r = [.lit (.int a)]⌝))) ∗
       □ (∀ y : Int, wpPure ⊤ (b₃ [.lit (.int y)])
-        (fun r => iprop(⌜r = [.lit (.int y)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %b_p, %b₃, %hbacks, #Hb₂, #Hb_p, #Hb₃⟩
-    rcases res with ⟨rv, bs⟩
+        (fun r => iprop(⌜r = [.lit (.int y)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₂, %b_p, %b₃, %hbacks, #Hb₂, #Hb_p, #Hb₃⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree_wp
@@ -446,14 +455,15 @@ theorem id_nested_mut_int_adequate :
 private theorem pairSwapNestedMut_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (x n : Int) :
     ⊢@{IProp LLBC.Iris.LLBCS}
       wpPure ⊤ (f_sem_pair_swap_nested_mut [.pair (.lit (.int x)) (.lit (.int n))])
-        (fun res => iprop(⌜res.1 = .pair (.lit (.int n)) (.lit (.int x))⌝ ∗
+        (fun res => Sum.casesOn res (fun res => iprop(⌜res.1 = .pair (.lit (.int n)) (.lit (.int x))⌝ ∗
           ∃ b₂ b_p b₃, ⌜res.2 = [b₂, b_p, b₃]⌝ ∗
           □ (∀ y : Int, wpPure ⊤ (b₂ [.lit (.int y)])
             (fun r => iprop(⌜r = [.lit (.int y), .lit (.int y)]⌝))) ∗
           □ (∀ (a b : Int), wpPure ⊤ (b_p [.lit (.int a), .lit (.int b)])
             (fun r => iprop(⌜r = [.lit (.int a)]⌝))) ∗
           □ (∀ y : Int, wpPure ⊤ (b₃ [.lit (.int y)])
-            (fun r => iprop(⌜r = [.lit (.int y)]⌝))))) := by
+            (fun r => iprop(⌜r = [.lit (.int y)]⌝)))))
+          (fun _ => iprop(False))) := by
   have hΩ₀_abs : (substGStateNested2 n2LoanOf pairSwapGenDecl.tyParams θ_swap_n2 pairSwap_Ω₀).abs =
       [{ absId := 6, regions := [2],
          vals := [.borrowMut 1000 (.ignored (.refMut 3 .int)), .loanMut 1002 (.refMut 3 .int)],
@@ -511,7 +521,7 @@ private theorem pairSwapNestedMut_wp_spec [_root_.Iris.InvGS_gen .hasLC LLBC.Iri
     try wp_val
 
 private def mainPairSwapNestedMutIntBody (f_sem_ps : FnSem EmptyE) :
-    ITree (BaseE ⊕ₑ EmptyE) (LLBC.DataVal × List (LLBCSharp.BackClosure EmptyE)) := by
+    ITree (BaseE ⊕ₑ EmptyE) (FnOutcome EmptyE) := by
   mk_multi_caller_body (mainPairSwapNestedMutIntSem (fun nm => if nm == "pair_swap" then some f_sem_ps else none) [])
 
 private theorem mainPairSwapNestedMutIntBody_eq (f_sem_ps : FnSem EmptyE) :
@@ -522,19 +532,20 @@ private theorem mainPairSwapNestedMutInt_wp (f_sem_ps : FnSem EmptyE)
     (hwp_ps : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] (x n : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
         wpPure ⊤ (f_sem_ps [.pair (.lit (.int x)) (.lit (.int n))])
-          (fun res => iprop(⌜res.1 = .pair (.lit (.int n)) (.lit (.int x))⌝ ∗
+          (fun res => Sum.casesOn res (fun res => iprop(⌜res.1 = .pair (.lit (.int n)) (.lit (.int x))⌝ ∗
             ∃ b₂ b_p b₃, ⌜res.2 = [b₂, b_p, b₃]⌝ ∗
             □ (∀ y : Int, wpPure ⊤ (b₂ [.lit (.int y)])
               (fun r => iprop(⌜r = [.lit (.int y), .lit (.int y)]⌝))) ∗
             □ (∀ (a b : Int), wpPure ⊤ (b_p [.lit (.int a), .lit (.int b)])
               (fun r => iprop(⌜r = [.lit (.int a)]⌝))) ∗
             □ (∀ y : Int, wpPure ⊤ (b₃ [.lit (.int y)])
-              (fun r => iprop(⌜r = [.lit (.int y)]⌝))))))
+              (fun r => iprop(⌜r = [.lit (.int y)]⌝)))))
+            (fun _ => iprop(False))))
     [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] :
     ⊢@{IProp LLBC.Iris.LLBCS}
       ITree.Iris.wp MagicSpecs.empty ⊤
         (mainPairSwapNestedMutIntSem (fun nm => if nm == "pair_swap" then some f_sem_ps else none) [])
-        (fun r => iprop(⌜r.1 = .lit (.int 52)⌝)) := by
+        (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int 52)) (fun _ => False)⌝)) := by
   istart
   rw [mainPairSwapNestedMutIntBody_eq f_sem_ps]
   dsimp only [mainPairSwapNestedMutIntBody]
@@ -542,16 +553,18 @@ private theorem mainPairSwapNestedMutInt_wp (f_sem_ps : FnSem EmptyE)
   wp_step_later
   wp_bind
   iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-    (Φ₁ := fun res => iprop(⌜res.1 = .pair (.lit (.int 12)) (.lit (.int 10))⌝ ∗
+    (Φ₁ := fun res => Sum.casesOn res (fun res => iprop(⌜res.1 = .pair (.lit (.int 12)) (.lit (.int 10))⌝ ∗
       ∃ b₂ b_p b₃, ⌜res.2 = [b₂, b_p, b₃]⌝ ∗
       □ (∀ y : Int, wpPure ⊤ (b₂ [.lit (.int y)])
         (fun r => iprop(⌜r = [.lit (.int y), .lit (.int y)]⌝))) ∗
       □ (∀ (a b : Int), wpPure ⊤ (b_p [.lit (.int a), .lit (.int b)])
         (fun r => iprop(⌜r = [.lit (.int a)]⌝))) ∗
       □ (∀ y : Int, wpPure ⊤ (b₃ [.lit (.int y)])
-        (fun r => iprop(⌜r = [.lit (.int y)]⌝))))))
-  · iintro %res ⟨%hres, %b₂, %b_p, %b₃, %hbacks, #Hb₂, #Hb_p, #Hb₃⟩
-    rcases res with ⟨rv, bs⟩
+        (fun r => iprop(⌜r = [.lit (.int y)]⌝)))))
+      (fun _ => iprop(False))))
+  · iintro %res Hres
+    rcases res with ⟨rv, bs⟩ | pbs; rotate_left 1; · iexfalso; iexact Hres
+    icases Hres with ⟨%hres, %b₂, %b_p, %b₃, %hbacks, #Hb₂, #Hb_p, #Hb₃⟩
     dsimp only at hres hbacks
     subst hres; subst hbacks
     step_wp_itree_wp

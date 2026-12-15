@@ -762,6 +762,38 @@ theorem wpWith_cell_replace {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
 
 /-! #### Trigger-Level Direct-Style `ITree` WPs for `Cell<T>` (for `wp_apply`) -/
 
+theorem wpWithAbort_cell_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data (.adt "Cell" .nat) })
+        (fun cid => cellModel cid (toDataVal (toSymbolicTy τ) x)) := by
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [cellMagicSpecs, MagicSpecs.ofHoare, cellMagicSpec]
+  imodintro
+  iexists (toDataVal (toSymbolicTy τ) x)
+  isplitl []
+  · ipureintro; exact ⟨rfl, toDataVal_hasTy (toSymbolicTy τ) x⟩
+  · iintro %res ⟨%cid, %hres, Hmod⟩
+    subst hres; imodintro; iexact Hmod
+
+theorem wpWithFail_cell_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF} wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data (.adt "Cell" .nat) })
+        (fun cid => cellModel cid (toDataVal (toSymbolicTy τ) x)) :=
+  wpWithAbort_cell_new_trigger hin τ x
+
 theorem wp_cell_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
@@ -772,14 +804,52 @@ theorem wp_cell_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
         (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
           { domain := "cell", op := "new", args := [toDataVal (toSymbolicTy τ) x],
             extra := some (1, .bot τ), ret := .data (.adt "Cell" .nat) })
-        (fun cid => cellModel cid (toDataVal (toSymbolicTy τ) x)) := by
-  have h := wpWith_cell_new (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ x
-    (fun cid => cellModel cid (toDataVal (toSymbolicTy τ) x)) (toDataVal_hasTy (toSymbolicTy τ) x)
-  dsimp only [cellNewCore, SpecE.call] at h
-  iapply h
-  iintro %cid Hmod
+        (fun cid => cellModel cid (toDataVal (toSymbolicTy τ) x)) :=
+  wpWithAbort_cell_new_trigger hin τ x
+
+theorem wpWithAbort_cell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (cid : Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      cellModel cid hv -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "into_inner", args := [.adt "Cell" (.nat cid)],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) := by
+  iintro Hmod
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [cellMagicSpecs, MagicSpecs.ofHoare, cellMagicSpec]
   imodintro
-  iexact Hmod
+  iexists hv
+  isplitl [Hmod]
+  · isplitl []; · ipureintro; refine ⟨hdt, ?_⟩; subst hx; subst hdt; exact toDataVal_hasTy _ _
+    · iexact Hmod
+  · iintro %z %hz
+    imodintro
+    ipureintro
+    subst hz
+    exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+
+theorem wpWithFail_cell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (cid : Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ)) (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF} cellModel cid hv -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "into_inner", args := [.adt "Cell" (.nat cid)],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) :=
+  wpWithAbort_cell_into_inner_trigger hin τ dt cid x hdt hx
 
 theorem wp_cell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
@@ -795,9 +865,26 @@ theorem wp_cell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
         (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
           { domain := "cell", op := "into_inner", args := [.adt "Cell" (.nat cid)],
             extra := some (1, .bot τ), ret := .data dt })
-        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) := by
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) :=
+  wpWithAbort_cell_into_inner_trigger hin τ dt cid x hdt hx
+
+theorem wpWithAbort_cell_get_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (cid : Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      cellModel cid hv -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "get", args := [.adt "Cell" (.nat cid)],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝ ∗ cellModel cid hv)) := by
   iintro Hmod
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hin _ M _ rfl)
   simp only [cellMagicSpecs, MagicSpecs.ofHoare, cellMagicSpec]
   imodintro
@@ -805,11 +892,24 @@ theorem wp_cell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
   isplitl [Hmod]
   · isplitl []; · ipureintro; refine ⟨hdt, ?_⟩; subst hx; subst hdt; exact toDataVal_hasTy _ _
     · iexact Hmod
-  · iintro %z %hz
+  · iintro %z ⟨%hz, Hmod'⟩
     imodintro
-    ipureintro
-    subst hz
-    exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+    isplitl []; · ipureintro; subst hz; exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+    · iexact Hmod'
+
+theorem wpWithFail_cell_get_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (cid : Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ)) (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF} cellModel cid hv -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "get", args := [.adt "Cell" (.nat cid)],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝ ∗ cellModel cid hv)) :=
+  wpWithAbort_cell_get_trigger hin τ dt cid x hdt hx
 
 theorem wp_cell_get_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
@@ -825,20 +925,45 @@ theorem wp_cell_get_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
         (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
           { domain := "cell", op := "get", args := [.adt "Cell" (.nat cid)],
             extra := some (1, .bot τ), ret := .data dt })
-        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝ ∗ cellModel cid hv)) := by
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝ ∗ cellModel cid hv)) :=
+  wpWithAbort_cell_get_trigger hin τ dt cid x hdt hx
+
+theorem wpWithAbort_cell_set_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (cid : Nat) {hv_old : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      cellModel cid hv_old -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "set",
+            args := [.adt "Cell" (.nat cid), toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => cellModel cid (toDataVal (toSymbolicTy τ) x)) := by
   iintro Hmod
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
   iapply (hin _ M _ rfl)
   simp only [cellMagicSpecs, MagicSpecs.ofHoare, cellMagicSpec]
   imodintro
-  iexists hv
+  iexists hv_old
   isplitl [Hmod]
-  · isplitl []; · ipureintro; refine ⟨hdt, ?_⟩; subst hx; subst hdt; exact toDataVal_hasTy _ _
+  · isplitl []; · ipureintro; exact toDataVal_hasTy (toSymbolicTy τ) x
     · iexact Hmod
-  · iintro %z ⟨%hz, Hmod'⟩
-    imodintro
-    isplitl []; · ipureintro; subst hz; exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
-    · iexact Hmod'
+  · iintro %_ Hmod'; imodintro; iexact Hmod'
+
+theorem wpWithFail_cell_set_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (cid : Nat) {hv_old : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF} cellModel cid hv_old -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "set",
+            args := [.adt "Cell" (.nat cid), toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => cellModel cid (toDataVal (toSymbolicTy τ) x)) :=
+  wpWithAbort_cell_set_trigger hin τ cid x
 
 theorem wp_cell_set_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
@@ -852,16 +977,59 @@ theorem wp_cell_set_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
           { domain := "cell", op := "set",
             args := [.adt "Cell" (.nat cid), toDataVal (toSymbolicTy τ) x],
             extra := some (1, .bot τ), ret := .data .unit })
-        (fun _ => cellModel cid (toDataVal (toSymbolicTy τ) x)) := by
-  have h := wpWith_cell_set (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ cid hv_old x
-    (toDataVal_hasTy (toSymbolicTy τ) x)
-    (fun _ => cellModel cid (toDataVal (toSymbolicTy τ) x))
-  dsimp only [cellSetCore, SpecE.call] at h
+        (fun _ => cellModel cid (toDataVal (toSymbolicTy τ) x)) :=
+  wpWithAbort_cell_set_trigger hin τ cid x
+
+theorem wpWithAbort_cell_replace_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_unwind Φ_abort : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (cid : Nat) {hv_old : LLBCSharp.DataVal}
+    (x_old x_new : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx_old : toDataVal (toSymbolicTy τ) x_old = hv_old := by rfl) :
+    ⊢@{IProp GF}
+      cellModel cid hv_old -∗
+      wpWithAbort MSpec M Φ_unwind Φ_abort
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "replace",
+            args := [.adt "Cell" (.nat cid), toDataVal (toSymbolicTy τ) x_new],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv_old⌝ ∗
+          cellModel cid (toDataVal (toSymbolicTy τ) x_new))) := by
   iintro Hmod
-  iapply h $$ Hmod
-  iintro Hmod'
+  rw [wpWithAbort_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [cellMagicSpecs, MagicSpecs.ofHoare, cellMagicSpec]
   imodintro
-  iexact Hmod'
+  iexists hv_old
+  isplitl [Hmod]
+  · isplitl []
+    · ipureintro
+      refine ⟨hdt, ?_, ?_⟩
+      · subst hx_old; subst hdt; exact toDataVal_hasTy _ _
+      · subst hdt; exact toDataVal_hasTy _ _
+    · iexact Hmod
+  · iintro %z ⟨%hz, Hmod'⟩
+    imodintro
+    isplitl []; · ipureintro; subst hz; exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+    · iexact Hmod'
+
+theorem wpWithFail_cell_replace_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_fail : FailPost GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (cid : Nat) {hv_old : LLBCSharp.DataVal}
+    (x_old x_new : eraseTy (toSymbolicTy τ)) (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx_old : toDataVal (toSymbolicTy τ) x_old = hv_old := by rfl) :
+    ⊢@{IProp GF} cellModel cid hv_old -∗
+      wpWithFail MSpec M Φ_fail
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "cell", op := "replace",
+            args := [.adt "Cell" (.nat cid), toDataVal (toSymbolicTy τ) x_new],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv_old⌝ ∗
+          cellModel cid (toDataVal (toSymbolicTy τ) x_new))) :=
+  wpWithAbort_cell_replace_trigger hin τ dt cid x_old x_new hdt hx_old
 
 theorem wp_cell_replace_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
@@ -879,24 +1047,8 @@ theorem wp_cell_replace_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
             args := [.adt "Cell" (.nat cid), toDataVal (toSymbolicTy τ) x_new],
             extra := some (1, .bot τ), ret := .data dt })
         (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv_old⌝ ∗
-          cellModel cid (toDataVal (toSymbolicTy τ) x_new))) := by
-  iintro Hmod
-  rw [wpWith_trigger_inr (E := SpecE)]
-  iapply (hin _ M _ rfl)
-  simp only [cellMagicSpecs, MagicSpecs.ofHoare, cellMagicSpec]
-  imodintro
-  iexists hv_old
-  isplitl [Hmod]
-  · isplitl []
-    · ipureintro
-      refine ⟨hdt, ?_, ?_⟩
-      · subst hx_old; subst hdt; exact toDataVal_hasTy _ _
-      · subst hdt; exact toDataVal_hasTy _ _
-    · iexact Hmod
-  · iintro %z ⟨%hz, Hmod'⟩
-    imodintro
-    isplitl []; · ipureintro; subst hz; exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
-    · iexact Hmod'
+          cellModel cid (toDataVal (toSymbolicTy τ) x_new))) :=
+  wpWithAbort_cell_replace_trigger hin τ dt cid x_old x_new hdt hx_old
 
 end CellSignaturesAndSpecs
 
@@ -953,13 +1105,13 @@ private theorem wpWith_cell_unpack {hlc : HasLC} {GF : BundledGFunctors}
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasCellMagicSpecs MSpecs)
     (c : SpecCall) (hdom : c.domain = "cell")
-    {E : CoPset} {Φ_panic : IProp GF} (Ψ : c.ret.TypeOf → IProp GF)
+    {E : CoPset} {Φ_fail : FailPost GF} (Ψ : c.ret.TypeOf → IProp GF)
     (s : HoareMagicSpec GF SpecE c)
     (hs : cellMagicSpec (hlc := hlc) (GF := GF) γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Ψ ⊢
       |={E}=> ∃ idx : s.Idx, s.Pre idx ∗
         (∀ res : c.ret.TypeOf, s.Post idx res ={E}=∗ Ψ res) := by
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   iintro Hwp
   imod (hm γt c E Ψ hdom) $$ Hwp with Hcell
   have hrun : (cellMagicSpecs (hlc := hlc) (GF := GF) γt).run c E Ψ =
@@ -1026,7 +1178,7 @@ theorem cellNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have hret_eq : Nat = EraseReturn (E := SpecE) (cellNewSigOf τ name).toSymbolicStub := by
     simp [EraseReturn, cellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       cellSpec, eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [cellNewCore, SpecE.call]
   iintro Hwp
   imod (wpWith_cell_unpack hm'
@@ -1188,9 +1340,9 @@ theorem cellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [cellIntoInnerFnOf]
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (cellIntoInnerSigOf τ name).toSymbolicStub := by
       simp [EraseReturn, cellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [cellIntoInnerCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_cell_unpack hm'
         { domain := "cell", op := "into_inner", args := [.adt "Cell" (.nat cid)],
@@ -1209,7 +1361,7 @@ theorem cellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ispecialize Hpost $$ %z_out [//]
     imod Hpost with Hcont
     irevert Hcont
-    rw [wpWith_ret]
+    rw [wpWithFail_ret]
     iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
@@ -1354,9 +1506,9 @@ theorem cellGet_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (cellGetSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellGetSig_noMut τ hnb name)]
       simp [cellGetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [cellGetCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_cell_unpack hm'
         { domain := "cell", op := "get", args := [.adt "Cell" (.nat cid)],
@@ -1375,7 +1527,7 @@ theorem cellGet_externFnBodySound {hlc : HasLC} {st : Stuckness}
       · iexact Hmfrag
     imod Hpost with Hcont
     irevert Hcont
-    rw [wpWith_ret]
+    rw [wpWithFail_ret]
     iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
@@ -1557,7 +1709,7 @@ theorem cellSet_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : Unit = EraseReturn (E := SpecE) (cellSetSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellSetSig_noMut τ hnb name)]
       simp [cellSetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [cellSetCore, SpecE.call]
     iintro Hwp
     imod (wpWith_cell_unpack hm'
@@ -1747,9 +1899,9 @@ theorem cellReplace_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (cellReplaceSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (cellReplaceSig_noMut τ hnb name)]
       simp [cellReplaceSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [cellReplaceCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_cell_unpack hm'
         { domain := "cell", op := "replace", args := [.adt "Cell" (.nat cid), hv_new],
@@ -1770,7 +1922,7 @@ theorem cellReplace_externFnBodySound {hlc : HasLC} {st : Stuckness}
       · iexact Hmfrag'
     imod Hpost with Hcont
     irevert Hcont
-    rw [wpWith_ret]
+    rw [wpWithFail_ret]
     iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     have HI_new_w :

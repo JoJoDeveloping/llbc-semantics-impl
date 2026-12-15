@@ -156,6 +156,10 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | loopPanicS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .loopPanicS
+  | loopAbortS =>
+    cases h₂ with
+    | loopAbortS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .loopAbortS
   | loopRetS =>
     cases h₂ with
     | loopRetS => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -179,6 +183,10 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | callWrapPanicS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .callWrapPanicS
+  | callWrapAbortS =>
+    cases h₂ with
+    | callWrapAbortS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .callWrapAbortS
   | atomicLoadS hblk₁ hoff₁ hidle₁ =>
     cases h₂ with
     | atomicLoadS hblk₂ hoff₂ _ =>
@@ -220,6 +228,24 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | threadRootPanicS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .threadRootPanicS
+  | threadRootAbortS =>
+    cases h₂ with
+    | threadRootAbortS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .threadRootAbortS
+  | onUnwindValS =>
+    cases h₂ with
+    | onUnwindValS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .onUnwindValS
+  | onUnwindPanicS =>
+    cases h₂ with
+    | onUnwindPanicS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | onUnwindBubbleS hne₂ => exact False.elim (hne₂ rfl)
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .onUnwindPanicS
+  | onUnwindBubbleS hne₁ =>
+    cases h₂ with
+    | onUnwindPanicS => exact False.elim (hne₁ rfl)
+    | onUnwindBubbleS _ => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.onUnwindBubbleS hne₁)
 
 end HeadStep
 
@@ -311,6 +337,11 @@ instance pureExec_loop_panic (body : Expr) :
       (Expr.loop (.val (.eff .panic)) body) (Expr.val (.eff .panic)) :=
   pureExec_of_pureBaseStep fun _ _ => .loopPanicS
 
+instance pureExec_loop_abort (body : Expr) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.loop (.val (.eff .abort)) body) (Expr.val (.eff .abort)) :=
+  pureExec_of_pureBaseStep fun _ _ => .loopAbortS
+
 instance pureExec_loop_ret (body : Expr) :
     Language.PureExec (State := RtState) (Obs := Unit) True 1
       (Expr.loop (.val (.eff .ret)) body) (Expr.val (.eff .ret)) :=
@@ -321,6 +352,12 @@ instance pureExec_callWrap_panic (localBlocks : List BlockId) (retBlock : BlockI
       (Expr.callWrap localBlocks retBlock retSz (.val (.eff .panic)))
       (Expr.val (.eff .panic)) :=
   pureExec_of_pureBaseStep fun _ _ => .callWrapPanicS
+
+instance pureExec_callWrap_abort (localBlocks : List BlockId) (retBlock : BlockId) (retSz : Nat) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.callWrap localBlocks retBlock retSz (.val (.eff .abort)))
+      (Expr.val (.eff .abort)) :=
+  pureExec_of_pureBaseStep fun _ _ => .callWrapAbortS
 
 instance pureExec_threadRoot_val (a_chan : Addr) (vs_ret : PLVal) :
     Language.PureExec (State := RtState) (Obs := Unit) True 1
@@ -338,6 +375,27 @@ instance pureExec_threadRoot_panic (a_chan : Addr) :
       (Expr.threadRoot a_chan (.val (.eff .panic)))
       (Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int (-1))]))) :=
   pureExec_of_pureBaseStep fun _ _ => .threadRootPanicS
+
+instance pureExec_threadRoot_abort (a_chan : Addr) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.threadRoot a_chan (.val (.eff .abort)))
+      (Expr.val (.eff .abort)) :=
+  pureExec_of_pureBaseStep fun _ _ => .threadRootAbortS
+
+instance pureExec_onUnwind_val (v : PLVal) (e_unwind : Expr) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.onUnwind (.val (.val v)) e_unwind) (Expr.val (.val v)) :=
+  pureExec_of_pureBaseStep fun _ _ => .onUnwindValS
+
+instance (priority := high) pureExec_onUnwind_panic (e_unwind : Expr) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.onUnwind (.val (.eff .panic)) e_unwind) e_unwind :=
+  pureExec_of_pureBaseStep fun _ _ => .onUnwindPanicS
+
+instance pureExec_onUnwind_bubble (eff : Effect) (e_unwind : Expr) :
+    Language.PureExec (State := RtState) (Obs := Unit) (eff ≠ .panic) 1
+      (Expr.onUnwind (.val (.eff eff)) e_unwind) (Expr.val (.eff eff)) :=
+  pureExec_of_pureBaseStep fun hne _ => .onUnwindBubbleS hne
 
 instance pureExec_bubbleEff (Ki : EctxItem) (eff : Effect) :
     Language.PureExec (State := RtState) (Obs := Unit) (Ki.isBubbleCtx = true) 1
@@ -456,6 +514,7 @@ instance atomic_callWrap_val (localBlocks : List BlockId) (retBlock : BlockId) (
       cases hstep with
       | callWrapRetS _ => exact ⟨_, rfl⟩
       | callWrapPanicS => exact ⟨_, rfl⟩
+      | callWrapAbortS => exact ⟨_, rfl⟩
       | bubbleEff _ _ => exact ⟨_, rfl⟩
     rcases hval with ⟨w, rfl⟩
     cases a

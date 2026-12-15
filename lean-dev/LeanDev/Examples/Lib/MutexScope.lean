@@ -336,7 +336,7 @@ theorem mutexNewScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
     simpa [List.length_replicate] using hlen_ret_vs
   irevert Hwp
   dsimp only [mutexNewSem]
-  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
   iintro Hwp
   ihave Hspec := (hdom_mutex γt
     (SpecCall.mk "mutex" "new" [hv_x] none (.data (.adt "Mutex" .nat))) E _ rfl) $$ Hwp
@@ -368,7 +368,7 @@ theorem mutexNewScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
   imod (mutex_alloc hv_x) with ⟨%mid, Hgh_m, Hmod_m, Hpark_m⟩
   imod Hpost $$ %mid Hmod_m with Hwp_ret
   irevert Hwp_ret
-  rw [LeanDev.ITree.Iris.wpWith_ret]
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
   iintro HΨ
   imod HΨ
   imodintro
@@ -483,7 +483,7 @@ theorem mutexIntoInnerScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
               simpa [List.length_replicate] using hlen_v
             irevert Hwp
             dsimp only [mutexIntoInnerSem]
-            erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+            erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
             iintro Hwp
             let τ_D := LLBC.eraseTyDataLLBC τ
             ihave Hspec := (hdom_mutex γt
@@ -532,7 +532,7 @@ theorem mutexIntoInnerScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
               icases mutexGhost_agree $$ Hgh_m Hmod with %heq_hv
               injection heq_hv with heq_hv'; subst heq_hv'
               imod Hpost $$ %r_raw %hr_eq with Hwp_ret
-              irevert Hwp_ret; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro HΨ
+              irevert Hwp_ret; rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro HΨ
               imod HΨ
               imodintro
               iapply (wp_callWrap_twp (lbs := [b_m]) (retBlock := retBlock) (retSz := τ.sizeof))
@@ -614,7 +614,7 @@ theorem mutexIntoInnerScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bund
                   injection heq_hv with heq_hv'; subst heq_hv'
                   imod Hpost $$ %r_raw [HP_body] with Hwp_ret
                   · rw [hr_eq]; iexact HP_body
-                  · irevert Hwp_ret; rw [LeanDev.ITree.Iris.wpWith_ret]; rw [hr_eq]; iintro $
+                  · irevert Hwp_ret; rw [LeanDev.ITree.Iris.wpWithFail_ret]; rw [hr_eq]; iintro $
                 · icases Hlocked with ⟨Hgh_bad, _⟩
                   icases mutexGhost_agree $$ Hgh_m Hgh_bad with %hbad
                   cases hbad
@@ -631,7 +631,7 @@ theorem wp_mutex_spin_loop_scope {hlc : HasLC} {st : Stuckness} {E : CoPset}
     (hsub : ↑LLBC.Iris.syncN ⊆ E)
     {b_m b_cas : PL.BlockId} {a : PL.Addr} {cid_lk cid_v : LLBC.CellId}
     {mid γ_sh_lk γ_sh_v γ_m : GName} {q : Qp} (idx_acq : MutexLockAcquireIdx GF)
-    (K_it : LLBC.DataVal → ITree (BaseE ⊕ₑ SpecE) (LLBC.DataVal × List (LLBCSharp.BackClosure SpecE))) :
+    (K_it : LLBC.DataVal → ITree (BaseE ⊕ₑ SpecE) (LLBCSharp.FnOutcome SpecE)) :
     letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS;
     let τ_D := LLBC.eraseTyDataLLBC τ;
     let loopBody : PL.Iris.Expr :=
@@ -660,7 +660,7 @@ theorem wp_mutex_spin_loop_scope {hlc : HasLC} {st : Stuckness} {E : CoPset}
       (∀ r : LLBC.eraseDataTy τ_D,
         (CancelableInvariant.own idx_acq.γ_u idx_acq.q_u ∗
           ∃ hv, ⌜LLBC.toDataValD τ_D r = hv⌝ ∗ idx_acq.R hv) ={E}=∗
-        LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+        LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail
           (K_it (LLBC.toDataValD τ_D r)) i.Ψ_itree) -∗
       WP (PL.Iris.Expr.loop loopBody loopBody) @ st; E {{ w,
         ∃ (c_cas : PL.Cell) (v_v : LLBC.Val) (hv_v : LLBC.DataVal) (γt_src : LLBC.ThreadId),
@@ -673,7 +673,7 @@ theorem wp_mutex_spin_loop_scope {hlc : HasLC} {st : Stuckness} {E : CoPset}
           unsafeCellPermSem (LLBC.Iris.evalTySem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ)
             γt_src cid_v v_v ∗
           mutexGhost mid (1 : Qp).half none ∗
-          LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+          LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail
             (K_it hv_v) i.Ψ_itree }} := by
   letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
   intro τ_D loopBody
@@ -805,8 +805,6 @@ theorem wp_mutex_spin_loop_scope {hlc : HasLC} {st : Stuckness} {E : CoPset}
       iintro !> Hbcas_c
       dsimp only [PL.Iris.EctxItem.fillItem]
       pl_steps
-      iapply PL.Iris.wp_loop_brk_zero
-      iintro !>
       iexists PL.Cell.true, v_v, hv_m, γt_src
       isplit; · ipureintro; exact ⟨rfl, hplain_v⟩
       iframe Hbm_c Hbcas_c Ho_lk' Ho_m_inv' Hpark_mine Hperm_v Hmg_u2 Hwp_cb
@@ -828,7 +826,7 @@ theorem wp_mutex_spin_loop_scope {hlc : HasLC} {st : Stuckness} {E : CoPset}
     iapply PL.Iris.wp_load_cell $$ Hbcas_c
     iintro !> Hbcas_c
     dsimp only [PL.Iris.EctxItem.fillItem]
-    pl_steps
+    pl_step; pl_step
     iapply PL.Iris.wp_loop_cont_zero
     inext
     iapply IH $$ Hbm_c [Hbcas_c] Ho_lk' Ho_v_inv' Ho_m_inv' Ho_m_mine' Ho_u_acq Hfupd_acq Hcont_acq
@@ -956,7 +954,7 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
             irevert Hwp
             rw [hhv_eq]
             dsimp only [mutexWithLockExtern, mutexWithLockSem]
-            erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+            erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
             iintro Hwp
             ihave Hspec_acq := (hdom_mutex γt
               (SpecCall.mk "mutex" "acquire" [.adt "Mutex" (.nat mid)] none (.data τ_D)) E _ rfl) $$ Hwp
@@ -992,22 +990,27 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
             rw [hm, henv, hcas, hvref, hret]
             dsimp only
             iapply PL.Iris.wp_seq
+            let K_out : LLBCSharp.FnOutcome SpecE →
+                ITree (BaseE ⊕ₑ SpecE) (LLBCSharp.FnOutcome SpecE) :=
+              fun out =>
+                match out with
+                | .inl (hv_ret, backs_cb) =>
+                  match backs_cb with
+                  | back_0 :: _ =>
+                    ITree.bind (back_0 []) (fun outs_0 =>
+                      match outs_0 with
+                      | [hv_val'] =>
+                        ITree.bind
+                          (SpecE.call "mutex" "release"
+                            [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
+                          (fun _ => .ret (.inl (hv_ret, [])))
+                      | _ => ITree.ub)
+                  | [] => ITree.ub
+                | .inr _ => ITree.abort
             let K_cb : LLBC.DataVal →
-                ITree (BaseE ⊕ₑ SpecE) (LLBC.DataVal × List (LLBCSharp.BackClosure SpecE)) :=
+                ITree (BaseE ⊕ₑ SpecE) (LLBCSharp.FnOutcome SpecE) :=
               fun hv_arg =>
-                ITree.bind (cb_sem [hv_arg, hv_env])
-                  (fun (hv_ret, backs_cb) =>
-                    match backs_cb with
-                    | back_0 :: _ =>
-                      ITree.bind (back_0 []) (fun outs_0 =>
-                        match outs_0 with
-                        | [hv_val'] =>
-                          ITree.bind
-                            (SpecE.call "mutex" "release"
-                              [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
-                            (fun _ => .ret (hv_ret, []))
-                        | _ => ITree.panic)
-                    | [] => ITree.panic)
+                ITree.bind (cb_sem [hv_arg, hv_env]) K_out
             have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false :=
               hasNonStaticMutBorrows_false_of_hasMutBorrows_false
                 (hasMutBorrows_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ_Env).trans henv_nb))
@@ -1052,21 +1055,9 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                 arg_hvs := [hv_v, hv_env]
                 shrArgs := []
                 hlen_pls := rfl
-                Φ_panic := i.Φ_panic
-                Ψ_itree := fun (hv_ret, backs_cb) =>
-                  LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
-                    (match backs_cb with
-                    | back_0 :: _ =>
-                      ITree.bind (back_0 []) (fun outs_0 =>
-                        match outs_0 with
-                        | [hv_val'] =>
-                          ITree.bind
-                            (SpecE.call "mutex" "release"
-                              [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
-                            (fun _ => .ret (hv_ret, []))
-                        | _ => ITree.panic)
-                    | [] => ITree.panic)
-                    i.Ψ_itree }
+                Φ_fail := i.Φ_fail
+                Ψ_itree := fun out =>
+                  LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail (K_out out) i.Ψ_itree }
             ihave HProg := HAll $$ %γt %E []
             · ipureintro; exact hsub
             iunfold LLBCSharp.IrisWP.ProgFnSpecs at HProg
@@ -1118,9 +1109,9 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
               isplitl []; · dsimp only [idx_cb, List.map]; unfold LLBCSharp.IrisWP.rawShrTokBag; itrivial
               · iintro !>
                 irevert Hwp_cb
-                dsimp only [idx_cb]
+                dsimp only [idx_cb, K_cb]
                 try simp only [henv_mut_sym, Bool.false_eq_true, ↓reduceIte]
-                erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+                erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
                 iintro Hwp_cb; iexact Hwp_cb
             irevert Hcb_call
             dsimp only [LLBCSharp.IrisWP.funSpecFn, LLBCSharp.IrisWP.funSpecArgs, idx_cb]
@@ -1132,23 +1123,40 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
               cases eff with
               | panic =>
                 irevert Hpost_cb
-                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb]
-                iintro Hpanic
+                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb, K_out]
+                iintro ⟨%panicBacks, -, Hpanic, -⟩
                 iapply _root_.Iris.fupd_wp
                 imod Hpanic
+                irevert Hpanic
+                rw [LeanDev.ITree.Iris.wpWithFail_abort]
+                iintro Habort
+                imod Habort
                 imodintro
                 rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
                     (.val (.eff .panic)) =
                     (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store (.val (.eff .panic)) from rfl]
                 iapply (PL.Iris.wp_bubble_eff (Ki := .storeR _) rfl)
                 iintro !>
-                dsimp only
-                iintro !>
-                iapply PL.Iris.wp_callWrap_panic
-                iintro !>
+                pl_steps
                 iframe Hth
-                dsimp only
-                imodintro; iexact Hpanic
+                dsimp only [LLBCSharp.IrisWP.funSpecPost]
+                imodintro; iexact Habort
+              | abort =>
+                irevert Hpost_cb
+                dsimp only [LLBCSharp.IrisWP.funSpecPost, idx_cb]
+                iintro Habort
+                iapply _root_.Iris.fupd_wp
+                imod Habort
+                imodintro
+                rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
+                    (.val (.eff .abort)) =
+                    (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store (.val (.eff .abort)) from rfl]
+                iapply (PL.Iris.wp_bubble_eff (Ki := .storeR _) rfl)
+                iintro !>
+                pl_steps
+                iframe Hth
+                dsimp only [LLBCSharp.IrisWP.funSpecPost]
+                imodintro; iexact Habort
               | ret | brk _ | cont _ =>
                 irevert Hpost_cb; dsimp only [LLBCSharp.IrisWP.funSpecPost]; iintro Hbad; iexfalso; iexact Hbad
             | val vs_ret =>
@@ -1212,17 +1220,18 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
               iapply _root_.Iris.fupd_wp
               imod Hfupd_tup
               irevert Hfupd_tup
-              erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+              dsimp only [idx_cb, K_out]
+              erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
               iintro Hwp_back0
-              imod Hconc_0_b $$ %(@List.nil LLBC.DataVal) %i.Φ_panic
-                %(fun outs_0 => LeanDev.ITree.Iris.wpWith (MSpecs γt) E i.Φ_panic
+              imod Hconc_0_b $$ %(@List.nil LLBC.DataVal) %i.Φ_fail
+                %(fun outs_0 => LeanDev.ITree.Iris.wpWithFail (MSpecs γt) E i.Φ_fail
                   (match outs_0 with
                   | [hv_val'] =>
                     ITree.bind
                       (SpecE.call "mutex" "release"
                         [.adt "Mutex" (.nat mid), hv_val'] (.data .unit))
-                      (fun _ => .ret (hv_ret, []))
-                  | _ => ITree.panic)
+                      (fun _ => .ret (.inl (hv_ret, [])))
+                  | _ => ITree.ub)
                   i.Ψ_itree)
                 %rfl Hwp_back0 [] []
                 with ⟨%retHVs, %hlen_outs, Hwp_rel, Hborr_0, -⟩
@@ -1257,7 +1266,7 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                 with ⟨Hfrag_v', Hown_v'⟩
               irevert Hwp_rel
               dsimp only
-              erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+              erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
               iintro Hwp_rel
               ihave Hspec_rel := (hdom_mutex γt
                 (SpecCall.mk "mutex" "release" [.adt "Mutex" (.nat mid), hv_val'] none (.data .unit))
@@ -1307,7 +1316,6 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                   rw [List.length_replicate, hlen_ret, sizeof_toSymbolicTy τ_R]
                 iapply (PL.Iris.wp_store hne_rep_r hlen_ret_eq.symm) $$ Hret_sl
                 iintro !> Hret_sl
-                dsimp only
                 pl_steps
                 iapply _root_.Iris.wp_atomic
                 imod (mutex_cinvs_lk_acc (τ := τ) hsub) $$ Hcinv_lk Hown_lk Hcinv_m Hown_m_keep
@@ -1347,7 +1355,7 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                   repeat (first | iapply _root_.Iris.BI.later_intro | pl_step)
                   ihave Hshr_m_back := Hrepack $$ Hown_lk' Ho_v_full Ho_m_full
                   irevert Hwp_ret
-                  rw [LeanDev.ITree.Iris.wpWith_ret]
+                  rw [LeanDev.ITree.Iris.wpWithFail_ret]
                   iintro HΦ_rel
                   let u_m_out : LLBC.Val :=
                     .adtShr (mutexSpec τ) (.nat mid)
@@ -1408,5 +1416,724 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                   iintro ⟨%a_m_out, Htok_m, #Haddr_m_out⟩
                   iapply (concreteAbsInterpG_shr_keep γt E ℓ_m a_m_out F _) $$ Haddr_m_out Htok_m
           | _ => dsimp only [mutexSemAdtEntry]; iintro ⟨_, _, H⟩; iexfalso; iexact H
+
+/-! ## Section 4: High-Level Client `wpWithFail` / `wp` Helpers for `"mutex"` Scope Specs -/
+
+section ClientWPHelpers
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [CInvG GF] [AtomicMutexGpreS GF]
+
+theorem wpWithFail_mutexNew_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF) (τ : LLBC.Ty) (name : String) (hv : LLBC.DataVal) :
+    ⊢@{IProp GF}
+      wpWithFail MSpecs M Φ_fail ((mutexNewExtern τ name).fSem [hv])
+        (fun res => iprop(∃ mid : Nat,
+          ⌜res = .inl (.adt "Mutex" (.nat mid), [])⌝ ∗ mutexModel mid hv)) := by
+  dsimp only [mutexNewExtern, mutexNewSem]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "new", [hv], none, .data (.adt "Mutex" .nat)⟩ M _ rfl)
+  dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexScopeHoare ⟨"mutex", "new", [hv], none, .data (.adt "Mutex" .nat)⟩ =
+      { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (mid : Nat) => mutexModel mid hv }
+    from rfl]
+  dsimp only
+  imodintro
+  iexists ()
+  isplitl []; · itrivial
+  iintro %mid Hmod
+  imodintro
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
+  imodintro
+  iexists mid
+  isplitl []; · ipureintro; rfl
+  iexact Hmod
+
+theorem wp_mutexNew_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (τ : LLBC.Ty) (name : String) (hv : LLBC.DataVal) :
+    ⊢@{IProp GF}
+      wp MSpecs M ((mutexNewExtern τ name).fSem [hv])
+        (fun res => iprop(∃ mid : Nat,
+          ⌜res = .inl (.adt "Mutex" (.nat mid), [])⌝ ∗ mutexModel mid hv)) :=
+  wpWithFail_mutexNew_scope MSpecs hdom M ⟨iprop(False), iprop(False)⟩ τ name hv
+
+theorem wpWithFail_mutexIntoInner_model_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF) (τ : LLBC.Ty) (name : String)
+    (mid : Nat) (hv : LLBC.DataVal) :
+    mutexModel mid hv -∗
+      wpWithFail MSpecs M Φ_fail ((mutexIntoInnerExtern τ name).fSem [.adt "Mutex" (.nat mid)])
+        (fun res => iprop(⌜res = .inl (hv, [])⌝)) := by
+  iintro Hmod
+  let τ_D := LLBC.eraseTyDataLLBC τ
+  dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ M _ rfl)
+  dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexScopeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := LLBC.DataVal ⊕ MutexIntoInnerIdx GF
+        Pre := Sum.elim
+          (fun hv => mutexModel mid hv)
+          (fun idx => iprop(
+            □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
+                (scopeMutexBody mid idx.P idx.L_inv) ∗
+            CancelableInvariant.own idx.γ_u 1))
+        Post := fun x r => Sum.elim
+          (fun hv => iprop(⌜LLBC.toDataValD τ_D r = hv⌝))
+          (fun idx => idx.P (LLBC.toDataValD τ_D r)) x } from rfl]
+  dsimp only
+  imodintro
+  iexists (Sum.inl hv)
+  dsimp only [Sum.elim]
+  isplitl [Hmod]; · iexact Hmod
+  iintro %r %hr
+  imodintro
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
+  imodintro
+  ipureintro
+  exact congrArg (fun x => Sum.inl (x, [])) hr
+
+theorem wp_mutexIntoInner_model_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (τ : LLBC.Ty) (name : String) (mid : Nat) (hv : LLBC.DataVal) :
+    mutexModel mid hv -∗
+      wp MSpecs M ((mutexIntoInnerExtern τ name).fSem [.adt "Mutex" (.nat mid)])
+        (fun res => iprop(⌜res = .inl (hv, [])⌝)) :=
+  wpWithFail_mutexIntoInner_model_scope MSpecs hdom M ⟨iprop(False), iprop(False)⟩ τ name mid hv
+
+theorem wpWithFail_mutexIntoInner_cinv_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF) (τ : LLBC.Ty) (name : String)
+    (mid : Nat) (γ_u : GName) (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u 1 -∗
+      wpWithFail MSpecs M Φ_fail ((mutexIntoInnerExtern τ name).fSem [.adt "Mutex" (.nat mid)])
+        (fun res => iprop(∃ r : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ),
+          ⌜res = .inl (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r, [])⌝ ∗
+          P (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r))) := by
+  iintro #Hcinv Ho_u
+  let τ_D := LLBC.eraseTyDataLLBC τ
+  dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ M _ rfl)
+  dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexScopeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := LLBC.DataVal ⊕ MutexIntoInnerIdx GF
+        Pre := Sum.elim
+          (fun hv => mutexModel mid hv)
+          (fun idx => iprop(
+            □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
+                (scopeMutexBody mid idx.P idx.L_inv) ∗
+            CancelableInvariant.own idx.γ_u 1))
+        Post := fun x r => Sum.elim
+          (fun hv => iprop(⌜LLBC.toDataValD τ_D r = hv⌝))
+          (fun idx => idx.P (LLBC.toDataValD τ_D r)) x } from rfl]
+  dsimp only
+  imodintro
+  iexists (Sum.inr ⟨γ_u, P, L_inv⟩)
+  dsimp only [Sum.elim]
+  isplitl [Ho_u]
+  · isplitl []; · iexact Hcinv
+    iexact Ho_u
+  · iintro %r HP
+    imodintro
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
+    imodintro
+    iexists r
+    isplitl []; · ipureintro; rfl
+    iexact HP
+
+theorem wp_mutexIntoInner_cinv_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (τ : LLBC.Ty) (name : String)
+    (mid : Nat) (γ_u : GName) (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u 1 -∗
+      wp MSpecs M ((mutexIntoInnerExtern τ name).fSem [.adt "Mutex" (.nat mid)])
+        (fun res => iprop(∃ r : LLBC.eraseDataTy (LLBC.eraseTyDataLLBC τ),
+          ⌜res = .inl (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r, [])⌝ ∗
+          P (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ) r))) :=
+  wpWithFail_mutexIntoInner_cinv_scope MSpecs hdom M ⟨iprop(False), iprop(False)⟩
+    τ name mid γ_u P L_inv
+
+theorem wpWithFail_mutexAcquire_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF)
+    (mid : Nat) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) (R : LLBC.DataVal → IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv)
+    (τ_D : LLBC.DataTy) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      (∀ hv, P hv ==∗ L_inv ∗ R hv) -∗
+      wpWithFail MSpecs M Φ_fail
+        (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
+        (fun r => iprop(CancelableInvariant.own γ_u q_u ∗
+          ∃ hv, ⌜LLBC.toDataValD τ_D r = hv⌝ ∗ R hv)) := by
+  iintro #Hcinv Ho_u Hvs
+  erw [wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ M _ rfl)
+  dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexScopeHoare ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := MutexLockAcquireIdx GF
+        Pre := fun idx => iprop(
+          □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u (scopeMutexBody mid idx.P idx.L_inv) ∗
+          CancelableInvariant.own idx.γ_u idx.q_u ∗
+          (∀ hv, idx.P hv ==∗ idx.L_inv ∗ idx.R hv))
+        Post := fun idx r => iprop(
+          CancelableInvariant.own idx.γ_u idx.q_u ∗
+          ∃ hv, ⌜LLBC.toDataValD τ_D r = hv⌝ ∗ idx.R hv) } from rfl]
+  dsimp only
+  let idx_acq : MutexLockAcquireIdx GF :=
+    { γ_u := γ_u, q_u := q_u, P := P, L_inv := L_inv, R := R, ht_P := ht_P, ht_L := ht_L }
+  imodintro
+  iexists idx_acq
+  isplitl [Ho_u Hvs]
+  · isplitl []; · iexact Hcinv
+    iframe Ho_u Hvs
+  · iintro %r_old Hpost
+    imodintro; iexact Hpost
+
+theorem wp_mutexAcquire_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset)
+    (mid : Nat) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) (R : LLBC.DataVal → IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv)
+    (τ_D : LLBC.DataTy) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      (∀ hv, P hv ==∗ L_inv ∗ R hv) -∗
+      wp MSpecs M
+        (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
+        (fun r => iprop(CancelableInvariant.own γ_u q_u ∗
+          ∃ hv, ⌜LLBC.toDataValD τ_D r = hv⌝ ∗ R hv)) :=
+  wpWithFail_mutexAcquire_scope MSpecs hdom M ⟨iprop(False), iprop(False)⟩
+    mid γ_u q_u P L_inv R ht_P ht_L τ_D
+
+theorem wpWithFail_mutexRelease_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF)
+    (mid : Nat) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv Q_rel S_out : IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv)
+    (hv' : LLBC.DataVal) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      Q_rel -∗
+      (Q_rel -∗ L_inv ==∗ P hv' ∗ S_out) -∗
+      wpWithFail MSpecs M Φ_fail
+        (SpecE.call "mutex" "release" [.adt "Mutex" (.nat mid), hv'] (.data .unit))
+        (fun _ : Unit => iprop(CancelableInvariant.own γ_u q_u ∗ S_out)) := by
+  iintro #Hcinv Ho_u HQ Hvs
+  erw [wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv'], none, .data .unit⟩ M _ rfl)
+  dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexScopeHoare ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv'], none, .data .unit⟩ =
+      { Idx := MutexLockReleaseIdx GF
+        Pre := fun idx => iprop(
+          □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u (scopeMutexBody mid idx.P idx.L_inv) ∗
+          CancelableInvariant.own idx.γ_u idx.q_u ∗
+          idx.Q_rel ∗
+          (idx.Q_rel -∗ idx.L_inv ==∗ idx.P hv' ∗ idx.S_out))
+        Post := fun idx (_ : Unit) => iprop(
+          CancelableInvariant.own idx.γ_u idx.q_u ∗ idx.S_out) } from rfl]
+  dsimp only
+  let idx_rel : MutexLockReleaseIdx GF :=
+    { γ_u := γ_u, q_u := q_u, P := P, L_inv := L_inv, Q_rel := Q_rel, S_out := S_out,
+      ht_P := ht_P, ht_L := ht_L }
+  imodintro
+  iexists idx_rel
+  isplitl [Ho_u HQ Hvs]
+  · isplitl []; · iexact Hcinv
+    iframe Ho_u HQ Hvs
+  · iintro %_ Hpost
+    imodintro; iexact Hpost
+
+theorem wp_mutexRelease_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset)
+    (mid : Nat) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv Q_rel S_out : IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv)
+    (hv' : LLBC.DataVal) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      Q_rel -∗
+      (Q_rel -∗ L_inv ==∗ P hv' ∗ S_out) -∗
+      wp MSpecs M
+        (SpecE.call "mutex" "release" [.adt "Mutex" (.nat mid), hv'] (.data .unit))
+        (fun _ : Unit => iprop(CancelableInvariant.own γ_u q_u ∗ S_out)) :=
+  wpWithFail_mutexRelease_scope MSpecs hdom M ⟨iprop(False), iprop(False)⟩
+    mid γ_u q_u P L_inv Q_rel S_out ht_P ht_L hv'
+
+/-- High-level `wpWithFail` rule for `mutexWithLockExtern` over `mutexScopeMagicSpecs`,
+    supporting both normal callback return (acquire → callback → backward closure → release)
+    and callback unwind (`.inr _`), which `(onUnwind := .abort)` turns into `ITree.abort`
+    (`|={M}=> Φ_fail.onAbort`). -/
+theorem wpWithFail_mutexWithLock_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF)
+    (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar) (τ_Env τ_R : LLBC.Ty)
+    (cbName name : String) (cb_sem : LLBCSharp.FnSem SpecE)
+    (mid : Nat) (hv_env : LLBC.DataVal) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) (R : LLBC.DataVal → IProp GF)
+    (Φ_out : LLBC.DataVal → List (LLBCSharp.BackClosure SpecE) → IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv) :
+    let τ_D := LLBC.eraseTyDataLLBC τ;
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      (∀ hv, P hv ==∗ L_inv ∗ R hv) -∗
+      (∀ (r_old : LLBC.eraseDataTy τ_D) (hv_acq : LLBC.DataVal),
+        ⌜LLBC.toDataValD τ_D r_old = hv_acq⌝ -∗
+        R hv_acq -∗
+        wpWithFail MSpecs M Φ_fail
+          (cb_sem [LLBC.toDataValD τ_D r_old, hv_env])
+          (fun out =>
+            match out with
+            | .inl (hv_ret, back_0 :: backs_env) =>
+              wpWithFail MSpecs M Φ_fail (back_0 []) (fun outs => iprop(
+                ∃ hv_val' Q_rel,
+                  ⌜outs = [hv_val']⌝ ∗
+                  Q_rel ∗
+                  (Q_rel -∗ L_inv ==∗ P hv_val' ∗ Φ_out hv_ret backs_env)))
+            | .inl (_, []) => iprop(False)
+            | .inr _ => iprop(|={M}=> Φ_fail.onAbort))) -∗
+      wpWithFail MSpecs M Φ_fail
+        ((mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem).fSem
+          [.adt "Mutex" (.nat mid), hv_env])
+        (fun res => iprop(∃ hv_ret backs_env,
+          ⌜res = .inl (hv_ret,
+            if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
+              LLBCSharp.IrisWP.unitBackITree :: backs_env
+            else
+              [])⌝ ∗
+          CancelableInvariant.own γ_u q_u ∗
+          Φ_out hv_ret backs_env)) := by
+  intro τ_D
+  iintro #Hcinv Ho_u Hacq Hcb
+  dsimp only [mutexWithLockExtern, mutexWithLockSem, Bind.bind, Pure.pure]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+  ihave Hacq_wp := wpWithFail_mutexAcquire_scope MSpecs hdom M Φ_fail
+    mid γ_u q_u P L_inv R ht_P ht_L τ_D $$ Hcinv Ho_u Hacq
+  iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [Hcb] Hacq_wp
+  iintro %r_old ⟨Ho_u, %hv_acq, %hr_eq, HR⟩
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+  ihave Hcb_wp := Hcb $$ %r_old %hv_acq %hr_eq HR
+  iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [Ho_u] Hcb_wp
+  iintro %out Hout
+  rcases out with ⟨hv_ret, _ | ⟨back_0, backs_env⟩⟩ | panicBacks
+  · irevert Hout; dsimp only; iintro Hout
+    iexfalso; iexact Hout
+  · irevert Hout; dsimp only; iintro Hout
+    erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+    iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [Ho_u] Hout
+    iintro %outs ⟨%hv_val', %Q_rel, %houts, HQ, Hvs_rel⟩
+    subst houts
+    dsimp only
+    erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+    ihave Hrel_wp := wpWithFail_mutexRelease_scope MSpecs hdom M Φ_fail mid γ_u q_u
+      P L_inv Q_rel (Φ_out hv_ret backs_env) ht_P ht_L hv_val' $$
+      Hcinv Ho_u HQ Hvs_rel
+    iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [] Hrel_wp
+    iintro %_ ⟨Ho_u, HΦ⟩
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
+    imodintro
+    iexists hv_ret, backs_env
+    isplitl []; · ipureintro; rfl
+    iframe Ho_u HΦ
+  · irevert Hout; dsimp only; iintro Hout
+    rw [LeanDev.ITree.Iris.wpWithFail_abort]
+    iexact Hout
+
+/-- Specialized `wp` rule for `mutexWithLockExtern` with a borrow-free `τ_Env`
+    (`τ_Env.hasBorrows = Bool.false`) and non-panicking callback `cb_sem`. -/
+theorem wp_mutexWithLock_scope
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexScopeMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset)
+    (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar) (τ_Env τ_R : LLBC.Ty)
+    (henv_nb : τ_Env.hasBorrows = Bool.false)
+    (cbName name : String) (cb_sem : LLBCSharp.FnSem SpecE)
+    (mid : Nat) (hv_env : LLBC.DataVal) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) (R : LLBC.DataVal → IProp GF)
+    (Φ_out : LLBC.DataVal → IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv) :
+    let τ_D := LLBC.eraseTyDataLLBC τ;
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      (∀ hv, P hv ==∗ L_inv ∗ R hv) -∗
+      (∀ (r_old : LLBC.eraseDataTy τ_D) (hv_acq : LLBC.DataVal),
+        ⌜LLBC.toDataValD τ_D r_old = hv_acq⌝ -∗
+        R hv_acq -∗
+        wp MSpecs M
+          (cb_sem [LLBC.toDataValD τ_D r_old, hv_env])
+          (fun out => iprop(∃ hv_ret back_0,
+            ⌜out = .inl (hv_ret, [back_0])⌝ ∗
+            wp MSpecs M (back_0 []) (fun outs => iprop(
+              ∃ hv_val' Q_rel,
+                ⌜outs = [hv_val']⌝ ∗
+                Q_rel ∗
+                (Q_rel -∗ L_inv ==∗ P hv_val' ∗ Φ_out hv_ret)))))) -∗
+      wp MSpecs M
+        ((mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem).fSem
+          [.adt "Mutex" (.nat mid), hv_env])
+        (fun res => iprop(∃ hv_ret,
+          ⌜res = .inl (hv_ret, [])⌝ ∗
+          CancelableInvariant.own γ_u q_u ∗
+          Φ_out hv_ret)) := by
+  intro τ_D
+  iintro #Hcinv Ho_u Hacq Hcb
+  have henv_mut : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false :=
+    hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+      (hasMutBorrows_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ_Env).trans henv_nb))
+  ihave Hrun := wpWithFail_mutexWithLock_scope MSpecs hdom M ⟨iprop(False), iprop(False)⟩
+    τ rs_env τ_Env τ_R cbName name cb_sem mid hv_env γ_u q_u
+    P L_inv R (fun hv_ret _ => Φ_out hv_ret) ht_P ht_L $$
+    Hcinv Ho_u Hacq [Hcb]
+  · iintro %r_old %hv_acq %hr_eq HR
+    ihave Hcb_r := Hcb $$ %r_old %hv_acq %hr_eq HR
+    irevert Hcb_r
+    dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWithFail]
+    iintro Hcb_r
+    iapply LeanDev.ITree.Iris.wpWithAbort_wand $$ [] Hcb_r
+    iintro %out ⟨%hv_ret, %back_0, %hout, Hback⟩
+    subst hout
+    irevert Hback
+    dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWithFail]
+    iintro Hback
+    iexact Hback
+  irevert Hrun
+  dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWithFail]
+  iintro Hrun
+  iapply LeanDev.ITree.Iris.wpWithAbort_wand $$ [] Hrun
+  iintro %res ⟨%hv_ret, %backs_env, %hres, Ho_u, HΦ⟩
+  simp only [henv_mut, Bool.false_eq_true, ↓reduceIte] at hres
+  iexists hv_ret
+  isplitl []; · ipureintro; exact hres
+  iframe Ho_u HΦ
+
+end ClientWPHelpers
+
+section TwoStateClientWPHelpers
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [AtomicMutexGpreS GF]
+
+theorem wpWithFail_mutexNew
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF) (τ : LLBC.Ty) (name : String) (hv : LLBC.DataVal) :
+    ⊢@{IProp GF}
+      wpWithFail MSpecs M Φ_fail ((mutexNewExtern τ name).fSem [hv])
+        (fun res => iprop(∃ mid : Nat,
+          ⌜res = .inl (.adt "Mutex" (.nat mid), [])⌝ ∗ mutexModel mid hv)) := by
+  dsimp only [mutexNewExtern, mutexNewSem]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "new", [hv], none, .data (.adt "Mutex" .nat)⟩ M _ rfl)
+  dsimp only [mutexMagicSpecs, mutexLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  simp only [true_or, ↓reduceIte]
+  erw [show mutexLifeHoare ⟨"mutex", "new", [hv], none, .data (.adt "Mutex" .nat)⟩ =
+      { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (mid : Nat) => mutexModel mid hv }
+    from rfl]
+  dsimp only
+  imodintro
+  iexists ()
+  isplitl []; · itrivial
+  iintro %mid Hmod
+  imodintro
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
+  imodintro
+  iexists mid
+  isplitl []; · ipureintro; rfl
+  iexact Hmod
+
+theorem wp_mutexNew
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (τ : LLBC.Ty) (name : String) (hv : LLBC.DataVal) :
+    ⊢@{IProp GF}
+      wp MSpecs M ((mutexNewExtern τ name).fSem [hv])
+        (fun res => iprop(∃ mid : Nat,
+          ⌜res = .inl (.adt "Mutex" (.nat mid), [])⌝ ∗ mutexModel mid hv)) :=
+  wpWithFail_mutexNew MSpecs hdom M ⟨iprop(False), iprop(False)⟩ τ name hv
+
+theorem wpWithFail_mutexIntoInner
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF) (τ : LLBC.Ty) (name : String)
+    (mid : Nat) (hv : LLBC.DataVal) :
+    mutexModel mid hv -∗
+      wpWithFail MSpecs M Φ_fail ((mutexIntoInnerExtern τ name).fSem [.adt "Mutex" (.nat mid)])
+        (fun res => iprop(⌜res = .inl (hv, [])⌝)) := by
+  iintro Hmod
+  let τ_D := LLBC.eraseTyDataLLBC τ
+  dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq, wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ M _ rfl)
+  dsimp only [mutexMagicSpecs, mutexLifeSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  simp only [_root_.or_true, ↓reduceIte]
+  erw [show mutexLifeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := LLBC.DataVal
+        Pre := fun hv => mutexModel mid hv
+        Post := fun hv r => iprop(⌜LLBC.toDataValD τ_D r = hv⌝) } from rfl]
+  dsimp only
+  imodintro
+  iexists hv
+  isplitl [Hmod]; · iexact Hmod
+  iintro %r %hr
+  imodintro
+  rw [LeanDev.ITree.Iris.wpWithFail_ret]
+  imodintro
+  ipureintro
+  exact congrArg (fun x => Sum.inl (x, [])) hr
+
+theorem wp_mutexIntoInner
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (τ : LLBC.Ty) (name : String) (mid : Nat) (hv : LLBC.DataVal) :
+    mutexModel mid hv -∗
+      wp MSpecs M ((mutexIntoInnerExtern τ name).fSem [.adt "Mutex" (.nat mid)])
+        (fun res => iprop(⌜res = .inl (hv, [])⌝)) :=
+  wpWithFail_mutexIntoInner MSpecs hdom M ⟨iprop(False), iprop(False)⟩ τ name mid hv
+
+theorem wpWithFail_mutexAcquire
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF)
+    (mid : Nat) (hv : LLBC.DataVal) (τ_D : LLBC.DataTy) :
+    mutexModel mid hv -∗
+      wpWithFail MSpecs M Φ_fail
+        (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
+        (fun r => iprop(⌜LLBC.toDataValD τ_D r = hv⌝ ∗ mutexLocked mid)) := by
+  iintro Hmod
+  erw [wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ M _ rfl)
+  dsimp only [mutexMagicSpecs, mutexOpSpecs, MagicSpecs.ofAtomic]
+  have hne : ¬ (("acquire" : String) = "new" ∨ "acquire" = "into_inner") := by decide
+  simp only [hne, ↓reduceIte]
+  erw [show mutexAtomicSpec ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := LLBC.DataVal
+        Pre := fun hv => mutexModel mid hv
+        Post := fun hv r => iprop(⌜LLBC.toDataValD τ_D r = hv⌝ ∗ mutexLocked mid) } from rfl]
+  dsimp only
+  imodintro
+  imod _root_.Iris.fupd_mask_subseteq LawfulSet.empty_subset with Hclose
+  imodintro
+  iexists hv
+  isplitl [Hmod]; · iexact Hmod
+  iintro %r Hpost
+  imod Hclose
+  imodintro
+  imodintro
+  iexact Hpost
+
+theorem wp_mutexAcquire
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (mid : Nat) (hv : LLBC.DataVal) (τ_D : LLBC.DataTy) :
+    mutexModel mid hv -∗
+      wp MSpecs M
+        (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
+        (fun r => iprop(⌜LLBC.toDataValD τ_D r = hv⌝ ∗ mutexLocked mid)) :=
+  wpWithFail_mutexAcquire MSpecs hdom M ⟨iprop(False), iprop(False)⟩ mid hv τ_D
+
+theorem wpWithFail_mutexRelease
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF)
+    (mid : Nat) (hv' : LLBC.DataVal) :
+    mutexLocked mid -∗
+      wpWithFail MSpecs M Φ_fail
+        (SpecE.call "mutex" "release" [.adt "Mutex" (.nat mid), hv'] (.data .unit))
+        (fun _ : Unit => mutexModel mid hv') := by
+  iintro Hlk
+  erw [wpWithFail_specE_call]
+  iapply (hdom ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv'], none, .data .unit⟩ M _ rfl)
+  dsimp only [mutexMagicSpecs, mutexOpSpecs, MagicSpecs.ofAtomic]
+  have hne : ¬ (("release" : String) = "new" ∨ "release" = "into_inner") := by decide
+  simp only [hne, ↓reduceIte]
+  erw [show mutexAtomicSpec ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv'], none, .data .unit⟩ =
+      AtomicMagicSpec.mkSimple (mutexLocked mid) (fun _ => mutexModel mid hv') from rfl]
+  dsimp only [AtomicMagicSpec.mkSimple]
+  imodintro
+  imod _root_.Iris.fupd_mask_subseteq LawfulSet.empty_subset with Hclose
+  imodintro
+  iexists ()
+  isplitl [Hlk]; · iexact Hlk
+  iintro %_ Hpost
+  imod Hclose
+  imodintro
+  imodintro
+  iexact Hpost
+
+theorem wp_mutexRelease
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (mid : Nat) (hv' : LLBC.DataVal) :
+    mutexLocked mid -∗
+      wp MSpecs M
+        (SpecE.call "mutex" "release" [.adt "Mutex" (.nat mid), hv'] (.data .unit))
+        (fun _ : Unit => mutexModel mid hv') :=
+  wpWithFail_mutexRelease MSpecs hdom M ⟨iprop(False), iprop(False)⟩ mid hv'
+
+/-- High-level `wpWithFail` rule for 2-state `mutexWithLockExtern` over `mutexMagicSpecs`,
+    supporting both normal callback return and callback unwind (`.inr _`), which
+    `(onUnwind := .abort)` turns into `ITree.abort` (`|={M}=> Φ_fail.onAbort`). -/
+theorem wpWithFail_mutexWithLock
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset) (Φ_fail : FailPost GF)
+    (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar) (τ_Env τ_R : LLBC.Ty)
+    (cbName name : String) (cb_sem : LLBCSharp.FnSem SpecE)
+    (mid : Nat) (hv_cur hv_env : LLBC.DataVal)
+    (Φ_out : LLBC.DataVal → LLBC.DataVal → List (LLBCSharp.BackClosure SpecE) → IProp GF) :
+    let τ_D := LLBC.eraseTyDataLLBC τ;
+    mutexModel mid hv_cur -∗
+      (∀ (r_old : LLBC.eraseDataTy τ_D),
+        ⌜LLBC.toDataValD τ_D r_old = hv_cur⌝ -∗
+        wpWithFail MSpecs M Φ_fail
+          (cb_sem [LLBC.toDataValD τ_D r_old, hv_env])
+          (fun out =>
+            match out with
+            | .inl (hv_ret, back_0 :: backs_env) =>
+              wpWithFail MSpecs M Φ_fail (back_0 []) (fun outs => iprop(
+                ∃ hv_val', ⌜outs = [hv_val']⌝ ∗ Φ_out hv_ret hv_val' backs_env))
+            | .inl (_, []) => iprop(False)
+            | .inr _ => iprop(|={M}=> Φ_fail.onAbort))) -∗
+      wpWithFail MSpecs M Φ_fail
+        ((mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem).fSem
+          [.adt "Mutex" (.nat mid), hv_env])
+        (fun res => iprop(∃ hv_ret hv_val' backs_env,
+          ⌜res = .inl (hv_ret,
+            if (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows then
+              LLBCSharp.IrisWP.unitBackITree :: backs_env
+            else
+              [])⌝ ∗
+          mutexModel mid hv_val' ∗
+          Φ_out hv_ret hv_val' backs_env)) := by
+  intro τ_D
+  iintro Hmod Hcb
+  dsimp only [mutexWithLockExtern, mutexWithLockSem, Bind.bind, Pure.pure]
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+  ihave Hacq := wpWithFail_mutexAcquire MSpecs hdom M Φ_fail mid hv_cur τ_D $$ Hmod
+  iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [Hcb] Hacq
+  iintro %r_old ⟨%hr_eq, Hlk⟩
+  erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+  ihave Hcb_wp := Hcb $$ %r_old %hr_eq
+  iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [Hlk] Hcb_wp
+  iintro %out Hout
+  rcases out with ⟨hv_ret, _ | ⟨back_0, backs_env⟩⟩ | panicBacks
+  · irevert Hout; dsimp only; iintro Hout
+    iexfalso; iexact Hout
+  · irevert Hout; dsimp only; iintro Hout
+    erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+    iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [Hlk] Hout
+    iintro %outs ⟨%hv_val', %houts, HΦ⟩
+    subst houts
+    dsimp only
+    erw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
+    ihave Hrel := wpWithFail_mutexRelease MSpecs hdom M Φ_fail mid hv_val' $$ Hlk
+    iapply LeanDev.ITree.Iris.wpWithFail_wand $$ [HΦ] Hrel
+    iintro %_ Hmod'
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
+    imodintro
+    iexists hv_ret, hv_val', backs_env
+    isplitl []; · ipureintro; rfl
+    iframe Hmod' HΦ
+  · irevert Hout; dsimp only; iintro Hout
+    rw [LeanDev.ITree.Iris.wpWithFail_abort]
+    iexact Hout
+
+theorem wp_mutexWithLock
+    (MSpecs : MagicSpecs GF SpecE)
+    (hdom : ∀ (c : SpecCall) (M : CoPset) (Ψ : c.ret.TypeOf → IProp GF),
+      c.domain = "mutex" → mutexMagicSpecs.run c M Ψ ⊢ MSpecs.run c M Ψ)
+    (M : CoPset)
+    (τ : LLBC.Ty) (rs_env : List LLBC.RegionVar) (τ_Env τ_R : LLBC.Ty)
+    (henv_nb : τ_Env.hasBorrows = Bool.false)
+    (cbName name : String) (cb_sem : LLBCSharp.FnSem SpecE)
+    (mid : Nat) (hv_cur hv_env : LLBC.DataVal)
+    (Φ_out : LLBC.DataVal → LLBC.DataVal → IProp GF) :
+    let τ_D := LLBC.eraseTyDataLLBC τ;
+    mutexModel mid hv_cur -∗
+      (∀ (r_old : LLBC.eraseDataTy τ_D),
+        ⌜LLBC.toDataValD τ_D r_old = hv_cur⌝ -∗
+        wp MSpecs M
+          (cb_sem [LLBC.toDataValD τ_D r_old, hv_env])
+          (fun out => iprop(∃ hv_ret back_0,
+            ⌜out = .inl (hv_ret, [back_0])⌝ ∗
+            wp MSpecs M (back_0 []) (fun outs => iprop(
+              ∃ hv_val', ⌜outs = [hv_val']⌝ ∗ Φ_out hv_ret hv_val'))))) -∗
+      wp MSpecs M
+        ((mutexWithLockExtern τ rs_env τ_Env τ_R cbName name cb_sem).fSem
+          [.adt "Mutex" (.nat mid), hv_env])
+        (fun res => iprop(∃ hv_ret hv_val',
+          ⌜res = .inl (hv_ret, [])⌝ ∗
+          mutexModel mid hv_val' ∗
+          Φ_out hv_ret hv_val')) := by
+  intro τ_D
+  iintro Hmod Hcb
+  have henv_mut : (LLBCSharp.toSymbolicTy τ_Env).hasNonStaticMutBorrows = Bool.false :=
+    hasNonStaticMutBorrows_false_of_hasMutBorrows_false
+      (hasMutBorrows_false_of_hasBorrows_false ((hasBorrows_toSymbolicTy τ_Env).trans henv_nb))
+  ihave Hrun := wpWithFail_mutexWithLock MSpecs hdom M ⟨iprop(False), iprop(False)⟩
+    τ rs_env τ_Env τ_R cbName name cb_sem mid hv_cur hv_env
+    (fun hv_ret hv_val' _ => Φ_out hv_ret hv_val') $$ Hmod [Hcb]
+  · iintro %r_old %hr_eq
+    ihave Hcb_r := Hcb $$ %r_old %hr_eq
+    irevert Hcb_r
+    dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWithFail]
+    iintro Hcb_r
+    iapply LeanDev.ITree.Iris.wpWithAbort_wand $$ [] Hcb_r
+    iintro %out ⟨%hv_ret, %back_0, %hout, Hback⟩
+    subst hout
+    irevert Hback
+    dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWithFail]
+    iintro Hback
+    iexact Hback
+  irevert Hrun
+  dsimp only [LeanDev.ITree.Iris.wp, LeanDev.ITree.Iris.wpWithFail]
+  iintro Hrun
+  iapply LeanDev.ITree.Iris.wpWithAbort_wand $$ [] Hrun
+  iintro %res ⟨%hv_ret, %hv_val', %backs_env, %hres, Hmod', HΦ⟩
+  simp only [henv_mut, Bool.false_eq_true, ↓reduceIte] at hres
+  iexists hv_ret, hv_val'
+  isplitl []; · ipureintro; exact hres
+  iframe Hmod' HΦ
+
+end TwoStateClientWPHelpers
 
 end LeanDev.LLBC.MutexLib

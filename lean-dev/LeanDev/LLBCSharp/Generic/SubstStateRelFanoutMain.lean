@@ -917,13 +917,13 @@ def synthStateRelGenITreeFanout {E : Effect} {R : Type}
       (fun dv => k_r (ρ.setVar (.anon u) dv))
   | _, _, .toAbs (u := u) (htoAbs := htoAbs) .., k_r =>
     let m_u : SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     synthToAbsGenITreeFanout tps θ m_u htoAbs k_r
   | _, _, .toAbsSymB (u := u) (σ := σ) (τ := τ) (absId := absId) (regions := regions)
       (hreg := hreg) (hflat := hflat) (hforget := hforget) (hregs := hregs)
       (hnoStaticReg := hnoStaticReg) (hnoStaticTy := hnoStaticTy) .., k_r =>
     let m_u : SemEnv E → ITree (LeanDev.ITree.BaseE ⊕ₑ E) DataVal := fun ρ =>
-      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic
+      match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub
     synthToAbsGenITreeFanout tps θ m_u
       (.symB absId regions σ τ hreg hflat hforget hregs hnoStaticReg hnoStaticTy) k_r
   | Ω_l, _, .substSymBAt h σ_new σ_old τ .., k_r =>
@@ -974,6 +974,8 @@ def synthStateRelGenITreeFanout {E : Effect} {R : Type}
   | _, _, .dropStaticMut .., k_r => k_r
   | _, _, .dropStaticLoanMut .., k_r => k_r
   | _, _, .dropStaticShr .., k_r => k_r
+  | _, _, .dropStaticLoanShr .., k_r => k_r
+  | _, _, .clearStaticAbs .., k_r => k_r
   | _, _, .introEmptyAbs (absId := absId) .., k_r =>
     fun ρ => k_r (ρ.setBack (fanoutAbsId absId 0) (fun _ => .ret []))
 
@@ -1031,6 +1033,8 @@ def StateRelGen.validFanout (tps : List TyParamDecl) (θ : TySubst) :
   | _, _, .dropStaticMut .. => True
   | _, _, .dropStaticLoanMut .. => True
   | _, _, .dropStaticShr .. => True
+  | _, _, .dropStaticLoanShr .. => True
+  | _, _, .clearStaticAbs .. => True
   | _, _, .introEmptyAbs .. => True
 
 private theorem updateHole?_insideAbs_false_abs_fan {Ω Ω' : GState} {h : GHole} {w : GVal}
@@ -1142,6 +1146,20 @@ theorem stateRelGen_erasedAbsEmptyVals_fan {tps : List TyParamDecl} {θ : TySubs
   | _, _, .dropStaticShr (hnotInAbs := hna) (hupd := hupd) .., her => fun B hB hBer => by
     rw [updateHole?_insideAbs_false_abs_fan hupd hna] at hB
     exact her B hB hBer
+  | _, _, .dropStaticLoanShr (A := A) (hA := hA) (hnotImp := hnotImp) (huniq := huniq) .., her =>
+    fun B hB hBer => by
+      simp only [GState.updateAbsVals, List.mem_map] at hB
+      rcases hB with ⟨C, hC, rfl⟩
+      by_cases hEq : (C.absId == A.absId) = true
+      · simp only [hEq, ↓reduceIte] at hBer
+        have hCA := mem_uniqueAbsAt_eq_fan hA huniq hC (beq_iff_eq.mp hEq)
+        subst hCA
+        simp [GRegionAbs.isErased, hnotImp] at hBer
+      · have hf : (C.absId == A.absId) = false := Bool.eq_false_iff.mpr hEq
+        simp only [hf, Bool.false_eq_true, ↓reduceIte] at hBer ⊢
+        exact her C hC hBer
+  | _, _, .clearStaticAbs (A := A) .., her =>
+    erasedAbsEmptyVals_removeAbs_fan A.absId her
   | _, _, .introEmptyAbs .., her =>
     erasedAbsEmptyVals_pushAbs_fan her (fun _ => ⟨rfl, fun _ h => by cases h⟩)
 
@@ -1224,6 +1242,11 @@ theorem stateRelGen_pipePairsAdjacent_fan {tps : List TyParamDecl} {θ : TySubst
       simp [isFanoutPipeMainPair, GRegionAbs.isFannedOut]; split <;> split <;> rfl) hadj
   | _, _, .dropStaticShr (hnotInAbs := hna) (hupd := hupd) .., hadj, _ => by
     rw [updateHole?_insideAbs_false_abs_fan hupd hna]; exact hadj
+  | _, _, .dropStaticLoanShr .., hadj, _ =>
+    pipePairsAdjacent_map _ (fun A B => by
+      simp [isFanoutPipeMainPair, GRegionAbs.isFannedOut]; split <;> split <;> rfl) hadj
+  | _, _, .clearStaticAbs .., hadj, _ =>
+    pipePairsAdjacent_filter_fan _ hadj
   | _, _, .introEmptyAbs (hnoDangling := hnoDangling) .., hadj, _ =>
     pipePairsAdjacent_pushAbs hadj (fun B hB => by simp [isFanoutPipeMainPair, (hnoDangling B hB).2])
 
@@ -1451,6 +1474,113 @@ theorem stateRelGen_dropStaticShr_substFanout {E : Effect} {R : Type}
     (by simpa [substGHoleFanout_insideAbs hclean] using hnotInAbs)
     hAc_mem hAc_st hloan_c hupd_c
 
+theorem stateRelGen_dropStaticLoanShr_substFanout {E : Effect} {R : Type}
+    {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
+    (hval : ValidTySubstMulti tps fnRegs θ)
+    {Ω_l : GState} {A : GRegionAbs} {ℓ : LLBC.Loan} {v : GVal} {pre suf : List GVal}
+    (hA : Ω_l.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hvals : A.vals = pre ++ [.loanShr ℓ v] ++ suf)
+    (hnoBor : Ω_l.containsBorrowShrRes ℓ = false)
+    (hdrop : v.isShrDropVal tps = true)
+    (hfreshLoan : (Ω_l.updateAbsVals A.absId (pre ++ suf)).FreshLoan ℓ)
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hborHasLoan : ∀ ℓ', v.containsBorrowShrRes ℓ' = true → Ω_l.hasLiveLoanShr ℓ' = true)
+    (k_r : ContITree E R) :
+    LLBCSharp.StateRelITree
+      (substGStateFanout tps θ Ω_l)
+      (substGStateFanout tps θ (Ω_l.updateAbsVals A.absId (pre ++ suf))) k_r k_r := by
+  have hner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hnf : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+  obtain ⟨Ac, hsubA, hupd_eq⟩ :=
+    substGStateFanoutWith_updateAbsVals false (fun _ => 0) tps θ hA huniq hner (pre ++ suf)
+  have hAc_eq : Ac = substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω_l.abs) A 0
+      (A.fanoutRegions tps θ) none := by
+    simp only [substGRegionAbsFanout?, hner, Bool.false_eq_true, ↓reduceIte, hnf,
+      List.drop_succ_cons, List.drop_nil, List.cons.injEq, and_true] at hsubA
+    exact hsubA.symm
+  have hdrop_nil : Ac.vals.drop (A.vals.map (substGValWith false (fun _ => 0) θ)).length = [] := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, fanoutExtraVals]
+  rw [hdrop_nil, List.append_nil, List.map_append] at hupd_eq
+  have hAc_id : Ac.absId = fanoutAbsId A.absId 0 := by rw [hAc_eq]; rfl
+  have hcnt_pos := GRegionAbs.fanoutCount_pos_of_not_erased (tps := tps) (θ := θ) hner
+  have hfind : (substGStateFanout tps θ Ω_l).findAbs? Ac.absId = some Ac := by
+    rw [hAc_id]
+    have hf := substGStateFanoutWith_findAbs?_of_not_erased false (fun _ => 0) tps θ hA huniq hner hcnt_pos
+    rw [hAc_eq]
+    simpa [substGStateFanout, substGRegionAbsFanout?, hner, hnf] using hf
+  have hAc_vals : Ac.vals = pre.map (substGValWith false (fun _ => 0) θ) ++
+      [.loanShr ℓ (substGValWith false (fun _ => 0) θ v)] ++
+      suf.map (substGValWith false (fun _ => 0) θ) := by
+    rw [hAc_eq]; simp [substGRegionAbsOne, fanoutExtraVals, hvals, substGValWith]
+  have hfresh_c := substGStateFanoutWith_freshLoan false (fun _ => 0) tps θ (fun h => by cases h) hfreshLoan
+  dsimp only [substGStateFanout] at hfind ⊢
+  rw [hupd_eq, ← hAc_id] at hfresh_c ⊢
+  refine .absEndSharedLoanDrop hfind hAc_vals
+    (substGStateFanoutWith_not_containsBorrowShrRes false (fun _ => 0) tps θ hnoBor)
+    (substGValWith_isShrDropVal_multi false (fun _ => 0) hval hdrop)
+    hfresh_c
+    (hAc_id ▸ substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0) ?_
+  intro ℓ' hℓ'
+  rw [substGValWith_containsBorrowShrRes] at hℓ'
+  exact substGStateFanoutWith_containsLoanShr_of_hasLiveLoanShr false (fun _ => 0) tps θ
+    (hborHasLoan ℓ' hℓ')
+
+theorem stateRelGen_clearStaticAbs_substFanout {E : Effect} {R : Type}
+    (tps : List TyParamDecl) (θ : TySubst)
+    {Ω_l : GState} {A : GRegionAbs}
+    (hA : Ω_l.lookupAbs? A.absId = some A)
+    (hnotImp : A.isImplicit = false)
+    (hempty : A.vals = [] ∧ A.projs = [])
+    (hwaits : A.waitsOn = [])
+    (hnoWaiter : ∀ C ∈ Ω_l.abs, A.absId ∉ C.waitsOn)
+    (hnoEdgeOut : ∀ C ∈ Ω_l.abs, C.absId ≠ A.absId → A.absId ∉ C.edgeOutIds)
+    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hadj : PipePairsAdjacent Ω_l.abs)
+    (k_r : ContITree E R) :
+    LLBCSharp.StateRelITree (substGStateFanout tps θ Ω_l)
+      (substGStateFanout tps θ (Ω_l.removeAbs A.absId)) k_r k_r := by
+  have hner : A.isErased tps θ = false := by simp [GRegionAbs.isErased, hnotImp]
+  have hnf : A.isFannedOut = false := by simp [GRegionAbs.isFannedOut, hnotImp]
+  have hids : A.fanoutIds tps θ = [fanoutAbsId A.absId 0] := by
+    simp [GRegionAbs.fanoutIds, GRegionAbs.fanoutCount, hner, hnf]
+  have hrem := substGStateFanoutWith_removeAbs_of_not_erased false (fun _ => 0) tps θ
+    hA huniq hnoEdgeOut (fun C hC _ => hnoWaiter C hC) hadj
+  rw [hids, List.foldl_cons, List.foldl_nil] at hrem
+  let Ac := substGRegionAbsOne false (fun _ => 0) tps θ (mkFanoutMeta tps θ Ω_l.abs) A 0
+    (A.fanoutRegions tps θ) none
+  have hAc_id : Ac.absId = fanoutAbsId A.absId 0 := rfl
+  have hcnt_pos := GRegionAbs.fanoutCount_pos_of_not_erased (tps := tps) (θ := θ) hner
+  have hfind : (substGStateFanout tps θ Ω_l).findAbs? Ac.absId = some Ac := by
+    have hf := substGStateFanoutWith_findAbs?_of_not_erased false (fun _ => 0) tps θ hA huniq hner hcnt_pos
+    simpa [substGStateFanout, substGRegionAbsFanout?, hner, hnf, Ac, hAc_id] using hf
+  have hAc_empty : Ac.vals = [] ∧ Ac.projs = [] := by
+    simp [Ac, substGRegionAbsOne, fanoutExtraVals, fanoutMappedProjs, hempty.1, hempty.2]
+  have hAc_waits : Ac.waitsOn = [] := by simp [Ac, substGRegionAbsOne, hwaits]
+  have hnoWaiter_c : ∀ C ∈ (substGStateFanout tps θ Ω_l).abs, Ac.absId ∉ C.waitsOn := by
+    intro C hC hin
+    have hself := substGStateFanoutWith_removeWaitsOnAll_eq_self false (fun _ => 0) tps θ hnoWaiter 0
+    have hBc_map := congrArg LLBCSharp.State.abs hself
+    dsimp only [LLBCSharp.State.removeWaitsOnAll] at hBc_map
+    have hmem_map : ∀ {α : Type} {f : α → α} {xs : List α}, xs.map f = xs → ∀ x ∈ xs, f x = x := by
+      intro α f xs hm x hx
+      induction xs with
+      | nil => cases hx
+      | cons y ys ih =>
+        simp only [List.map_cons, List.cons.injEq] at hm
+        rcases List.mem_cons.mp hx with rfl | hy
+        · exact hm.1
+        · exact ih hm.2 hy
+    have hCeq := hmem_map hBc_map C hC
+    have hflt : C.waitsOn.filter (· != fanoutAbsId A.absId 0) = C.waitsOn :=
+      congrArg LLBCSharp.RegionAbs.waitsOn hCeq
+    rw [hAc_id, ← hflt, List.mem_filter] at hin
+    simp at hin
+  dsimp only [substGStateFanout] at hfind hnoWaiter_c ⊢
+  rw [hrem, ← hAc_id]
+  exact .clearAbs hfind hAc_empty hAc_waits hnoWaiter_c
+    (hAc_id ▸ substGStateFanoutWith_uniqueAbsAt false (fun _ => 0) tps θ huniq 0)
+
 theorem stateRelGen_introEmptyAbs_substFanout {E : Effect} {R : Type}
     {tps : List TyParamDecl} {fnRegs : List LLBC.RegionVar} {θ : TySubst}
     (hval : ValidTySubstMulti tps fnRegs θ)
@@ -1562,6 +1692,13 @@ theorem stateRelGen_substFanout {E : Effect} {R : Type}
       hvals hnoBor hfresh huniq k_r
   | _, _, .dropStaticShr hlook hnb hna hA hnotImp hregs hnoImp hloan hupd, her, _, _, k_r =>
     stateRelGen_dropStaticShr_substFanout tps θ her hlook hnb hna hA hnotImp hregs hnoImp hloan hupd k_r
+  | _, _, .dropStaticLoanShr hA hnotImp _ _ _ hvals hnoBor hdrop hfresh huniq hborHasLoan,
+      _, _, _, k_r =>
+    stateRelGen_dropStaticLoanShr_substFanout hval hA hnotImp hvals hnoBor hdrop hfresh huniq
+      hborHasLoan k_r
+  | _, _, .clearStaticAbs hA hnotImp _ _ hempty hwaits hnoWaiter hnoEdgeOut huniq,
+      _, hadj, _, k_r =>
+    stateRelGen_clearStaticAbs_substFanout tps θ hA hnotImp hempty hwaits hnoWaiter hnoEdgeOut huniq hadj k_r
   | _, _, .introEmptyAbs hfresh hnoDangling hstaticReg, _, _, _, k_r =>
     stateRelGen_introEmptyAbs_substFanout hval hfresh hnoDangling hstaticReg k_r
 

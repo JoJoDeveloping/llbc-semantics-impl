@@ -1516,6 +1516,91 @@ theorem wp_refcell_borrow_mut_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset
       iframe Hbr_sz Hbr_sl Hbok_sz Hbok_sl
     · imodintro; iapply HΦ' $$ HP
 
+theorem wp_refcell_borrow_mut_pl_body_either {hlc : HasLC} {st : Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [PLGS hlc GF]
+    {calleeEnv : PL.Iris.VarEnv} {b_r b_ok retBlock : PL.BlockId}
+    {a_rc : PL.Addr} {P_ok P_fail : IProp GF} {Φ : PL.Iris.RtVal → IProp GF}
+    (hr : calleeEnv "r" = some b_r) (hok : calleeEnv "ok" = some b_ok)
+    (hret : calleeEnv "ret" = some retBlock) :
+    ⊢@{IProp GF}
+      (retBlock ↦sz 1) -∗
+      (⟨retBlock, 0⟩ ↦slice [.bot]) -∗
+      ownBlocks [(b_r, [.ptr a_rc]), (b_ok, [.bot])] -∗
+      WP (Expr.cas (.val (.val [.ptr a_rc])) (.val (.val [.lit (.int 0)]))
+        (.val (.val [.lit (.int (-1))]))) @ st; E
+        [{ fun rv => iprop((⌜rv = .val [.true]⌝ ∗ P_ok) ∨ (⌜rv = .val [.false]⌝ ∗ P_fail)) }] -∗
+      (▷ ((P_ok -∗ Φ (.val [.ptr a_rc])) ∧ (P_fail -∗ Φ (.eff .panic)))) -∗
+      WP (Expr.callWrap [b_r, b_ok] retBlock 1
+        (toRuntimeStmt calleeEnv
+          (.seq (.cas (.var "ok") (.copy (.var "r") 1) (.lit (.int 0)) (.lit (.int (-1))))
+            (.ite (.copy (.var "ok") 1)
+              (.seq (.assign (.var "ret") (.op (.copy (.var "r") 1))) .ret)
+              .panic)))) @ st; E {{ Φ }} := by
+  iintro Hret_sz Hret_sl Hblocks Hcas HΦ
+  irevert Hblocks
+  rw [ownBlocks_cons, ownBlocks_cons, ownBlocks_nil]
+  iintro ⟨Hbr_sz, Hbr_sl, Hbok_sz, Hbok_sl, _⟩
+  pl_step
+  rw [hr, hok, hret]
+  dsimp only
+  pl_bind
+  pl_step
+  pl_bind
+  pl_bind
+  iapply (wp_load (addr := ⟨b_r, 0⟩) (sz := 1) (vs := [.ptr a_rc]) rfl
+    (by intro h; cases h)) $$ Hbr_sl
+  iintro !> Hbr_sl
+  dsimp only [EctxItem.fillItem]
+  iapply (twp.wp_step (P := iprop((P_ok -∗ Φ (.val [.ptr a_rc])) ∧ (P_fail -∗ Φ (.eff .panic)))) rfl) $$ HΦ
+  · iapply _root_.Iris.twp.wand $$ Hcas
+    iintro %rv Hdisj
+    icases Hdisj with (⟨%hrv, HP⟩ | ⟨%hrv, HP⟩)
+    · subst hrv
+      iintro HΦ'
+      ihave HΦ_ok : (P_ok -∗ Φ (.val [.ptr a_rc])) $$ [HΦ']
+      · iapply _root_.Iris.BI.and_elim_l; iexact HΦ'
+      imodintro
+      iapply (wp_store (addr := ⟨b_ok, 0⟩) (old_vs := [.bot]) (v := [.true])
+        (by simp) rfl) $$ Hbok_sl
+      iintro !> Hbok_sl
+      dsimp only
+      iintro !>
+      pl_step
+      pl_step
+      pl_step
+      pl_bind
+      pl_step
+      iapply (wp_load (addr := ⟨b_r, 0⟩) (sz := 1) (vs := [.ptr a_rc]) rfl
+        (by intro h; cases h)) $$ Hbr_sl
+      iintro !> Hbr_sl
+      dsimp only [EctxItem.fillItem]
+      pl_step
+      pl_step
+      pl_step
+      iapply (wp_callWrap_ret [(b_r, [.ptr a_rc]), (b_ok, [.true])] (localBlocks := [b_r, b_ok])
+          (v_ret := [.ptr a_rc]) rfl rfl)
+        $$ [Hbr_sz Hbr_sl Hbok_sz Hbok_sl] Hret_sz Hret_sl
+      · rw [ownBlocks_cons, ownBlocks_cons, ownBlocks_nil]
+        iframe Hbr_sz Hbr_sl Hbok_sz Hbok_sl
+      · imodintro; iapply HΦ_ok $$ HP
+    · subst hrv
+      iintro HΦ'
+      ihave HΦ_fail : (P_fail -∗ Φ (.eff .panic)) $$ [HΦ']
+      · iapply _root_.Iris.BI.and_elim_r; iexact HΦ'
+      imodintro
+      iapply (wp_store (addr := ⟨b_ok, 0⟩) (old_vs := [.bot]) (v := [.false])
+        (by simp) rfl) $$ Hbok_sl
+      iintro !> Hbok_sl
+      dsimp only
+      iintro !>
+      pl_step
+      pl_step
+      pl_step
+      iapply wp_val
+      iapply wp_callWrap_panic
+      iintro !>
+      iapply HΦ_fail $$ HP
+
 theorem wp_refmut_deref_mut_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [PLGS hlc GF]
     {calleeEnv : PL.Iris.VarEnv} {b_rm b_rc_ptr retBlock : PL.BlockId}
@@ -1660,7 +1745,7 @@ def refcell3BorrowMutCore (τ : LLBC.Ty) (rcid : Nat) :
       (.optData (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ)))
     fun opt_z =>
       match opt_z with
-      | none => ITree.panic
+      | none => ITree.unwind
       | some z =>
         let hv_z := toDataVal (toSymbolicTy τ) (dataToEraseTy (toSymbolicTy τ) z)
         SpecE.call "refmut" "new" [.adt "RefCell" (.nat rcid), hv_z]
@@ -2196,6 +2281,20 @@ def refMutGuardCinvTok {hlc : HasLC} {GF : BundledGFunctors}
     _root_.Iris.CancelableInvariant.cinv ((LLBC.Iris.libSyncN .@ (0 : Nat)) .@ rcid) γ_rc
       (P_refcell3 τ (LLBC.Iris.evalTySem LLBC.Iris.LLBCGS.adtEnv τ) γt rcid γ_rd γ_pk γ_sh_f γ_rc cid_f cid_v)
 
+/-- Index type for `refcell3` `"mut_enter"`:
+    - `.idle hv`: `flag = 0` (`Unborrowed`), succeeds with `some z` (`toDataValD dt z = hv`).
+    - `.activeModel hv flag`: `flag ≠ 0` via `refCell3Model` (`flag = -1`), fails with `none`
+      and returns `refCell3Model` untouched.
+    - `.activeGuard rmid`: `flag ≠ 0` via active or leaked `refMutGuardCinvTok` (`MutBorrowed`
+      or `LeakedMut`), fails with `none` and returns `refMutGuardCinvTok` untouched. -/
+inductive RefCell3MutEnterIdx where
+  | idle (hv : LLBCSharp.DataVal)
+  | activeModel (hv : LLBCSharp.DataVal) (flag : Int)
+  | activeGuard (rmid : Nat)
+
+instance : Coe LLBCSharp.DataVal RefCell3MutEnterIdx where
+  coe := .idle
+
 def refCell3MagicSpec {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [RefMutGpreS GF] (_γt : LLBC.ThreadId) (c : SpecCall) :
     Option (HoareMagicSpec GF SpecE c) :=
@@ -2233,13 +2332,26 @@ def refCell3MagicSpec {hlc : HasLC} {GF : BundledGFunctors}
       | ⟨_, _, [.adt n (.nat rcid)], some (_, .bot τ), .optData dt⟩ =>
         if n = "RefCell" then
           some
-            { Idx := LLBCSharp.DataVal
-              Pre := fun hv => iprop(⌜dt = eraseTyData (toSymbolicTy τ) ∧
-                  LLBCSharp.DataValHasTy hv dt⌝ ∗ refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, 0))
-              Post := fun hv res =>
-                match res with
-                | none => iprop(False)
-                | some z => iprop(⌜toDataValD dt z = hv⌝) }
+            { Idx := RefCell3MutEnterIdx
+              Pre := fun
+                | .idle hv => iprop(⌜dt = eraseTyData (toSymbolicTy τ) ∧
+                    LLBCSharp.DataValHasTy hv dt⌝ ∗ refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, 0))
+                | .activeModel hv flag => iprop(⌜flag ≠ 0⌝ ∗
+                    refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag))
+                | .activeGuard rmid => refMutGuardCinvTok τ _γt rcid rmid
+              Post := fun
+                | .idle hv, res =>
+                  match res with
+                  | none => iprop(False)
+                  | some z => iprop(⌜toDataValD dt z = hv⌝)
+                | .activeModel hv flag, res =>
+                  match res with
+                  | none => refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag)
+                  | some _ => iprop(False)
+                | .activeGuard rmid, res =>
+                  match res with
+                  | none => refMutGuardCinvTok τ _γt rcid rmid
+                  | some _ => iprop(False) }
         else none
       | _ => none
     else if c.op = "mut_exit" then
@@ -2570,7 +2682,7 @@ theorem wp_refcell3_borrow_mut_core {hlc : HasLC} {GF : BundledGFunctors}
       irevert Hopt
       iintro %hz_eq
       dsimp only
-      rw [hz_eq, MagicSpecs.wpWith_specE_call (extra := some (1, .bot τ))]
+      rw [hz_eq, UnsafeAutomation.wpWithAbort_specE_call (extra := some (1, .bot τ))]
       iapply (hm _ _ _ (.inr rfl))
       simp [refMutAllMagicSpecs, MagicSpecs.ofDomains_run, MagicSpecs.ofHoare, refMutMagicSpec]
       imodintro
@@ -2580,6 +2692,103 @@ theorem wp_refcell3_borrow_mut_core {hlc : HasLC} {GF : BundledGFunctors}
         ispecialize Hcont $$ %p
         iapply Hcont $$ [] Hrm_mod Htok
         ipureintro; exact hp1
+
+theorem wp_refcell3_mut_enter_panic_step {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : RefMutMagicSpecsIn γt MSpec)
+    (τ : LLBC.Ty) (rcid rmid : Nat)
+    (E : CoPset) (Φ_unwind Φ_abort : IProp GF)
+    (Ψ : Option (eraseDataTy (eraseTyData (toSymbolicTy τ))) → IProp GF) :
+    ⊢@{IProp GF}
+      (refMutGuardCinvTok τ γt rcid rmid -∗
+      (refMutGuardCinvTok τ γt rcid rmid -∗ |={E}=> Ψ none) -∗
+      wpWithAbort MSpec E Φ_unwind Φ_abort
+        (SpecE.call "refcell3" "mut_enter" [.adt "RefCell" (.nat rcid)]
+          (.optData (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ))) Ψ) := by
+  iintro Htok Hcont
+  rw [UnsafeAutomation.wpWithAbort_specE_call (extra := some (1, .bot τ))]
+  iapply (hm _ _ _ (.inl rfl))
+  simp [refMutAllMagicSpecs, MagicSpecs.ofDomains_run, MagicSpecs.ofHoare, refCell3MagicSpec]
+  imodintro
+  iexists (.activeGuard rmid)
+  isplitl [Htok]; · iexact Htok
+  iintro %opt_z Hopt
+  cases opt_z with
+  | none => iapply Hcont $$ Hopt
+  | some _ => iexfalso; iexact Hopt
+
+theorem wp_refcell3_mut_enter_panic_model_step {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : RefMutMagicSpecsIn γt MSpec)
+    (τ : LLBC.Ty) (rcid : Nat) (hv : LLBCSharp.DataVal) (flag : Int) (hflag : flag ≠ 0)
+    (E : CoPset) (Φ_unwind Φ_abort : IProp GF)
+    (Ψ : Option (eraseDataTy (eraseTyData (toSymbolicTy τ))) → IProp GF) :
+    ⊢@{IProp GF}
+      (refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag) -∗
+      (refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag) -∗ |={E}=> Ψ none) -∗
+      wpWithAbort MSpec E Φ_unwind Φ_abort
+        (SpecE.call "refcell3" "mut_enter" [.adt "RefCell" (.nat rcid)]
+          (.optData (eraseTyData (toSymbolicTy τ))) (some (1, .bot τ))) Ψ) := by
+  iintro Hmod Hcont
+  rw [UnsafeAutomation.wpWithAbort_specE_call (extra := some (1, .bot τ))]
+  iapply (hm _ _ _ (.inl rfl))
+  simp [refMutAllMagicSpecs, MagicSpecs.ofDomains_run, MagicSpecs.ofHoare, refCell3MagicSpec]
+  imodintro
+  iexists (.activeModel hv flag)
+  isplitl [Hmod]
+  · isplitl []; · ipureintro; exact hflag
+    · iexact Hmod
+  iintro %opt_z Hopt
+  cases opt_z with
+  | none => iapply Hcont $$ Hopt
+  | some _ => iexfalso; iexact Hopt
+
+/-- High-level panic WP for 3-state `refcell3BorrowMutCore` when an active or leaked
+    `RefMut` guard (`refMutGuardCinvTok`, i.e. `flag = -1`) is present:
+    steps to `ITree.unwind` (`Φ_unwind`) while preserving `refMutGuardCinvTok`! -/
+theorem wp_refcell3_borrow_mut_panic {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : RefMutMagicSpecsIn γt MSpec)
+    (τ : LLBC.Ty) (rcid rmid : Nat)
+    (E : CoPset) (Φ_unwind Φ_abort : IProp GF) (Ψ : (Nat × Nat) → IProp GF) :
+    ⊢@{IProp GF}
+      (refMutGuardCinvTok τ γt rcid rmid -∗
+      (refMutGuardCinvTok τ γt rcid rmid -∗ |={E}=> Φ_unwind) -∗
+      wpWithAbort MSpec E Φ_unwind Φ_abort (refcell3BorrowMutCore τ rcid) Ψ) := by
+  iintro Htok Hcont
+  unfold refcell3BorrowMutCore
+  rw [wpWithAbort_bind_eq]
+  iapply (wp_refcell3_mut_enter_panic_step hm τ rcid rmid E Φ_unwind Φ_abort) $$ Htok
+  iintro Htok
+  dsimp only
+  rw [wpWithAbort_unwind]
+  imodintro
+  iapply Hcont $$ Htok
+
+/-- High-level panic WP for 3-state `refcell3BorrowMutCore` when `refCell3Model` has `flag ≠ 0`:
+    steps to `ITree.unwind` (`Φ_unwind`) while preserving `refCell3Model`! -/
+theorem wp_refcell3_borrow_mut_panic_model {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : RefMutMagicSpecsIn γt MSpec)
+    (τ : LLBC.Ty) (rcid : Nat) (hv : LLBCSharp.DataVal) (flag : Int) (hflag : flag ≠ 0)
+    (E : CoPset) (Φ_unwind Φ_abort : IProp GF) (Ψ : (Nat × Nat) → IProp GF) :
+    ⊢@{IProp GF}
+      (refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag) -∗
+      (refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag) -∗ |={E}=> Φ_unwind) -∗
+      wpWithAbort MSpec E Φ_unwind Φ_abort (refcell3BorrowMutCore τ rcid) Ψ) := by
+  iintro Hmod Hcont
+  unfold refcell3BorrowMutCore
+  rw [wpWithAbort_bind_eq]
+  iapply (wp_refcell3_mut_enter_panic_model_step hm τ rcid hv flag hflag E Φ_unwind Φ_abort) $$ Hmod
+  iintro Hmod
+  dsimp only
+  rw [wpWithAbort_unwind]
+  imodintro
+  iapply Hcont $$ Hmod
 
 theorem wp_refmut_deref_mut_core {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
@@ -2656,7 +2865,7 @@ theorem wp_refmut_drop_core {hlc : HasLC} {GF : BundledGFunctors}
   iexists hv
   isplitl [Hmod Htok]; · iframe Hmod Htok
   iintro %z_cur %hz_eq
-  rw [hz_eq, MagicSpecs.wpWith_specE_call (extra := some (1, .bot τ))]
+  rw [hz_eq, UnsafeAutomation.wpWithAbort_specE_call (extra := some (1, .bot τ))]
   iapply (hm _ _ _ (.inl rfl))
   simp [refMutAllMagicSpecs, MagicSpecs.ofDomains_run, MagicSpecs.ofHoare, refCell3MagicSpec]
   imodintro
@@ -2665,6 +2874,99 @@ theorem wp_refmut_drop_core {hlc : HasLC} {GF : BundledGFunctors}
   · iintro %u Hrc_mod
     cases u
     iapply Hcont $$ Hrc_mod
+
+/-- `fSem`-level panic WP for Tier-1 `refcell3BorrowMutExternOf` when an active or leaked
+    `RefMut` guard (`refMutGuardCinvTok`, i.e. `flag = -1`) is present:
+    `wrapFnToSem` catches `ITree.unwind` and returns `.inr []` (`FnOutcome SpecE`) while
+    preserving `refMutGuardCinvTok`! -/
+theorem wp_refcell3_borrow_mut_fSem_panic {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : RefMutMagicSpecsIn γt MSpec)
+    (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (rcid rmid : Nat) (name : String := "refcell_borrow_mut")
+    (E : CoPset) (Φ_unwind Φ_abort : IProp GF)
+    (Ψ : LLBCSharp.FnOutcome SpecE → IProp GF) :
+    ⊢@{IProp GF}
+      (refMutGuardCinvTok τ γt rcid rmid -∗
+      (refMutGuardCinvTok τ γt rcid rmid -∗ |={E}=> Ψ (.inr [])) -∗
+      wpWithAbort MSpec E Φ_unwind Φ_abort
+        ((refcell3BorrowMutExternOf τ hnb name).fSem [.adt "RefCell" (.nat rcid)]) Ψ) := by
+  iintro Htok Hcont
+  have hno_ns :
+      (refcellBorrowMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false := by
+    have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
+    simp [refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+      LLBCSharp.Ty.hasNonStaticMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
+      LLBC.TyList.hasMutBorrowsIn, refMutSpec, refCellSpec, hm_any]
+  have h_ret :
+      (Nat × Nat) =
+        LLBCSharp.EraseReturn SpecE (refcellBorrowMutSigOf τ name).toSymbolicStub := by
+    rw [LLBCSharp.EraseReturn, hno_ns]; rfl
+  let args : LLBCSharp.EraseTuple
+    ((refcellBorrowMutSigOf τ name).toSymbolicStub.params.map Prod.snd) := rcid
+  have hsem := (congrArg (LLBCSharp.wrapFnToSem (refcellBorrowMutSigOf τ name).toSymbolicStub
+      (refcell3BorrowMutFnOf τ hnb name))
+    (show ([.adt "RefCell" (.nat rcid)] : List LLBCSharp.DataVal) =
+      LLBCSharp.toDataTuple ((refcellBorrowMutSigOf τ name).toSymbolicStub.params.map Prod.snd) args from rfl)).trans
+    (LLBCSharp.wrapFnToSem_toDataTuple (refcellBorrowMutSigOf τ name).toSymbolicStub
+      (refcell3BorrowMutFnOf τ hnb name) args)
+  simp only [hno_ns, Bool.false_eq_true, ↓reduceIte] at hsem
+  dsimp only [refcell3BorrowMutExternOf, ExternFun.ofFnLean]
+  rw [hsem, wpWithAbort_bind_eq, wpWithAbort_catchUnwind_eq]
+  dsimp only [args, refcell3BorrowMutFnOf]
+  erw [UnsafeAutomation.wpWithAbort_cast_ret _ h_ret]
+  iapply (wp_refcell3_borrow_mut_panic hm τ rcid rmid E _ Φ_abort) $$ Htok
+  iintro Htok
+  rw [wpWithAbort_ret]
+  iapply Hcont $$ Htok
+
+/-- `fSem`-level panic WP for Tier-1 `refcell3BorrowMutExternOf` when `refCell3Model` has `flag ≠ 0`:
+    `wrapFnToSem` catches `ITree.unwind` and returns `.inr []` while preserving `refCell3Model`! -/
+theorem wp_refcell3_borrow_mut_fSem_panic_model {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RefMutGpreS GF]
+    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
+    (hm : RefMutMagicSpecsIn γt MSpec)
+    (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (rcid : Nat) (hv : LLBCSharp.DataVal) (flag : Int) (hflag : flag ≠ 0)
+    (name : String := "refcell_borrow_mut")
+    (E : CoPset) (Φ_unwind Φ_abort : IProp GF)
+    (Ψ : LLBCSharp.FnOutcome SpecE → IProp GF) :
+    ⊢@{IProp GF}
+      (refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag) -∗
+      (refCell3Model rcid (1 : _root_.Iris.Qp).half (hv, flag) -∗ |={E}=> Ψ (.inr [])) -∗
+      wpWithAbort MSpec E Φ_unwind Φ_abort
+        ((refcell3BorrowMutExternOf τ hnb name).fSem [.adt "RefCell" (.nat rcid)]) Ψ) := by
+  iintro Hmod Hcont
+  have hno_ns :
+      (refcellBorrowMutSigOf τ name).toSymbolicStub.hasNonStaticMutSignature = Bool.false := by
+    have hm_any := fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
+    simp [refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasNonStaticMutSignature, LLBCSharp.toSymbolicTy,
+      LLBCSharp.Ty.hasNonStaticMutBorrows, LLBC.AdtSpec.hasMutBorrowsIn,
+      LLBC.TyList.hasMutBorrowsIn, refMutSpec, refCellSpec, hm_any]
+  have h_ret :
+      (Nat × Nat) =
+        LLBCSharp.EraseReturn SpecE (refcellBorrowMutSigOf τ name).toSymbolicStub := by
+    rw [LLBCSharp.EraseReturn, hno_ns]; rfl
+  let args : LLBCSharp.EraseTuple
+    ((refcellBorrowMutSigOf τ name).toSymbolicStub.params.map Prod.snd) := rcid
+  have hsem := (congrArg (LLBCSharp.wrapFnToSem (refcellBorrowMutSigOf τ name).toSymbolicStub
+      (refcell3BorrowMutFnOf τ hnb name))
+    (show ([.adt "RefCell" (.nat rcid)] : List LLBCSharp.DataVal) =
+      LLBCSharp.toDataTuple ((refcellBorrowMutSigOf τ name).toSymbolicStub.params.map Prod.snd) args from rfl)).trans
+    (LLBCSharp.wrapFnToSem_toDataTuple (refcellBorrowMutSigOf τ name).toSymbolicStub
+      (refcell3BorrowMutFnOf τ hnb name) args)
+  simp only [hno_ns, Bool.false_eq_true, ↓reduceIte] at hsem
+  dsimp only [refcell3BorrowMutExternOf, ExternFun.ofFnLean]
+  rw [hsem, wpWithAbort_bind_eq, wpWithAbort_catchUnwind_eq]
+  dsimp only [args, refcell3BorrowMutFnOf]
+  erw [UnsafeAutomation.wpWithAbort_cast_ret _ h_ret]
+  iapply (wp_refcell3_borrow_mut_panic_model hm τ rcid hv flag hflag E _ Φ_abort) $$ Hmod
+  iintro Hmod
+  rw [wpWithAbort_ret]
+  iapply Hcont $$ Hmod
 
 end TriggerSpecs
 

@@ -33,6 +33,11 @@ abbrev FinalHintEF (gfd : GFunDecl) (absIds : List LLBCSharp.AbsId)
     (P_ext M_ext : LLBC.RegionVar → List GAbsProj) (Ω₀ : GState) :=
   ∀ Ω' : GState, Option (PSigma fun Ω₁ => FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁)
 
+abbrev FinalPanicHintEF (gfd : GFunDecl) (absIds : List LLBCSharp.AbsId)
+    (A_ext : LLBC.RegionVar → List GVal × List GAbsProj)
+    (P_ext M_ext : LLBC.RegionVar → List GAbsProj) (Ω₀ : GState) :=
+  ∀ Ω' : GState, Option (PSigma fun Ω₁_p => FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p)
+
 noncomputable def pickReorgEF {tps : List TyParamDecl} (reorgHint : ReorgHintEF tps)
     {Ω₀ Ω₁ : GState} (hne : Nonempty (ReorgGen tps Ω₀ Ω₁)) : ReorgGen tps Ω₀ Ω₁ :=
   match reorgHint Ω₀ Ω₁ with
@@ -52,6 +57,16 @@ noncomputable def pickFinalEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     {Ω' : GState} (hex : ∃ Ω₁, Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁)) :
     PSigma fun Ω₁ => FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁ :=
   match finalHint Ω' with
+  | some x => x
+  | none => ⟨Classical.choose hex, Classical.choice (Classical.choose_spec hex)⟩
+
+noncomputable def pickFinalPanicRawEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj} {Ω₀ : GState}
+    (finalPanicHint : FinalPanicHintEF gfd absIds A_ext P_ext M_ext Ω₀)
+    {Ω' : GState} (hex : ∃ Ω₁_p, Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p)) :
+    PSigma fun Ω₁_p => FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p :=
+  match finalPanicHint Ω' with
   | some x => x
   | none => ⟨Classical.choose hex, Classical.choice (Classical.choose_spec hex)⟩
 
@@ -208,20 +223,47 @@ noncomputable def pickFinalRetEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId
     {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
     {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)}
     (finalHint : FinalHintEF gfd absIds A_ext P_ext M_ext Ω₀)
-    (hexit : ∀ p ∈ S, p.1 = .panic ∨ ∃ Ω₁, p.1 = .ret ∧
-      Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁))
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧
+        Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧
+        Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)))
     {p : LLBCSharp.Outcome × GState} (hp : p ∈ S) (hret : p.1 = .ret) :
     PSigma fun Ω₁ => FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁ :=
   pickFinalEF finalHint <| by
-    rcases hexit p hp with hpan | ⟨Ω₁, _, hfin⟩
+    rcases hexit p hp with ⟨_, hpan, _⟩ | ⟨Ω₁, _, hfin⟩
     · cases hret.symm.trans hpan
     · exact ⟨Ω₁, hfin⟩
+
+noncomputable def pickFinalPanicEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {Ω₀ : GState} {S : List (LLBCSharp.Outcome × GState)}
+    (finalPanicHint : FinalPanicHintEF gfd absIds A_ext P_ext M_ext Ω₀)
+    (hexit : ∀ p ∈ S,
+      (∃ Ω₁_p, p.1 = .panic ∧
+        Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      (∃ Ω₁, p.1 = .ret ∧
+        Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁)))
+    {p : LLBCSharp.Outcome × GState} (hp : p ∈ S) (hpan : p.1 = .panic) :
+    PSigma fun Ω₁_p => FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p :=
+  pickFinalPanicRawEF finalPanicHint <| by
+    rcases hexit p hp with ⟨Ω₁_p, _, hfin_p⟩ | ⟨_, hret, _⟩
+    · exact ⟨Ω₁_p, hfin_p⟩
+    · cases hpan.symm.trans hret
 
 def finalSymRelOfEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
     {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
     {Ω₀ Ω' Ω₁ : GState} :
     FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁ → StateRelGen gfd.tyParams Ω' Ω₁
+  | .mk (hrel := hrel) .. => hrel
+
+def finalPanicSymRelOfEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {Ω₀ Ω' Ω₁_p : GState} :
+    FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p → StateRelGen gfd.tyParams Ω' Ω₁_p
   | .mk (hrel := hrel) .. => hrel
 
 def initMainImpIdsOfEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
@@ -236,6 +278,13 @@ def finalMainImpIdsOfEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
     {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
     {Ω₀ Ω' Ω₁ : GState} :
     FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁ → List LLBCSharp.AbsId
+  | .mk (mainImpIds := mainImpIds) .. => mainImpIds
+
+def finalPanicMainImpIdsOfEF {gfd : GFunDecl} {absIds : List LLBCSharp.AbsId}
+    {A_ext : LLBC.RegionVar → List GVal × List GAbsProj}
+    {P_ext M_ext : LLBC.RegionVar → List GAbsProj}
+    {Ω₀ Ω' Ω₁_p : GState} :
+    FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁_p → List LLBCSharp.AbsId
   | .mk (mainImpIds := mainImpIds) .. => mainImpIds
 
 private theorem list_eq_singleton_headD_ef_top {α : Type _} :
@@ -2677,7 +2726,7 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
         some (substGValExpandPath loanOf symOf θ v) := by
       rw [substGStateExpandFanout_lookupIdent?]; simp [hlook]
     have htoAbs_c := toAbsGen_toITree_noSymB_ef loanOf symOf hval
-      (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
+      (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.ub)
       htoAbs hnoSymB hallNotEr k_r
     have hnodup_c : ((As.flatMap (substGRegionAbsExpandFanout? loanOf symOf tps θ [])).map
         LLBCSharp.RegionAbs.absId).Nodup := by
@@ -2758,10 +2807,12 @@ theorem stateRelGen_subst_expandFanout {E : Effect} {R : Type}
       obtain ⟨⟨r, rfl⟩, hok, hne_r, hmap_r⟩ := htrue_r hb
       have hmap_r' : mapRegion tps θ r = tyRefMutRegionsEF (substGTySym θ τ) := by
         simpa using hmap_r
-      have hns : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
-        substGTySym_containsStatic_false_of_tp tps θ
-          (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.1)
-          (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+      have hns : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false := by
+        rcases hnoStaticTy with hmc | ⟨tp, htp, rfl⟩
+        · exact substGTySym_containsStatic_false_of_tp tps θ
+            (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.1)
+            (fun _ htp _ => hval.not_containsStatic htp) τ hmc
+        · exact hval.not_containsStatic htp
       have hstep := expandSymBVal_toAbs_grouped_itree loanOf symOf tps θ
         hlook hfresh huniq hnoEdge hok hns hne_r hmap_r' k_r
       dsimp only [A] at hpush ⊢

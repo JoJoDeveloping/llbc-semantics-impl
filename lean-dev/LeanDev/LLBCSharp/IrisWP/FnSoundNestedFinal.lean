@@ -1021,7 +1021,7 @@ private theorem initNested_pipe_entry {hlc : HasLC} {GF : BundledGFunctors} [LLB
         iapply (pipePendingShr_transfer hb.muts_out_nodup r _ hms)
       · isplitl []; · iapply emp_to_absChildOutShrOutputs_sync; ipureintro; trivial
         · simp [extraShrEval]; ipureintro; trivial
-  · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hallLen, %hls, _⟩ Hwp Hmut Hpmut Hpnd _ _ _ _ _ _ Hshr _ _ _
+  · iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hallLen, %hls, _⟩ Hwp Hmut Hpmut Hpnd _ _ _ _ _ _ Hshr _ _ _
     have hin_0 : B_pipe.numInSlots = 0 := by
       have hp0 : (P_ext r ++ P_out r).filterMap AbsProj.projLoansSlotData? = [] :=
         List.filterMap_eq_nil_iff.mpr fun p hp => by
@@ -1068,10 +1068,10 @@ private theorem initNested_pipe_entry {hlc : HasLC} {GF : BundledGFunctors} [LLB
     have hlm0 : regionAbsLoanMutTys B_pipe = [] := by simp [B_pipe, regionAbsLoanMutTys]
     have hnlm0 : B_pipe.numLoansMut = 0 := by simp [B_pipe, RegionAbs.numLoansMut, RegionAbs.numLoansMutI, RegionAbs.loansMutI]
     rcases nestedIns with _ | ⟨_, _⟩
-    · have hret_eq : LeanDev.ITree.Iris.wpMWith (hlc := hlc) (GF := GF) (E := Eff) M Φ_panic
+    · have hret_eq : LeanDev.ITree.Iris.wpMWithFail (hlc := hlc) (GF := GF) (E := Eff) M Φ_fail
           (Pure.pure allIns) Ψ = iprop(|={M}=> Ψ allIns) := by
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        exact LeanDev.ITree.Iris.wpWith_ret allIns Ψ
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+        exact LeanDev.ITree.Iris.wpWithFail_ret allIns Ψ
       irevert Hwp; rw [hret_eq]; iintro Hwp; imod Hwp with HΨ; imodintro
       iexists allIns, ls_in
       isplitl []
@@ -1474,7 +1474,7 @@ private theorem initNested_main_entry {hlc : HasLC} {GF : BundledGFunctors} [LLB
     isplitl []; · dsimp only [B_main]; rw [absPendingProjShrOutputs_eq_emp_of_nonPending hno_pend]; ipureintro; trivial
     isplitl []; · iapply emp_to_absChildOutShrOutputs_sync; ipureintro; trivial
     · simp [extraShrEval]; ipureintro; trivial
-  · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hallLen, %hls, %hcov⟩ Hwp Hmut Hpmut Hpnd _ _ _ Hres _ _ Hshr _ _ Hpshr
+  · iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hallLen, %hls, %hcov⟩ Hwp Hmut Hpmut Hpnd _ _ _ Hres _ _ Hshr _ _ Hpshr
     have hmut_tys : regionAbsLoanMutTys B_main =
         (muts.filter fun m => m.ρ == r).map (fun m => (m.ℓ_out, m.τ)) := by
       simp only [B_main, regionAbsLoanMutTys, List.flatMap_append]
@@ -1621,10 +1621,10 @@ private theorem initNested_main_entry {hlc : HasLC} {GF : BundledGFunctors} [LLB
       simp only [RegionAbs.allOutSlotData, RegionAbs.outSlotData, hpnd_out_nil, List.append_nil,
         RegionAbs.allInSlotData, RegionAbs.inSlotData, hpnd_in_nil, hch_nil, List.length_append,
         List.length_map, hlen_lmd, hlen_bmd, hlen_proj]
-    have hret_eq : LeanDev.ITree.Iris.wpMWith (hlc := hlc) (GF := GF) (E := Eff) M Φ_panic
+    have hret_eq : LeanDev.ITree.Iris.wpMWithFail (hlc := hlc) (GF := GF) (E := Eff) M Φ_fail
         (Pure.pure allIns) Ψ = iprop(|={M}=> Ψ allIns) := by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      exact LeanDev.ITree.Iris.wpWith_ret allIns Ψ
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      exact LeanDev.ITree.Iris.wpWithFail_ret allIns Ψ
     irevert Hwp; rw [hret_eq]; iintro Hwp; imod Hwp with HΨ
     have hdrop_eq : List.take B_main.projLoansData.length (List.drop B_main.numLoansMut allIns) =
         List.drop B_main.numLoansMut allIns := by
@@ -2916,7 +2916,7 @@ theorem initSym_mkNested_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC
     {A_ext A_out_params : RegionVar → List Val × List AbsProj}
     {P_ext P_out_params : RegionVar → List AbsProj}
     {paramVals : List Val} {A_in : List RegionAbs}
-    {e_body : ContITree Eff (FnRetData Eff)}
+    {e_body : ContITree Eff (FnOutcome Eff)}
     (hne : fd.toSymbolicFunDecl.nestedInnerRegions ≠ [])
     (hself : hasSelfNestedMut fd.toSymbolicFunDecl.params fd.toSymbolicFunDecl.retTy = Bool.false)
     (hlenAbs : absIds.length = fd.toSymbolicFunDecl.regions.length)
@@ -3006,7 +3006,7 @@ theorem initSym_mkNested_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC
                     (entryBMap fd_sym paramBlocks localBlocks' retBlock)
                     (shrExtFullFold paramShrs.flatten) (initLoanExt muts paramShrs.flatten)
                     (initShrExt paramShrs.flatten) ctx Ω₀ ρ₀ (initExtSymCtx symBs) ∗
-                  LeanDev.ITree.Iris.wpMWith E i.Φ_panic (e_body ρ₀) i.Ψ_itree) := by
+                  LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (e_body ρ₀) i.Ψ_itree) := by
   intro fd_sym Ω₀
   iintro Hpre Hret_sz Hret_sl Hblks
   irevert Hpre; dsimp only [funSpecPreBodyNested]
@@ -3711,42 +3711,6 @@ open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI
 open _root_.Iris.ProofMode
 open LeanDev.LLBCSharp
 
-theorem finalContNestedITree_eq {E : LeanDev.ITree.Effect} (fd : FunDecl)
-    (allAbsIds : List AbsId) (Ω₁ : State) (ρ : SemEnv E) {dv_ret : DataVal} {backs : List (BackClosure E)}
-    (hret : if fd.retTy == .unit then dv_ret = .lit .unit
-      else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = []) :
-    finalContNestedITree fd allAbsIds Ω₁ ρ =
-      LeanDev.ITree.ITree.ret (dv_ret, normalizeFinalBacksNested fd (adaptFinalBacksNested fd Ω₁ allAbsIds backs)) := by
-  dsimp only [finalContNestedITree]
-  have hnil : normalizeFinalBacksNested (E := E) fd (adaptFinalBacksNested fd Ω₁ allAbsIds []) = [] := by
-    have ha : adaptFinalBacksNested (E := E) fd Ω₁ allAbsIds [] = [] := by
-      dsimp only [adaptFinalBacksNested]; split
-      · rfl
-      · cases fd.regions with
-        | nil => rfl
-        | cons _ _ =>
-          cases allAbsIds with
-          | nil => rfl
-          | cons _ ids => cases ids <;> rfl
-    rw [ha]; dsimp only [normalizeFinalBacksNested]; split <;> simp
-  cases hu : fd.retTy == .unit <;> simp only [hu, ↓reduceIte, Bool.false_eq_true] at hret ⊢
-  · simp [hret]; cases hm : fd.hasNonStaticMutSignature <;> simp_all
-  · subst hret; simp; cases hm : fd.hasNonStaticMutSignature <;> simp_all
-
-theorem wpWith_finalContNestedITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : LeanDev.ITree.Effect} (MSpecs : LeanDev.ITree.Iris.MagicSpecs GF E)
-    (M : CoPset) (Φ_panic : IProp GF)
-    (fd : FunDecl) (allAbsIds : List AbsId) (Ω₁ : State) (ρ : SemEnv E)
-    {dv_ret : DataVal} {backs : List (BackClosure E)}
-    (hret : if fd.retTy == .unit then dv_ret = .lit .unit
-      else ρ.getVar (.prog fd.retVar) = some dv_ret)
-    (hbacks : if fd.hasNonStaticMutSignature then lookupBacksITree ρ allAbsIds = some backs else backs = [])
-    (Φ : FnRetData E → IProp GF) :
-    LeanDev.ITree.Iris.wpWith MSpecs M Φ_panic (finalContNestedITree fd allAbsIds Ω₁ ρ) Φ =
-      iprop(|={M}=> Φ (dv_ret, normalizeFinalBacksNested fd (adaptFinalBacksNested fd Ω₁ allAbsIds backs))) := by
-  rw [finalContNestedITree_eq fd allAbsIds Ω₁ ρ hret hbacks, LeanDev.ITree.Iris.wpWith_ret]
-
 theorem normalizeFinalBacksNested_eq_normalizeFinalBacks {E : LeanDev.ITree.Effect}
     (fd : FunDecl) (hnested : fd.nestedInnerRegions = []) (backs : List (BackClosure E)) :
     normalizeFinalBacksNested fd backs = normalizeFinalBacks fd backs := by
@@ -3798,7 +3762,7 @@ theorem funSpecPostNested_eq_funSpecPost {hlc : HasLC} (γt : LLBC.ThreadId) (E 
     (hflat : i.fd.isStage1aFlatSig = Bool.true) :
     funSpecPostNested γt E i =
       funSpecPost γt E ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
-        i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩ := by
+        i.hlen_pls, i.Φ_fail, i.Ψ_itree⟩ := by
   funext w
   cases w with
   | val vs_ret =>
@@ -3806,7 +3770,12 @@ theorem funSpecPostNested_eq_funSpecPost {hlc : HasLC} (γt : LLBC.ThreadId) (E 
     simp only [hflat, ↓reduceIte]
     rfl
   | eff e =>
-    cases e <;> rfl
+    cases e with
+    | panic =>
+      dsimp only [funSpecPostNested, funSpecPost]
+      simp only [hflat, ↓reduceIte]
+      rfl
+    | _ => rfl
 
 private theorem hasNestedMut_eq_false_of_flatMut :
     ∀ (τ : Ty), τ.flatMut = Bool.true → τ.hasNestedMut = Bool.false

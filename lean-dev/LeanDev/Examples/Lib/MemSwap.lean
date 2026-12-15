@@ -49,8 +49,8 @@ def memSwapPLDeclOf (τ : LLBC.Ty) (name : String := "mem_swap") : PL.FunDecl :=
 
 def memSwapSem {Eff : LeanDev.ITree.Effect} : LLBCSharp.FnSem Eff
   | [hv_a, hv_b] =>
-    ITree.ret (.lit .unit, [fun _ => ITree.ret [hv_b], fun _ => ITree.ret [hv_a]])
-  | _ => ITree.panic
+    ITree.ret (.inl (.lit .unit, [fun _ => ITree.ret [hv_b], fun _ => ITree.ret [hv_a]]))
+  | _ => ITree.ub
 
 @[reducible] def memSwapExternOf {Eff : LeanDev.ITree.Effect}
     (τ : LLBC.Ty) (name : String := "mem_swap") : ExternFun Eff :=
@@ -146,8 +146,9 @@ theorem memSwapExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stuckn
       iintro ⟨Hba_sz, Hba_sl, Hbb_sz, Hbb_sl, Hbt_sz, Hbt_sl, _⟩
       irevert Hwp
       rw [hhvs_eq]
-      dsimp only [memSwapExternOf, memSwapSem]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [memSwapExternOf, memSwapSem, LeanDev.ITree.Iris.wpMWithFail,
+        LeanDev.ITree.Iris.wpWithFail]
+      rw [LeanDev.ITree.Iris.wpWithAbort_ret]
       iintro HΨ_fupd
       have ha_lu : calleeEnv "a" = some b_a := by
         simpa [PL.Iris.lookupVarBlock] using henv' "a"
@@ -239,8 +240,8 @@ theorem memSwapExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stuckn
         have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
         subst hnil
         irevert Hwp_b
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+        rw [LeanDev.ITree.Iris.wpWithAbort_ret]
         iintro Hwp_b
         imod Hwp_b with HΨ_p
         imodintro
@@ -261,8 +262,8 @@ theorem memSwapExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stuckn
         have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
         subst hnil
         irevert Hwp_a
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+        rw [LeanDev.ITree.Iris.wpWithAbort_ret]
         iintro Hwp_a
         imod Hwp_a with HΨ_p
         imodintro

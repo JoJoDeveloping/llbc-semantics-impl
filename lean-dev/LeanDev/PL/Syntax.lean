@@ -71,10 +71,11 @@ inductive Stmt where
   | output (p : Place)
   | ret
   | panic
+  | abort
   | loop (s : Stmt)
   | brk (i : Nat)
   | cont (i : Nat)
-  | call (dest : Place) (fnName : FunName) (args : List Operand)
+  | callUnwind (dest : Place) (fnName : FunName) (args : List Operand) (onUnwind : Stmt)
   | alloc (dest : Place) (sz : Nat)
   | allocDyn (dest : Place) (sz : Operand)
   | free (ptr : Operand)
@@ -83,6 +84,14 @@ inductive Stmt where
   | cas (dest : Place) (ptr : Operand) (expected : Operand) (desired : Operand)
   | fork (fnName : FunName) (args : List Operand) (chan : Option Operand := none)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Alias for unwinding panic (`UnwindResume`). -/
+@[match_pattern] abbrev Stmt.unwind : Stmt := .panic
+
+/-- Function call statement with an explicit unwind-edge statement defaulting to `.panic`. -/
+@[match_pattern] abbrev Stmt.call (dest : Place) (fnName : FunName) (args : List Operand)
+    (onUnwind : Stmt := .panic) : Stmt :=
+  .callUnwind dest fnName args onUnwind
 
 /-- Top-level function declaration in `PL`. -/
 structure FunDecl where
@@ -101,11 +110,12 @@ abbrev Prog := List FunDecl
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
 
-/-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
+/-- Statement evaluation outcomes (`r ::= () | return | panic | abort | break i | continue i`). -/
 inductive Outcome where
   | unit
   | ret
   | panic
+  | abort
   | brk (i : Nat)
   | cont (i : Nat)
   deriving DecidableEq, Repr, Inhabited

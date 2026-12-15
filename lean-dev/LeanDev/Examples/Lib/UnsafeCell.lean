@@ -1226,14 +1226,14 @@ private theorem wp_copy_slice_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset
 
 private theorem wpWith_pcell_unpack {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
-    (hm : HasPCellMagicSpecs MSpecs) {γt : LLBC.ThreadId} {E : CoPset} {Φ_panic : IProp GF}
+    (hm : HasPCellMagicSpecs MSpecs) {γt : LLBC.ThreadId} {E : CoPset} {Φ_fail : FailPost GF}
     (c : SpecCall) (hdom : c.domain = "pcell")
     (Φ : c.ret.TypeOf → IProp GF)
     (s : HoareMagicSpec GF SpecE c) (hs : pcellMagicSpec γt c = some s) :
-    wpWith (MSpecs γt) E Φ_panic
+    wpWithFail (MSpecs γt) E Φ_fail
         (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Φ ⊢
       |={E}=> ∃ idx : s.Idx, s.Pre idx ∗ (∀ o, s.Post idx o ={E}=∗ Φ o) := by
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   iintro H
   imod (hm γt c E _ hdom) $$ H with Hpc
   have hrun : (pcellMagicSpecs (hlc := hlc) (GF := GF) γt).run c E Φ =
@@ -1286,7 +1286,7 @@ theorem unsafeCellNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have hret_eq : LLBC.CellId =
       LLBCSharp.EraseReturn (E := SpecE) (unsafeCellNewSigOf τ name).toSymbolicStub := by
     simp [LLBCSharp.EraseReturn, unsafeCellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [unsafeCellNewCore, SpecE.call]
   iintro Hwp
   imod (wpWith_pcell_unpack hm
@@ -1370,9 +1370,9 @@ theorem unsafeCellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : eraseTy (toSymbolicTy τ) =
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellIntoInnerSigOf τ name).toSymbolicStub := by
       simp [LLBCSharp.EraseReturn, unsafeCellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [unsafeCellIntoInnerCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_pcell_unpack hm
         { domain := "pcell", op := "into_inner", args := [.cellId x],
@@ -1390,7 +1390,7 @@ theorem unsafeCellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     obtain ⟨z_out, hz_out⟩ := exists_of_dataValHasTy hplain_sym.valHasType
     ispecialize Hpost $$ %z_out [//]
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     iapply LLBC.Iris.lwp_of_wp
@@ -1455,9 +1455,9 @@ private theorem getMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
         exact hlen_vs_out.trans h1
       obtain ⟨x_loan, hx_loan⟩ := exists_of_dataValHasTy hpty_loan.valHasType
       rw [← hx_loan]
-      irevert Hwp; dsimp only [wpMWith]; rw [hv_eq x_loan]
+      irevert Hwp; dsimp only [wpMWithFail]; rw [hv_eq x_loan]
       dsimp only [unsafeCellGetMutBackFnOf, SpecE.call]
-      rw [ITree.bind_assoc, wpWith_bind_eq]; iintro Hwp
+      rw [ITree.bind_assoc, wpWithFail_bind_eq]; iintro Hwp
       icases (wpWith_pcell_unpack hm
           { domain := "pcell", op := "get_mut_back",
             args := [.cellId cid, toDataValD (eraseTyData (toSymbolicTy τ)) x_loan],
@@ -1477,9 +1477,9 @@ private theorem getMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
         isplitl []; · ipureintro; exact hplain_llbc
         · unfold LLBC.Iris.UnsafeCellPerm; iexists vs_out; iframe Hfrag' Hown_out
       imod Hpost with Hcont
-      irevert Hcont; rw [wpWith_bind_eq, wpWith_ret]; iintro Hfupd_Ψ
+      irevert Hcont; rw [wpWithFail_bind_eq, wpWithFail_ret]; iintro Hfupd_Ψ
       imod Hfupd_Ψ with HΨ
-      irevert HΨ; rw [wpWith_ret]; iintro Hfupd_Ψ2
+      irevert HΨ; rw [wpWithFail_ret]; iintro Hfupd_Ψ2
       imod Hfupd_Ψ2 with HΨ
       imodintro
       have hplain_u : OwnPlainValTy (.unsafeCell (toSymbolicTy τ)) (.unsafeCell τ cid vs_out) (.cellId cid) := by
@@ -1541,9 +1541,9 @@ theorem unsafeCellGetMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellGetMutSigOf τ name).toSymbolicStub :=
       (eraseReturn_oneRegion (E := SpecE) (getMutSig_hasMut τ name) rfl
         (getMutBackInTys_eq hnb name) (getMutBackOutTys_eq hnb name)).symm
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [unsafeCellGetMutCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_pcell_unpack hm
         { domain := "pcell", op := "get_mut_fwd", args := [.cellId x],
@@ -1561,7 +1561,7 @@ theorem unsafeCellGetMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     obtain ⟨z_out, hz_out⟩ := exists_of_dataValHasTy hplain_sym.valHasType
     ispecialize Hpost $$ %z_out [//]
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     ihave Hblocks : ownBlocks [(b_u, [.ptr a])] $$ [Hbu_sz Hbu_sl]
@@ -1638,10 +1638,10 @@ private theorem fromMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
         icases hunpack_u $$ Hown_out with ⟨⟨%hvs_c_eq, _⟩, Hauth_out⟩
         subst hvs_c_eq
         irevert Hwp
-        dsimp only [wpMWith]
+        dsimp only [wpMWithFail]
         rw [hv_eq cid_out]
         dsimp only [unsafeCellFromMutBackFnOf, SpecE.call]
-        rw [wpWith_bind_eq]
+        rw [wpWithFail_bind_eq]
         iintro Hwp
         icases (wpWith_pcell_unpack hm
             { domain := "pcell", op := "from_mut_back", args := [.cellId cid_out],
@@ -1660,7 +1660,7 @@ private theorem fromMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
         obtain ⟨z_out, hz_out⟩ := exists_of_dataValHasTy hplain_sym.valHasType
         ispecialize Hpost $$ %z_out [//]
         imod Hpost with Hcont
-        irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+        irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
         imod Hfupd_Ψ with HΨ
         imodintro
         iexists idx.dv, idx.v_llbc
@@ -1709,9 +1709,9 @@ theorem unsafeCellFromMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       LLBCSharp.EraseReturn (E := SpecE) (unsafeCellFromMutSigOf τ name).toSymbolicStub :=
     (eraseReturn_oneRegion (E := SpecE) (fromMutSig_hasMut τ name) rfl
       (fromMutBackInTys_eq hnb name) (fromMutBackOutTys_eq hnb name)).symm
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [unsafeCellFromMutCore, SpecE.call]
-  rw [wpWith_bind_eq]
+  rw [wpWithFail_bind_eq]
   iintro Hwp
   imod (wpWith_pcell_unpack hm
       { domain := "pcell", op := "from_mut_fwd",
@@ -1728,7 +1728,7 @@ theorem unsafeCellFromMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     isplitl []; · ipureintro; exact hplain_llbc
     · unfold LLBC.Iris.UnsafeCellPerm; iexists vs_x; iframe Hfrag Hown_x
   imod Hpost with Hcont
-  irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+  irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
   imod Hfupd_Ψ with HΨ
   imodintro
   ihave Hblocks : ownBlocks [(b_x, [.ptr a])] $$ [Hbx_sz Hbx_sl]
@@ -1791,8 +1791,8 @@ private theorem getShrBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
   iintro #Haddr Hrem
   iapply (concreteAbsInterpG_shr_release γt E ℓ_pl F q a v_in_llbc v_back fun Φ_panic Ψ => by
     iintro Hwp
-    irevert Hwp; dsimp only [wpMWith]; rw [hv_eq []]; dsimp only [unsafeCellGetBackFnOf, SpecE.call]
-    rw [wpWith_bind_eq]; iintro Hwp
+    irevert Hwp; dsimp only [wpMWithFail]; rw [hv_eq []]; dsimp only [unsafeCellGetBackFnOf, SpecE.call]
+    rw [wpWithFail_bind_eq]; iintro Hwp
     icases (wpWith_pcell_unpack hm
         { domain := "pcell", op := "release_shr", args := [.rawPtr a.blockId a.offset],
           extra := some (q, v_in_llbc), ret := .data .unit } rfl _
@@ -1801,7 +1801,7 @@ private theorem getShrBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
       >⟨%_, Hshr_cells, Hpost⟩
     ispecialize Hpost $$ %() [//]
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     iframe HΨ Hshr_cells) $$ Haddr Hrem
@@ -1839,9 +1839,9 @@ theorem unsafeCellGet_externFnBodySound {hlc : HasLC} {st : Stuckness}
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellGetSigOf τ name).toSymbolicStub :=
       (eraseReturn_oneRegion (E := SpecE) (getShrSig_hasMut τ name) rfl
         (getShrBackInTys_eq τ name) (getShrBackOutTys_eq hnb name)).symm
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [unsafeCellGetCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_pcell_unpack hm
         { domain := "pcell", op := "get_shr", args := [.cellId x],
@@ -1854,7 +1854,7 @@ theorem unsafeCellGet_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ispecialize Hpost $$ %(a, q, .unsafeCellShr τ x γ_sh) [Hshr_cells]
     · iexists γ_sh; iframe Hshr_cells; ipureintro; rfl
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     ihave Hblocks : ownBlocks [(b_u, [.ptr a])] $$ [Hbu_sz Hbu_sl]
@@ -1916,9 +1916,9 @@ theorem unsafeCellPtrRead_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : eraseTy (toSymbolicTy τ) =
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellPtrReadSigOf τ name).toSymbolicStub := by
       simp [LLBCSharp.EraseReturn, unsafeCellPtrReadSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [unsafeCellPtrReadCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     imod (wpWith_pcell_unpack hm
         { domain := "pcell", op := "ptr_read", args := [.rawPtr x.blockId x.offset],
@@ -1963,7 +1963,7 @@ theorem unsafeCellPtrRead_externFnBodySound {hlc : HasLC} {st : Stuckness}
         · iexists vs_cell; iframe Hfrag' Hown_keep
         · iframe Hcinv Hown_sh'
     imod Hpost with Hcont
-    irevert Hcont; rw [wpWith_ret]; iintro Hfupd_Ψ
+    irevert Hcont; rw [wpWithFail_ret]; iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
     have hnb_mut := hasMutBorrows_eq_false_of_hasBorrows_false hnb
@@ -2037,7 +2037,7 @@ theorem unsafeCellPtrWrite_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : Unit =
         LLBCSharp.EraseReturn (E := SpecE) (unsafeCellPtrWriteSigOf τ name).toSymbolicStub := by
       simp [LLBCSharp.EraseReturn, unsafeCellPtrWriteSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [unsafeCellPtrWriteCore, SpecE.call]
     iintro Hwp
     imod (wpWith_pcell_unpack hm

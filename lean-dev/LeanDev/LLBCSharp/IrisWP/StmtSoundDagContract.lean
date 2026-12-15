@@ -284,9 +284,9 @@ def ConcreteAbsInterpDagPipeG (γt : LLBC.ThreadId) (E : CoPset)
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ={E}=∗
         concreteDagPendingProjShrOutputs γt E resLoan r pendingBorrowsOut ∗
         remAbsShr r) ∧
-     (∀ (pipeIns : List DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+     (∀ (pipeIns : List DataVal) (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜pipeIns.length = nPendIn + nChild⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back pipeIns) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back pipeIns) Ψ -∗
       concreteDagPendingProjInputs γt resBor r pendingLoansIn (pipeIns.take nPendIn) -∗
       concreteChildEdgesIn outerChildEdge r outerParents (pipeIns.drop nPendIn) -∗
       ([∗list] p ∈ outerParents, outerChildEdgeShr p.1 r) ={E}=∗
@@ -339,9 +339,9 @@ def ConcreteAbsInterpDagMainG (γt : LLBC.ThreadId) (E : CoPset)
         ([∗list] p ∈ nestOutTargets, outerChildEdgeShr r p.1) ∗
         ([∗list] p ∈ outlOutTargets, outlEdgeShr r p.1)) ∧
      (∀ (mainIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF),
       ⌜mainIns.length = nLoans + nProjMutIn + nRem + nOutlIn⌝ -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back mainIns) Ψ -∗
+      LeanDev.ITree.Iris.wpMWithFail E Φ_fail (v_back mainIns) Ψ -∗
       absMutLoanInputsNested γt id loansIn (mainIns.take nLoans) nestedIns -∗
       concreteProjMut γt r projMutIn ((mainIns.drop nLoans).take nProjMutIn) -∗
       (if isInner then remAbs r ((mainIns.drop (nLoans + nProjMutIn)).take nRem) else iprop(emp)) -∗

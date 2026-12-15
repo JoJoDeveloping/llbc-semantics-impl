@@ -862,9 +862,12 @@ theorem toAbsGen_substWith (expandRefMut : Bool) (loanOf : LLBCSharp.SymId → L
   | @symB absId regions σ τ hreg hflat hforget hregs hnoStaticReg hnoStaticTy =>
     have hnoStaticReg_c : (regions.flatMap (mapRegion tps θ)).contains LLBCSharp.staticRegion = false :=
       flatMap_mapRegion_containsStatic_false (fun _ htp => hval.not_containsStatic htp) hnoStaticReg
-    have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false :=
-      substGTySym_containsStatic_false_of_tp tps θ (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
-        (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+    have hnoStaticTy_c : (substGTySym θ τ).containsRegion LLBCSharp.staticRegion = false := by
+      rcases hnoStaticTy with hnoStaticTy | ⟨tp, htp, rfl⟩
+      · exact substGTySym_containsStatic_false_of_tp tps θ
+          (fun tp htp => (hval tp htp).2.2.2.2.2.2.2.2.2.1)
+          (fun _ htp _ => hval.not_containsStatic htp) τ hnoStaticTy
+      · exact hval.not_containsStatic htp
     let A : GRegionAbs :=
       { absId := absId, regions := regions, isImplicit := true,
         projs := regions.map (fun r => .projBorrows σ τ [r]) }

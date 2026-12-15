@@ -3269,10 +3269,10 @@ private theorem concreteAbsInterpMainNestedG_wrap_step
     {borrowsOut : List (LLBC.Loan × Ty)} {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {srcTys tgtTys : List DataTy} {b_main : BackClosure Eff} {pureShr : Bool}
-    {mainIns : List DataVal} {Φ_panic : IProp GF} {Ψ : List DataVal → IProp GF}
+    {mainIns : List DataVal} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : List DataVal → IProp GF}
     (hlen_src : srcTys.length = borrowsOut.length + projMutOut.length)
     (hlen_ins : mainIns.length = (loansIn.length + projMutIn.length) + remTysLen) :
-    LeanDev.ITree.Iris.wpMWith M Φ_panic
+    LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         ((if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main) mainIns) Ψ ∗
       absMutLoanInputs γt id loansIn (mainIns.take loansIn.length) ∗
       concreteProjMut γt r projMutIn ((mainIns.take (loansIn.length + projMutIn.length)).drop loansIn.length) ∗
@@ -3298,7 +3298,7 @@ private theorem concreteAbsInterpMainNestedG_wrap_step
     irevert Hwp
     simp only [hst, ↓reduceIte]
     iintro Hwp
-    imod Hfun_conc $$ %mainIns %Φ_panic %Ψ %hlen_ins Hwp Hmut Hpmut Hrem HremShr Hshr Hcp with
+    imod Hfun_conc $$ %mainIns %Φ_fail %Ψ %hlen_ins Hwp Hmut Hpmut Hrem HremShr Hshr Hcp with
       ⟨%outVals, %hlen_out, HΨ, Hbm_c, Hpm_c, Hshr_out, Hcp_out⟩
     imodintro
     have hself : flattenDataValsToTys srcTys tgtTys outVals = outVals := by
@@ -3310,16 +3310,16 @@ private theorem concreteAbsInterpMainNestedG_wrap_step
     iframe HΨ Hbm_c Hpm_c Hshr_out Hcp_out
   · have hsf : (srcTys == tgtTys) = Bool.false := Bool.eq_false_iff.mpr hst
     irevert Hwp
-    simp only [hsf, Bool.false_eq_true, ↓reduceIte, wrapNestedMainBack, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    simp only [hsf, Bool.false_eq_true, ↓reduceIte, wrapNestedMainBack, LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp
-    imod Hfun_conc $$ %mainIns %Φ_panic
-      %(fun outVals => LeanDev.ITree.Iris.wpMWith M Φ_panic (.ret (flattenDataValsToTys srcTys tgtTys outVals)) Ψ)
+    imod Hfun_conc $$ %mainIns %Φ_fail
+      %(fun outVals => LeanDev.ITree.Iris.wpMWithFail M Φ_fail (.ret (flattenDataValsToTys srcTys tgtTys outVals)) Ψ)
       %hlen_ins Hwp Hmut Hpmut Hrem HremShr Hshr Hcp with
       ⟨%outVals, %hlen_out, HΨ_ret, Hbm_c, Hpm_c, Hshr_out, Hcp_out⟩
     irevert HΨ_ret
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_ret]
     iintro HΨ_ret
     imod HΨ_ret
     imodintro
@@ -4337,7 +4337,7 @@ private theorem wrap_to_ownAbsEntry_core_false
     · rw [hcons_main_nil]; dsimp only [absChildOutShrOutputs]; ipureintro; trivial
     · dsimp only [extraShrEval, List.foldr_nil]; ipureintro; trivial
   · icases BI.and_elim_r $$ Hconc with Hfun_conc
-    iintro %mainIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen_ins, %hnd_in, %hcov_in⟩
+    iintro %mainIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hlen_ins, %hnd_in, %hcov_in⟩
       Hwp Hmut Hpmut _ Hch Hch_shr _ _ _ _ Hshr _ _ Hpsi
     have hlen_ins' : mainIns.length = (loansIn.length + projMutIn.length) + (ctx'.edgeChildTys id_pipe A.absId).length := by
       rw [← hlen_allIn]; exact hlen_ins
@@ -4375,18 +4375,18 @@ private theorem wrap_to_ownAbsEntry_core_false
     ihave Hqraw := hq_raw $$ Hshr
     icases hps_in' $$ Hpsi with ⟨Hsym_ret, Hcp_in⟩
     irevert Hwp
-    dsimp only [wrapNestedMainBack, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [wrapNestedMainBack, LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp
-    imod Hfun_conc $$ %mainIns %Φ_panic
-      %(fun outVals => LeanDev.ITree.Iris.wpMWith M Φ_panic
+    imod Hfun_conc $$ %mainIns %Φ_fail
+      %(fun outVals => LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (.ret (flattenDataValsToTys srcTys (A.allOutSlotData.map Prod.snd) outVals)) Ψ)
       %hlen_ins' Hwp Hmut Hpmut_c Hrem_c HremShr_c [Hqraw Hsym_ret] Hcp_in with
       ⟨%outVals, %hlen_out, HΨ_ret, Hbm_c, Hpm_c, Hshr_out, Hcp_out⟩
     · iapply (rawShrTokBag_perm_ns hshrs_perm).mpr
       iapply (rawShrTokBag_append_ns (GF := GF) (γt := γt) _ _).mpr
       iframe Hqraw Hsym_ret
-    irevert HΨ_ret; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [LeanDev.ITree.Iris.wpWith_ret]; iintro HΨ_ret
+    irevert HΨ_ret; dsimp only [LeanDev.ITree.Iris.wpMWithFail]; rw [LeanDev.ITree.Iris.wpWithFail_ret]; iintro HΨ_ret
     imod HΨ_ret
     icases (rawShrTokBag_perm_ns hall_shrs_perm).mp $$ Hshr_out with Hsplit_out
     icases (rawShrTokBag_append_ns (GF := GF) (γt := γt) _ _).mp $$ Hsplit_out with ⟨Hin_tok, Hsym_tok⟩

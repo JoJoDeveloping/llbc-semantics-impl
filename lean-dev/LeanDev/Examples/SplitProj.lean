@@ -1248,16 +1248,18 @@ theorem pair2NewExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {GF : Bu
   let b_2 : LLBCSharp.BackClosure EmptyE :=
     LLBCSharp.wrapBackClosure [.pair .int .int] [.int] (fun (_, y') => .ret y')
   have hsem_eq : pair2NewSem EmptyE [.lit (.int x₁), .lit (.int x₂)] =
-      ITree.ret (.adt "Pair2Mut" (.prod (.int x₁) (.int x₂)), [b_1, b_2]) := by
+      ITree.ret (.inl (.adt "Pair2Mut" (.prod (.int x₁) (.int x₂)), [b_1, b_2])) := by
     let argTup : LLBCSharp.EraseTuple (pair2NewSig.toSymbolicStub.params.map Prod.snd) := (x₁, x₂)
     dsimp only [pair2NewSem]
     rw [show ([.lit (.int x₁), .lit (.int x₂)] : List DataVal) =
         LLBCSharp.toDataTuple (pair2NewSig.toSymbolicStub.params.map Prod.snd) argTup from rfl,
       LLBCSharp.wrapFnToSem_toDataTuple]
+    have hmut : pair2NewSig.toSymbolicStub.hasNonStaticMutSignature = true := rfl
+    simp only [hmut, ↓reduceIte]
     dsimp only [pair2NewCore, argTup]
     erw [LeanDev.ITree.bind_ret]
     rfl
-  irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_ret]; iintro HΨ
+  irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
   imodintro
   unfold funSpecPostNested
   have hflat : pair2NewSig.toSymbolicStub.isStage1aFlatSig = Bool.true := by decide
@@ -1329,7 +1331,7 @@ theorem pair2NewExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {GF : Bu
               LLBCSharp.toDataTupleD [.pair .int .int] (y₁, y₂) from rfl,
             LLBCSharp.wrapBackClosure_toDataTupleD]
           erw [LeanDev.ITree.bind_ret]; rfl
-        irevert Hwp_b; dsimp only [wpMWith]; erw [hb_ret, wpWith_ret]; iintro HΨ_b
+        irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb_ret, wpWithFail_ret]; iintro HΨ_b
         imod HΨ_b with HΨ_b'; imodintro
         have hbor1 : llbcBorrowsOutListAt pR1 pair2NewSig.toSymbolicStub.params
             [.borrowMut ℓ_a (.lit (.int x₁)), .borrowMut ℓ_b (.lit (.int x₂))] =
@@ -1404,7 +1406,7 @@ theorem pair2NewExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {GF : Bu
               LLBCSharp.toDataTupleD [.pair .int .int] (y₁, y₂) from rfl,
             LLBCSharp.wrapBackClosure_toDataTupleD]
           erw [LeanDev.ITree.bind_ret]; rfl
-        irevert Hwp_b; dsimp only [wpMWith]; erw [hb_ret, wpWith_ret]; iintro HΨ_b
+        irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb_ret, wpWithFail_ret]; iintro HΨ_b
         imod HΨ_b with HΨ_b'; imodintro
         have hbor2 : llbcBorrowsOutListAt pR2 pair2NewSig.toSymbolicStub.params
             [.borrowMut ℓ_a (.lit (.int x₁)), .borrowMut ℓ_b (.lit (.int x₂))] =
@@ -1490,16 +1492,18 @@ theorem pair2WriteSplitExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {
   let b_2 : LLBCSharp.BackClosure EmptyE :=
     LLBCSharp.wrapBackClosure [] [.pair .int .int] (fun () => .ret ((0 : Int), (200 : Int)))
   have hsem_eq : pair2WriteSplitSem EmptyE [.adt "Pair2Mut" (.prod (.int x₁) (.int x₂))] =
-      ITree.ret (.lit .unit, [b_1, b_2]) := by
+      ITree.ret (.inl (.lit .unit, [b_1, b_2])) := by
     let argTup : LLBCSharp.EraseTuple (pair2WriteSplitSig.toSymbolicStub.params.map Prod.snd) := (x₁, x₂)
     dsimp only [pair2WriteSplitSem]
     rw [show ([.adt "Pair2Mut" (.prod (.int x₁) (.int x₂))] : List DataVal) =
         LLBCSharp.toDataTuple (pair2WriteSplitSig.toSymbolicStub.params.map Prod.snd) argTup from rfl,
       LLBCSharp.wrapFnToSem_toDataTuple]
+    have hmut : pair2WriteSplitSig.toSymbolicStub.hasNonStaticMutSignature = true := rfl
+    simp only [hmut, ↓reduceIte]
     dsimp only [pair2WriteSplitCore, argTup]
     erw [LeanDev.ITree.bind_ret]
     rfl
-  irevert Hwp; dsimp only [wpMWith]; erw [hsem_eq, wpWith_ret]; iintro HΨ
+  irevert Hwp; dsimp only [wpMWithFail]; erw [hsem_eq, wpWithFail_ret]; iintro HΨ
   imodintro
   unfold funSpecPostNested
   have hflat : pair2WriteSplitSig.toSymbolicStub.isStage1aFlatSig = Bool.true := by decide
@@ -1539,7 +1543,7 @@ theorem pair2WriteSplitExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {
           rw [show ([] : List DataVal) = LLBCSharp.toDataTupleD [] () from rfl,
             LLBCSharp.wrapBackClosure_toDataTupleD]
           erw [LeanDev.ITree.bind_ret]; rfl
-        irevert Hwp_b; dsimp only [wpMWith]; erw [hb_ret, wpWith_ret]; iintro HΨ_b
+        irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb_ret, wpWithFail_ret]; iintro HΨ_b
         imod HΨ_b with HΨ_b'; imodintro
         have hbor1 : llbcBorrowsOutListAt pR1 pair2WriteSplitSig.toSymbolicStub.params [v_p'] = [] := rfl
         have hprojOut1 : ((pair2WriteSplitSig.toSymbolicStub.params.zip [v_p']).flatMap fun q =>
@@ -1602,7 +1606,7 @@ theorem pair2WriteSplitExtern_sound {hlc : HasLC} {st : _root_.Iris.Stuckness} {
           rw [show ([] : List DataVal) = LLBCSharp.toDataTupleD [] () from rfl,
             LLBCSharp.wrapBackClosure_toDataTupleD]
           erw [LeanDev.ITree.bind_ret]; rfl
-        irevert Hwp_b; dsimp only [wpMWith]; erw [hb_ret, wpWith_ret]; iintro HΨ_b
+        irevert Hwp_b; dsimp only [wpMWithFail]; erw [hb_ret, wpWithFail_ret]; iintro HΨ_b
         imod HΨ_b with HΨ_b'; imodintro
         have hbor2 : llbcBorrowsOutListAt pR2 pair2WriteSplitSig.toSymbolicStub.params [v_p'] = [] := rfl
         have hprojOut2 : ((pair2WriteSplitSig.toSymbolicStub.params.zip [v_p']).flatMap fun q =>
@@ -1660,11 +1664,18 @@ private theorem mainPair2Split_sem_eq :
 
 private theorem mainPair2Split_wrap_eq :
     LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainPair2SplitDecl) main_pair2_split [] =
-      ITree.bind (main_pair2_split ()) (fun m => .ret (.lit (.int m), [])) := by
-  dsimp only [LLBCSharp.wrapFnToSem, mainPair2SplitDecl, LLBCSharp.toSymbolicFunDecl,
-    LLBCSharp.ofDataTuple, LLBCSharp.wrapReturnData, LLBCSharp.FunDecl.hasNonStaticMutSignature,
-    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasNonStaticMutBorrows, LLBCSharp.toDataVal]
-  congr 1
+      ITree.bind (main_pair2_split ()).catchUnwind
+        (fun | .inl m => .ret (.inl (.lit (.int m), [])) | .inr () => .ret (.inr [])) := by
+  let fd := LLBCSharp.toSymbolicFunDecl mainPair2SplitDecl
+  rw [show ([] : List DataVal) = LLBCSharp.toDataTuple (fd.params.map Prod.snd) () from rfl,
+    LLBCSharp.wrapFnToSem_toDataTuple_tier1 fd main_pair2_split (by decide) ()]
+  congr 1; funext s; cases s with
+  | inl m =>
+    dsimp only [LLBCSharp.wrapReturnData]
+    have hfalse : ¬((fd.hasNonStaticMutSignature && !fd.regions.isEmpty) = true) := by decide
+    simp only [hfalse]
+    rfl
+  | inr u => cases u; rfl
 
 /-- End-to-end Stage 1b `PL.Iris` `.NotStuck` adequacy for `main_pair2_split` (`300`), linking
     safe LLBC code against the `PL`-verified `Pair2Mut` external ADT & functions. -/

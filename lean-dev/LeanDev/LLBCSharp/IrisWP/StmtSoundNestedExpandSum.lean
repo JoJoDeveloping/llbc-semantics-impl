@@ -2617,7 +2617,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
     {ctx : NestedResCtx GF}
     {Ω Ω_mid₀ Ω_mid₁ : State} {ρ : SemEnv Eff}
     {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
-    {R : Type} {Φ_panic : IProp GF} {k₀ k₁ : ContITree Eff R} {Φ : R → IProp GF}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k₀ k₁ : ContITree Eff R} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ)
     (hlook : Ω.lookup h = some (.symB σ (.sum τ₀ τ₁)))
     (hfresh₀ : Ω.FreshSym σ₀) (hfresh₁ : Ω.FreshSym σ₁)
@@ -2627,18 +2627,18 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
     (habsShr : h.insideAbs = Bool.true → h.insideSharedValue = Bool.true)
     (hloanChild : ∀ ℓ₁ k₁, ctx.loanChildSlot? ℓ₁ = some k₁ → ∃ pid cid i, k₁ = .childOut pid cid i) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ) Φ -∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ) Φ -∗
       ∃ (isLeft : Bool),
         if isLeft then
           ∃ ρ₂, ⌜NestedReorgBaseWF (Ω_mid₀.expandSymSumLeftProjs σ σ₀ τ₀) ρ₂⌝ ∗
             OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
               (Ω_mid₀.expandSymSumLeftProjs σ σ₀ τ₀) ρ₂ S_sym_ext ∗
-            LeanDev.ITree.Iris.wpMWith M Φ_panic (k₀ ρ₂) Φ
+            LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k₀ ρ₂) Φ
         else
           ∃ ρ₂, ⌜NestedReorgBaseWF (Ω_mid₁.expandSymSumRightProjs σ σ₁ τ₁) ρ₂⌝ ∗
             OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
               (Ω_mid₁.expandSymSumRightProjs σ σ₁ τ₁) ρ₂ S_sym_ext ∗
-            LeanDev.ITree.Iris.wpMWith M Φ_panic (k₁ ρ₂) Φ := by
+            LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k₁ ρ₂) Φ := by
   have hsymB_τ : StateSymBType Ω σ (.sum τ₀ τ₁) :=
     stateContainsSymBWithTy_of_lookup hlook (by simp [valContainsSymBWithTy])
   have hσ_mem : σ ∈ stateValSymBs Ω := mem_stateValSymBs_of_lookup hlook (by simp [valContainsSymB])
@@ -2817,7 +2817,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
     (fun σ' hc => hρ_old_sym σ' fun hfr => hfr hc) ⟨sub_hv, hρ_new_get, hwt_sub⟩
   have hp_inv' := ownStateNested_pure_expandSymSum_branch (isLeft := isLeft) hwf hwf' hlook hfresh_n hupd_n
     hS_σ hρ_σ rfl hρ_old_sym hρ_new_get hshr_shared hsp_sub h_inv_tup hedges
-  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]
+  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]
   have h_itree : applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ = (if isLeft then k₀ ρ₂ else k₁ ρ₂) := by
     cases isLeft
     · exact applyExpandSymSumITree_inr Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ hf_h hfρ hwrap
@@ -2829,7 +2829,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
       else Ω_mid₁.expandSymSumRightProjs σ σ₁ τ₁) ρ₂'⌝ ∗
       OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx (if isLeft then Ω_mid₀.expandSymSumLeftProjs σ σ₀ τ₀
       else Ω_mid₁.expandSymSumRightProjs σ σ₁ τ₁) ρ₂' S_sym_ext ∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (if isLeft then k₀ ρ₂' else k₁ ρ₂') Φ) $$ [Henv' Habs' Hpool Hsb' Hwp]
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (if isLeft then k₀ ρ₂' else k₁ ρ₂') Φ) $$ [Henv' Habs' Hpool Hsb' Hwp]
   · iexists ρ₂; isplitl []; · ipureintro; cases isLeft <;> exact hwf'
     isplitr [Hwp]
     · dsimp only [OwnStateNestedBaseFrameAt]; iexists L, S, S_sym', uMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
@@ -2857,9 +2857,9 @@ private theorem BranchPostNested.mono_append_left_es {R : Type} {CtxWF : NestedR
     {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List (ContITree Eff R)}
-    {Φ_panic : IProp GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal} :
-    BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext S₀ K₀ Φ_panic Ψ w ⊢
-      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext (S₀ ++ S₁) (K₀ ++ K₁) Φ_panic Ψ w := by
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal} :
+    BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext S₀ K₀ Φ_fail Ψ w ⊢
+      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext (S₀ ++ S₁) (K₀ ++ K₁) Φ_fail Ψ w := by
   dsimp only [BranchPostNested]
   iintro (Hpan | ⟨%i, %hi, %hk, %ρ', %ctx', %hp, Hfr, Hwp⟩)
   · ileft; iexact Hpan
@@ -2874,10 +2874,10 @@ private theorem BranchPostNested.mono_append_right_es {R : Type} {CtxWF : Nested
     {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
     {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List (ContITree Eff R)}
-    {Φ_panic : IProp GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal}
     (hlen : S₀.length = K₀.length) :
-    BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext S₁ K₁ Φ_panic Ψ w ⊢
-      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext (S₀ ++ S₁) (K₀ ++ K₁) Φ_panic Ψ w := by
+    BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext S₁ K₁ Φ_fail Ψ w ⊢
+      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext (S₀ ++ S₁) (K₀ ++ K₁) Φ_fail Ψ w := by
   dsimp only [BranchPostNested]
   iintro (Hpan | ⟨%i, %hi, %hk, %ρ', %ctx', %hp, Hfr, Hwp⟩)
   · ileft; iexact Hpan
@@ -2916,24 +2916,24 @@ theorem expandSymSum_nested_sound {CtxWF : NestedResCtx GF → Prop}
     ⊢ StmtGoalNested (GF := GF) (Eff := Eff) CtxWF γt st E prog fnEnv env bMap qTargets L_ext S_ext S_sym_ext
         Ω s (S₀ ++ S₁) (K₀ ++ K₁) (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁) := by
   dsimp only [StmtGoalNested] at Hih₀ Hih₁ ⊢
-  iintro #HAll %ρ %ctx %Φ_panic %Ψ ⟨%hwf, %hctx⟩ Hfr Hwp
+  iintro #HAll %ρ %ctx %Φ_fail %Ψ ⟨%hwf, %hctx⟩ Hfr Hwp
   have hlen₀ : S₀.length = K₀.length := heval₀.length_eq
   have Hstep := ownStateNested_expandSymSum (GF := GF) (M := E) (γt := γt) (R := R) (bMap := bMap) (qTargets := qTargets)
     (L_ext := L_ext) (S_ext := S_ext) (S_sym_ext := S_sym_ext) (ctx := ctx)
-    (k₀ := k₀) (k₁ := k₁) (Φ_panic := Φ_panic) (Φ := Ψ)
+    (k₀ := k₀) (k₁ := k₁) (Φ_fail := Φ_fail) (Φ := Ψ)
     hwf hlook hfresh₀ hfresh₁ hupd₀ hupd₁ huniq habsShr (hCtxWF ctx hctx)
   icases Hstep $$ Hfr Hwp with ⟨%isLeft, Hbranch⟩
   cases isLeft with
   | false =>
     irevert Hbranch; simp only [Bool.false_eq_true, ↓reduceIte]; iintro Hbranch
     icases Hbranch with ⟨%ρ₂, %hwf₂, Hfr', Hwp'⟩
-    ihave Hw := Hih₁ $$ HAll %ρ₂ %ctx %Φ_panic %Ψ %⟨hwf₂, hctx⟩ Hfr' Hwp'
+    ihave Hw := Hih₁ $$ HAll %ρ₂ %ctx %Φ_fail %Ψ %⟨hwf₂, hctx⟩ Hfr' Hwp'
     iapply LLBC.Iris.lwp_wand $$ Hw
     iintro %w Hpost; iapply (BranchPostNested.mono_append_right_es hlen₀); iexact Hpost
   | true =>
     irevert Hbranch; simp only [↓reduceIte]; iintro Hbranch
     icases Hbranch with ⟨%ρ₂, %hwf₂, Hfr', Hwp'⟩
-    ihave Hw := Hih₀ $$ HAll %ρ₂ %ctx %Φ_panic %Ψ %⟨hwf₂, hctx⟩ Hfr' Hwp'
+    ihave Hw := Hih₀ $$ HAll %ρ₂ %ctx %Φ_fail %Ψ %⟨hwf₂, hctx⟩ Hfr' Hwp'
     iapply LLBC.Iris.lwp_wand $$ Hw
     iintro %w Hpost; iapply BranchPostNested.mono_append_left_es; iexact Hpost
 

@@ -4263,7 +4263,7 @@ private theorem initDag_pipe_entry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
         iapply (pipePendingShr_transfer_dag hb.muts_out_nodup r _ hms)
       · isplitl []; · iapply emp_to_absChildOutShrOutputs_syncDag; ipureintro; trivial
         · simp [extraShrEval]; ipureintro; trivial
-  · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hallLen, %hls, _⟩ Hwp Hmut Hpmut Hpnd _ _ _ _ _ _ Hshr _ _ _
+  · iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hallLen, %hls, _⟩ Hwp Hmut Hpmut Hpnd _ _ _ _ _ _ Hshr _ _ _
     have hin_0 : B_pipe.numInSlots = 0 := by
       have hp0 : (P_ext r ++ P_out r).filterMap AbsProj.projLoansSlotData? = [] :=
         List.filterMap_eq_nil_iff.mpr fun p hp => by
@@ -4310,10 +4310,10 @@ private theorem initDag_pipe_entry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
     have hlm0 : regionAbsLoanMutTys B_pipe = [] := by simp [B_pipe, regionAbsLoanMutTys]
     have hnlm0 : B_pipe.numLoansMut = 0 := by simp [B_pipe, RegionAbs.numLoansMut, RegionAbs.numLoansMutI, RegionAbs.loansMutI]
     rcases nestedIns with _ | ⟨hd_n, tl_n⟩
-    · have hret_eq : LeanDev.ITree.Iris.wpMWith (hlc := hlc) (GF := GF) (E := Eff) M Φ_panic
+    · have hret_eq : LeanDev.ITree.Iris.wpMWithFail (hlc := hlc) (GF := GF) (E := Eff) M Φ_fail
           (Pure.pure allIns) Ψ = iprop(|={M}=> Ψ allIns) := by
-        dsimp only [LeanDev.ITree.Iris.wpMWith]
-        exact LeanDev.ITree.Iris.wpWith_ret allIns Ψ
+        dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+        exact LeanDev.ITree.Iris.wpWithFail_ret allIns Ψ
       irevert Hwp; rw [hret_eq]; iintro Hwp; imod Hwp with HΨ; imodintro
       iexists allIns, ls_in
       isplitl []
@@ -4778,7 +4778,7 @@ private theorem initDag_main_entry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
     isplitl []; · dsimp only [B_main]; rw [absPendingProjShrOutputs_eq_emp_of_nonPending_dag hno_pend]; ipureintro; trivial
     isplitl []; · iapply emp_to_absChildOutShrOutputs_syncDag; ipureintro; trivial
     · simp [extraShrEval]; ipureintro; trivial
-  · iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hallLen, %hls, %hcov⟩ Hwp Hmut Hpmut Hpnd _ _ _ Hres _ _ Hshr _ _ Hpshr
+  · iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hallLen, %hls, %hcov⟩ Hwp Hmut Hpmut Hpnd _ _ _ Hres _ _ Hshr _ _ Hpshr
     have hmut_tys : regionAbsLoanMutTys B_main =
         (muts.filter fun m => m.ρ == r).map (fun m => (m.ℓ_out, m.τ)) := by
       simp only [B_main, regionAbsLoanMutTys, List.flatMap_append]
@@ -4925,10 +4925,10 @@ private theorem initDag_main_entry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.I
       simp only [RegionAbs.allOutSlotData, RegionAbs.outSlotData, hpnd_out_nil, List.append_nil,
         RegionAbs.allInSlotData, RegionAbs.inSlotData, hpnd_in_nil, hch_nil, List.length_append,
         List.length_map, hlen_lmd, hlen_bmd, hlen_proj]
-    have hret_eq : LeanDev.ITree.Iris.wpMWith (hlc := hlc) (GF := GF) (E := Eff) M Φ_panic
+    have hret_eq : LeanDev.ITree.Iris.wpMWithFail (hlc := hlc) (GF := GF) (E := Eff) M Φ_fail
         (Pure.pure allIns) Ψ = iprop(|={M}=> Ψ allIns) := by
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      exact LeanDev.ITree.Iris.wpWith_ret allIns Ψ
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      exact LeanDev.ITree.Iris.wpWithFail_ret allIns Ψ
     irevert Hwp; rw [hret_eq]; iintro Hwp; imod Hwp with HΨ
     have hdrop_eq : List.take B_main.projLoansData.length (List.drop B_main.numLoansMut allIns) =
         List.drop B_main.numLoansMut allIns := by
@@ -6436,7 +6436,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
     {A_ext A_out_params : RegionVar → List Val × List AbsProj}
     {P_ext P_out_params : RegionVar → List AbsProj}
     {paramVals : List Val} {A_in : List RegionAbs}
-    {e_body : ContITree Eff (FnRetData Eff)}
+    {e_body : ContITree Eff (FnOutcome Eff)}
     (hdag : ¬ (fd.toSymbolicFunDecl.nestedInnerRegionsDag = [] ∧ fd.toSymbolicFunDecl.outlives = []))
     (hnot1b : fd.toSymbolicFunDecl.isStage1bNested2Sig = Bool.false)
     (hself : hasSelfNestedMut fd.toSymbolicFunDecl.params fd.toSymbolicFunDecl.retTy = Bool.false)
@@ -6525,7 +6525,7 @@ theorem initSymDag_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
                     (entryBMap fd_sym paramBlocks localBlocks' retBlock)
                     (shrExtFullFold paramShrs.flatten) (initLoanExt muts paramShrs.flatten)
                     (initShrExt paramShrs.flatten) ctx Ω₀ ρ₀ (initExtSymCtxDag symBs) ∗
-                  LeanDev.ITree.Iris.wpMWith E i.Φ_panic (e_body ρ₀) i.Ψ_itree) := by
+                  LeanDev.ITree.Iris.wpMWithFail E i.Φ_fail (e_body ρ₀) i.Ψ_itree) := by
   intro fd_sym Ω₀
   iintro Hpre Hret_sz Hret_sl Hblks
   irevert Hpre; dsimp only [funSpecPreBodyNested]

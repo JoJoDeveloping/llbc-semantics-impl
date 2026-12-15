@@ -816,10 +816,10 @@ theorem applyReorgSplitPendingMultiITree_taintFloor {E : Effect} {R_eff : Type}
                         rfl
                   change (match ρ.getBack absId, targets.foldlM (f (taintFloorState true Ω₂)) ρ with
                       | some backOuter, some ρ_pipes => _
-                      | _, _ => ITree.panic) =
+                      | _, _ => ITree.ub) =
                     (match ρ.getBack absId, targets.foldlM (f Ω₂) ρ with
                       | some backOuter, some ρ_pipes => _
-                      | _, _ => ITree.panic)
+                      | _, _ => ITree.ub)
                   rw [hup_eq]
                   cases ρ.getBack absId <;> cases targets.foldlM (f Ω₂) ρ <;> rfl
         | _ => rfl
@@ -2197,7 +2197,7 @@ private def translateValCoreITreeFanout {E : Effect}
   | .lit l => some (fun _ => .ret (.lit (LLBCSharp.evalLitData l)))
   | .rawPtr bi off _ => some (fun _ => .ret (.rawPtr bi off))
   | .sym σ _ | .symB σ _ =>
-    some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+    some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
   | .pair v₀ v₁ =>
     match translateValCoreITreeFanout chase v₀, translateValCoreITreeFanout chase v₁ with
     | some f₀, some f₁ =>
@@ -2596,6 +2596,7 @@ def lowerReorgGenContFanout {E : Effect.{0}} {R : Type} (tps : List TyParamDecl)
       (substGHoleFanout h_loan) (substGHoleFanout h_borrow) ℓ (substGTySym θ τ_in) targets_c
   | _, _, .dropStaticMut .. => fun k => k
   | _, _, .dropStaticLoanMut .. => fun k => k
+  | _, _, .dropStaticLoanShr .. => fun k => k
   | _, _, .freezeStatic .. => fun k => k
   | _, _, .clearStaticAbs .. => fun k => k
 
@@ -2740,6 +2741,7 @@ def ReorgGen.validFanout (taintFloor : Bool) (tps : List TyParamDecl) (θ : TySu
     ReorgGen.splitPendingTaintOkFanout taintFloor tps θ Ω₂ τ_in v_gb targets
   | _, _, .dropStaticMut .. => True
   | _, _, .dropStaticLoanMut .. => True
+  | _, _, .dropStaticLoanShr .. => False
   | _, _, .freezeStatic .. => True
   | _, _, .clearStaticAbs .. => True
 
@@ -2768,6 +2770,7 @@ theorem uniqueAbsAt_reorgGen {tps : List TyParamDecl} :
     uniqueAbsAt_updateGAbsListMulti tps (uniqueAbsAt_updateHole? (uniqueAbsAt_updateHole? h hupd₁) hupd₂) _ _ _
   | _, _, .dropStaticMut _ _ _ _ _ _ _ _ _ _ _ hupd, _, h => uniqueAbsAt_updateHole? h hupd
   | _, _, .dropStaticLoanMut .., _, h => uniqueAbsAt_updateAbsVals h _
+  | _, _, .dropStaticLoanShr .., _, h => uniqueAbsAt_updateAbsVals h _
   | _, _, .freezeStatic _ _ _ _ _ hupd _ _ _ _ _ _ _ _ _ _ _ _, _, h =>
     uniqueAbsAt_updateAbsVals (uniqueAbsAt_updateHole? h hupd) _
   | _, _, .clearStaticAbs .., _, h => uniqueAbsAt_removeAbs h
@@ -2818,6 +2821,9 @@ theorem erasedAbsEmptyVals_reorgGen {taintFloor : Bool} (tps : List TyParamDecl)
   | _, _, .dropStaticLoanMut hA hnotImp _ _ _ _ _ _ huniq, her, _, _ =>
     erasedAbsEmptyVals_updateAbsVals tps θ her hA huniq
       (by simp [GRegionAbs.isErased, hnotImp]) _
+  | _, _, .dropStaticLoanShr hA hnotImp _ _ _ _ _ _ _ huniq _, her, _, _ =>
+    erasedAbsEmptyVals_updateAbsVals tps θ her hA huniq
+      (by simp [GRegionAbs.isErased, hnotImp]) _
   | _, _, .freezeStatic _ _ hnotInAbs _ _ hupd _ hA hnotImp _ _ _ _ _ _ huniq _ _, her, _, _ => by
     have her₁ := erasedAbsEmptyVals_updateHole? tps θ her
       (GHole.uniqueAbsIn_of_insideAbs_false _ hnotInAbs) hupd
@@ -2846,6 +2852,7 @@ theorem pipePairsAdjacent_reorgGen {tps : List TyParamDecl} :
     pipePairsAdjacent_updateGAbsListMulti tps (pipePairsAdjacent_updateHole? (pipePairsAdjacent_updateHole? h hupd₁) hupd₂) _ _ _
   | _, _, .dropStaticMut _ _ _ _ _ _ _ _ _ _ _ hupd, h => pipePairsAdjacent_updateHole? h hupd
   | _, _, .dropStaticLoanMut .., h => pipePairsAdjacent_updateAbsVals h _ _
+  | _, _, .dropStaticLoanShr .., h => pipePairsAdjacent_updateAbsVals h _ _
   | _, _, .freezeStatic _ _ _ _ _ hupd _ _ _ _ _ _ _ _ _ _ _ _, h =>
     pipePairsAdjacent_updateAbsVals (pipePairsAdjacent_updateHole? h hupd) _ _
   | _, _, .clearStaticAbs .., h => pipePairsAdjacent_removeAbs h _

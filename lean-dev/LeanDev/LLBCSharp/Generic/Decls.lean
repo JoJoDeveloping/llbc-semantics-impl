@@ -43,7 +43,8 @@ def gMutexLockSig : GFunSig :=
     regions := [0]
     params := [("m", .ref 0 (.adt (gMutexSpec (.tvar 0))))]
     retTy := .adt (gMutexGuardSpec 0 (.tvar 0))
-    emitBack := false }
+    emitBack := false
+    noUnwind := true }
 
 /-- Generic `GFunSig` for `guard_deref_mut<'1, '0, T: Send + NoBorrows>(g : &'1 mut MutexGuard<'0, T>) -> &'1 mut T`. -/
 def gGuardDerefMutSig : GFunSig :=
@@ -52,7 +53,8 @@ def gGuardDerefMutSig : GFunSig :=
     regions := [1, 0]
     params := [("g", .refMut 1 (.adt (gMutexGuardSpec 0 (.tvar 0))))]
     retTy := .refMut 1 (.tvar 0)
-    emitBack := true }
+    emitBack := true
+    noUnwind := true }
 
 /-- Generic `GFunSig` for `guard_drop<'0, T: Send + NoBorrows>(g : MutexGuard<'0, T>) -> ()`. -/
 def gGuardDropSig : GFunSig :=
@@ -61,7 +63,8 @@ def gGuardDropSig : GFunSig :=
     regions := [0]
     params := [("g", .adt (gMutexGuardSpec 0 (.tvar 0)))]
     retTy := .unit
-    emitBack := false }
+    emitBack := false
+    noUnwind := true }
 
 /-- Generic `GFunSig` for `mem_swap<'0, '1, T>(a : &'0 mut T, b : &'1 mut T) -> ()`. -/
 def gMemSwapSig : GFunSig :=
@@ -70,7 +73,8 @@ def gMemSwapSig : GFunSig :=
     regions := [0, 1]
     params := [("a", .refMut 0 (.tvar 0)), ("b", .refMut 1 (.tvar 0))]
     retTy := .unit
-    emitBack := false }
+    emitBack := false
+    noUnwind := true }
 
 /-- Generic extern signatures (`mutex_lock`, `guard_deref_mut`, `guard_drop`, `mem_swap`)
     used by `swap_via_guards`. -/

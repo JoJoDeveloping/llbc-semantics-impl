@@ -51,8 +51,8 @@ def boxLeakValPLDeclOf (τ : LLBC.Ty) (name : String := "box_leak_val") : PL.Fun
           (.seq (.assign (.var "ret") (.op (.copy (.var "blk") 1))) .ret)) }
 
 def boxLeakValSem {Eff : LeanDev.ITree.Effect} : LLBCSharp.FnSem Eff
-  | [hv_x] => ITree.ret (hv_x, [fun _ => ITree.ret []])
-  | _ => ITree.panic
+  | [hv_x] => ITree.ret (.inl (hv_x, [fun _ => ITree.ret []]))
+  | _ => ITree.ub
 
 @[reducible] def boxLeakValExternOf {Eff : LeanDev.ITree.Effect}
     (τ : LLBC.Ty) (name : String := "box_leak_val") : ExternFun Eff :=
@@ -362,8 +362,9 @@ theorem boxLeakValExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stu
     iintro Hblocks
     irevert Hwp
     rw [hhvs_eq]
-    dsimp only [boxLeakValExternOf, boxLeakValSem]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [boxLeakValExternOf, boxLeakValSem, LeanDev.ITree.Iris.wpMWithFail,
+      LeanDev.ITree.Iris.wpWithFail]
+    rw [LeanDev.ITree.Iris.wpWithAbort_ret]
     iintro HΨ_fupd
     iapply LLBC.Iris.lwp_of_wp
     have hpl := wp_box_leak_val_pl_body (GF := GF) (st := st) (E := E)
@@ -421,8 +422,8 @@ theorem boxLeakValExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stu
     · iintro _ Hraw; imodintro; iexact Hraw
     iintro %loanHVs %Φ_p %Ψ_p %hlen_l Hwp_b Hloans Hraw
     irevert Hwp_b
-    dsimp only [LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail, LeanDev.ITree.Iris.wpWithFail]
+    rw [LeanDev.ITree.Iris.wpWithAbort_ret]
     iintro Hwp_b
     imod Hwp_b with HΨ_p
     imodintro
@@ -445,8 +446,8 @@ theorem boxLeakValExternOf_externFnBodySound {hlc : HasLC} {st : _root_.Iris.Stu
 
 /-- `ITree` semantics of `boxLeakStaticSigOf`: returns `(hv_x, [])` with `0` backward closures. -/
 def boxLeakStaticSem {Eff : LeanDev.ITree.Effect} : LLBCSharp.FnSem Eff
-  | [hv_x] => ITree.ret (hv_x, [])
-  | _ => ITree.panic
+  | [hv_x] => ITree.ret (.inl (hv_x, []))
+  | _ => ITree.ub
 
 /-- Stage 1a `ExternFun Eff` packager for `boxLeakStaticSigOf`. -/
 @[reducible] def boxLeakStaticExternOf {Eff : LeanDev.ITree.Effect}
@@ -521,7 +522,7 @@ private theorem boxLeakStatic_body_lwp {hlc : HasLC} {st : _root_.Iris.Stuckness
     ⊢@{IProp GF}
       ([∗list] p ∈ i.arg_pls.zip i.arg_llbcs,
         ⌜p.2.isLLBC = Bool.true⌝ ∗ LLBC.Iris.ownVal γt p.2 p.1) -∗
-      wpWith (MSpecs γt) E i.Φ_panic (boxLeakStaticSem i.arg_hvs) i.Ψ_itree -∗
+      wpWithFail (MSpecs γt) E i.Φ_fail (boxLeakStaticSem i.arg_hvs) i.Ψ_itree -∗
       ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
         ⌜paramBlocks.length = i.arg_pls.length ∧
           localBlocks'.length = (boxLeakValPLDeclOf τ name).locals.length ∧
@@ -593,8 +594,8 @@ private theorem boxLeakStatic_body_lwp {hlc : HasLC} {st : _root_.Iris.Stuckness
     iintro Hblocks
     irevert Hwp
     rw [hhvs_eq]
-    dsimp only [boxLeakStaticSem]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [boxLeakStaticSem, LeanDev.ITree.Iris.wpWithFail]
+    rw [LeanDev.ITree.Iris.wpWithAbort_ret]
     iintro HΨ_fupd
     iapply LLBC.Iris.lwp_of_wp
     have hpl := wp_box_leak_val_pl_body (GF := GF) (st := st) (E := E)
@@ -671,7 +672,7 @@ theorem boxLeakStaticExternOf_externFnBodySoundNested {hlc : HasLC} {st : _root_
   have hflat_i : i.fd.isStage1aFlatSig = Bool.true := by rw [hi_fd]; rfl
   let i₀ : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg :=
     ⟨i.fnName, i.fd, i.hfd, i.arg_pls, i.arg_llbcs, i.arg_hvs, i.shrArgs,
-      i.hlen_pls, i.Φ_panic, i.Ψ_itree⟩
+      i.hlen_pls, i.Φ_fail, i.Ψ_itree⟩
   iintro #_Hprog #_Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
     %hframe Hret_sz Hret_sl Hblocks
   unfold funSpecPreBodyNested

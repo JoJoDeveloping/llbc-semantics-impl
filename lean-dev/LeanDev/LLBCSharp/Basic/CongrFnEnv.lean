@@ -13,13 +13,13 @@ namespace LeanDev.LLBCSharp
 open LeanDev.ITree (Effect)
 
 def Stmt.callsFun? (target : FunName) : Stmt → Bool
-  | .call _ fnName _ => fnName == target
+  | .call _ fnName _ onUnwind => (fnName == target) || onUnwind.callsFun? target
   | .seq s₀ s₁ | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ => s₀.callsFun? target || s₁.callsFun? target
   | .loop body => body.callsFun? target
   | _ => Bool.false
 
 def Stmt.calledFuns : Stmt → List FunName
-  | .call _ fnName _ => [fnName]
+  | .call _ fnName _ onUnwind => fnName :: onUnwind.calledFuns
   | .seq s₀ s₁ | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ => s₀.calledFuns ++ s₁.calledFuns
   | .loop body => body.calledFuns
   | _ => []
@@ -27,8 +27,12 @@ def Stmt.calledFuns : Stmt → List FunName
 theorem Stmt.callsFun?_mem_calledFuns (s : Stmt) (fn : FunName)
     (h : s.callsFun? fn = Bool.true) : fn ∈ s.calledFuns := by
   induction s with
-  | skip | assign _ _ | output _ | ret | panic | brk _ | cont _ => simp [callsFun?] at h
-  | call _ fnName _ => simp [callsFun?, calledFuns] at h ⊢; exact h.symm
+  | skip | assign _ _ | output _ | ret | panic | abort | brk _ | cont _ => simp [callsFun?] at h
+  | callUnwind _ fnName _ onUnwind ih =>
+    simp only [callsFun?, calledFuns, Bool.or_eq_true, beq_iff_eq, List.mem_cons] at h ⊢
+    rcases h with rfl | h_unw
+    · exact .inl rfl
+    · exact .inr (ih h_unw)
   | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
     simp only [callsFun?, Bool.or_eq_true] at h
     rcases h with h₀ | h₁
@@ -74,6 +78,7 @@ theorem SymEvalStmtITree.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv�
     .assign hrv hres hlook hover hupd hfresh hszp hszv htyrv htyv htyp htyb
   | .ret Ω k => .ret Ω k
   | .panic Ω k => .panic Ω k
+  | .abort Ω => .abort Ω
   | .brk Ω i k => .brk Ω i k
   | .cont Ω i k => .cont Ω i k
   | .loop hbody hcont =>
@@ -88,6 +93,16 @@ theorem SymEvalStmtITree.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv�
     .congr
       (.callSymbolicDag hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr)
       (fun ρ => by simp only [applyCallSymbolicDagITree, hcongr fnName (by simp [Stmt.callsFun?])])
+  | .callSymbolicWithPanic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hnoPureShr houtlives hinst_p hchild_p hnoPureShr_p hunw =>
+    .congr
+      (.callSymbolicWithPanic hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hnoPureShr houtlives hinst_p hchild_p hnoPureShr_p
+        (hunw.congr_fnEnv (fun fn hc => hcongr fn (by simp [Stmt.callsFun?, hc]))))
+      (fun ρ => by simp only [applyCallSymbolicWithPanicITree, hcongr fnName (by simp [Stmt.callsFun?])])
+  | .callSymbolicDagWithPanic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr hinst_p hchild_p hedge_p hnoPureShr_p hunw =>
+    .congr
+      (.callSymbolicDagWithPanic hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild hedge hnoPureShr hinst_p hchild_p hedge_p hnoPureShr_p
+        (hunw.congr_fnEnv (fun fn hc => hcongr fn (by simp [Stmt.callsFun?, hc]))))
+      (fun ρ => by simp only [applyCallSymbolicDagWithPanicITree, hcongr fnName (by simp [Stmt.callsFun?])])
   | .join heval' hlen₀ hlen hjoin hback => .join (heval'.congr_fnEnv hcongr) hlen₀ hlen hjoin hback
   | .loopFixpoint hinit hbody hlen hinv hexit hcont =>
     .loopFixpoint hinit
@@ -211,6 +226,66 @@ theorem BorrowChecksITreeDag.to_borrowChecksSemDag {E : Effect} {prog : Prog} {f
     {fd : FunDecl} {f_lean : FnLeanDag E fd}
     (h : BorrowChecksITreeDag prog fnEnv fd f_lean) :
     BorrowChecksSemDag prog fnEnv fd (wrapFnToSemDag fd f_lean) :=
+  h
+
+theorem BorrowChecksITreePanic.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanPanic E fd}
+    (hcongr : ∀ fn, fd.body.callsFun? fn = Bool.true → fnEnv₁ fn = fnEnv₀ fn)
+    (h : BorrowChecksITreePanic prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreePanic prog fnEnv₁ fd f_lean :=
+  BorrowChecksSem.congr_fnEnv hcongr h
+
+theorem BorrowChecksITreePanic.congr_fnEnv_called {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanPanic E fd}
+    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
+    (hbc : BorrowChecksITreePanic prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreePanic prog fnEnv₁ fd f_lean :=
+  hbc.congr_fnEnv (fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc))
+
+theorem BorrowChecksITreePanic.to_borrowChecksSem {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanPanic E fd}
+    (h : BorrowChecksITreePanic prog fnEnv fd f_lean) :
+    BorrowChecksSem prog fnEnv fd (wrapFnToSemPanic fd f_lean) :=
+  h
+
+theorem BorrowChecksITreePanicNested.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanPanicNested E fd}
+    (hcongr : ∀ fn, fd.body.callsFun? fn = Bool.true → fnEnv₁ fn = fnEnv₀ fn)
+    (h : BorrowChecksITreePanicNested prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreePanicNested prog fnEnv₁ fd f_lean :=
+  BorrowChecksSemNested.congr_fnEnv hcongr h
+
+theorem BorrowChecksITreePanicNested.congr_fnEnv_called {E : Effect} {prog : Prog}
+    {fnEnv₀ fnEnv₁ : FnEnv E} {fd : FunDecl} {f_lean : FnLeanPanicNested E fd}
+    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
+    (hbc : BorrowChecksITreePanicNested prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreePanicNested prog fnEnv₁ fd f_lean :=
+  hbc.congr_fnEnv (fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc))
+
+theorem BorrowChecksITreePanicNested.to_borrowChecksSemNested {E : Effect} {prog : Prog}
+    {fnEnv : FnEnv E} {fd : FunDecl} {f_lean : FnLeanPanicNested E fd}
+    (h : BorrowChecksITreePanicNested prog fnEnv fd f_lean) :
+    BorrowChecksSemNested prog fnEnv fd (wrapFnToSemPanicNested fd f_lean) :=
+  h
+
+theorem BorrowChecksITreePanicDag.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanPanicDag E fd}
+    (hcongr : ∀ fn, fd.body.callsFun? fn = Bool.true → fnEnv₁ fn = fnEnv₀ fn)
+    (h : BorrowChecksITreePanicDag prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreePanicDag prog fnEnv₁ fd f_lean :=
+  BorrowChecksSemDag.congr_fnEnv hcongr h
+
+theorem BorrowChecksITreePanicDag.congr_fnEnv_called {E : Effect} {prog : Prog}
+    {fnEnv₀ fnEnv₁ : FnEnv E} {fd : FunDecl} {f_lean : FnLeanPanicDag E fd}
+    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
+    (hbc : BorrowChecksITreePanicDag prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreePanicDag prog fnEnv₁ fd f_lean :=
+  hbc.congr_fnEnv (fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc))
+
+theorem BorrowChecksITreePanicDag.to_borrowChecksSemDag {E : Effect} {prog : Prog}
+    {fnEnv : FnEnv E} {fd : FunDecl} {f_lean : FnLeanPanicDag E fd}
+    (h : BorrowChecksITreePanicDag prog fnEnv fd f_lean) :
+    BorrowChecksSemDag prog fnEnv fd (wrapFnToSemPanicDag fd f_lean) :=
   h
 
 end LeanDev.LLBCSharp

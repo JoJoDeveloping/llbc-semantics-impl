@@ -2986,7 +2986,7 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     {ctx : NestedResCtx GF}
     {m : SymMode} {Ω Ω₁ : State} {ρ : SemEnv Eff}
     {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
-    {R : Type} {Φ_panic : IProp GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
+    {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {k : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω ρ) (hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hlook : Ω.lookup h = some (.symB σ (.pair τ₀ τ₁)))
@@ -2996,11 +2996,11 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     (habsShr : h.insideAbs = Bool.true → h.insideSharedValue = Bool.true)
     (hctx : UniversalNestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (applyReorgExpandSymPairITree Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ) Φ ={M}=∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (applyReorgExpandSymPairITree Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω₁.expandSymPairProjs σ σ₀ σ₁ τ₀ τ₁) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
           (Ω₁.expandSymPairProjs σ σ₀ σ₁ τ₀ τ₁) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ := by
   let w_new := Val.pair (Val.mkSym σ₀ τ₀) (Val.mkSym σ₁ τ₁)
   let Ω' := Ω₁.expandSymPairProjs σ σ₀ σ₁ τ₀ τ₁
   have hσ_mem : σ ∈ stateValSymBs Ω :=
@@ -3582,8 +3582,8 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     change ρ₂.vars.lookup? (.sym σ₁) = some hv₁; rw [hρ₂_vars]; simp [ρ₁, SemEnv.setVar, DataEnv.lookup?_set]
   have hwf' := hwf.preserves_expandSymPair hm hlook hfresh₀ hfresh₁ hne hupd huniq habsShr
     hρ_old_cs ⟨hv₀, hρ₀_get, hwt₀⟩ ⟨hv₁, hρ₁_get, hwt₁⟩
-  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]
-  rw [wpWith_applyReorgExpandSymPairITree _ M Φ_panic Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ hf_h hfρ hwrap]
+  irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+  rw [wpWithFail_applyReorgExpandSymPairITree _ M Φ_fail Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ hf_h hfρ hwrap]
   iintro Hwp
   icases Hcont $$ %ρ₂ %⟨hρ₂_vars, hρ₂_back⟩ with ⟨Henv', Habs', Hsb'⟩
   imodintro; iexists ρ₂

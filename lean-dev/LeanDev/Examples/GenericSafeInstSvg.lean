@@ -92,6 +92,7 @@ private def reorgNoSplitNoShr {tps : List TyParamDecl} :
   | _, _, .activateReserved .. => true
   | _, _, .dropStaticMut .. => true
   | _, _, .dropStaticLoanMut .. => true
+  | _, _, .dropStaticLoanShr .. => false
   | _, _, .freezeStatic .. => true
   | _, _, .clearStaticAbs .. => true
   | _, _, .endAbstraction _ _ _ _ _ hrel .. => releaseNoShr hrel
@@ -121,7 +122,7 @@ private theorem reorgGen_valid_of_noSplitNoShr {tps : List TyParamDecl} (θ : Ty
     refine ⟨trivial, fun _ => ?_⟩
     dsimp only
     rw [lowerReleaseValsAux_shrPairs_nil θ hrel hn _]; rfl
-  | splitPendingMutBorrow => cases hn
+  | splitPendingMutBorrow | dropStaticLoanShr => cases hn
 
 private theorem svg_reorgAB_ok (τ : LLBC.Ty) :
     svg_reorgAB.noSplitPending ∧ svg_reorgAB.shrReleasesOk swapViaGuardsGenDecl.tyParams (fun _ => τ) :=
@@ -181,7 +182,9 @@ private theorem stateRelGen_validForConcrete_of_simple {tps : List TyParamDecl}
   | _, _, .mergeParentChildWaits .., hs
   | _, _, .dropStaticMut .., hs
   | _, _, .dropStaticLoanMut .., hs
+  | _, _, .dropStaticLoanShr .., hs
   | _, _, .dropStaticShr .., hs
+  | _, _, .clearStaticAbs .., hs
   | _, _, .introEmptyAbs .., hs => by cases hs
 
 private theorem explicitRegScoped_svg (τ : LLBC.Ty) (ht_hb : τ.hasBorrows = false) (r : LLBC.RegionVar) :
@@ -1186,6 +1189,9 @@ theorem svg_borrowChecksSafeNested (τ : LLBC.Ty)
       (swapViaGuards_flatSubstWF τ hval) swapViaGuardsGenDeriv svgFinalHint
       (svg_valid τ hnb ht_hb ht_cr externs hsvg_lock hsvg_deref hsvg_swap hsvg_drop)
       (svg_exitValid τ)
+      (hexit_panic_v := fun p hp hpan => by
+        simp only [GenDeriv.SOf, swapViaGuardsGenDeriv, List.mem_singleton] at hp
+        subst hp; cases hpan)
   exact borrowChecksSafeNested_of_flat_congr hprog_eq hfnEnv hbc
 
 end ParametricInst
@@ -1231,7 +1237,7 @@ private theorem synthSymEvalStmtGenITree_postReorg_singleton {E : Effect} {R : T
   have hpk := pickReorgBranch_singleton_eq hopt (hreorg (o, Ω₀) (List.mem_singleton.mpr rfl))
   change (fun (w : (j : { j : Nat // j < [(o, Ω₁)].length }) ×'
       PLift ((o, Ω₀).1 = [(o, Ω₁)][j.1].1) × ReorgGen tps (o, Ω₀).2 [(o, Ω₁)][j.1].2) =>
-    lowerReorgGenCont tps θ w.2.2 ([k].getD w.1.1 (fun _ => ITree.panic)))
+    lowerReorgGenCont tps θ w.2.2 ([k].getD w.1.1 (fun _ => ITree.ub)))
       (pickReorgBranch reorgHint (hreorg (o, Ω₀) (List.mem_singleton.mpr rfl))) =
     lowerReorgGenCont tps θ hr k
   rw [hpk]
@@ -1258,7 +1264,7 @@ private theorem synthSymEvalStmtGenITree_join_singleton {E : Effect} {R : Type}
   have hpk := pickRelBranch_singleton_eq hopt (hjoin (o, Ω₀) (List.mem_singleton.mpr rfl))
   change (fun (w : (j : { j : Nat // j < [(o, Ω₁)].length }) ×'
       PLift ((o, Ω₀).1 = [(o, Ω₁)][j.1].1) × StateRelGen tps (o, Ω₀).2 [(o, Ω₁)][j.1].2) =>
-    synthStateRelGenITree false (fun _ => 0) tps θ w.2.2 ([k].getD w.1.1 (fun _ => ITree.panic)))
+    synthStateRelGenITree false (fun _ => 0) tps θ w.2.2 ([k].getD w.1.1 (fun _ => ITree.ub)))
       (pickRelBranch relHint (hjoin (o, Ω₀) (List.mem_singleton.mpr rfl))) =
     synthStateRelGenITree false (fun _ => 0) tps θ hs k
   rw [hpk]
@@ -1285,7 +1291,9 @@ private theorem synthExitContsFlat_singleton {E : Effect} {gfd : GFunDecl}
     (finalHint : FinalHint gfd absIds A_ext P_ext M_ext Ω₀)
     (θ : TySubst)
     (hinit : InitSymGen gfd absIds A_ext P_ext M_ext paramVals Ω₀)
-    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')], p.1 = .panic ∨ ∃ Ω₁', p.1 = .ret ∧
+    (hexit : ∀ p ∈ [(LLBCSharp.Outcome.ret, Ω')],
+      (∃ Ω₁_p, p.1 = .panic ∧ Nonempty (FinalSymGenPanic gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁_p)) ∨
+      ∃ Ω₁', p.1 = .ret ∧
       Nonempty (FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ p.2 Ω₁'))
     {hf : FinalSymGen gfd absIds A_ext P_ext M_ext Ω₀ Ω' Ω₁}
     (hopt : finalHint Ω' = some ⟨Ω₁, hf⟩) :
@@ -1310,7 +1318,7 @@ private theorem svg_finalContITree_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).ha
     (absIds_c : List LLBCSharp.AbsId) :
     LLBCSharp.finalContITree (E := SpecE)
       (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl absIds_c =
-      fun _ => ITree.ret (.lit .unit, []) := by
+      fun _ => ITree.ret (.inl (.lit .unit, [])) := by
   funext ρ
   have hm_any : ∀ R, LLBC.Ty.hasMutBorrowsIn R τ = false :=
     fun R => llbcTy_hasMutBorrowsIn_false_of_sym hnb R
@@ -1330,18 +1338,18 @@ private theorem svg_k_exit_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows
     synthExitContsFlat (E := SpecE) svgFinalHint (fun _ => τ)
       swapViaGuardsGenDeriv.hinitOf swapViaGuardsGenDeriv.hexitOf =
       [fun ρ => ITree.bind
-        (match ρ.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
-        (fun _ => ITree.ret (.lit .unit, []))] := by
+        (match ρ.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.ub)
+        (fun _ => ITree.ret (.inl (.lit .unit, [])))] := by
   erw [synthExitContsFlat_singleton svgFinalHint (fun _ => τ) _ _ svgFinalHint_exit]
   rw [svg_finalContITree_eq τ hnb]
   dsimp only [finalSymRelOf, svgFinal]
   rfl
 
-private theorem svg_reorg_post_eq (τ : LLBC.Ty) (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+private theorem svg_reorg_post_eq (τ : LLBC.Ty) (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     lowerReorgGenCont swapViaGuardsGenDecl.tyParams (fun _ => τ) svg_reorg_post k = k := rfl
 
 private theorem svg_initSymWrap_eq (τ : LLBC.Ty)
-    (k_body : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE))
+    (k_body : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE))
     (dv1 dv2 : LLBC.DataVal) :
     LLBCSharp.initSymWrapITree
       (substGFunDecl (fun _ => τ) swapViaGuardsGenDecl).toSymbolicFunDecl
@@ -1380,7 +1388,7 @@ private theorem holeToITreeState_subst_inVar_borrowMut_sym {E : Effect}
     {ℓ : LLBC.Loan} {σ : LLBCSharp.SymId} {τ_s : GTy}
     (hbor : Ω.lookupHole? (GHole.inVar (.unnamed u) .hole) = some (.borrowMut ℓ (.sym σ τ_s))) :
     LLBCSharp.holeToITreeState (E := E) (substGState tps θ Ω) (substGHole (GHole.inVar (.unnamed u) .hole)) =
-      some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic) := by
+      some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub) := by
   simp only [GState.lookupHole?, Option.bind_eq_some_iff, GHole.lookupVal?] at hbor
   obtain ⟨v₀, hid, hv₀⟩ := hbor
   injection hv₀ with hv₀; subst hv₀
@@ -1392,7 +1400,7 @@ private theorem holeToITreeState_subst_inVar_borrowMut_symB {E : Effect}
     {ℓ : LLBC.Loan} {σ : LLBCSharp.SymId} {τ_s : GTy}
     (hbor : Ω.lookupHole? (GHole.inVar (.unnamed u) .hole) = some (.borrowMut ℓ (.symB σ τ_s))) :
     LLBCSharp.holeToITreeState (E := E) (substGState tps θ Ω) (substGHole (GHole.inVar (.unnamed u) .hole)) =
-      some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic) := by
+      some (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub) := by
   simp only [GState.lookupHole?, Option.bind_eq_some_iff, GHole.lookupVal?] at hbor
   obtain ⟨v₀, hid, hv₀⟩ := hbor
   injection hv₀ with hv₀; subst hv₀
@@ -1424,7 +1432,7 @@ private theorem lowerReorgGenCont_endMutBorrow_inVar_symB {E : Effect} {R : Type
     lowerReorgGenCont tps θ
       (ReorgGen.endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hty
         hplain_abs hnr huniq hnoPending hnotStatic) k ρ =
-      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
         (fun dv => k (ρ.setVar (.prog x) dv)) := by
   dsimp only [lowerReorgGenCont, LLBCSharp.applyReorgEndMutITree]
   rw [holeToITreeState_subst_inVar_borrowMut_symB tps θ hbor]
@@ -1464,9 +1472,9 @@ private theorem lowerReorgGenCont_endMutBorrow_inAbs_sym {E : Effect} {R : Type}
         hplain_abs hnr huniq hnoPending hnotStatic) k ρ =
       match ρ.getBack aid with
       | some backA =>
-        ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+        ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
           (fun dv_v => k (ρ.setBack aid (fun remVals => backA (dv_v :: remVals))))
-      | none => ITree.panic := by
+      | none => ITree.ub := by
   dsimp only [lowerReorgGenCont, LLBCSharp.applyReorgEndMutITree]
   rw [holeToITreeState_subst_inVar_borrowMut_sym tps θ hbor]
   have huniq_b : GHole.UniqueAbsIn (.inVar (.unnamed u) .hole) Ω :=
@@ -1597,7 +1605,7 @@ private theorem lowerReorgGenCont_endAbstraction_simple {E : Effect} {R : Type}
         | some backA =>
           ITree.bind (backA []) fun outVals =>
             k (LLBCSharp.bindEndAbsPairs (outVals.take Ac.allOutSlotData.length) pairs 0 ρ)
-        | none => ITree.panic := by
+        | none => ITree.ub := by
   dsimp only [lowerReorgGenCont]
   simp only [hner, Bool.false_eq_true, ↓reduceIte]
   let keepIds := (Ω.abs.filter (fun B => !B.isErased tps θ)).map GRegionAbs.absId
@@ -1669,7 +1677,7 @@ private theorem lowerReorgGenCont_endAbstractionNested_simple {E : Effect} {R : 
             let ρ₂ := LLBCSharp.applyPendingLoanWrapsITree edgeChildTys Ω_rem.abs nestedPairs ρ₁
             let ρ₄ := LLBCSharp.applyChildOutsITree Ac.absId edgeSlices edgeChildTys Ω_p_c.abs ρ₂
             k ρ₄
-        | none => ITree.panic := by
+        | none => ITree.ub := by
   dsimp only [lowerReorgGenCont]
   simp only [hner, Bool.false_eq_true, ↓reduceIte]
   cases hsub : substGRegionAbs? tps θ
@@ -1716,7 +1724,7 @@ private theorem synthStateRelGenITree_moveValue_inVar_sym {E : Effect} {R : Type
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     synthStateRelGenITree false (fun _ => 0) tps θ
       (StateRelGen.moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty) k ρ =
-      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
         (fun dv => k (ρ.setVar (.anon u) dv)) := by
   have hlook_c : (substGStateWith false (fun _ => 0) tps θ Ω_l).lookup (.id (.var x)) =
       some (.sym σ (substGTySym θ τ_s)) := by
@@ -1818,12 +1826,12 @@ private theorem applyAssignITree_var_mutBorrow {E : Effect} {R : Type}
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     LLBCSharp.applyAssignITree Ω (.var dest τ_d) (.mutBorrow (.var src τ_s))
       v (.bot τ_b) u k ρ =
-      ITree.bind (match ρ.getVar (.prog src) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.prog src) with | some dv => .ret dv | none => ITree.ub)
         (fun dv => k (ρ.setVar (.prog dest) dv)) := by
   simp only [LLBCSharp.applyAssignITree, LLBCSharp.Val.isBot, ↓reduceIte,
     LLBCSharp.translateRvalITree, LLBCSharp.translatePlaceITree,
     LLBCSharp.translatePlaceUpdateITree, LLBCSharp.Place.rootVar]
-  cases ρ.getVar (.prog src) <;> simp [ITree.bind_ret, ITree.bind_panic] <;> rfl
+  cases ρ.getVar (.prog src) <;> simp [ITree.bind_ret, ITree.bind_ub] <;> rfl
 
 private theorem applyAssignITree_var_litUnit {E : Effect} {R : Type}
     (Ω : LLBCSharp.State) (dest : String) (τ_d : LLBCSharp.Ty)
@@ -1851,20 +1859,24 @@ private theorem applyCallSymbolicITree_var1_noMut {E : Effect} {R : Type}
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName [.move (.var arg τ_a)]
       fd [A] v_out (.bot τ_b) u k ρ =
-      ITree.bind (match ρ.getVar (.prog arg) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.prog arg) with | some dv => .ret dv | none => ITree.ub)
         (fun dv_arg =>
-          ITree.bind (ITree.later (f_sem [dv_arg])) fun (dv_ret, _) =>
-            LLBCSharp.bindValSymsValITree v_out dv_ret
-              (fun ρ_sym => k (ρ_sym.setVar (.prog dest) dv_ret))
-              (ρ.setBack A.absId (fun _ => .ret []))) := by
-  simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.Val.isBot, ↓reduceIte,
+          ITree.bind (ITree.later (f_sem [dv_arg])) fun
+            | .inl (dv_ret, _) =>
+              LLBCSharp.bindValSymsValITree v_out dv_ret
+                (fun ρ_sym => k (ρ_sym.setVar (.prog dest) dv_ret))
+                (ρ.setBack A.absId (fun _ => .ret []))
+            | .inr _ => ITree.ub) := by
+  simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.runCallOkBranch,
+    LLBCSharp.Val.isBot, ↓reduceIte,
     LLBCSharp.EvalArgsListITree, LLBCSharp.translateOperandITree, LLBCSharp.translatePlaceITree,
     hf, hmut, Bool.false_eq_true, hexp, LLBCSharp.bindDefaultCallBacks, hb_mut, List.map_nil,
     LLBCSharp.translatePlaceUpdateITree, LLBCSharp.Place.rootVar]
   cases ρ.getVar (.prog arg) with
-  | none => simp [ITree.bind_panic]
+  | none => simp [ITree.bind_ub]
   | some dv_arg =>
     simp only [ITree.bind_ret]
+    congr 1
 
 private theorem applyCallSymbolicITree_guardDerefMut {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
@@ -1883,28 +1895,31 @@ private theorem applyCallSymbolicITree_guardDerefMut {E : Effect} {R : Type}
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName [.move (.var arg τ_a)]
       fd [A_m1, A_p0, A_m0] v_out (.bot τ_b) u k ρ =
-      ITree.bind (match ρ.getVar (.prog arg) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.prog arg) with | some dv => .ret dv | none => ITree.ub)
         (fun dv_arg =>
           ITree.bind (ITree.later (f_sem [dv_arg])) fun
-            | (dv_ret, [b_m1, b_p0, b_m0]) =>
+            | .inl (dv_ret, [b_m1, b_p0, b_m0]) =>
               LLBCSharp.bindValSymsValITree v_out dv_ret
                 (fun ρ_sym => k (ρ_sym.setVar (.prog dest) dv_ret))
                 (((ρ.setBack A_m1.absId b_m1).setBack A_p0.absId b_p0).setBack A_m0.absId b_m0)
-            | _ => ITree.panic) := by
+            | _ => ITree.ub) := by
   have hni0 : fd.nestedInnerRegions.contains 0 = true := by simp [hni]
   have hni1 : fd.nestedInnerRegions.contains 1 = false := by simp [hni]
-  simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.Val.isBot, ↓reduceIte,
+  simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.runCallOkBranch,
+    LLBCSharp.Val.isBot, ↓reduceIte,
     LLBCSharp.EvalArgsListITree, LLBCSharp.translateOperandITree, LLBCSharp.translatePlaceITree,
     hf, hmut, hexp, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
     hs0, hs1, hs2, List.filter, Bool.not_false, hni, List.isEmpty_cons, Bool.false_eq_true,
     hregs, LLBCSharp.translatePlaceUpdateITree, LLBCSharp.Place.rootVar]
   cases ρ.getVar (.prog arg) with
-  | none => simp [ITree.bind_panic]
+  | none => simp [ITree.bind_ub]
   | some dv_arg =>
     simp only [ITree.bind_ret]
-    congr 1; funext ⟨dv_ret, backs⟩
-    rcases backs with _ | ⟨b_m1, _ | ⟨b_p0, _ | ⟨b_m0, _ | ⟨b4, bs⟩⟩⟩⟩ <;>
-      simp [LLBCSharp.bindCallBacksNestedAux, hni, hmain_out, hm0_out]
+    congr 1; funext out
+    rcases out with ⟨dv_ret, backs⟩ | _
+    · rcases backs with _ | ⟨b_m1, _ | ⟨b_p0, _ | ⟨b_m0, _ | ⟨b4, bs⟩⟩⟩⟩ <;>
+        simp [LLBCSharp.bindCallBacksNestedAux, hni, hmain_out, hm0_out]
+    · rfl
 
 private theorem applyCallSymbolicITree_memSwap {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
@@ -1921,31 +1936,34 @@ private theorem applyCallSymbolicITree_memSwap {E : Effect} {R : Type}
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName
       [.move (.var arg1 τ_1), .move (.var arg2 τ_2)]
       fd [A0, A1] v_out (.bot τ_b) u k ρ =
-      ITree.bind (match ρ.getVar (.prog arg1) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.prog arg1) with | some dv => .ret dv | none => ITree.ub)
         (fun dv1 =>
-          ITree.bind (match ρ.getVar (.prog arg2) with | some dv => .ret dv | none => ITree.panic)
+          ITree.bind (match ρ.getVar (.prog arg2) with | some dv => .ret dv | none => ITree.ub)
             fun dv2 =>
               ITree.bind (ITree.later (f_sem [dv1, dv2])) fun
-                | (dv_ret, [b0, b1]) =>
+                | .inl (dv_ret, [b0, b1]) =>
                   LLBCSharp.bindValSymsValITree v_out dv_ret
                     (fun ρ_sym => k (ρ_sym.setVar (.prog dest) dv_ret))
                     ((ρ.setBack A0.absId b0).setBack A1.absId b1)
-                | _ => ITree.panic) := by
-  simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.Val.isBot, ↓reduceIte,
+                | _ => ITree.ub) := by
+  simp only [LLBCSharp.applyCallSymbolicITree, LLBCSharp.runCallOkBranch,
+    LLBCSharp.Val.isBot, ↓reduceIte,
     LLBCSharp.EvalArgsListITree, LLBCSharp.translateOperandITree, LLBCSharp.translatePlaceITree,
     hf, hmut, hexp, LLBCSharp.bindCallBacksFor, LLBCSharp.bindStaticCallBacks,
     hs0, hs1, List.filter, Bool.not_false, hni, List.isEmpty_nil, ↓reduceIte,
     LLBCSharp.translatePlaceUpdateITree, LLBCSharp.Place.rootVar]
   cases ρ.getVar (.prog arg1) with
-  | none => simp [ITree.bind_panic]
+  | none => simp [ITree.bind_ub]
   | some dv1 =>
     simp only [ITree.bind_ret]
     cases ρ.getVar (.prog arg2) with
-    | none => simp [ITree.bind_panic]
+    | none => simp [ITree.bind_ub]
     | some dv2 =>
       simp only [ITree.bind_ret]
-      congr 1; funext ⟨dv_ret, backs⟩
-      rcases backs with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, bs⟩⟩⟩ <;> simp [LLBCSharp.bindCallBacks]
+      congr 1; funext out
+      rcases out with ⟨dv_ret, backs⟩ | _
+      · rcases backs with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, bs⟩⟩⟩ <;> simp [LLBCSharp.bindCallBacks]
+      · rfl
 
 private theorem mutexLock_hasMutSig_false (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false) :
     (mutexLockSigOf τ "mutex_lock").toSymbolicStub.hasNonStaticMutSignature = false := by
@@ -1979,7 +1997,7 @@ private theorem synthSymEvalStmtGenITree_callSymbolic {E : Effect} {R : Type}
     (reorgHint : ReorgHint tps) (relHint : RelHint tps)
     (prog : LLBCSharp.Prog) (fnEnv : LLBCSharp.FnEnv E) (θ : TySubst)
     {Ω₀ Ω_n Ω_abs Ω' : GState} {dest : GPlace} {fnName : LLBCSharp.FunName}
-    {args : List GOperand} {sig : GFunSig} {tyInst : TyVar → GTy}
+    {args : List GOperand} {onUnwind : GStmt} {sig : GFunSig} {tyInst : TyVar → GTy}
     {regMap : LLBC.RegionVar → LLBC.RegionVar}
     {argVals : List GVal} {newAbs : List GRegionAbs} {v_out v_p : GVal} {u : LLBCSharp.Unnamed}
     (hname : sig.name = fnName)
@@ -1993,12 +2011,13 @@ private theorem synthSymEvalStmtGenITree_callSymbolic {E : Effect} {R : Type}
     (hargs : EvalArgsGen tps Ω₀ args argVals Ω_n)
     (hinst : GInstSig tps sig tyInst regMap Ω_n argVals v_out newAbs Ω_abs)
     (hupd : UpdatePlaceGen Ω_abs dest v_out v_p Ω') (hfresh : Ω'.lookupIdent? (.unnamed u) = none)
+    {hnoUnw : sig.noUnwind = Bool.true ∨ gprog.mayUnwindGen gexterns fnName = Bool.false}
     (k : LLBCSharp.ContITree E R) :
     synthSymEvalStmtGenITree reorgHint relHint prog fnEnv θ
-      (SymEvalStmtGen.callSymbolic hname hsig houtlives hnodupRegs hregDisjImp htyInst hret_regs
-        hargs hinst hupd hfresh) [k] =
+      (SymEvalStmtGen.callSymbolic (onUnwind := onUnwind) hname hsig houtlives hnodupRegs
+        hregDisjImp htyInst hret_regs hargs hinst hupd hfresh hnoUnw) [k] =
       match prog.findFun? fnName with
-      | none => fun _ => ITree.panic
+      | none => fun _ => ITree.ub
       | some fd =>
         LLBCSharp.applyCallSymbolicITree fnEnv (substGState tps θ Ω₀) (substGPlaceSym θ dest)
           fnName (args.map (substGOperandSym θ)) fd
@@ -2468,9 +2487,9 @@ private theorem lowerReorgGenCont_endMutBorrow_inAbs_sym_auto {E : Effect} {R : 
         hplain_abs hnr huniq hnoPending hnotStatic) k ρ =
       match ρ.getBack aid with
       | some backA =>
-        ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+        ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
           (fun dv_v => k (ρ.setBack aid (fun remVals => backA (dv_v :: remVals))))
-      | none => ITree.panic := by
+      | none => ITree.ub := by
   subst hidx_eq
   have hlook := hloan
   simp only [GState.lookupHole?, Option.bind_eq_some_iff, GHole.lookupVal?] at hlook
@@ -2583,9 +2602,9 @@ private theorem endMut_inAbs_step_eq {E : Effect} {R : Type}
       (substGHole (.inAbs aid 1 .hole)) (substGHole (.inVar (.unnamed u) .hole)) k ρ =
       match ρ.getBack aid with
       | some backA =>
-        ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+        ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
           (fun dv_v => k (ρ.setBack aid (fun remVals => backA (dv_v :: remVals))))
-      | none => ITree.panic := by
+      | none => ITree.ub := by
   simp only [endMutInAbsCheck, Bool.and_eq_true, decide_eq_true_eq] at hok
   rcases hok with ⟨⟨⟨hloan, hbor⟩, hall_nonempty⟩, hupd_ok⟩
   cases hupd₁ : Ω.updateHole? (.inVar (.unnamed u) .hole) (.bot (.refMut 0 (GVal.sym σ τ_s).ty)) with
@@ -3481,7 +3500,7 @@ private theorem endMut_inVar_symB_step_eq {E : Effect} {R : Type}
     (k : LLBCSharp.ContITree E R) (ρ : LLBCSharp.SemEnv E) :
     LLBCSharp.applyReorgEndMutITree (substGState swapViaGuardsGenDecl.tyParams θ Ω)
       (substGHole (.inVar (.var x) .hole)) (substGHole (.inVar (.unnamed u) .hole)) k ρ =
-      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+      ITree.bind (match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub)
         (fun dv => k (ρ.setVar (.prog x) dv)) := by
   dsimp only [LLBCSharp.applyReorgEndMutITree]
   rw [holeToITreeState_subst_inVar_borrowMut_symB swapViaGuardsGenDecl.tyParams θ hbor]
@@ -4081,7 +4100,7 @@ private theorem holeOrFallbackReaderITree_subst_inVar_sym {E : Effect}
     (hlook : Ω.lookupHole? (GHole.inVar (.var x) .hole) = some (.sym σ τ_s)) :
     holeOrFallbackReaderITree (E := E) (substGStateWith false (fun _ => 0) tps θ Ω)
       (substGHole (GHole.inVar (.var x) .hole)) v =
-      fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic := by
+      fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.ub := by
   simp only [GState.lookupHole?, Option.bind_eq_some_iff, GHole.lookupVal?] at hlook
   obtain ⟨v₀, hid, hv₀⟩ := hlook
   injection hv₀ with hv₀; subst hv₀
@@ -4161,9 +4180,9 @@ private theorem svg_rel_exit_eq (τ : LLBC.Ty) (ρ : LLBCSharp.SemEnv SpecE)
     (hb2 : ∃ b2, ρ.getBack 2 = some b2) :
     synthStateRelGenITree false (fun _ => 0) swapViaGuardsGenDecl.tyParams (fun _ => τ)
       svg_rel_exit_to_pre
-      (fun ρ => ITree.bind (match ρ.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
-        (fun _ => ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))))) ρ =
-      ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) := by
+      (fun ρ => ITree.bind (match ρ.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.ub)
+        (fun _ => ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE))) ρ =
+      ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE) := by
   obtain ⟨b0, hb0_eq⟩ := hb0
   obtain ⟨b1, hb1_eq⟩ := hb1
   obtain ⟨b2, hb2_eq⟩ := hb2
@@ -4291,8 +4310,8 @@ private theorem svgSynthFnSem_tail_eq (τ : LLBC.Ty)
         [synthStateRelGenITree false (fun _ => 0) swapViaGuardsGenDecl.tyParams (fun _ => τ)
           svg_rel_exit_to_pre
           (fun ρ' =>
-            ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
-              fun _ => ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))))])
+            ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.ub)
+              fun _ => ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE))])
       ρ =
       ITree.bind (b_s1 []) fun out_s1 =>
         let v_s1 := out_s1[0]?.getD dflt
@@ -4302,28 +4321,36 @@ private theorem svgSynthFnSem_tail_eq (τ : LLBC.Ty)
             let dg1' := out_d1[0]?.getD dfltG
             ITree.bind (b_d2_m1 [v_s2]) fun out_d2 =>
               let dg2' := out_d2[0]?.getD dfltG
-              ITree.bind (ITree.later (f_drop [dg1'])) fun _ =>
-                ITree.bind (ITree.later (f_drop [dg2'])) fun _ =>
-                  ITree.bind (b_d1_p0 []) fun _ =>
-                    ITree.bind (b_d1_m0 []) fun _ =>
-                      ITree.bind (b_d2_p0 []) fun _ =>
-                        ITree.bind (b_d2_m0 []) fun _ =>
-                          ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) := by
+              ITree.bind (ITree.later (f_drop [dg1'])) (fun
+                | .inl _ =>
+                  ITree.bind (ITree.later (f_drop [dg2'])) (fun
+                    | .inl _ =>
+                      ITree.bind (b_d1_p0 []) fun _ =>
+                        ITree.bind (b_d1_m0 []) fun _ =>
+                          ITree.bind (b_d2_p0 []) fun _ =>
+                            ITree.bind (b_d2_m0 []) fun _ =>
+                              ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE)
+                    | .inr _ => ITree.ub)
+                | .inr _ => ITree.ub) := by
   intro dflt dfltG
   have hdrop_mut := guardDrop_hasMutSig_false τ hnb
   have hdfltG : LLBCSharp.defaultDataVal (substGTySym (fun _ => τ)
       (.adt (gMutexGuardSpec 0 (.tvar 0)))) = dfltG := by
     simp [dfltG, substGTySym, substGTy, substGAdtSpec_gMutexGuardSpec]
-  refine (svg_reorgAB_eq (R := LLBCSharp.FnRetData SpecE) τ ht_hb b_d1_m1 b_d1_p0 b_d2_m1 b_d2_p0 b_s1 b_s2 _ ρ
+  refine (svg_reorgAB_eq (R := LLBCSharp.FnOutcome SpecE) τ ht_hb b_d1_m1 b_d1_p0 b_d2_m1 b_d2_p0 b_s1 b_s2 _ ρ
     hb3 hb4 hb6 hb7 hb9 hb10
     (fun dg1' dg2' =>
-      ITree.bind (ITree.later (f_drop [dg1'])) fun _ =>
-        ITree.bind (ITree.later (f_drop [dg2'])) fun _ =>
-          ITree.bind (b_d1_p0 []) fun _ =>
-            ITree.bind (b_d1_m0 []) fun _ =>
-              ITree.bind (b_d2_p0 []) fun _ =>
-                ITree.bind (b_d2_m0 []) fun _ =>
-                  ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE)))) ?_).trans ?_
+      ITree.bind (ITree.later (f_drop [dg1'])) (fun
+        | .inl _ =>
+          ITree.bind (ITree.later (f_drop [dg2'])) (fun
+            | .inl _ =>
+              ITree.bind (b_d1_p0 []) fun _ =>
+                ITree.bind (b_d1_m0 []) fun _ =>
+                  ITree.bind (b_d2_p0 []) fun _ =>
+                    ITree.bind (b_d2_m0 []) fun _ =>
+                      ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE)
+            | .inr _ => ITree.ub)
+        | .inr _ => ITree.ub)) ?_).trans ?_
   · intro dg1' dg2' ρ₈ hg1_var hg2_var hρ₈_var hρ₈_other ⟨b4', b7', hb4'_eq, hb4'_nil, hb7'_eq, hb7'_nil⟩
     repeat erw [synthSymEvalStmtGenITree_seq_consUnit_singleton]
     erw [synthSymEvalStmtGenITree_postReorg_singleton svgReorgHint svgRelHint
@@ -4344,7 +4371,9 @@ private theorem svgSynthFnSem_tail_eq (τ : LLBC.Ty)
       · rw [hg1_var, ITree.bind_ret]
         dsimp only [substGAbsOf]
         apply congrArg (ITree.bind (ITree.later (f_drop [dg1'])))
-        funext ⟨du1, backs_drop1⟩
+        funext out1
+        rcases out1 with ⟨du1, backs_drop1⟩ | _; rotate_left 1; · rfl
+        dsimp only
         rw [bindValSymsValITree_sym]
         have hg2_var' : ((ρ₈.setBack 11 (fun _ => .ret [])).setVar (.sym 11) du1 |>.setVar (.prog "u1") du1).getVar (.prog "g2") = some dg2' := by
           simpa [LLBCSharp.SemEnv.getVar_setBack, LLBCSharp.SemEnv.getVar_setVar] using hg2_var
@@ -4360,10 +4389,12 @@ private theorem svgSynthFnSem_tail_eq (τ : LLBC.Ty)
           · erw [hg2_var', ITree.bind_ret]
             dsimp only [substGAbsOf]
             apply congrArg (ITree.bind (ITree.later (f_drop [dg2'])))
-            funext ⟨du2, backs_drop2⟩
+            funext out2
+            rcases out2 with ⟨du2, backs_drop2⟩ | _; rotate_left 1; · rfl
+            dsimp only
             rw [bindValSymsValITree_sym]
             -- Step 11: svg_reorgC
-            refine svg_reorgC_eq (R := LLBCSharp.FnRetData SpecE) τ ht_hb b4' b_d1_p0 b_d1_m0 b7' b_d2_p0 b_d2_m0 _ _
+            refine svg_reorgC_eq (R := LLBCSharp.FnOutcome SpecE) τ ht_hb b4' b_d1_p0 b_d1_m0 b7' b_d2_p0 b_d2_m0 _ _
               ?_ ?_ hb4'_nil ?_ ?_ ?_ hb7'_nil ?_ _ ?_
             · simp only [LLBCSharp.SemEnv.getBack_setBack, LLBCSharp.SemEnv.getBack_setVar]
               rw [ite_eq_right (by decide), ite_eq_left (by decide)]
@@ -4456,13 +4487,16 @@ private theorem svg_apply_lock_step {E : Effect} {R : Type}
     (dv_arg : LLBC.DataVal) (harg : ρ.getVar (.prog arg) = some dv_arg) :
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName [.move (.var arg τ_a)]
       fd [A] (if τ_s.hasBorrows = true then .symB σ τ_s else .sym σ τ_s) (.bot τ_b) u k ρ =
-      ITree.bind (ITree.later (f_sem [dv_arg])) fun (dg, _) =>
-        k (((ρ.setBack aid (fun _ => .ret [])).setVar (.sym σ) dg).setVar (.prog dest) dg) := by
+      ITree.bind (ITree.later (f_sem [dv_arg])) fun
+        | .inl (dg, _) =>
+          k (((ρ.setBack aid (fun _ => .ret [])).setVar (.sym σ) dg).setVar (.prog dest) dg)
+        | .inr _ => ITree.ub := by
   subst haid
   rw [applyCallSymbolicITree_var1_noMut fnEnv Ω dest arg τ_d τ_a fnName fd hmut f_sem hf A hb_mut
     _ (expandShrLoans_ite_sym _ _ _ _) τ_b u k ρ]
   rw [harg, ITree.bind_ret]
-  congr 1; funext ⟨dg, _⟩
+  congr 1; funext out
+  rcases out with ⟨dg, _⟩ | _; rotate_left 1; · rfl
   dsimp only
   rw [bindValSymsValITree_ite_sym]
 
@@ -4485,10 +4519,10 @@ private theorem svg_apply_deref_step {E : Effect} {R : Type}
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName [.move (.var arg τ_a)]
       fd [A_m1, A_p0, A_m0] (.borrowMut ℓ (.sym σ τ_s)) (.bot τ_b) u k ρ =
       ITree.bind (ITree.later (f_sem [dv_arg])) fun
-        | (dp, [b_m1, b_p0, b_m0]) =>
+        | .inl (dp, [b_m1, b_p0, b_m0]) =>
           k ((((((ρ.setBack aid0 b_m1).setBack aid1 b_p0).setBack aid2 b_m0).setVar
             (.sym σ) dp).setVar (.prog dest) dp))
-        | _ => ITree.panic := by
+        | _ => ITree.ub := by
   subst h0 h1 h2
   rw [applyCallSymbolicITree_guardDerefMut fnEnv Ω dest arg τ_d τ_a fnName fd hmut hni hregs
     hmain_out f_sem hf A_m1 A_p0 A_m0 hm0_out hs0 hs1 hs2 _ (expandShrLoans_borrowMut_sym _ _ _ _) τ_b u k ρ]
@@ -4518,10 +4552,10 @@ private theorem svg_apply_deref_combined {R : Type}
       fd ([A_m1, A_p0, A_m0].filterMap (substGRegionAbs? swapViaGuardsGenDecl.tyParams (fun _ => τ) ks))
       (.borrowMut ℓ (.sym σ τ_s)) (.bot τ_b) u k ρ =
       ITree.bind (ITree.later (f_sem [dv_arg])) fun
-        | (dp, [b_m1, b_p0, b_m0]) =>
+        | .inl (dp, [b_m1, b_p0, b_m0]) =>
           k ((((((ρ.setBack aid0 b_m1).setBack aid1 b_p0).setBack aid2 b_m0).setVar
             (.sym σ) dp).setVar (.prog dest) dp))
-        | _ => ITree.panic := by
+        | _ => ITree.ub := by
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hchk
   have h_r0 : A_m1.regions ≠ [] := by intro h; simp [h] at hchk
   have h_r1 : A_p0.regions ≠ [] := by intro h; simp [h] at hchk
@@ -4544,8 +4578,10 @@ private theorem svg_apply_deref_combined {R : Type}
   dsimp only [ks] at hk
   rw [hk]
   apply congrArg (ITree.bind (ITree.later (f_sem [dv_arg])))
-  funext ⟨dp, backs⟩
-  rcases backs with _ | ⟨b_m1, _ | ⟨b_p0, _ | ⟨b_m0, _ | _⟩⟩⟩ <;> rfl
+  funext out
+  rcases out with ⟨dp, backs⟩ | _
+  · rcases backs with _ | ⟨b_m1, _ | ⟨b_p0, _ | ⟨b_m0, _ | _⟩⟩⟩ <;> rfl
+  · rfl
 
 private theorem svg_apply_swap_step {E : Effect} {R : Type}
     (fnEnv : LLBCSharp.FnEnv E) (Ω : LLBCSharp.State)
@@ -4565,9 +4601,9 @@ private theorem svg_apply_swap_step {E : Effect} {R : Type}
       [.move (.var arg1 τ_1), .move (.var arg2 τ_2)]
       fd [A0, A1] (.sym σ τ_s) (.bot τ_b) u k ρ =
       ITree.bind (ITree.later (f_sem [dv1, dv2])) fun
-        | (du, [b0, b1]) =>
+        | .inl (du, [b0, b1]) =>
           k ((((ρ.setBack aid0 b0).setBack aid1 b1).setVar (.sym σ) du).setVar (.prog dest) du)
-        | _ => ITree.panic := by
+        | _ => ITree.ub := by
   subst h0 h1
   rw [applyCallSymbolicITree_memSwap fnEnv Ω dest arg1 arg2 τ_d τ_1 τ_2 fnName fd hmut hni
     f_sem hf A0 A1 hs0 hs1 _ (expandShrLoans_sym _ _ _) τ_b u k ρ]
@@ -4587,8 +4623,10 @@ private theorem svg_apply_drop_step {E : Effect} {R : Type}
     (dv_arg : LLBC.DataVal) (harg : ρ.getVar (.prog arg) = some dv_arg) :
     LLBCSharp.applyCallSymbolicITree fnEnv Ω (.var dest τ_d) fnName [.move (.var arg τ_a)]
       fd [A] (.sym σ τ_s) (.bot τ_b) u k ρ =
-      ITree.bind (ITree.later (f_sem [dv_arg])) fun (du, _) =>
-        k (((ρ.setBack aid (fun _ => .ret [])).setVar (.sym σ) du).setVar (.prog dest) du) := by
+      ITree.bind (ITree.later (f_sem [dv_arg])) fun
+        | .inl (du, _) =>
+          k (((ρ.setBack aid (fun _ => .ret [])).setVar (.sym σ) du).setVar (.prog dest) du)
+        | .inr _ => ITree.ub := by
   subst haid
   rw [applyCallSymbolicITree_var1_noMut fnEnv Ω dest arg τ_d τ_a fnName fd hmut f_sem hf A hb_mut
     _ (expandShrLoans_sym _ _ _) τ_b u k ρ]
@@ -4625,17 +4663,19 @@ private theorem svg_init_step1_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
     (hf_lock : svgExtFnEnv externs "mutex_lock" = some f_lock)
     (dv1 dv2 : LLBC.DataVal) :
     svgSynthFnSem τ externs [dv1, dv2] =
-      ITree.bind (ITree.later (f_lock [dv1])) fun (dg1, _) =>
-        synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
-          (fun _ => τ) svgNode1.2.2.2
-          [synthStateRelGenITree false (fun _ => 0) swapViaGuardsGenDecl.tyParams (fun _ => τ)
-            svg_rel_exit_to_pre
-            (fun ρ' =>
-              ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
-                fun _ => ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))))]
-          ((((((((LLBCSharp.SemEnv.empty.setVar (.prog "m1") dv1).setVar (.prog "m2") dv2).setVar
-            (.sym 0) dv1).setVar (.sym 1) dv2).setBack 0 (fun vals => .ret vals)).setBack 1
-            (fun _ => .ret [])).setVar (.sym 2) dg1).setVar (.prog "g1") dg1) := by
+      ITree.bind (ITree.later (f_lock [dv1])) fun
+        | .inl (dg1, _) =>
+          synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
+            (fun _ => τ) svgNode1.2.2.2
+            [synthStateRelGenITree false (fun _ => 0) swapViaGuardsGenDecl.tyParams (fun _ => τ)
+              svg_rel_exit_to_pre
+              (fun ρ' =>
+                ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.ub)
+                  fun _ => ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE))]
+            ((((((((LLBCSharp.SemEnv.empty.setVar (.prog "m1") dv1).setVar (.prog "m2") dv2).setVar
+              (.sym 0) dv1).setVar (.sym 1) dv2).setBack 0 (fun vals => .ret vals)).setBack 1
+              (fun _ => .ret [])).setVar (.sym 2) dg1).setVar (.prog "g1") dg1)
+        | .inr _ => ITree.ub := by
   have hlock_mut := mutexLock_hasMutSig_false τ hnb
   conv =>
     lhs
@@ -4659,7 +4699,7 @@ private theorem svg_init_step1_eq (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
   · exact borrowMutDataTys_substGAbsOf_nil (fun _ => τ) _ _ (by decide) (by decide)
   · simp only [LLBCSharp.SemEnv.getVar_setBack, LLBCSharp.SemEnv.getVar_setVar,
       LLBCSharp.VarKey.prog.injEq, reduceCtorEq, ↓reduceIte, String.reduceEq]
-  congr 1
+  congr 1; funext out; rcases out with ⟨_, _⟩ | _ <;> rfl
 
 private theorem svg_step2_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
     (externs : List (ExternFunNested SpecE))
@@ -4668,13 +4708,15 @@ private theorem svg_step2_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     {f_lock : LLBCSharp.FnSem SpecE}
     (hf_lock : svgExtFnEnv externs "mutex_lock" = some f_lock)
     (dv2 : LLBC.DataVal) (ρ : LLBCSharp.SemEnv SpecE) (hm2 : ρ.getVar (.prog "m2") = some dv2)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
       (fun _ => τ) svgNode1.2.2.2 [k] ρ =
-      ITree.bind (ITree.later (f_lock [dv2])) fun (dg2, _) =>
-        synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
-          (fun _ => τ) svgNode2.2.2.2 [k]
-          (((ρ.setBack 2 (fun _ => .ret [])).setVar (.sym 4) dg2).setVar (.prog "g2") dg2) := by
+      ITree.bind (ITree.later (f_lock [dv2])) fun
+        | .inl (dg2, _) =>
+          synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
+            (fun _ => τ) svgNode2.2.2.2 [k]
+            (((ρ.setBack 2 (fun _ => .ret [])).setVar (.sym 4) dg2).setVar (.prog "g2") dg2)
+        | .inr _ => ITree.ub := by
   have hlock_mut := mutexLock_hasMutSig_false τ hnb
   erw [synthSymEvalStmtGenITree_seq_consUnit_singleton]
   erw [synthSymEvalStmtGenITree_callSymbolic]
@@ -4687,11 +4729,11 @@ private theorem svg_step2_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
   rotate_left 1
   · exact borrowMutDataTys_substGAbsOf_nil (fun _ => τ) _ _ (by decide) (by decide)
   · exact hm2
-  congr 1
+  congr 1; funext out; rcases out with ⟨_, _⟩ | _ <;> rfl
 
 private theorem svg_step3_eval (τ : LLBC.Ty) (externs : List (ExternFunNested SpecE))
     (dg1 : LLBC.DataVal) (ρ : LLBCSharp.SemEnv SpecE) (hg1 : ρ.getVar (.prog "g1") = some dg1)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
       (fun _ => τ) svgNode2.2.2.2 [k] ρ =
       synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
@@ -4711,16 +4753,16 @@ private theorem svg_step4_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     {f_deref : LLBCSharp.FnSem SpecE}
     (hf_deref : svgExtFnEnv externs "guard_deref_mut" = some f_deref)
     (dg1 : LLBC.DataVal) (ρ : LLBCSharp.SemEnv SpecE) (hgm1 : ρ.getVar (.prog "gm1") = some dg1)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
       (fun _ => τ) svgNode3.2.2.2 [k] ρ =
       ITree.bind (ITree.later (f_deref [dg1])) fun
-        | (dp1, [b_d1_m1, b_d1_p0, b_d1_m0]) =>
+        | .inl (dp1, [b_d1_m1, b_d1_p0, b_d1_m0]) =>
           synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
             (fun _ => τ) svgNode4.2.2.2 [k]
             (((((ρ.setBack 3 b_d1_m1).setBack 4 b_d1_p0).setBack 5 b_d1_m0).setVar
               (.sym 3) dp1).setVar (.prog "p1") dp1)
-        | _ => ITree.panic := by
+        | _ => ITree.ub := by
   have hderef_ni := nestedInnerRegionsOf_guardDerefMut τ hnb ht_hb ht_cr "guard_deref_mut"
   have hderef_ni' : (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub.nestedInnerRegions = [0] :=
     hderef_ni
@@ -4736,12 +4778,13 @@ private theorem svg_step4_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     (hmut := rfl) (hni := hderef_ni') (hregs := rfl)
     (hmain_out := hderef_main) (hf := hf_deref) (dv_arg := dg1) (hchk := by decide) (harg := hgm1)]
   apply congrArg (ITree.bind (ITree.later (f_deref [dg1])))
-  funext ⟨dp1, backs_d1⟩
+  funext out
+  rcases out with ⟨dp1, backs_d1⟩ | _; rotate_left 1; · rfl
   rcases backs_d1 with _ | ⟨b_d1_m1, _ | ⟨b_d1_p0, _ | ⟨b_d1_m0, _ | _⟩⟩⟩ <;> rfl
 
 private theorem svg_step5_eval (τ : LLBC.Ty) (externs : List (ExternFunNested SpecE))
     (dg2 : LLBC.DataVal) (ρ : LLBCSharp.SemEnv SpecE) (hg2 : ρ.getVar (.prog "g2") = some dg2)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
       (fun _ => τ) svgNode4.2.2.2 [k] ρ =
       synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
@@ -4761,16 +4804,16 @@ private theorem svg_step6_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     {f_deref : LLBCSharp.FnSem SpecE}
     (hf_deref : svgExtFnEnv externs "guard_deref_mut" = some f_deref)
     (dg2 : LLBC.DataVal) (ρ : LLBCSharp.SemEnv SpecE) (hgm2 : ρ.getVar (.prog "gm2") = some dg2)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
       (fun _ => τ) svgNode5.2.2.2 [k] ρ =
       ITree.bind (ITree.later (f_deref [dg2])) fun
-        | (dp2, [b_d2_m1, b_d2_p0, b_d2_m0]) =>
+        | .inl (dp2, [b_d2_m1, b_d2_p0, b_d2_m0]) =>
           synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
             (fun _ => τ) svgNode6.2.2.2 [k]
             (((((ρ.setBack 6 b_d2_m1).setBack 7 b_d2_p0).setBack 8 b_d2_m0).setVar
               (.sym 5) dp2).setVar (.prog "p2") dp2)
-        | _ => ITree.panic := by
+        | _ => ITree.ub := by
   have hderef_ni := nestedInnerRegionsOf_guardDerefMut τ hnb ht_hb ht_cr "guard_deref_mut"
   have hderef_ni' : (guardDerefMutSigOf τ "guard_deref_mut").toSymbolicStub.nestedInnerRegions = [0] :=
     hderef_ni
@@ -4786,7 +4829,8 @@ private theorem svg_step6_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     (hmut := rfl) (hni := hderef_ni') (hregs := rfl)
     (hmain_out := hderef_main) (hf := hf_deref) (dv_arg := dg2) (hchk := by decide) (harg := hgm2)]
   apply congrArg (ITree.bind (ITree.later (f_deref [dg2])))
-  funext ⟨dp2, backs_d2⟩
+  funext out
+  rcases out with ⟨dp2, backs_d2⟩ | _; rotate_left 1; · rfl
   rcases backs_d2 with _ | ⟨b_d2_m1, _ | ⟨b_d2_p0, _ | ⟨b_d2_m0, _ | _⟩⟩⟩ <;> rfl
 
 private theorem svg_step7_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = false)
@@ -4797,16 +4841,16 @@ private theorem svg_step7_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
     (hf_swap : svgExtFnEnv externs "mem_swap" = some f_swap)
     (dp1 dp2 : LLBC.DataVal) (ρ : LLBCSharp.SemEnv SpecE)
     (hp1 : ρ.getVar (.prog "p1") = some dp1) (hp2 : ρ.getVar (.prog "p2") = some dp2)
-    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnRetData SpecE)) :
+    (k : LLBCSharp.ContITree SpecE (LLBCSharp.FnOutcome SpecE)) :
     synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
       (fun _ => τ) svgNode6.2.2.2 [k] ρ =
       ITree.bind (ITree.later (f_swap [dp1, dp2])) fun
-        | (du3, [b_s1, b_s2]) =>
+        | .inl (du3, [b_s1, b_s2]) =>
           lowerReorgGenCont swapViaGuardsGenDecl.tyParams (fun _ => τ) svg_reorgAB
             (synthSymEvalStmtGenITree svgReorgHint svgRelHint (svgBaseProg externs) (svgExtFnEnv externs)
               (fun _ => τ) svgTailDeriv.2.2.2 [k])
             ((((ρ.setBack 9 b_s1).setBack 10 b_s2).setVar (.sym 6) du3).setVar (.prog "u3") du3)
-        | _ => ITree.panic := by
+        | _ => ITree.ub := by
   have hswap_ni := (callExpectedChildTys_memSwap τ hnb).1
   have hswap_ni' : (memSwapSigOf τ "mem_swap").toSymbolicStub.nestedInnerRegions = [] := hswap_ni
   erw [synthSymEvalStmtGenITree_seq_consUnit_singleton]
@@ -4824,7 +4868,8 @@ private theorem svg_step7_eval (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrow
   rotate_left 1
   · exact hp1
   · exact hp2
-  congr 1; funext ⟨du3, backs_s⟩
+  congr 1; funext out
+  rcases out with ⟨du3, backs_s⟩ | _; rotate_left 1; · rfl
   rcases backs_s with _ | ⟨b_s1, _ | ⟨b_s2, _ | _⟩⟩ <;> rfl
 
 private theorem svgSynthFnSem_tail7_eq (τ : LLBC.Ty)
@@ -4859,11 +4904,11 @@ private theorem svgSynthFnSem_tail7_eq (τ : LLBC.Ty)
       [synthStateRelGenITree false (fun _ => 0) swapViaGuardsGenDecl.tyParams (fun _ => τ)
         svg_rel_exit_to_pre
         (fun ρ' =>
-          ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
-            fun _ => ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))))]
+          ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.ub)
+            fun _ => ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE))]
       ρ =
       ITree.bind (ITree.later (f_swap [dp1, dp2])) fun
-        | (_, [b_s1, b_s2]) =>
+        | .inl (_, [b_s1, b_s2]) =>
           ITree.bind (b_s1 []) fun out_s1 =>
             let v_s1 := out_s1[0]?.getD dflt
             ITree.bind (b_s2 []) fun out_s2 =>
@@ -4872,18 +4917,23 @@ private theorem svgSynthFnSem_tail7_eq (τ : LLBC.Ty)
                 let dg1' := out_d1[0]?.getD dfltG
                 ITree.bind (b_d2_m1 [v_s2]) fun out_d2 =>
                   let dg2' := out_d2[0]?.getD dfltG
-                  ITree.bind (ITree.later (f_drop [dg1'])) fun _ =>
-                    ITree.bind (ITree.later (f_drop [dg2'])) fun _ =>
-                      ITree.bind (b_d1_p0 []) fun _ =>
-                        ITree.bind (b_d1_m0 []) fun _ =>
-                          ITree.bind (b_d2_p0 []) fun _ =>
-                            ITree.bind (b_d2_m0 []) fun _ =>
-                              ITree.ret (.lit .unit, [])
-        | _ => ITree.panic := by
+                  ITree.bind (ITree.later (f_drop [dg1'])) (fun
+                    | .inl _ =>
+                      ITree.bind (ITree.later (f_drop [dg2'])) (fun
+                        | .inl _ =>
+                          ITree.bind (b_d1_p0 []) fun _ =>
+                            ITree.bind (b_d1_m0 []) fun _ =>
+                              ITree.bind (b_d2_p0 []) fun _ =>
+                                ITree.bind (b_d2_m0 []) fun _ =>
+                                  ITree.ret (.inl (.lit .unit, []))
+                        | .inr _ => ITree.ub)
+                    | .inr _ => ITree.ub)
+        | _ => ITree.ub := by
   intro dflt dfltG
   rw [svg_step7_eval τ hnb externs hsvg_swap hf_swap dp1 dp2 _ hp1_var hp2_var]
   apply congrArg (ITree.bind (ITree.later (f_swap [dp1, dp2])))
-  funext ⟨du3, backs_s⟩
+  funext out
+  rcases out with ⟨du3, backs_s⟩ | _; rotate_left 1; · rfl
   rcases backs_s with _ | ⟨b_s1, _ | ⟨b_s2, _ | _⟩⟩
   · rfl
   · rfl
@@ -4959,13 +5009,13 @@ private theorem svgSynthFnSem_tail5_eq (τ : LLBC.Ty)
       [synthStateRelGenITree false (fun _ => 0) swapViaGuardsGenDecl.tyParams (fun _ => τ)
         svg_rel_exit_to_pre
         (fun ρ' =>
-          ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.panic)
-            fun _ => ITree.ret (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))))]
+          ITree.bind (match ρ'.getVar (.prog "ret") with | some dv => .ret dv | none => ITree.ub)
+            fun _ => ITree.ret (Sum.inl (LLBC.DataVal.lit .unit, ([] : List (LLBCSharp.BackClosure SpecE))) : LLBCSharp.FnOutcome SpecE))]
       ρ =
       ITree.bind (ITree.later (f_deref [dg2])) fun
-        | (dp2, [b_d2_m1, b_d2_p0, b_d2_m0]) =>
+        | .inl (dp2, [b_d2_m1, b_d2_p0, b_d2_m0]) =>
           ITree.bind (ITree.later (f_swap [dp1, dp2])) fun
-            | (_, [b_s1, b_s2]) =>
+            | .inl (_, [b_s1, b_s2]) =>
               ITree.bind (b_s1 []) fun out_s1 =>
                 let v_s1 := out_s1[0]?.getD dflt
                 ITree.bind (b_s2 []) fun out_s2 =>
@@ -4974,22 +5024,27 @@ private theorem svgSynthFnSem_tail5_eq (τ : LLBC.Ty)
                     let dg1' := out_d1[0]?.getD dfltG
                     ITree.bind (b_d2_m1 [v_s2]) fun out_d2 =>
                       let dg2' := out_d2[0]?.getD dfltG
-                      ITree.bind (ITree.later (f_drop [dg1'])) fun _ =>
-                        ITree.bind (ITree.later (f_drop [dg2'])) fun _ =>
-                          ITree.bind (b_d1_p0 []) fun _ =>
-                            ITree.bind (b_d1_m0 []) fun _ =>
-                              ITree.bind (b_d2_p0 []) fun _ =>
-                                ITree.bind (b_d2_m0 []) fun _ =>
-                                  ITree.ret (.lit .unit, [])
-            | _ => ITree.panic
-        | _ => ITree.panic := by
+                      ITree.bind (ITree.later (f_drop [dg1'])) (fun
+                        | .inl _ =>
+                          ITree.bind (ITree.later (f_drop [dg2'])) (fun
+                            | .inl _ =>
+                              ITree.bind (b_d1_p0 []) fun _ =>
+                                ITree.bind (b_d1_m0 []) fun _ =>
+                                  ITree.bind (b_d2_p0 []) fun _ =>
+                                    ITree.bind (b_d2_m0 []) fun _ =>
+                                      ITree.ret (.inl (.lit .unit, []))
+                            | .inr _ => ITree.ub)
+                        | .inr _ => ITree.ub)
+            | _ => ITree.ub
+        | _ => ITree.ub := by
   intro dflt dfltG
   rw [svg_step5_eval τ externs dg2 _ hg2_var]
   rw [svg_step6_eval τ hnb ht_hb ht_cr externs hsvg_deref hf_deref dg2]
   rotate_left 1
   · simp only [LLBCSharp.SemEnv.getVar_setVar, ↓reduceIte]
   apply congrArg (ITree.bind (ITree.later (f_deref [dg2])))
-  funext ⟨dp2, backs_d2⟩
+  funext out
+  rcases out with ⟨dp2, backs_d2⟩ | _; rotate_left 1; · rfl
   rcases backs_d2 with _ | ⟨b_d2_m1, _ | ⟨b_d2_p0, _ | ⟨b_d2_m0, _ | _⟩⟩⟩
   · rfl
   · rfl
@@ -5048,43 +5103,53 @@ theorem svgSynthFnSem_eq (τ : LLBC.Ty)
     let dflt := LLBCSharp.defaultDataVal (toSymbolicTy τ)
     let dfltG := LLBCSharp.defaultDataVal (toSymbolicTy (.adt (mutexGuardSpec 0 τ)))
     svgSynthFnSem τ externs [dv1, dv2] =
-      ITree.bind (ITree.later (f_lock [dv1])) fun (dg1, _) =>
-        ITree.bind (ITree.later (f_lock [dv2])) fun (dg2, _) =>
-          ITree.bind (ITree.later (f_deref [dg1])) fun
-            | (dp1, [b_d1_m1, b_d1_p0, b_d1_m0]) =>
-              ITree.bind (ITree.later (f_deref [dg2])) fun
-                | (dp2, [b_d2_m1, b_d2_p0, b_d2_m0]) =>
-                  ITree.bind (ITree.later (f_swap [dp1, dp2])) fun
-                    | (_, [b_s1, b_s2]) =>
-                      ITree.bind (b_s1 []) fun out_s1 =>
-                        let v_s1 := out_s1[0]?.getD dflt
-                        ITree.bind (b_s2 []) fun out_s2 =>
-                          let v_s2 := out_s2[0]?.getD dflt
-                          ITree.bind (b_d1_m1 [v_s1]) fun out_d1 =>
-                            let dg1' := out_d1[0]?.getD dfltG
-                            ITree.bind (b_d2_m1 [v_s2]) fun out_d2 =>
-                              let dg2' := out_d2[0]?.getD dfltG
-                              ITree.bind (ITree.later (f_drop [dg1'])) fun _ =>
-                                ITree.bind (ITree.later (f_drop [dg2'])) fun _ =>
-                                  ITree.bind (b_d1_p0 []) fun _ =>
-                                    ITree.bind (b_d1_m0 []) fun _ =>
-                                      ITree.bind (b_d2_p0 []) fun _ =>
-                                        ITree.bind (b_d2_m0 []) fun _ =>
-                                          ITree.ret (.lit .unit, [])
-                    | _ => ITree.panic
-                | _ => ITree.panic
-            | _ => ITree.panic := by
+      ITree.bind (ITree.later (f_lock [dv1])) (fun
+        | .inl (dg1, _) =>
+          ITree.bind (ITree.later (f_lock [dv2])) (fun
+            | .inl (dg2, _) =>
+              ITree.bind (ITree.later (f_deref [dg1])) fun
+                | .inl (dp1, [b_d1_m1, b_d1_p0, b_d1_m0]) =>
+                  ITree.bind (ITree.later (f_deref [dg2])) fun
+                    | .inl (dp2, [b_d2_m1, b_d2_p0, b_d2_m0]) =>
+                      ITree.bind (ITree.later (f_swap [dp1, dp2])) fun
+                        | .inl (_, [b_s1, b_s2]) =>
+                          ITree.bind (b_s1 []) fun out_s1 =>
+                            let v_s1 := out_s1[0]?.getD dflt
+                            ITree.bind (b_s2 []) fun out_s2 =>
+                              let v_s2 := out_s2[0]?.getD dflt
+                              ITree.bind (b_d1_m1 [v_s1]) fun out_d1 =>
+                                let dg1' := out_d1[0]?.getD dfltG
+                                ITree.bind (b_d2_m1 [v_s2]) fun out_d2 =>
+                                  let dg2' := out_d2[0]?.getD dfltG
+                                  ITree.bind (ITree.later (f_drop [dg1'])) (fun
+                                    | .inl _ =>
+                                      ITree.bind (ITree.later (f_drop [dg2'])) (fun
+                                        | .inl _ =>
+                                          ITree.bind (b_d1_p0 []) fun _ =>
+                                            ITree.bind (b_d1_m0 []) fun _ =>
+                                              ITree.bind (b_d2_p0 []) fun _ =>
+                                                ITree.bind (b_d2_m0 []) fun _ =>
+                                                  ITree.ret (.inl (.lit .unit, []))
+                                        | .inr _ => ITree.ub)
+                                    | .inr _ => ITree.ub)
+                        | _ => ITree.ub
+                    | _ => ITree.ub
+                | _ => ITree.ub
+            | .inr _ => ITree.ub)
+        | .inr _ => ITree.ub) := by
   intro dflt dfltG
   rw [svg_init_step1_eq τ hnb externs hsvg_lock hf_lock dv1 dv2]
   apply congrArg (ITree.bind (ITree.later (f_lock [dv1])))
-  funext ⟨dg1, _⟩
+  funext out_l1
+  rcases out_l1 with ⟨dg1, _⟩ | _; rotate_left 1; · rfl
   dsimp only
   rw [svg_step2_eval τ hnb externs hsvg_lock hf_lock dv2]
   rotate_left 1
   · simp only [LLBCSharp.SemEnv.getVar_setBack, LLBCSharp.SemEnv.getVar_setVar,
       LLBCSharp.VarKey.prog.injEq, reduceCtorEq, ↓reduceIte, String.reduceEq]
   apply congrArg (ITree.bind (ITree.later (f_lock [dv2])))
-  funext ⟨dg2, _⟩
+  funext out_l2
+  rcases out_l2 with ⟨dg2, _⟩ | _; rotate_left 1; · rfl
   dsimp only
   rw [svg_step3_eval τ externs dg1]
   rotate_left 1
@@ -5094,7 +5159,8 @@ theorem svgSynthFnSem_eq (τ : LLBC.Ty)
   rotate_left 1
   · simp only [LLBCSharp.SemEnv.getVar_setVar, ↓reduceIte]
   apply congrArg (ITree.bind (ITree.later (f_deref [dg1])))
-  funext ⟨dp1, backs_d1⟩
+  funext out_d1
+  rcases out_d1 with ⟨dp1, backs_d1⟩ | _; rotate_left 1; · rfl
   rcases backs_d1 with _ | ⟨b_d1_m1, _ | ⟨b_d1_p0, _ | ⟨b_d1_m0, _ | _⟩⟩⟩
   · rfl
   · rfl

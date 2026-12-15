@@ -374,13 +374,13 @@ theorem main_incr_adequate :
     exact ⟨mutexIncrLinkedProg_safe_sound MSpecs, fun ef hef => mutexIncrLinkedProg_externs_sound ef hef⟩
   · have hwrap :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainIncrDecl) main_incr [] =
-          ITree.bind (main_incr ()) (fun r => .ret (.lit (.int r), [])) :=
+          ITree.bind (main_incr ()).catchUnwind (fun
+            | .inl r => .ret (.inl (.lit (.int r), []))
+            | .inr () => .ret (.inr [])) :=
       wrapFnToSem_nil_int_eq rfl rfl HEq.rfl
-    rw [hwrap]; unfold LeanDev.ITree.Iris.wp; rw [wpWith_bind_eq]
-    simp only [wpWith_ret]
-    ihave Hwp := @wp_main_incr .hasLC MutexGuardS (lpNestedGS mutexIncrLinkedProg) instMG γt
-    iapply (wpWith_wand (MSpecs := MSpecs γt) (M := ⊤)) $$ [] Hwp
-    iintro %r %hr; subst hr; imodintro; ipureintro; trivial
+    rw [hwrap]
+    iapply (wp_bind_catchUnwind_lit_of_wp .int 12 (MSpecs γt) ⊤ (main_incr ()) (fun _ => rfl))
+    iapply (@wp_main_incr .hasLC MutexGuardS (lpNestedGS mutexIncrLinkedProg) instMG γt)
 
 def example_mutex_incr : IO Unit :=
   IO.println "MutexIncr: main_incr (shared-ref incr calling emitBack=true guard_deref_mut with pureShrOk=true) verified!"

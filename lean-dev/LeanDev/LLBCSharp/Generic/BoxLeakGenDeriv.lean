@@ -30,7 +30,8 @@ def gBoxLeakValSig : GFunSig :=
     regions := []
     params := [("x", .tvar 0)]
     retTy := .refMut LLBCSharp.staticRegion (.tvar 0)
-    emitBack := false }
+    emitBack := false
+    noUnwind := true }
 
 /-- Generic extern signatures used by `leak_and_swap`: `box_leak_val` and `mem_swap`. -/
 def gBoxLeakExternSigs : List GFunSig :=

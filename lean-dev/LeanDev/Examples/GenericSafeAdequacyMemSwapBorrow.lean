@@ -83,11 +83,12 @@ theorem mem_swap_mut_int_adequate :
     simp only [mainMemSwapMutIntLinkedProg, memSwapMutIntExterns, List.mem_singleton] at hef
     subst hef
     exact memSwapMutIntExtern_sound (fun _ => MagicSpecs.empty) rfl
-  · iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r = (.lit (.int 57), [])⌝)))
+  · iapply (LeanDev.ITree.Iris.wp_wand (MSpecs := MagicSpecs.empty) (M := ⊤)
+      (Φ₁ := fun r => iprop(⌜r = .inl (.lit (.int 57), [])⌝)))
     · iintro %r %hr
       ipureintro
-      exact congrArg Prod.fst hr
+      subst hr
+      rfl
     · exact mainMemSwapMutInt_wp_spec
 
 end LeanDev.LLBC.GenericSafeMemSwapBorrow

@@ -2092,7 +2092,7 @@ private theorem ownAbsEntryNested_splitProjLoans {hlc : HasLC} {GF : BundledGFun
         | some dty =>
           (mergeGB R₁ R₂ τ₁ τ₂ τ d₁ d₂).map fun d => [((SlotKey.symProj σ Rs, dty), d)]
       match mergeRes with
-      | none => LeanDev.ITree.ITree.panic
+      | none => LeanDev.ITree.ITree.ub
       | some extraIn =>
         let argsForA := inSlots.map (lookupSlotDataVal (extraIn ++ inTable')) ++ inVals'.drop inSlots'.length
         v_back argsForA
@@ -2464,7 +2464,7 @@ private theorem ownAbsEntryNested_splitProjBorrows {hlc : HasLC} {GF : BundledGF
                 | none => []
               t₁ ++ t₂
         match splitRes with
-        | none => LeanDev.ITree.ITree.panic
+        | none => LeanDev.ITree.ITree.ub
         | some extraOut =>
           let outVals' := outSlots'.map (lookupSlotDataVal (extraOut ++ outTable)) ++ outVals.drop outSlots.length
           LeanDev.ITree.ITree.ret outVals'
@@ -2551,7 +2551,7 @@ private theorem ownAbsEntryNested_splitProjBorrows {hlc : HasLC} {GF : BundledGF
     iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnd_ls, %hcov_in⟩
       Hwp Hmut Hpmi Hpend Hch HchShr Hpmh' Hres' HexIn HexShrIn Hshr Hraw' Hpsh' Hpsi
     let Ψ_mid : List DataVal → IProp GF := fun outVals =>
-      LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_panic
         (let outTable := outSlots.zip outVals
          let splitRes : Option (List ((SlotKey × DataTy) × DataVal)) :=
            match giveBackDataTy? Rs τ with
@@ -2567,13 +2567,13 @@ private theorem ownAbsEntryNested_splitProjBorrows {hlc : HasLC} {GF : BundledGF
                  | none => []
                t₁ ++ t₂
          match splitRes with
-         | none => LeanDev.ITree.ITree.panic
+         | none => LeanDev.ITree.ITree.ub
          | some extraOut =>
            let outVals' := outSlots'.map (lookupSlotDataVal (extraOut ++ outTable)) ++ outVals.drop outSlots.length
            LeanDev.ITree.ITree.ret outVals') Ψ
     irevert Hwp
-    dsimp only [v_back', LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    dsimp only [v_back', LeanDev.ITree.Iris.wpMWithFail]
+    rw [LeanDev.ITree.Iris.wpWithFail_bind_eq]
     iintro Hwp_old
     ihave Hmut' : absMutLoanInputsNested (GF := GF) γt L (regionAbsLoanMutTys A) (allIns.take A.numLoansMut) nestedIns $$ [Hmut]
     · rw [← hmut_tys, ← hnumLoans_eq]; iexact Hmut
@@ -2664,8 +2664,8 @@ private theorem ownAbsEntryNested_splitProjBorrows {hlc : HasLC} {GF : BundledGF
       irevert HΨ_mid
       dsimp only [Ψ_mid]
       rw [hrs]
-      dsimp only [LeanDev.ITree.Iris.wpMWith]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro HΨ_mid; imod HΨ_mid with HΨ
       imodintro; iexists outVals', ls_out
       isplitl []; · ipureintro; exact ⟨hlen_res, hnd_out, hcov_out⟩
@@ -2748,8 +2748,8 @@ private theorem ownAbsEntryNested_splitProjBorrows {hlc : HasLC} {GF : BundledGF
       rw [hrs]
       dsimp only
       rw [hsp']
-      dsimp only [LeanDev.ITree.Iris.wpMWith, Option.map]
-      rw [LeanDev.ITree.Iris.wpWith_ret]
+      dsimp only [LeanDev.ITree.Iris.wpMWithFail, Option.map]
+      rw [LeanDev.ITree.Iris.wpWithFail_ret]
       iintro HΨ_mid; imod HΨ_mid with HΨ
       imodintro; iexists outVals', ls_out
       isplitl []; · ipureintro; exact ⟨hlen_res, hnd_out, hcov_out⟩
@@ -3052,7 +3052,7 @@ theorem stateRel_splitProjLoans_nested_sound {hlc : HasLC} {GF : BundledGFunctor
     {Ω_l : State} {ρ : SemEnv Eff} {A : RegionAbs} {σ : SymId}
     {τ τ₁ τ₂ : Ty} {Rs R₁ R₂ : List RegionVar} {pre suf : List AbsProj}
     {k_r : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hA : Ω_l.findAbs? A.absId = some A)
     (huniq : Ω_l.UniqueAbsAt A.absId)
     (hprojs : A.projs = pre ++ [.projLoans σ τ Rs] ++ suf)
@@ -3066,11 +3066,11 @@ theorem stateRel_splitProjLoans_nested_sound {hlc : HasLC} {GF : BundledGFunctor
       p.isProjLoans = Bool.true → p.symId = σ → r ∉ p.regions)
     {S_sym_ext : SymCtx} :
     ⊢@{IProp GF} OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (synthesizeSplitProjLoansITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r ρ) Φ ={M}=∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (synthesizeSplitProjLoansITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω_l.updateAbsProjs A.absId (pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf)) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
           (Ω_l.updateAbsProjs A.absId (pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf)) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   let projs' := pre ++ [.projLoans σ τ₁ R₁, .projLoans σ τ₂ R₂] ++ suf
   let A' : RegionAbs := { A with projs := projs' }
   let inSlots := A.inSlotData ++ A.pendingProjLoansData
@@ -3091,7 +3091,7 @@ theorem stateRel_splitProjLoans_nested_sound {hlc : HasLC} {GF : BundledGFunctor
       | some dty =>
         (mergeGB R₁ R₂ τ₁ τ₂ τ d₁ d₂).map fun d => [((SlotKey.symProj σ Rs, dty), d)]
     match mergeRes with
-    | none => LeanDev.ITree.ITree.panic
+    | none => LeanDev.ITree.ITree.ub
     | some extraIn =>
       let argsForA := inSlots.map (lookupSlotDataVal (extraIn ++ inTable')) ++ inVals'.drop inSlots'.length
       v_back argsForA
@@ -3206,7 +3206,7 @@ theorem stateRel_splitProjBorrows_nested_sound {hlc : HasLC} {GF : BundledGFunct
     {Ω_l : State} {ρ : SemEnv Eff} {A : RegionAbs} {σ : SymId}
     {τ τ₁ τ₂ : Ty} {Rs R₁ R₂ : List RegionVar} {pre suf : List AbsProj}
     {k_r : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
-    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    {Φ_fail : LeanDev.ITree.Iris.FailPost GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hA : Ω_l.findAbs? A.absId = some A)
     (huniq : Ω_l.UniqueAbsAt A.absId)
     (hprojs : A.projs = pre ++ [.projBorrows σ τ Rs] ++ suf)
@@ -3218,11 +3218,11 @@ theorem stateRel_splitProjBorrows_nested_sound {hlc : HasLC} {GF : BundledGFunct
       p.isProjBorrows = Bool.true → p.symId = σ → p.regions ≠ R₁ ∧ p.regions ≠ R₂)
     {S_sym_ext : SymCtx} :
     ⊢@{IProp GF} OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (synthesizeSplitProjBorrowsITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r ρ) Φ ={M}=∗
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (synthesizeSplitProjBorrowsITree A σ τ₁ R₁ τ₂ R₂ τ Rs pre suf k_r ρ) Φ ={M}=∗
       ∃ ρ', ⌜NestedReorgBaseWF (Ω_l.updateAbsProjs A.absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf)) ρ'⌝ ∗
         OwnStateNestedBaseFrameAt γt M bMap qTargets L_ext S_ext ctx
           (Ω_l.updateAbsProjs A.absId (pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf)) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_r ρ') Φ := by
   let projs' := pre ++ [.projBorrows σ τ₁ R₁, .projBorrows σ τ₂ R₂] ++ suf
   let A' : RegionAbs := { A with projs := projs' }
   let outSlots := A.outSlotData ++ A.pendingProjBorrowsData
@@ -3244,7 +3244,7 @@ theorem stateRel_splitProjBorrows_nested_sound {hlc : HasLC} {GF : BundledGFunct
               | none => []
             t₁ ++ t₂
       match splitRes with
-      | none => LeanDev.ITree.ITree.panic
+      | none => LeanDev.ITree.ITree.ub
       | some extraOut =>
         let outVals' := outSlots'.map (lookupSlotDataVal (extraOut ++ outTable)) ++ outVals.drop outSlots.length
         LeanDev.ITree.ITree.ret outVals'

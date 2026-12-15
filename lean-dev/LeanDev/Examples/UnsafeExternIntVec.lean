@@ -2,6 +2,7 @@ import LeanDev.LinkedProg
 import LeanDev.Elab.CompileLLBC
 import LeanDev.Examples.Utils
 import LeanDev.UnsafeAutomation
+import LeanDev.UnsafeAutomationProj
 
 namespace LeanDev.LLBC.UnsafeExternIntVec
 
@@ -363,12 +364,21 @@ def vecIndexMutPLDecl : PL.FunDecl :=
 def vecNewFn : Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int) :=
   fun _ => .ret []
 
+theorem vecNewFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind vecNewFn :=
+  fun _ => LLBCSharp.noUnwindWith_ret trivial
+
 def vecLenFn : List Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
   fun xs => .ret (xs.length : Int)
+
+theorem vecLenFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind vecLenFn :=
+  fun _ => LLBCSharp.noUnwindWith_ret trivial
 
 def vecPushFn : List Int × Int →
     ITree (BaseE ⊕ₑ EmptyE) (Unit × (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int))) :=
   fun (xs, x) => .ret ((), fun _ => .ret (xs ++ [x]))
+
+theorem vecPushFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind vecPushFn :=
+  fun ⟨_, _⟩ => LLBCSharp.noUnwindWith_ret ⟨trivial, fun _ => LLBCSharp.noUnwindWith_ret trivial⟩
 
 def vecPopFn : List Int →
     ITree (BaseE ⊕ₑ EmptyE) ((Unit ⊕ Int) × (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int))) :=
@@ -376,32 +386,51 @@ def vecPopFn : List Int →
     if h : xs = [] then .ret (.inl (), fun _ => .ret [])
     else .ret (.inr (xs.getLast h), fun _ => .ret xs.dropLast)
 
+theorem vecPopFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind vecPopFn := by
+  intro xs
+  dsimp only [vecPopFn]
+  split <;> exact LLBCSharp.noUnwindWith_ret ⟨trivial, fun _ => LLBCSharp.noUnwindWith_ret trivial⟩
+
 def vecIndexFn : List Int × Int → ITree (BaseE ⊕ₑ EmptyE) Int :=
-  fun (xs, idx) =>
-    if idx < 0 then ITree.panic
-    else match xs[idx.toNat]? with
-      | some x => .ret x
-      | none => ITree.panic
+  fun p =>
+    if p.2 < 0 then ITree.unwind
+    else Option.casesOn p.1[p.2.toNat]? ITree.unwind (fun x => .ret x)
 
 def vecIndexMutFn : List Int × Int →
-    ITree (BaseE ⊕ₑ EmptyE) (Int × (Int → ITree (BaseE ⊕ₑ EmptyE) (List Int))) :=
-  fun (xs, idx) =>
-    if idx < 0 then ITree.panic
+    ITree (BaseE ⊕ₑ EmptyE)
+      ((Int × (Int → ITree (BaseE ⊕ₑ EmptyE) (List Int))) ⊕
+       (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int))) :=
+  fun p =>
+    if p.2 < 0 then .ret (.inr (fun _ => .ret p.1))
     else
-      let i := idx.toNat
-      match xs[i]? with
-      | some x => .ret (x, fun x' => .ret (xs.set i x'))
-      | none => ITree.panic
+      let i := p.2.toNat
+      Option.casesOn p.1[i]?
+        (.ret (.inr (fun _ => .ret p.1)))
+        (fun x => .ret (.inl (x, fun x' => .ret (p.1.set i x'))))
+
+theorem vecIndexMutFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind vecIndexMutFn := by
+  intro ⟨xs, idx⟩
+  dsimp only [vecIndexMutFn]
+  by_cases hneg : idx < 0
+  · simp only [hneg, ↓reduceIte]
+    exact LLBCSharp.noUnwindWith_ret (fun _ => LLBCSharp.noUnwindWith_ret trivial)
+  · simp only [hneg, ↓reduceIte]
+    cases xs[idx.toNat]? with
+    | none => exact LLBCSharp.noUnwindWith_ret (fun _ => LLBCSharp.noUnwindWith_ret trivial)
+    | some x => exact LLBCSharp.noUnwindWith_ret ⟨trivial, fun _ => LLBCSharp.noUnwindWith_ret trivial⟩
 
 def vecFreeFn : List Int → ITree (BaseE ⊕ₑ EmptyE) Unit :=
   fun _ => .ret ()
+
+theorem vecFreeFn_noUnwind : LLBCSharp.HasDeepNoUnwind.deepNoUnwind vecFreeFn :=
+  fun _ => LLBCSharp.noUnwindWith_ret trivial
 
 def vecNewExtern : ExternFun EmptyE := ExternFun.ofFnLean vecNewSig vecNewPLDecl vecNewFn
 def vecLenExtern : ExternFun EmptyE := ExternFun.ofFnLean vecLenSig vecLenPLDecl vecLenFn
 def vecPushExtern : ExternFun EmptyE := ExternFun.ofFnLean vecPushSig vecPushPLDecl vecPushFn
 def vecPopExtern : ExternFun EmptyE := ExternFun.ofFnLean vecPopSig vecPopPLDecl vecPopFn
 def vecIndexExtern : ExternFun EmptyE := ExternFun.ofFnLean vecIndexSig vecIndexPLDecl vecIndexFn
-def vecIndexMutExtern : ExternFun EmptyE := ExternFun.ofFnLean vecIndexMutSig vecIndexMutPLDecl vecIndexMutFn
+def vecIndexMutExtern : ExternFun EmptyE := ExternFun.ofFnLeanPanic vecIndexMutSig vecIndexMutPLDecl vecIndexMutFn
 def vecFreeExtern : ExternFun EmptyE := ExternFun.ofFnLean vecFreeSig vecFreePLDecl vecFreeFn
 
 def externFuns : List (ExternFun EmptyE) :=
@@ -538,20 +567,21 @@ def symProg : LLBCSharp.Prog :=
 
 #compile_llbc (eff := EmptyE)
   (fnEnv := LLBCSharp.buildFnEnv
-    [ ("vec_index_mut", LLBCSharp.wrapFnToSem vecIndexMutSig.toSymbolicStub vecIndexMutFn) ]
+    [ ("vec_index_mut", LLBCSharp.wrapFnToSemPanic vecIndexMutSig.toSymbolicStub vecIndexMutFn) ]
     fun _ => none)
   symProg (LLBCSharp.toSymbolicFunDecl bumpAtDecl)
 
+set_option maxRecDepth 2048 in
 #compile_llbc (eff := EmptyE)
   (fnEnv := LLBCSharp.buildFnEnv
     [ ("sum_pop_all", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl sumPopAllDecl) sum_pop_all),
-      ("bump_at", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpAtDecl) bump_at),
+      ("bump_at", LLBCSharp.wrapFnToSemPanic (LLBCSharp.toSymbolicFunDecl bumpAtDecl) bump_at),
       ("vec_new", LLBCSharp.wrapFnToSem vecNewSig.toSymbolicStub vecNewFn),
       ("vec_len", LLBCSharp.wrapFnToSem vecLenSig.toSymbolicStub vecLenFn),
       ("vec_push", LLBCSharp.wrapFnToSem vecPushSig.toSymbolicStub vecPushFn),
       ("vec_pop", LLBCSharp.wrapFnToSem vecPopSig.toSymbolicStub vecPopFn),
       ("vec_index", LLBCSharp.wrapFnToSem vecIndexSig.toSymbolicStub vecIndexFn),
-      ("vec_index_mut", LLBCSharp.wrapFnToSem vecIndexMutSig.toSymbolicStub vecIndexMutFn),
+      ("vec_index_mut", LLBCSharp.wrapFnToSemPanic vecIndexMutSig.toSymbolicStub vecIndexMutFn),
       ("vec_free", LLBCSharp.wrapFnToSem vecFreeSig.toSymbolicStub vecFreeFn) ]
     fun _ => none)
   symProg (LLBCSharp.toSymbolicFunDecl mainDecl)
@@ -559,7 +589,7 @@ def symProg : LLBCSharp.Prog :=
 def safeFnEnv : LLBCSharp.FnEnv EmptyE :=
   LLBCSharp.buildFnEnv
     [ ("sum_pop_all", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl sumPopAllDecl) sum_pop_all),
-      ("bump_at", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpAtDecl) bump_at),
+      ("bump_at", LLBCSharp.wrapFnToSemPanic (LLBCSharp.toSymbolicFunDecl bumpAtDecl) bump_at),
       ("main", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainDecl) main) ]
     fun _ => none
 
@@ -796,7 +826,7 @@ theorem vecNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   imodintro
   irevert Hwp
   dsimp only [vecNewFn]
-  erw [wpWith_ret, wrapReturnData_eq_of_noRegions _ rfl]
+  erw [wpWithFail_ret, wrapReturnData_eq_of_noRegions _ rfl]
   simp only [vecNewSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
   iintro Hwp
   iapply (extern_post_plain' (i := i) v_ret (.adt intVecSpec.name (LLBC.toModelVal intVecSpec.model []))
@@ -871,7 +901,7 @@ theorem vecLen_externFnBodySound {hlc : HasLC} {st : Stuckness}
     iapply (shrValCells_intVec_intro hadt hsp) $$ Ha_sl Hheap
   irevert Hwp
   dsimp only [vecLenFn]
-  erw [cast_eq, wpWith_ret, wrapReturnData_eq_of_noMut _ rfl]
+  erw [cast_eq, wpWithFail_ret, wrapReturnData_eq_of_noMut _ rfl]
   simp only [vecLenSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
   iintro Hwp
   iapply (extern_post_plain' (.lit (.int (args.length : Int))) (.lit (.int (args.length : Int)))
@@ -1033,7 +1063,7 @@ theorem vecFree_externFnBodySound {hlc : HasLC} {st : Stuckness}
   imodintro
   irevert Hwp
   dsimp only [vecFreeFn]
-  erw [wpWith_ret, wrapReturnData_eq_of_noRegions _ rfl]
+  erw [wpWithFail_ret, wrapReturnData_eq_of_noRegions _ rfl]
   simp only [vecFreeSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
   iintro Hwp
   iapply (extern_post_plain' (.lit .unit) (.lit .unit)
@@ -1140,12 +1170,12 @@ private theorem vecPopBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
   iintro #Haddr Ha_sl Hheap
   iapply (concreteAbsInterpG_mut_out_only_framed γt E
     iprop((a ↦slice [vecStackCell0 ptrs_out, vecStackCell1 ptrs_out, .lit (.int (xs_out.length : Int))]) ∗ vecHeap 1 xs_out ptrs_out)
-    ℓ_pl (LLBCSharp.Ty.adt intVecSpec) a _ fun Φ_panic Ψ => by
+    ℓ_pl (LLBCSharp.Ty.adt intVecSpec) a _ fun Φ_fail Ψ => by
       iintro ⟨Ha_sl, Hheap⟩ #Haddr Hwp
       irevert Hwp
-      dsimp only [wpMWith]
+      dsimp only [wpMWithFail]
       rw [show ([] : List LLBCSharp.DataVal) = LLBCSharp.toDataTupleD [] () from rfl,
-        LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_ret, wpWith_ret]
+        LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_ret, wpWithFail_ret]
       dsimp only [LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
       iintro HΨ; imod HΨ; imodintro
       iexists .adt "IntVec" (LLBC.toModelVal (.list .int) xs_out),
@@ -1194,8 +1224,8 @@ private theorem vecPop_externFnBodySound_nil {hlc : HasLC} {st : Stuckness} {E :
          (b_buf, [.bot]), (b_elemPtr, [.bot]), (b_val, [.bot])] -∗
       (a ↦slice [vecStackCell0 ptrs, vecStackCell1 ptrs, .lit (.int (([] : List Int).length : Int))]) -∗
       vecHeap 1 [] ptrs -∗
-      (|={E}=> i.Ψ_itree (.inl (.lit .unit),
-        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret [])])) -∗
+      (|={E}=> i.Ψ_itree (.inl (LLBCSharp.DataVal.inl (.lit .unit),
+        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret [])]))) -∗
       WP (PL.Iris.Expr.callWrap [b_v, b_len, b_newLen, b_buf, b_elemPtr, b_val] retBlock 2
           (PL.Iris.toRuntimeStmt calleeEnv vecPopPLDecl.body)) @ st ; E {{ funSpecPost γt E i }} := by
   iintro #Haddr Hret_sz Hret_sl Hown Ha_sl Hheap Hwp
@@ -1263,8 +1293,8 @@ private theorem vecPop_externFnBodySound_cons {hlc : HasLC} {st : Stuckness} {E 
          (b_buf, [.bot]), (b_elemPtr, [.bot]), (b_val, [.bot])] -∗
       (a ↦slice [vecStackCell0 ptrs, vecStackCell1 ptrs, .lit (.int (xs.length : Int))]) -∗
       vecHeap 1 xs ptrs -∗
-      (|={E}=> i.Ψ_itree (.inr (.lit (.int (xs.getLast hne))),
-        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret xs.dropLast)])) -∗
+      (|={E}=> i.Ψ_itree (.inl (LLBCSharp.DataVal.inr (.lit (.int (xs.getLast hne))),
+        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret xs.dropLast)]))) -∗
       WP (PL.Iris.Expr.callWrap [b_v, b_len, b_newLen, b_buf, b_elemPtr, b_val] retBlock 2
           (PL.Iris.toRuntimeStmt calleeEnv vecPopPLDecl.body)) @ st ; E {{ funSpecPost γt E i }} := by
   iintro #Haddr Hret_sz Hret_sl Hown Ha_sl Hheap Hwp
@@ -1364,13 +1394,13 @@ theorem vecPop_externFnBodySound {hlc : HasLC} {st : Stuckness}
   by_cases hnil : args = []
   · subst hnil
     irevert Hwp; dsimp only [vecPopFn]; erw [cast_eq]
-    simp only [↓reduceDIte]; erw [wpWith_ret, vecPop_wrapReturnData]; iintro Hwp
+    simp only [↓reduceDIte]; erw [wpWithFail_ret, vecPop_wrapReturnData]; iintro Hwp
     have hbody := vecPop_externFnBodySound_nil (st := st) (E := E) (γt := γt) (a := a) hadt hfd hsp hv_eq hshr_nil
       h_v h_len h_new_len h_buf h_elem_ptr h_val h_ret
     dsimp only [vecPopPLDecl] at hbody
     iapply hbody $$ Haddr Hret_sz Hret_sl Hown Ha_sl Hheap Hwp
   · irevert Hwp; dsimp only [vecPopFn]; erw [cast_eq]
-    simp only [hnil, ↓reduceDIte]; erw [wpWith_ret, vecPop_wrapReturnData]; iintro Hwp
+    simp only [hnil, ↓reduceDIte]; erw [wpWithFail_ret, vecPop_wrapReturnData]; iintro Hwp
     have hbody := vecPop_externFnBodySound_cons (st := st) (E := E) (γt := γt) (a := a) hadt hfd hnil hsp hv_eq hshr_nil
       h_v h_len h_new_len h_buf h_elem_ptr h_val h_ret
     dsimp only [vecPopPLDecl] at hbody
@@ -1930,8 +1960,8 @@ private theorem vecPush_externFnBodySound_post {hlc : HasLC} {E : CoPset}
       (ℓ_pl ↦addr a) -∗
       (a ↦slice [vecStackCell0 ptrs_out, vecStackCell1 ptrs_out, .lit (.int ((xs_in ++ [x_arg]).length : Int))]) -∗
       vecHeap 1 (xs_in ++ [x_arg]) ptrs_out -∗
-      (|={E}=> i.Ψ_itree (.lit .unit,
-        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs_in ++ [x_arg]))])) ={E}=∗
+      (|={E}=> i.Ψ_itree (.inl (.lit .unit,
+        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs_in ++ [x_arg]))]))) ={E}=∗
       funSpecPost γt E i (.val [.lit .unit]) := by
   iintro #Haddr Ha_sl Hheap Hwp
   iapply (extern_post_mut_0' (ρ := 0) (.lit .unit) (.lit .unit)
@@ -1982,8 +2012,8 @@ private theorem vecPush_externFnBodySound_nil {hlc : HasLC} {st : Stuckness} {E 
          (b_i, [.bot]), (b_srcPtr, [.bot]), (b_dstPtr, [.bot]), (b_val, [.bot]),
          (b_elemPtr, [.bot]), (b_newLen, [.bot])] -∗
       (a ↦slice [vecStackCell0 [], vecStackCell1 [], .lit (.int (xs.length : Int))]) -∗
-      (|={E}=> i.Ψ_itree (.lit .unit,
-        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs ++ [x_arg]))])) -∗
+      (|={E}=> i.Ψ_itree (.inl (.lit .unit,
+        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs ++ [x_arg]))]))) -∗
       WP (PL.Iris.Expr.callWrap
           [b_v, b_x, b_buf, b_cap, b_len, b_cond, b_newCap, b_newBuf, b_i, b_srcPtr, b_dstPtr, b_val, b_elemPtr, b_newLen]
           retBlock 1 (PL.Iris.toRuntimeStmt calleeEnv vecPushPLDecl.body)) @ st ; E {{ funSpecPost γt E i }} := by
@@ -2041,8 +2071,8 @@ private theorem vecPush_externFnBodySound_buf {hlc : HasLC} {st : Stuckness} {E 
          (b_elemPtr, [.bot]), (b_newLen, [.bot])] -∗
       (a ↦slice [vecStackCell0 [bi, cap], vecStackCell1 [bi, cap], .lit (.int (xs.length : Int))]) -∗
       vecHeap 1 xs [bi, cap] -∗
-      (|={E}=> i.Ψ_itree (.lit .unit,
-        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs ++ [x_arg]))])) -∗
+      (|={E}=> i.Ψ_itree (.inl (.lit .unit,
+        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs ++ [x_arg]))]))) -∗
       WP (PL.Iris.Expr.callWrap
           [b_v, b_x, b_buf, b_cap, b_len, b_cond, b_newCap, b_newBuf, b_i, b_srcPtr, b_dstPtr, b_val, b_elemPtr, b_newLen]
           retBlock 1 (PL.Iris.toRuntimeStmt calleeEnv vecPushPLDecl.body)) @ st ; E {{ funSpecPost γt E i }} := by
@@ -2157,9 +2187,9 @@ theorem vecPush_externFnBodySound {hlc : HasLC} {st : Stuckness}
   · simp only [PL.Iris.ownBlocks_cons, PL.compileLit]
     iframe Hb_v_sz Hb_v_sl Hb_x_sz Hb_x_sl Hlocs
   irevert Hwp
-  dsimp only [vecPushFn, wpPureWith]
+  dsimp only [vecPushFn]
   try erw [cast_eq]
-  erw [wpWith_ret, vecPush_wrapReturnData]
+  erw [wpWithFail_ret, vecPush_wrapReturnData]
   iintro Hwp
   icases (ownValCells_intVec_elim hadt hp_in) $$ Hcells_v with ⟨%ptrs, %hsp, Ha_sl, Hheap⟩
   iapply LLBC.Iris.lwp_of_wp
@@ -2266,7 +2296,7 @@ theorem wp_vecIndexBody_oob {hlc : HasLC} {st : Stuckness} {E : CoPset}
         [(b_v, [.ptr a]), (b_idx, [.lit (.int idx)]),
          (b_cond, [.bot]), (b_len, [.bot]), (b_buf, [.bot])] -∗
       (a.shift 2 ↦cell{.own q} .lit (.int (len_xs : Int))) -∗
-      ▷ Φ (.eff .panic) -∗
+      ▷ ((a.shift 2 ↦cell{.own q} .lit (.int (len_xs : Int))) -∗ Φ (.eff .panic)) -∗
       WP (PL.Iris.Expr.callWrap [b_v, b_idx, b_cond, b_len, b_buf] retBlock 1
           (PL.Iris.toRuntimeStmt calleeEnv vecIndexBodyPL)) @ st ; E {{ Φ }} := by
   simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil, List.length]
@@ -2281,7 +2311,7 @@ theorem wp_vecIndexBody_oob {hlc : HasLC} {st : Stuckness} {E : CoPset}
   try dsimp only [PL.Iris.evalBinOp]
   simp only [hoob, ↓reduceIte]
   pl_steps
-  iexact HΦ
+  iapply HΦ $$ Ha2
 
 theorem wp_vecIndexBody_ok {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [PL.Iris.PLGS hlc GF]
@@ -2402,10 +2432,10 @@ private theorem vecIndexBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
   isplit
   · iintro _ Hshr_in; imodintro
     iapply (vecIndexBack_restore hadt hk hcap hlen) $$ Haddr Hrem Haddr_out Hcell_2 Ha_sl Hbi_sz Hclose Hbi_spare Hshr_in
-  · iintro %loanHVs %Φ_panic %Ψ %hlen_l Hwp_b _ Hshr_in
+  · iintro %loanHVs %Φ_fail %Ψ %hlen_l Hwp_b _ Hshr_in
     have hnil_l : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
     subst hnil_l
-    irevert Hwp_b; dsimp only [unitBackITree, wpMWith]; rw [wpWith_ret]; iintro Hwp_b
+    irevert Hwp_b; dsimp only [unitBackITree, wpMWithFail]; rw [wpWithFail_ret]; iintro Hwp_b
     imod Hwp_b; imodintro
     iexists []; isplitl []; · ipureintro; rfl
     iframe Hwp_b
@@ -2450,7 +2480,7 @@ private theorem vecIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E 
          (b_cond, [.bot]), (b_len, [.bot]), (b_buf, [.bot])] -∗
       (a ↦slice{.own q} [vecStackCell0 [bi, cap], vecStackCell1 [bi, cap], .lit (.int (xs.length : Int))]) -∗
       vecHeap q xs [bi, cap] -∗
-      (|={E}=> i.Ψ_itree (.lit (.int (xs[idx.toNat]'hlt)), [])) -∗
+      (|={E}=> i.Ψ_itree (.inl (.lit (.int (xs[idx.toNat]'hlt)), []))) -∗
       WP (PL.Iris.Expr.callWrap [b_v, b_idx, b_cond, b_len, b_buf] retBlock 1
           (PL.Iris.toRuntimeStmt calleeEnv vecIndexBodyPL)) @ st ; E {{ funSpecPost γt E i }} := by
   rcases hsp with ⟨hcap_pos, hlen_le⟩
@@ -2535,13 +2565,24 @@ theorem vecIndex_externFnBodySound {hlc : HasLC} {st : Stuckness}
       [Hb_v_sz Hb_v_sl Hb_idx_sz Hb_idx_sl Hlocs]
   · simp only [PL.Iris.ownBlocks_cons, PL.compileLit]
     iframe Hb_v_sz Hb_v_sl Hb_idx_sz Hb_idx_sl Hlocs
+  have hno_mut_i : i.fd.hasMutSignature = Bool.false := by rw [hfd]; rfl
+  have hno_proj_i : i.fd.hasProjSig = Bool.false := by rw [hfd]; rfl
+  have hfail : (vecIndexExtern.fnLeanFailPost i.Φ_fail i.Ψ_itree).onUnwind = i.Ψ_itree (.inr []) := rfl
   iapply LLBC.Iris.lwp_of_wp
   by_cases hneg : idx < 0
   · irevert Hwp
     dsimp only [vecIndexFn]; erw [cast_eq]
-    simp only [hneg, ↓reduceIte]; erw [ITree.Iris.wpWith_panic]; iintro Hwp
-    iapply (wp_vecIndexBody_neg hneg h_idx h_cond) $$ Hret_sz Hret_sl Hown [Hwp]
-    iapply _root_.Iris.BI.later_intro; unfold funSpecPost; dsimp only; iexact Hwp
+    simp only [hneg, ↓reduceIte]; erw [wpWithFail_unwind, hfail]; iintro Hwp
+    iapply (wp_vecIndexBody_neg hneg h_idx h_cond) $$ Hret_sz Hret_sl Hown
+    iintro !>
+    ihave Htok : shrLoanTokFrac γt ℓ_pl F_in.toShrFrac v_in $$ [Hrem Hshr_cells]
+    · iapply Hrem; unfold LLBC.Iris.shrLoanTok; iexists a; iframe Haddr Hshr_cells
+    iapply (extern_post_panic_shr_0 (ρ := 0) (by rw [hfd]; rfl) hno_mut_i hno_proj_i) $$ Hwp
+    simp only [hfd, hv_eq, hshr_eq, vecIndexSig, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+      List.map, List.zip, List.zipWith_cons_cons, List.zipWith_nil_left, List.flatMap, List.flatten,
+      List.filter, beq_self_eq_true, Bool.not_false, List.append]
+    iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F_in v_in) $$ Haddr Htok
   · have hnonneg : 0 ≤ idx := by omega
     icases (shrValCells_intVec_elim hadt hown_in) $$ Hshr_cells
       with ⟨%ptrs, ⟨%hv_in_eq, %hsp⟩, Ha_sl, Hheap⟩
@@ -2558,7 +2599,7 @@ theorem vecIndex_externFnBodySound {hlc : HasLC} {st : Stuckness}
             irevert Hwp
             dsimp only [vecIndexFn]; erw [cast_eq]
             simp only [hneg, ↓reduceIte, List.getElem?_eq_getElem hlt]
-            erw [wpWith_ret, vecIndex_wrapReturnData]
+            erw [wpWithFail_ret, vecIndex_wrapReturnData]
             iintro Hwp
             iapply (vecIndex_externFnBodySound_ok (γt := γt) (q := q) hadt hfd hnonneg hlt hsp hv_eq hshr_eq
                 h_v h_idx h_cond h_len h_buf h_ret)
@@ -2569,11 +2610,25 @@ theorem vecIndex_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have hnone : xs[idx.toNat]? = none := List.getElem?_eq_none hoob_nat
       irevert Hwp
       dsimp only [vecIndexFn]; erw [cast_eq]
-      simp only [hneg, ↓reduceIte, hnone]; erw [ITree.Iris.wpWith_panic]; iintro Hwp
+      simp only [hneg, ↓reduceIte, hnone]; erw [wpWithFail_unwind, hfail]; iintro Hwp
       icases (pointsToSlice_triple_elim a (.own q) (vecStackCell0 ptrs) (vecStackCell1 ptrs)
         (.lit (.int (xs.length : Int)))) $$ Ha_sl with ⟨Ha0, Ha1, Ha2⟩
-      iapply (wp_vecIndexBody_oob hnonneg hoob h_v h_idx h_cond h_len) $$ Hret_sz Hret_sl Hown Ha2 [Hwp]
-      iapply _root_.Iris.BI.later_intro; unfold funSpecPost; dsimp only; iexact Hwp
+      iapply (wp_vecIndexBody_oob hnonneg hoob h_v h_idx h_cond h_len) $$ Hret_sz Hret_sl Hown Ha2
+      iintro !> Ha2
+      ihave Ha_sl : a ↦slice{.own q} [vecStackCell0 ptrs, vecStackCell1 ptrs, .lit (.int (xs.length : Int))]
+          $$ [Ha0 Ha1 Ha2]
+      · iapply pointsToSlice_triple_intro; iframe Ha0 Ha1 Ha2
+      ihave Htok : shrLoanTokFrac γt ℓ_pl F_in.toShrFrac
+          (.adtShr intVecSpec (LLBC.toModelVal (.list .int) xs) (LLBC.toModelVal (.list .nat) ptrs))
+          $$ [Hrem Ha_sl Hheap]
+      · iapply Hrem; unfold LLBC.Iris.shrLoanTok; iexists a; iframe Haddr
+        iapply (shrValCells_intVec_intro hadt hsp) $$ Ha_sl Hheap
+      iapply (extern_post_panic_shr_0 (ρ := 0) (by rw [hfd]; rfl) hno_mut_i hno_proj_i) $$ Hwp
+      simp only [hfd, hv_eq, hshr_eq, vecIndexSig, LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+        List.map, List.zip, List.zipWith_cons_cons, List.zipWith_nil_left, List.flatMap, List.flatten,
+        List.filter, beq_self_eq_true, Bool.not_false, List.append]
+      iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F_in _) $$ Haddr Htok
 
 private theorem vecIndexMut_wrapReturnData (r : Int) (xs : List Int) (k : Nat) :
     LLBCSharp.wrapReturnData (E := EmptyE) vecIndexMutSig.toSymbolicStub (r, fun x' => .ret (xs.set k x')) =
@@ -2584,6 +2639,59 @@ private theorem vecIndexMut_wrapReturnData (r : Int) (xs : List Int) (k : Nat) :
   split
   · dsimp only [LLBCSharp.toDataVal]; erw [cast_eq]; rfl
   · rename_i hneg; exact False.elim (hneg rfl)
+
+private theorem wpWithFail_vecIndexMut_panic {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] (ms : MagicSpecs GF EmptyE) (E : CoPset)
+    (Φ_fail : FailPost GF) (Ψ : LLBCSharp.FnOutcome EmptyE → IProp GF)
+    (hcast : (List Int × Int) =
+      LLBCSharp.EraseTuple (vecIndexMutExtern.sig.toSymbolicStub.params.map Prod.snd))
+    (xs : List Int) (idx : Int)
+    (hfn : vecIndexMutFn (xs, idx) = .ret (.inr (fun _ => .ret xs))) :
+    ⊢@{IProp GF}
+      wpWithFail ms E Φ_fail
+        ((vecIndexMutFn : LLBCSharp.FnLeanPanic EmptyE vecIndexMutSig.toSymbolicStub)
+          (cast hcast (xs, idx)))
+        (fun s => Sum.rec
+          (fun res => Ψ (.inl (LLBCSharp.wrapReturnData vecIndexMutSig.toSymbolicStub res)))
+          (fun pbs => Ψ (.inr (LLBCSharp.wrapPanicReturnData vecIndexMutSig.toSymbolicStub pbs))) s) -∗
+      (|={E}=> Ψ (.inr [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
+        (fun _ => .ret xs)])) := by
+  have ht : ((vecIndexMutFn : LLBCSharp.FnLeanPanic EmptyE vecIndexMutSig.toSymbolicStub)
+      (cast hcast (xs, idx))) =
+      .ret (.inr (show LLBCSharp.ErasePanicReturn EmptyE vecIndexMutSig.toSymbolicStub from
+        fun _ => .ret xs)) := by
+    erw [cast_eq]; exact hfn
+  rw [ht, wpWithFail_ret]
+  dsimp only
+  rw [LLBCSharp.wrapPanicReturnData_mut_raw vecIndexMutSig.toSymbolicStub rfl _ (fun _ => .ret xs) HEq.rfl]
+  exact BI.wand_intro BI.sep_elim_right
+
+private theorem wpWithFail_vecIndexMut_ok {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] (ms : MagicSpecs GF EmptyE) (E : CoPset)
+    (Φ_fail : FailPost GF) (Ψ : LLBCSharp.FnOutcome EmptyE → IProp GF)
+    (hcast : (List Int × Int) =
+      LLBCSharp.EraseTuple (vecIndexMutExtern.sig.toSymbolicStub.params.map Prod.snd))
+    (r : Int) (xs : List Int) (idx : Int)
+    (hfn : vecIndexMutFn (xs, idx) = .ret (.inl (r, fun x' => .ret (xs.set idx.toNat x')))) :
+    ⊢@{IProp GF}
+      wpWithFail ms E Φ_fail
+        ((vecIndexMutFn : LLBCSharp.FnLeanPanic EmptyE vecIndexMutSig.toSymbolicStub)
+          (cast hcast (xs, idx)))
+        (fun s => Sum.rec
+          (fun res => Ψ (.inl (LLBCSharp.wrapReturnData vecIndexMutSig.toSymbolicStub res)))
+          (fun pbs => Ψ (.inr (LLBCSharp.wrapPanicReturnData vecIndexMutSig.toSymbolicStub pbs))) s) -∗
+      (|={E}=> Ψ (.inl (.lit (.int r),
+        [@LLBCSharp.wrapBackClosure EmptyE [LLBCSharp.DataTy.int] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
+          (fun x' => .ret (xs.set idx.toNat x'))]))) := by
+  have ht : ((vecIndexMutFn : LLBCSharp.FnLeanPanic EmptyE vecIndexMutSig.toSymbolicStub)
+      (cast hcast (xs, idx))) =
+      .ret (.inl (show LLBCSharp.EraseReturn EmptyE vecIndexMutSig.toSymbolicStub from
+        (r, fun x' => .ret (xs.set idx.toNat x')))) := by
+    erw [cast_eq]; exact hfn
+  rw [ht, wpWithFail_ret]
+  dsimp only
+  rw [vecIndexMut_wrapReturnData]
+  iintro H; iexact H
 
 private theorem vecIndexMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HasMagicSpecs GF EmptyE]
@@ -2612,7 +2720,7 @@ private theorem vecIndexMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
       (∀ x' : Int, (⟨bi, k⟩ ↦cell .lit (.int x')) -∗ (⟨bi, 0⟩ ↦slice vecCells (xs.set k x'))) ∗
       (∃ spare, ⌜spare.length = cap - xs.length⌝ ∗ (⟨bi, xs.length⟩ ↦slice spare)))
     ℓ_out LLBCSharp.Ty.int ⟨bi, k⟩
-    ℓ_pl (LLBCSharp.Ty.adt intVecSpec) a _ fun hv_in v_in Φ_panic Ψ hown_in => by
+    ℓ_pl (LLBCSharp.Ty.adt intVecSpec) a _ fun hv_in v_in Φ_fail Ψ hown_in => by
       obtain ⟨x', rfl, rfl⟩ : ∃ x' : Int, v_in = .lit (.int x') ∧ hv_in = .lit (.int x') := by
         cases hown_in with | int x' => exact ⟨x', rfl, rfl⟩
       iintro ⟨Ha_sl, Hbi_sz, Hclose, Hbi_spare⟩ #Haddr_r #Haddr_p Hcells_r Hwp
@@ -2627,9 +2735,9 @@ private theorem vecIndexMutBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
       ihave Hheap' : vecHeap 1 (xs.set k x') [bi, cap] $$ [Hbi_sz Hbi_elems' Hspare']
       · iapply (vecHeap_buf 1 (xs.set k x') bi cap hcap hlen') $$ Hbi_sz Hbi_elems' Hspare'
       irevert Hwp
-      dsimp only [wpMWith]
+      dsimp only [wpMWithFail]
       rw [show [LLBCSharp.DataVal.lit (.int x')] = LLBCSharp.toDataTupleD [LLBCSharp.DataTy.int] x' from rfl,
-        LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_ret, wpWith_ret]
+        LLBCSharp.wrapBackClosure_toDataTupleD, ITree.bind_ret, wpWithFail_ret]
       dsimp only [LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
       iintro HΨ; imod HΨ; imodintro
       iexists .adt "IntVec" (LLBC.toModelVal (.list .int) (xs.set k x')),
@@ -2670,9 +2778,9 @@ private theorem vecIndexMut_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} 
          (b_cond, [.bot]), (b_len, [.bot]), (b_buf, [.bot])] -∗
       (a ↦slice [vecStackCell0 [bi, cap], vecStackCell1 [bi, cap], .lit (.int (xs.length : Int))]) -∗
       vecHeap 1 xs [bi, cap] -∗
-      (|={E}=> i.Ψ_itree (.lit (.int (xs[idx.toNat]'hlt)),
+      (|={E}=> i.Ψ_itree (.inl (.lit (.int (xs[idx.toNat]'hlt)),
         [@LLBCSharp.wrapBackClosure EmptyE [LLBCSharp.DataTy.int] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
-          (fun x' => .ret (xs.set idx.toNat x'))])) -∗
+          (fun x' => .ret (xs.set idx.toNat x'))]))) -∗
       WP (PL.Iris.Expr.callWrap [b_v, b_idx, b_cond, b_len, b_buf] retBlock 1
           (PL.Iris.toRuntimeStmt calleeEnv vecIndexBodyPL)) @ st ; E {{ funSpecPost γt E i }} := by
   rcases hsp with ⟨hcap_pos, hlen_le⟩
@@ -2728,11 +2836,11 @@ theorem vecIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hadt : lp.adtEnv (hlc := hlc) (GF := GF) = intVecAdtEnv)
     (hfind : lp.fnEnv "vec_index_mut" = some vecIndexMutExtern.fSem) :
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp vecIndexMutExtern := by
-  refine externFnBodySound_binary_mut_plain' (hlc := hlc) (st := st) (GF := GF)
-    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecIndexMutExtern) (fLean := vecIndexMutFn) hfind
-    (hnb₀ := rfl) (hbody := ?_)
-  intro instGS γt E hsub i hi_fn hfd xs idx ℓ_pl v_in_llbc a vs_idx v_idx
-    hvs_eq hv_eq hhvs_eq hshr_nil hp_in hp_idx
+  refine externFnBodySound_of_fnLeanPanic_2 (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecIndexMutExtern) (fLean := vecIndexMutFn)
+    hfind rfl rfl rfl (hbody := ?_)
+  intro instGS γt E hsub i hi_fn hfd xs idx vs_v vs_idx v_v_llbc v_idx
+    hvs_eq hv_eq hhvs_eq htm_v htm_idx hshr
     calleeEnv b_v b_idx localBlocks' retBlock hlb hlu
   letI := instGS
   letI : HasMagicSpecs GF EmptyE := { mspecs := MagicSpecs.empty }
@@ -2740,26 +2848,52 @@ theorem vecIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
   change Int at idx
   rcases localBlocks' with _ | ⟨b_cond, _ | ⟨b_len, _ | ⟨b_buf, _ | _⟩⟩⟩ <;> try cases hlb
   unpack_callee_frame
+  cases htm_v with
+  | plain hnb _ => cases hnb
+  | mutProj hproj _ _ => cases hproj
+  | «mut» _ hp_in =>
+  rename_i ℓ_pl v_in_llbc _
+  cases htm_idx with
+  | plain _ hp_idx =>
   cases hp_idx
-  iintro _ _ #Haddr Hcells_v Hown_x Hwp Hret_sz Hret_sl Hb_v_sz Hb_v_sl Hb_idx_sz Hb_idx_sl Hlocs
+  have hshr_nil : i.shrArgs = [] := by
+    cases h : i.shrArgs with
+    | nil => rfl
+    | cons _ _ =>
+      rw [h] at hshr
+      simp [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcShrLeaves] at hshr
+  iintro _ _ ⟨_, Hown_v⟩ ⟨_, Hown_x⟩ _ Hwp Hret_sz Hret_sl Hb_v_sz Hb_v_sl Hb_idx_sz Hb_idx_sl Hlocs
+  icases ownVal_borrowMut_elim γt ℓ_pl v_in_llbc vs_v $$ Hown_v with ⟨%a, #Haddr, %hvs_v, Hcells_v⟩
+  subst hvs_v
   icases ownVal_lit_elim γt (.int idx) vs_idx $$ Hown_x with %hvs_x
   subst hvs_x
   ihave Hown : PL.Iris.ownBlocks
       [(b_v, [.ptr a]), (b_idx, [.lit (.int idx)]),
        (b_cond, [.bot]), (b_len, [.bot]), (b_buf, [.bot])] $$
       [Hb_v_sz Hb_v_sl Hb_idx_sz Hb_idx_sl Hlocs]
-  · simp only [PL.Iris.ownBlocks_cons, PL.compileLit]
+  · simp only [PL.Iris.ownBlocks_cons, PL.compileLit, List.length]
     iframe Hb_v_sz Hb_v_sl Hb_idx_sz Hb_idx_sl Hlocs
+  icases (ownValCells_intVec_elim hadt hp_in) $$ Hcells_v
+    with ⟨%ptrs, %hsp, Ha_sl, Hheap⟩
   iapply LLBC.Iris.lwp_of_wp
   by_cases hneg : idx < 0
-  · irevert Hwp
-    dsimp only [vecIndexMutFn]; erw [cast_eq]
-    simp only [hneg, ↓reduceIte]; erw [ITree.Iris.wpWith_panic]; iintro Hwp
-    iapply (wp_vecIndexBody_neg hneg h_idx h_cond) $$ Hret_sz Hret_sl Hown [Hwp]
-    iapply _root_.Iris.BI.later_intro; unfold funSpecPost; dsimp only; iexact Hwp
+  · ihave Hwp : (|={E}=> i.Ψ_itree (.inr
+        [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
+          (fun _ => .ret xs)])) $$ [Hwp]
+    · iapply (wpWithFail_vecIndexMut_panic MagicSpecs.empty E i.Φ_fail i.Ψ_itree rfl xs idx
+        (by simp [vecIndexMutFn, hneg]))
+      istop; exact BI.sep_elim_left
+    iapply (wp_vecIndexBody_neg hneg h_idx h_cond) $$ Hret_sz Hret_sl Hown
+    iintro !>
+    iapply (extern_post_panic_mut_0 (ρ := 0)
+        (LLBCSharp.wrapBackClosure [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret xs))
+        (by rw [hfd]; rfl) (by rw [hfd]; rfl) (by rw [hfd]; rfl)) $$ Hwp
+    simp only [hfd, hv_eq, hshr_nil, vecIndexMutSig, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+      List.map, List.zip, List.zipWith_cons_cons, List.zipWith_nil_left, List.flatMap, List.flatten,
+      List.filter, beq_self_eq_true, Bool.not_false, ↓reduceIte, List.append]
+    iapply (vecPopBack_concreteAbsInterpG hadt xs ptrs hsp) $$ Haddr Ha_sl Hheap
   · have hnonneg : 0 ≤ idx := by omega
-    icases (ownValCells_intVec_elim hadt hp_in) $$ Hcells_v
-      with ⟨%ptrs, %hsp, Ha_sl, Hheap⟩
     by_cases hlt : idx.toNat < xs.length
     · cases ptrs with
       | nil => rcases hsp with rfl; cases hlt
@@ -2769,11 +2903,13 @@ theorem vecIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
         | cons cap tl2 =>
           cases tl2 with
           | nil =>
-            irevert Hwp
-            dsimp only [vecIndexMutFn]; erw [cast_eq]
-            simp only [hneg, ↓reduceIte, List.getElem?_eq_getElem hlt]
-            erw [wpWith_ret, vecIndexMut_wrapReturnData]
-            iintro Hwp
+            ihave Hwp : (|={E}=> i.Ψ_itree (.inl (.lit (.int (xs[idx.toNat]'hlt)),
+                [@LLBCSharp.wrapBackClosure EmptyE [LLBCSharp.DataTy.int] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
+                  (fun x' => .ret (xs.set idx.toNat x'))]))) $$ [Hwp]
+            · iapply (wpWithFail_vecIndexMut_ok MagicSpecs.empty E i.Φ_fail i.Ψ_itree rfl
+                (xs[idx.toNat]'hlt) xs idx
+                (by simp [vecIndexMutFn, hneg, List.getElem?_eq_getElem hlt]))
+              istop; exact BI.sep_elim_left
             iapply (vecIndexMut_externFnBodySound_ok hadt hfd hnonneg hlt hsp hv_eq hshr_nil
                 h_v h_idx h_cond h_len h_buf h_ret)
               $$ Haddr Hret_sz Hret_sl Hown Ha_sl Hheap Hwp
@@ -2781,62 +2917,79 @@ theorem vecIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     · have hoob : (xs.length : Int) ≤ idx := by omega
       have hoob_nat : xs.length ≤ idx.toNat := by omega
       have hnone : xs[idx.toNat]? = none := List.getElem?_eq_none hoob_nat
-      irevert Hwp
-      dsimp only [vecIndexMutFn]; erw [cast_eq]
-      simp only [hneg, ↓reduceIte, hnone]; erw [ITree.Iris.wpWith_panic]; iintro Hwp
+      ihave Hwp : (|={E}=> i.Ψ_itree (.inr
+          [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
+            (fun _ => .ret xs)])) $$ [Hwp]
+      · iapply (wpWithFail_vecIndexMut_panic MagicSpecs.empty E i.Φ_fail i.Ψ_itree rfl xs idx
+          (by simp [vecIndexMutFn, hneg, hnone]))
+        istop; exact BI.sep_elim_left
       icases (pointsToSlice_triple_elim a (.own 1) (vecStackCell0 ptrs) (vecStackCell1 ptrs)
         (.lit (.int (xs.length : Int)))) $$ Ha_sl with ⟨Ha0, Ha1, Ha2⟩
-      iapply (wp_vecIndexBody_oob hnonneg hoob h_v h_idx h_cond h_len) $$ Hret_sz Hret_sl Hown Ha2 [Hwp]
-      iapply _root_.Iris.BI.later_intro; unfold funSpecPost; dsimp only; iexact Hwp
+      iapply (wp_vecIndexBody_oob hnonneg hoob h_v h_idx h_cond h_len) $$ Hret_sz Hret_sl Hown Ha2
+      iintro !> Ha2
+      ihave Ha_sl : a ↦slice [vecStackCell0 ptrs, vecStackCell1 ptrs, .lit (.int (xs.length : Int))]
+          $$ [Ha0 Ha1 Ha2]
+      · iapply pointsToSlice_triple_intro; iframe Ha0 Ha1 Ha2
+      iapply (extern_post_panic_mut_0 (ρ := 0)
+          (LLBCSharp.wrapBackClosure [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret xs))
+          (by rw [hfd]; rfl) (by rw [hfd]; rfl) (by rw [hfd]; rfl)) $$ Hwp
+      simp only [hfd, hv_eq, hshr_nil, vecIndexMutSig, LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+        List.map, List.zip, List.zipWith_cons_cons, List.zipWith_nil_left, List.flatMap, List.flatten,
+        List.filter, beq_self_eq_true, Bool.not_false, ↓reduceIte, List.append]
+      iapply (vecPopBack_concreteAbsInterpG hadt xs ptrs hsp) $$ Haddr Ha_sl Hheap
 
 end Soundness
 
 section HighLevelWPs
 
 theorem vecIndexFn_neg {xs : List Int} {idx : Int} (h : idx < 0) :
-    vecIndexFn (xs, idx) = ITree.panic := by
+    vecIndexFn (xs, idx) = ITree.unwind := by
   simp [vecIndexFn, h]
 
 theorem vecIndexFn_oob {xs : List Int} {idx : Int} (hnonneg : 0 ≤ idx)
     (hoob : (xs.length : Int) ≤ idx) :
-    vecIndexFn (xs, idx) = ITree.panic := by
+    vecIndexFn (xs, idx) = ITree.unwind := by
   have hnone : xs[idx.toNat]? = none := List.getElem?_eq_none (by omega)
   simp [vecIndexFn, show ¬(idx < 0) by omega, hnone]
 
 theorem vecIndexFn_neg_one (xs : List Int) :
-    vecIndexFn (xs, -1) = ITree.panic :=
+    vecIndexFn (xs, -1) = ITree.unwind :=
   vecIndexFn_neg (by decide)
 
 theorem vecIndexFn_len (xs : List Int) :
-    vecIndexFn (xs, (xs.length : Int)) = ITree.panic :=
+    vecIndexFn (xs, (xs.length : Int)) = ITree.unwind :=
   vecIndexFn_oob (by omega) (Int.le_refl _)
 
 theorem vecIndexMutFn_neg {xs : List Int} {idx : Int} (h : idx < 0) :
-    vecIndexMutFn (xs, idx) = ITree.panic := by
+    vecIndexMutFn (xs, idx) = .ret (.inr (fun _ => .ret xs)) := by
   simp [vecIndexMutFn, h]
 
 theorem vecIndexMutFn_oob {xs : List Int} {idx : Int} (hnonneg : 0 ≤ idx)
     (hoob : (xs.length : Int) ≤ idx) :
-    vecIndexMutFn (xs, idx) = ITree.panic := by
+    vecIndexMutFn (xs, idx) = .ret (.inr (fun _ => .ret xs)) := by
   have hnone : xs[idx.toNat]? = none := List.getElem?_eq_none (by omega)
   simp [vecIndexMutFn, show ¬(idx < 0) by omega, hnone]
 
 theorem vecIndexMutFn_neg_one (xs : List Int) :
-    vecIndexMutFn (xs, -1) = ITree.panic :=
+    vecIndexMutFn (xs, -1) = .ret (.inr (fun _ => .ret xs)) :=
   vecIndexMutFn_neg (by decide)
 
 theorem vecIndexMutFn_len (xs : List Int) :
-    vecIndexMutFn (xs, (xs.length : Int)) = ITree.panic :=
+    vecIndexMutFn (xs, (xs.length : Int)) = .ret (.inr (fun _ => .ret xs)) :=
   vecIndexMutFn_oob (by omega) (Int.le_refl _)
 
 theorem wp_bump_at {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (xs : List Int) (idx delta : Int) (hnonneg : 0 ≤ idx) (hlt : idx.toNat < xs.length)
-    (Φ : Unit × (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int)) → IProp GF) :
-    ▷ Φ ((), fun _ => .ret (xs.set idx.toNat (xs[idx.toNat]'hlt + delta))) ⊢
+    (Φ : ((Unit × (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int))) ⊕
+      (Unit → ITree (BaseE ⊕ₑ EmptyE) (List Int))) → IProp GF) :
+    ▷ Φ (.inl ((), fun _ => .ret (xs.set idx.toNat (xs[idx.toNat]'hlt + delta)))) ⊢
       ITree.Iris.wpPure ⊤ (bump_at (xs, idx, delta)) Φ := by
   dsimp only [bump_at, vecIndexMutFn]
   simp only [show ¬(idx < 0) by omega, ↓reduceIte, List.getElem?_eq_getElem hlt]
-  rw [ITree.bind_ret, ITree.bind_ret, ITree.Iris.wpPure_later, ITree.Iris.wpPure_ret]
+  erw [ITree.bind_ret]
+  dsimp only
+  erw [ITree.bind_ret, ITree.Iris.wpPure_later, ITree.Iris.wpPure_ret]
   iintro HΦ; imodintro; iintro !>; imodintro; iexact HΦ
 
 theorem wp_sum_pop_all {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
@@ -2946,8 +3099,12 @@ theorem sumPopAll_borrowChecksSem :
 theorem bumpAt_borrowChecksSem :
     LLBCSharp.BorrowChecksSem linkedProg.toSymbolicProg linkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl bumpAtDecl)
-      (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl bumpAtDecl) bump_at) := by
-  prove_borrow_checks bump_at_borrow_checks
+      (LLBCSharp.wrapFnToSemPanic (LLBCSharp.toSymbolicFunDecl bumpAtDecl) bump_at) := by
+  refine (bump_at_borrow_checks.congr_fnEnv_called ?_).to_borrowChecksSem
+  intro fn hmem
+  have hc : (LLBCSharp.toSymbolicFunDecl bumpAtDecl).body.calledFuns = ["vec_index_mut"] := by decide
+  rw [hc] at hmem
+  have := List.mem_singleton.mp hmem; subst this; rfl
 
 theorem main_borrowChecksSem :
     LLBCSharp.BorrowChecksSem linkedProg.toSymbolicProg linkedProg.fnEnv

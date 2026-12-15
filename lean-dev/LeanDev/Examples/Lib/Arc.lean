@@ -986,7 +986,7 @@ def arcCloneFnOf (τ : LLBC.Ty) (name : String := "arc_clone") :
                 LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]))
         (arcCloneCore τ p)
     else
-      ITree.panic
+      ITree.ub
 
 def arcDerefCore (τ : LLBC.Ty) (p : Nat × Nat) :
     ITree (BaseE ⊕ₑ SpecE) (eraseTy (toSymbolicTy τ)) :=
@@ -1507,13 +1507,13 @@ private theorem wpWith_arc_unpack {hlc : HasLC} {GF : BundledGFunctors}
     {γt : LLBC.ThreadId} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (hm : HasArcMagicSpecs MSpecs)
     (c : SpecCall) (hdom : c.domain = "arc")
-    {E : CoPset} {Φ_panic : IProp GF} (Ψ : c.ret.TypeOf → IProp GF)
+    {E : CoPset} {Φ_fail : FailPost GF} (Ψ : c.ret.TypeOf → IProp GF)
     (s : HoareMagicSpec GF SpecE c)
     (hs : arcMagicSpec (hlc := hlc) (GF := GF) c = some s) :
-    wpWith (MSpecs γt) E Φ_panic (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Ψ ⊢
+    wpWithFail (MSpecs γt) E Φ_fail (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE) c) Ψ ⊢
       |={E}=> ∃ idx : s.Idx, s.Pre idx ∗
         (∀ res : c.ret.TypeOf, s.Post idx res ={E}=∗ Ψ res) := by
-  rw [wpWith_trigger_inr (E := SpecE)]
+  rw [wpWithFail_trigger_inr (E := SpecE)]
   iintro Hwp
   imod (hm γt c E Ψ hdom) $$ Hwp with Harc
   have hrun : (arcMagicSpecs (hlc := hlc) (GF := GF)).run c E Ψ =
@@ -1670,7 +1670,7 @@ theorem arcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (arcNewSigOf τ name).toSymbolicStub := by
     simp [EraseReturn, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       arcSpec, eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-  erw [wpWith_cast_ret _ hret_eq]
+  erw [wpWithFail_cast_ret _ hret_eq]
   dsimp only [arcNewCore, SpecE.call]
   iintro Hwp
   iapply LLBC.Iris.lwp_of_wp
@@ -1961,8 +1961,6 @@ private theorem wp_arc_clone_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
   iintro %w_cas ⟨(⟨%cid_new, %hw_cas, Htok_new⟩ | %hw_cas), Htok⟩
   · subst hw_cas
     pl_steps
-    iapply PL.Iris.wp_loop_brk_zero
-    iintro !>
     iexists cid_new
     isplitl []; · ipureintro; rfl
     iframe Hbptr
@@ -1971,7 +1969,8 @@ private theorem wp_arc_clone_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
     isplitl [Hbcas]; · iexists PL.Cell.true; iexact Hbcas
     iframe Htok Htok_new
   · subst hw_cas
-    pl_steps
+    pl_step; pl_step; pl_step; pl_step; pl_step
+    iapply PL.Iris.wp_val
     iapply PL.Iris.wp_loop_cont_zero
     iintro !>
     iapply IH $$ Hbptr [Hbcnt] [Hbncnt] [Hbcas] Htok
@@ -2031,7 +2030,7 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (arcCloneSig_noMut τ hnb name)]
       simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy, arcSpec, eraseTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [arcCloneCore, SpecE.call]
     iintro Hwp
     unfold LLBC.Iris.LWP
@@ -2225,12 +2224,13 @@ private theorem arc_deref_absInterp {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
   isplit
   · iintro _ Hbag; iapply Hreclaim $$ Hbag
-  · iintro %loanHVs %Φ_panic2 %Ψ2 %hlen_l Hwp_b _ Hbag
+  · iintro %loanHVs %Φ_fail2 %Ψ2 %hlen_l Hwp_b _ Hbag
     have hnil_l : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
     subst hnil_l
     irevert Hwp_b
-    dsimp only [LLBCSharp.IrisWP.unitBackITree, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
+    dsimp only [LLBCSharp.IrisWP.unitBackITree, LeanDev.ITree.Iris.wpMWithFail,
+      LeanDev.ITree.Iris.wpWithFail]
+    rw [LeanDev.ITree.Iris.wpWithAbort_ret]
     iintro Hwp_b
     imod Hwp_b
     imod Hreclaim $$ Hbag with Hbag'
@@ -2286,9 +2286,9 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (arcDerefSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, hasNonStaticMutSignature_false_of_hasMutSignature_false (arcDerefSig_noMut τ hnb name)]
       simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [arcDerefCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     unfold LLBC.Iris.LWP
     iintro Hth
@@ -2314,7 +2314,7 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ispecialize Hpost $$ %z_out [//]
     imod Hpost with Hcont
     irevert Hcont
-    rw [wpWith_ret]
+    rw [wpWithFail_ret]
     iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
     imodintro
@@ -2853,8 +2853,6 @@ private theorem wp_arc_drop_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
   iintro %w_cas (⟨%hw_cas, %hc1, Hbi_sz, Hbi0, HI_shr⟩ | (⟨%hw_cas, %hc_ne1⟩ | ⟨%hw_cas, Htok⟩))
   · subst hw_cas hc1
     pl_steps
-    iapply PL.Iris.wp_loop_brk_zero
-    iintro !>
     iexists 1
     isplitl []; · ipureintro; rfl
     iframe Hba Hbcnt
@@ -2864,8 +2862,6 @@ private theorem wp_arc_drop_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
     iframe Hbi_sz Hbi0 HI_shr
   · subst hw_cas
     pl_steps
-    iapply PL.Iris.wp_loop_brk_zero
-    iintro !>
     iexists c_read
     isplitl []; · ipureintro; rfl
     iframe Hba Hbcnt
@@ -2874,7 +2870,8 @@ private theorem wp_arc_drop_loop {hlc : HasLC} {st : Stuckness} {E : CoPset}
     simp only [decide_eq_false hc_ne1, Bool.false_eq_true, ↓reduceIte]
     ipureintro; trivial
   · subst hw_cas
-    pl_steps
+    pl_step; pl_step; pl_step; pl_step; pl_step
+    iapply PL.Iris.wp_val
     iapply PL.Iris.wp_loop_cont_zero
     iintro !>
     iapply IH $$ Hba [Hbcnt] [Hbncnt] [Hbcas] Htok
@@ -2951,7 +2948,7 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [arcDropFnOf]
     have hret_eq : Unit = EraseReturn (E := SpecE) (arcDropSigOf τ name).toSymbolicStub := by
       simp [EraseReturn, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [arcDropCore, SpecE.call]
     iintro Hwp
     unfold LLBC.Iris.LWP
@@ -3168,9 +3165,9 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
         EraseReturn (E := SpecE) (arcTryUnwrapSigOf τ name).toSymbolicStub := by
       simp [EraseReturn, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         arcSpec, eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-    erw [wpWith_cast_ret _ hret_eq]
+    erw [wpWithFail_cast_ret _ hret_eq]
     dsimp only [arcTryUnwrapCore, SpecE.call]
-    rw [wpWith_bind_eq]
+    rw [wpWithFail_bind_eq]
     iintro Hwp
     unfold LLBC.Iris.LWP
     iintro Hth
@@ -3346,7 +3343,7 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
       ispecialize Hpost $$ [//]
       imod Hpost with Hcont
       irevert Hcont
-      rw [wpWith_ret]
+      rw [wpWithFail_ret]
       iintro Hfupd_Ψ
       imod Hfupd_Ψ with HΨ
       imodintro
@@ -3573,7 +3570,7 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
           · iexact Hctx_cp
         imod Hpost with Hcont
         irevert Hcont
-        try rw [wpWith_ret]
+        rw [wpWithFail_ret]
         iintro Hfupd_Ψ
         imod Hfupd_Ψ with HΨ
         imodintro

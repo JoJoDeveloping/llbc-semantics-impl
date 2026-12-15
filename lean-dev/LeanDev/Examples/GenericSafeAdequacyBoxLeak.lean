@@ -1,3 +1,4 @@
+import LeanDev.Examples.GenericSafeExterns
 import LeanDev.Examples.GenericSafeBoxLeakCallers
 import LeanDev.Examples.NormITreeLhs
 import LeanDev.LinkedProgNestedAdequacy
@@ -24,6 +25,7 @@ open LeanDev.LLBC
 open LeanDev.LLBCSharp
 open LeanDev.LLBC.CellLib
 open LeanDev.LLBC.UnsafeCellLib
+open LeanDev.LLBC.GenericSafeExterns (wp_cellNew_int_fSem wp_cellGet_int_fSem)
 open LeanDev.LLBC.GenericSafeBoxLeakCallers
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
@@ -66,7 +68,7 @@ private theorem boxLeakCallerLinkedProg_safe_wf
     ∀ fd ∈ (boxLeakCallerLinkedProg exts adtEnv adtEnv_wf callee mainFd f_sem_callee f_sem_main).safeFuns,
       funDeclNestedSigWF fd.toSymbolicFunDecl = true := by
   intro fd hfd
-  simp only [boxLeakCallerLinkedProg, List.mem_cons, List.not_mem_nil, or_false] at hfd
+  simp only [boxLeakCallerLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
   rcases hfd with rfl | rfl <;> assumption
 
 private theorem list_find?_eq_none_of_not_mem_map
@@ -121,7 +123,8 @@ private theorem boxLeakCaller_adequate_of_wp
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck MSpecs lp ef⌝ ∗
-          ITree.Iris.wp (MSpecs γt) ⊤ (mainSem baseEnv []) (fun r => iprop(⌜r.1 = .lit (.int n)⌝))) :
+          ITree.Iris.wp (MSpecs γt) ⊤ (mainSem baseEnv [])
+            (fun r => iprop(⌜Sum.casesOn r (fun ret => ret.1 = .lit (.int n)) (fun _ => False)⌝))) :
     let baseEnv := boxLeakBaseEnv exts callee.decl.name f_sem_callee
     let lp := boxLeakCallerLinkedProg exts adtEnv adtEnv_wf callee mainFd f_sem_callee (mainSem baseEnv)
     _root_.Iris.ProgramLogic.adequate .NotStuck
@@ -195,7 +198,7 @@ theorem mainLeakAndSwapInt_adequate (f_sem_las : FnSem SpecE)
       (vx vy : Int),
       ⊢@{IProp LLBC.Iris.LLBCS}
         ITree.Iris.wp MSpec ⊤ (f_sem_las [.lit (.int vx), .lit (.int vy)])
-          (fun r => iprop(⌜r = (.lit (.int vy), [])⌝))) :
+          (fun r => iprop(⌜r = .inl (.lit (.int vy), [])⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_leak_and_swap_int" [])
       (initPLProgRtState (mainLeakAndSwapIntLinkedProg f_sem_las).toPLProg)
@@ -220,13 +223,13 @@ theorem mainLeakAndSwapInt_adequate (f_sem_las : FnSem SpecE)
               boxLeakIntExterns.map (·.sig.name)).Nodup)) _
   · istart
     unfold mainLeakAndSwapIntSem
-    conv => arg 2; arg 3; congr; · cbv
+    conv => arg 2; arg 3; congr; · whnf
     dsimp only [Option.get]
     conv => arg 2; arg 3; norm_itree_lhs
     wp_step_later
     wp_bind
     iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r = (.lit (.int 42), [])⌝)))
+      (Φ₁ := fun r => iprop(⌜r = .inl (.lit (.int 42), [])⌝)))
     · iintro %res %hres
       subst hres
       conv => arg 2; arg 3; norm_itree_lhs
@@ -234,67 +237,6 @@ theorem mainLeakAndSwapInt_adequate (f_sem_las : FnSem SpecE)
     · iapply (hwp_las MagicSpecs.empty 10 42)
 
 /-! ## Section 3: `mainLeakAndSwapCell_adequate` (`Cell<Int>`) -/
-
-private theorem cellNew_int_fSem_eq (n : Int) (name : String) :
-    wrapFnToSem (cellNewSigOf .int name).toSymbolicStub (cellNewFnOf .int name) [.lit (.int n)] =
-      ITree.bind (SpecE.call "cell" "new" [.lit (.int n)]
-        (.data (.adt "Cell" .nat)) (some (1, .bot .int)))
-        (fun cid => ITree.ret (.adt "Cell" (.nat cid), [])) := rfl
-
-private theorem wp_cellNew_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      (∀ cid : Nat, cellModel cid (.lit (.int n)) -∗ Q (.adt "Cell" (.nat cid), [])) -∗
-      wpWith MSpec M Φ_panic
-        (wrapFnToSem (cellNewSigOf .int name).toSymbolicStub (cellNewFnOf .int name) [.lit (.int n)]) Q := by
-  iintro HQ
-  rw [cellNew_int_fSem_eq, wpWith_bind_eq]
-  have h1 := wp_cell_new_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic) .int n
-  dsimp only [toSymbolicTy, toDataVal] at h1
-  rw [SpecE.call]
-  ihave H1 := h1
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %cid Hmod
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod
-
-private theorem cellGet_int_fSem_eq (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
-    (cid : Nat) (name : String) :
-    wrapFnToSem (cellGetSigOf .int name).toSymbolicStub (cellGetFnOf .int hnb name) [.adt "Cell" (.nat cid)] =
-      ITree.bind (ITree.bind (SpecE.call "cell" "get" [.adt "Cell" (.nat cid)]
-        (.data .int) (some (1, .bot .int))) (fun z => .ret (dataToEraseTy .int z)))
-        (fun res => ITree.ret (.lit (.int res), [])) := rfl
-
-private theorem wp_cellGet_int_fSem {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [CellGpreS GF]
-    {MSpec : MagicSpecs GF SpecE} {γt : LLBC.ThreadId}
-    (hc : CellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
-    (hnb : (toSymbolicTy .int).hasBorrows = Bool.false)
-    (cid : Nat) (n : Int) (name : String)
-    (Q : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) → IProp GF) :
-    ⊢@{IProp GF}
-      cellModel cid (.lit (.int n)) -∗
-      (cellModel cid (.lit (.int n)) -∗ Q (.lit (.int n), [])) -∗
-      wpWith MSpec M Φ_panic
-        (wrapFnToSem (cellGetSigOf .int name).toSymbolicStub (cellGetFnOf .int hnb name) [.adt "Cell" (.nat cid)]) Q := by
-  iintro Hmod HQ
-  rw [cellGet_int_fSem_eq hnb, wpWith_bind_eq, wpWith_bind_eq]
-  have h1 := wp_cell_get_trigger (hlc := hlc) (GF := GF) hc (M := M) (Φ_panic := Φ_panic)
-    .int .int cid n
-  dsimp only [toSymbolicTy, eraseTyData, toDataVal, fromDataValD] at h1
-  rw [SpecE.call]
-  ihave H1 := h1 $$ Hmod
-  iapply (wpWith_wand (MSpecs := MSpec) (M := M)) $$ [HQ] H1
-  iintro %z ⟨%hz, Hmod'⟩
-  rw [hz]
-  simp only [dataToEraseTy, ofDataValD, Option.getD]
-  rw [wpWith_ret]; imodintro
-  rw [wpWith_ret]; imodintro
-  iapply HQ $$ Hmod'
 
 noncomputable def mainLeakAndSwapCellLinkedProg (f_sem_las : FnSem SpecE) : LinkedProgNested SpecE :=
   let baseEnv := boxLeakBaseEnv boxLeakCellExterns "leak_and_swap" f_sem_las
@@ -311,7 +253,7 @@ theorem mainLeakAndSwapCell_adequate (f_sem_las : FnSem SpecE)
       ⊢@{IProp CellS}
         ITree.Iris.wp MSpec ⊤
           (f_sem_las [.adt "Cell" (.nat cid₁), .adt "Cell" (.nat cid₂)])
-          (fun r => iprop(⌜r = (.adt "Cell" (.nat cid₂), [])⌝))) :
+          (fun r => iprop(⌜r = .inl (.adt "Cell" (.nat cid₂), [])⌝))) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_leak_and_swap_cell" [])
       (initPLProgRtState (mainLeakAndSwapCellLinkedProg f_sem_las).toPLProg)
@@ -348,29 +290,29 @@ theorem mainLeakAndSwapCell_adequate (f_sem_las : FnSem SpecE)
   · ipureintro; exact hext
   · istart
     unfold mainLeakAndSwapCellSem
-    conv => arg 2; arg 3; congr; · cbv
-    dsimp only [Option.get, ITree.Iris.wp, MSpecs]
+    conv => arg 2; arg 3; congr; · whnf
+    dsimp only [Option.get, MSpecs]
     step_wp_itree
-    rw [wpWith_later]; imodintro; inext
-    rw [wpWith_bind_eq]
-    iapply (wp_cellNew_int_fSem (cellMagicSpecsIn_self γt) 10 "cell_new" (M := ⊤) (Φ_panic := iprop(False)))
+    wp_step_later
+    wp_bind
+    iapply (wp_cellNew_int_fSem (cellMagicSpecsIn_self γt) 10 "cell_new")
     iintro %cid₁ _Hmod₁
     step_wp_itree
-    rw [wpWith_later]; imodintro; inext
-    rw [wpWith_bind_eq]
-    iapply (wp_cellNew_int_fSem (cellMagicSpecsIn_self γt) 42 "cell_new" (M := ⊤) (Φ_panic := iprop(False)))
+    wp_step_later
+    wp_bind
+    iapply (wp_cellNew_int_fSem (cellMagicSpecsIn_self γt) 42 "cell_new")
     iintro %cid₂ Hmod₂
     step_wp_itree
-    rw [wpWith_later]; imodintro; inext
-    rw [wpWith_bind_eq]
+    wp_step_later
+    wp_bind
     iapply (wpWith_wand (MSpecs := cellMagicSpecs γt) (M := ⊤) (Φ_panic := iprop(False))
-      (Φ₁ := fun r => iprop(⌜r = (.adt "Cell" (.nat cid₂), [])⌝))) $$ [Hmod₂]
+      (Φ₁ := fun r => iprop(⌜r = .inl (.adt "Cell" (.nat cid₂), [])⌝))) $$ [Hmod₂]
     · iintro %res %hres
       subst hres
       step_wp_itree
-      rw [wpWith_later]; imodintro; inext
-      rw [wpWith_bind_eq]
-      iapply (wp_cellGet_int_fSem (cellMagicSpecsIn_self γt) rfl cid₂ 42 "cell_get" (M := ⊤) (Φ_panic := iprop(False)))
+      wp_step_later
+      wp_bind
+      iapply (wp_cellGet_int_fSem (cellMagicSpecsIn_self γt) rfl cid₂ 42 "cell_get")
         $$ Hmod₂
       iintro _Hmod₂'
       step_wp_itree

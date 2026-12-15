@@ -2365,7 +2365,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     {ctx : NestedResCtx GF} {Ω Ω_mid Ω_p : State} {ρ : SemEnv Eff} {A : RegionAbs}
     {pairs : List (Unnamed × SymId × Ty)} {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
     {shrPairs : List (Unnamed × Loan × Ty)}
-    {links : List ProjReleaseLink} {R : Type} {Φ_panic : IProp GF}
+    {links : List ProjReleaseLink} {R : Type} {Φ_fail : LeanDev.ITree.Iris.FailPost GF}
     {k k_shr : ContITree Eff R} {Φ : R → IProp GF}
     (hwf : NestedReorgWF Ω ρ) (_hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hA : Ω.findAbs? A.absId = some A)
@@ -2383,11 +2383,11 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hnotInProjs_nested : ∀ u ℓ σ τ, (u, ℓ, σ, τ) ∈ nestedPairs →
       (A.projs.any fun p => p.symId == σ) = Bool.false) :
     ⊢ OwnStateNestedFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
-      LeanDev.ITree.Iris.wpMWith M Φ_panic
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail
         (applyReorgEndAbsNestedITree A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr ρ) Φ -∗
       LLBC.Iris.LUpd γt M iprop(∃ ρ', ⌜NestedReorgWF (Ω_p.removeWaitsOnAll A.absId) ρ'⌝ ∗
         OwnStateNestedFrameAt γt M bMap qTargets L_ext S_ext ctx (Ω_p.removeWaitsOnAll A.absId) ρ' S_sym_ext ∗
-        LeanDev.ITree.Iris.wpMWith M Φ_panic (k ρ') Φ) := by
+        LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k ρ') Φ) := by
   have hrel_nonNested : ∀ u σ τ, (u, σ, τ) ∈ pairs →
       (∀ ℓ, (u, ℓ, σ, τ) ∉ nestedPairs) →
       (τ.hasBorrows && τ.nestedMutShapeOk) = Bool.false := by
@@ -2503,12 +2503,12 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     match applyProjLinksNestedITree ctx.edgeChildTys Ω_p.abs (A.allOutSlotData.zip outVals) links ρ₂ with
     | some ρ₃ =>
       let ρ₄ := applyChildOutsITree A.absId edgeSlices ctx.edgeChildTys Ω_p.abs ρ₃
-      LeanDev.ITree.Iris.wpMWith M Φ_panic (k_shr ρ₄) Φ
-    | none => iprop(|={M}=> Φ_panic)
-  ihave Hwp_app' : LeanDev.ITree.Iris.wpMWith M Φ_panic (v_back []) Ψ_end $$ [Hwp]
+      LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_shr ρ₄) Φ
+    | none => iprop(|={M}=> False)
+  ihave Hwp_app' : LeanDev.ITree.Iris.wpMWithFail M Φ_fail (v_back []) Ψ_end $$ [Hwp]
   · irevert Hwp
-    dsimp only [LeanDev.ITree.Iris.wpMWith, Ψ_end]
-    rw [wpWith_applyReorgEndAbsNestedITree _ M Φ_panic A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr ρ hback_look Φ]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail, Ψ_end]
+    rw [wpWithFail_applyReorgEndAbsNestedITree _ M Φ_fail A (Ω.removeAbs A.absId).abs Ω_p links pairs nestedPairs k_shr ρ hback_look Φ]
     dsimp only
     have hrel_childOut : ∀ {ps_r : List AbsProj} {Ω_a Ω_b : State} {vs_r ps₁ nps₁ sps₁},
         ReleaseAbsValsNestedI ps_r Ω_a vs_r Ω_b ps₁ nps₁ sps₁ →
@@ -2611,8 +2611,8 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
         match applyProjLinksNestedITree edgeChildTys_itree Ω_p.abs (A.allOutSlotData.zip outVals) links ρ₂ with
         | some ρ₃ =>
           let ρ₄ := applyChildOutsITree A.absId edgeSlices edgeChildTys_itree Ω_p.abs ρ₃
-          LeanDev.ITree.Iris.wpMWith M Φ_panic (k_shr ρ₄) Φ
-        | none => iprop(|={M}=> Φ_panic)) = Ψ_end := by
+          LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_shr ρ₄) Φ
+        | none => iprop(|={M}=> False)) = Ψ_end := by
       funext allOuts
       dsimp only [Ψ_end]
       rw [applyPendingLoanWrapsITree_congr_childTys edgeChildTys_itree ctx.edgeChildTys (Ω.removeAbs A.absId).abs nestedPairs _ hct_rem]
@@ -2629,7 +2629,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
           funext (hslices_eq _)
         rw [hfun_sl, applyChildOutsITree_congr_childTys A.absId _ edgeChildTys_itree ctx.edgeChildTys Ω_p.abs ρ₃ hct_p]
     have hwp_ent :
-        LeanDev.ITree.Iris.wpWith (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff)) M Φ_panic
+        LeanDev.ITree.Iris.wpWithFail (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff)) M Φ_fail
           (v_back []) (fun allOuts : List DataVal =>
             let outVals := allOuts.take A.allOutSlotData.length
             let childVals := allOuts.drop A.allOutSlotData.length
@@ -2640,9 +2640,9 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
             match applyProjLinksNestedITree edgeChildTys_itree Ω_p.abs (A.allOutSlotData.zip outVals) links ρ₂ with
             | some ρ₃ =>
               let ρ₄ := applyChildOutsITree A.absId edgeSlices edgeChildTys_itree Ω_p.abs ρ₃
-              LeanDev.ITree.Iris.wpMWith M Φ_panic (k_shr ρ₄) Φ
-            | none => iprop(|={M}=> Φ_panic)) ⊢
-        LeanDev.ITree.Iris.wpWith (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff)) M Φ_panic
+              LeanDev.ITree.Iris.wpMWithFail M Φ_fail (k_shr ρ₄) Φ
+            | none => iprop(|={M}=> False)) ⊢
+        LeanDev.ITree.Iris.wpWithFail (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff)) M Φ_fail
           (v_back []) Ψ_end := by
       rw [hcongr_fn]
     iintro Hwp
@@ -2702,7 +2702,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
       extraShrEval (edgesExtraShrOuts edges A.absId)) $$
       [Hinter Hwp_app' Hmi Hpm_in Hpend_in Hchild_in Hchild_shr_in Hpmut_held Hres_held HexIn_emp HexShrIn_emp Hsq Hraw Hpsh_held Hps_in]
   · iapply LLBC.Iris.fupd_LUpd
-    iapply Hinter $$ %([] : List DataVal) %([] : List (LLBC.Val × ShrList)) %Φ_panic %Ψ_end %([] : List Loan)
+    iapply Hinter $$ %([] : List DataVal) %([] : List (LLBC.Val × ShrList)) %Φ_fail %Ψ_end %([] : List Loan)
       %⟨by rw [hA_allIn_nil]; rfl, .nil, fun ℓ hs => by simp [hq_req_none ℓ] at hs⟩
       Hwp_app' Hmi Hpm_in Hpend_in Hchild_in Hchild_shr_in Hpmut_held Hres_held HexIn_emp HexShrIn_emp Hsq Hraw Hpsh_held Hps_in
   imod Hvs_out with ⟨%allOuts, %ls_out, ⟨%hret_len, %hls_out, %hcov_out⟩,
@@ -2881,9 +2881,9 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     obtain ⟨ρ_mid, hbind_mid, hsym_mid, hunk_mid, hback_mid, hmem_mid⟩ := BindShrReleasesEnvI.exists_of_eval hnd_shr_u
       fun q hq => let ⟨_, _, hv_s, _, hev⟩ := hshr_ev q hq; ⟨hv_s, hev⟩
     irevert Hwp_end
-    dsimp only [LeanDev.ITree.Iris.wpMWith, Ψ_end]
+    dsimp only [LeanDev.ITree.Iris.wpMWithFail, Ψ_end]
     rw [hlinks₃]; dsimp only
-    rw [wpWith_bindShrReleasesITree _ M Φ_panic hshr hbind_env
+    rw [wpWithFail_bindShrReleasesITree _ M Φ_fail hshr hbind_env
       (fun u ℓ τ hm => by obtain ⟨_, _, hv_s, _, hev⟩ := hshr_ev₄ (u, ℓ, τ) hm; exact ⟨hv_s, hev⟩) Φ]
     iintro Hwp
     have hsym_mid' : ∀ σ, ¬ (Ω.removeAbs A.absId).FreshSym σ →

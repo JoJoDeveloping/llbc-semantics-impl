@@ -970,11 +970,11 @@ def InterpAbsNested (γt : LLBC.ThreadId) (M : CoPset)
             absChildOutShrOutputs ctx A.absId (ctx.consumers A.absId) ∗
             extraShrEval extraShrOuts) ∧
      (∀ (allIns : List DataVal) (nestedIns : List (LLBC.Val × ShrList))
-        (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF)
+        (Φ_fail : LeanDev.ITree.Iris.FailPost GF) (Ψ : List DataVal → IProp GF)
         (ls_in : List LLBCSharp.Loan),
         ⌜allIns.length = (A.allInSlotData ctx.edgeChildTys).length ∧
           ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-        LeanDev.ITree.Iris.wpMWith (E := Eff) M Φ_panic (v_back allIns) Ψ -∗
+        LeanDev.ITree.Iris.wpMWithFail (E := Eff) M Φ_fail (v_back allIns) Ψ -∗
         absMutLoanInputsNested γt L (regionAbsLoanMutTys A)
           (allIns.take A.numLoansMut) nestedIns -∗
         absProjMutInputs γt S_sym A.projs
@@ -1233,7 +1233,7 @@ theorem InterpAbsNested.of_interpAbs {γt : LLBC.ThreadId} {M : CoPset}
     · rw [hcons]; dsimp only [absChildOutShrOutputs]; ipureintro; trivial
     · dsimp only [extraShrEval, List.foldr_nil]; ipureintro; trivial
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen_in, %hnd, %hcov⟩
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hlen_in, %hnd, %hcov⟩
       Hwp Hmut Hpmut Hpend_in Hchild_in _Hchild_shr Hpm Hres _HexIn _HexShrIn Hshr Hraw Hpsh Hpsi
     rw [hall_in_eq] at hlen_in
     have htake_le : A.numLoansMut ≤ allIns.length := by
@@ -1263,7 +1263,7 @@ theorem InterpAbsNested.of_interpAbs {γt : LLBC.ThreadId} {M : CoPset}
     have hres_emp : resHeld ⊢ emp := hres
     ihave _ := hres_emp $$ Hres
     have hlen_in' : allIns.length = A.numInSlots := hlen_in
-    imod Hfun $$ %allIns %Φ_panic %Ψ %ls_in %⟨hlen_in', hnd, hcov⟩
+    imod Hfun $$ %allIns %Φ_fail %Ψ %ls_in %⟨hlen_in', hnd, hcov⟩
       Hwp Hmut Hpmut Hpm Hshr Hraw Hpsh Hpsi with
       ⟨%retHVs, %ls_out, ⟨%hlen_out, %hls_out, %hcov_out⟩,
         HΨ, Hmut_out, Hp_out, Hshr_out, Hpso_out⟩
@@ -1556,7 +1556,7 @@ theorem InterpAbsNested.congr_loanMap {γt : LLBC.ThreadId} {M : CoPset}
     iframe Hpso Hpend_so Hch_so HexShrOut
     iapply Hshrout'; iexact Hshr_out
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
     have Hmut' :
         absMutLoanInputsNested (GF := GF) γt L' (regionAbsLoanMutTys A)
@@ -1570,7 +1570,7 @@ theorem InterpAbsNested.congr_loanMap {γt : LLBC.ThreadId} {M : CoPset}
         hL ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
     ihave Hmut0 := Hmut' $$ Hmut
     ihave Hshr0 := Hshr' $$ Hshr
-    imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen, hnodup, hcov⟩
+    imod Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %⟨hlen, hnodup, hcov⟩
       Hwp Hmut0 Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr0 Hraw Hpsh Hpsi with
       ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HextraShr⟩
     imodintro
@@ -1652,13 +1652,13 @@ theorem InterpAbsNested.congr_shrCtx {γt : LLBC.ThreadId} {M : CoPset}
     iframe Hpso Hpend_so Hch_so HexShrOut
     iapply Hshrout'; iexact Hshr_out
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
     have Hshr' : shrTokBag (GF := GF) γt L S' q_req ls_in ⊢ shrTokBag γt L S q_req ls_in :=
       shrTokBag_congr_shrCtx fun ℓ _ hsome =>
         hS ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
     ihave Hshr0 := Hshr' $$ Hshr
-    imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen, hnodup, hcov⟩
+    imod Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %⟨hlen, hnodup, hcov⟩
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr0 Hraw Hpsh Hpsi with
       ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HextraShr⟩
     imodintro
@@ -1731,7 +1731,7 @@ theorem InterpAbsNested.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
     iapply (absProjShrOutputs_congr_symCtx fun σ τ R hm =>
       hmem_sym (.projBorrows σ τ R) hm rfl) $$ Hpso
   · icases BI.and_elim_r $$ Hboth with Hfun
-    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
+    iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in %hpre
       Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
     have Hpmut' :
         absProjMutInputs (GF := GF) γt S_sym' A.projs
@@ -1743,7 +1743,7 @@ theorem InterpAbsNested.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
       absProjShrInputs_congr_symCtx fun σ τ R hm => (hmem_sym (.projLoans σ τ R) hm rfl).symm
     ihave Hpmut0 := Hpmut' $$ Hpmut
     ihave Hpsi0 := Hpsi' $$ Hpsi
-    imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
+    imod Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %hpre
       Hwp Hmut Hpmut0 Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi0 with
       ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HextraShr⟩
     imodintro
@@ -1934,8 +1934,8 @@ theorem OwnAbsEntryNested.transform_waitsOn {γt : LLBC.ThreadId} {M : CoPset}
                  lookupSlotDataVal
                    (appliedTable ++ (A.allInSlotData ctx.edgeChildTys).zip origIns)
                    (k, eraseTyData τ)) ∧
-               (∀ Φ_panic Ψ, LeanDev.ITree.Iris.wpMWith (E := Eff) (GF := GF) M Φ_panic (back_new remIns) Ψ ⊢
-                 LeanDev.ITree.Iris.wpMWith (E := Eff) (GF := GF) M Φ_panic (v_back origIns) Ψ)⌝ ∗
+               (∀ Φ_fail Ψ, LeanDev.ITree.Iris.wpMWithFail (E := Eff) (GF := GF) M Φ_fail (back_new remIns) Ψ ⊢
+                 LeanDev.ITree.Iris.wpMWithFail (E := Eff) (GF := GF) M Φ_fail (v_back origIns) Ψ)⌝ ∗
               absChildOutInputs ctx A.absId A.waitsOn
                 (origIns.drop (A.numInSlots + A.pendingProjLoansData.length)) ∗
               extraInsEval ctx A.absId extraIn
@@ -2013,18 +2013,18 @@ theorem OwnAbsEntryNested.transform_waitsOn {γt : LLBC.ThreadId} {M : CoPset}
       rw [hid]
       iexact Hgoal
     · icases BI.and_elim_r $$ Hboth with Hfun
-      iintro %remIns %nestedIns %Φ_panic %Ψ %ls_in ⟨%hlen_rem, %hnd, %hcov⟩
+      iintro %remIns %nestedIns %Φ_fail %Ψ %ls_in ⟨%hlen_rem, %hnd, %hcov⟩
         Hwp Hmut Hpmut Hpend Hch Hch_s Hpm ⟨Hres, HR_in⟩ HexIn HexShrIn Hshr Hraw ⟨Hpsh, HR_shr_in⟩ Hpsi
       ihave ⟨%origIns, ⟨%hlen_orig, %htk_lm, %htk_pl, %htk_ppl, %hlk_eq, %hwp_le⟩, Hch_orig, HexIn_orig⟩ :=
         hfull_ch remIns hlen_rem appliedTable (by simpa [hid] using hdisj) $$ [Hch HR_in HexIn]
       · iframe Hch HR_in HexIn
       ihave ⟨Hch_s_orig, HexShr0⟩ := hshr_ch $$ [Hch_s HR_shr_in HexShrIn]
       · iframe Hch_s HR_shr_in HexShrIn
-      ihave Hwp_orig := hwp_le Φ_panic Ψ $$ Hwp
+      ihave Hwp_orig := hwp_le Φ_fail Ψ $$ Hwp
       irevert Hmut Hpmut Hpend Hpsi
       rw [hrlm, ← htk_lm, hprojs, ← htk_pl, ← htk_ppl]
       iintro Hmut Hpmut Hpend Hpsi
-      imod Hfun $$ %origIns %nestedIns %Φ_panic %Ψ %ls_in %⟨hlen_orig, hnd, hcov⟩
+      imod Hfun $$ %origIns %nestedIns %Φ_fail %Ψ %ls_in %⟨hlen_orig, hnd, hcov⟩
         Hwp_orig Hmut Hpmut Hpend Hch_orig Hch_s_orig Hpm Hres HexIn_orig HexShr0 Hshr Hraw Hpsh Hpsi with
         ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HextraShr⟩
       imodintro
@@ -2112,9 +2112,9 @@ theorem OwnAbsEntryNested.remapExtraOutTarget {γt : LLBC.ThreadId} {M : CoPset}
       iframe Hshr_out Hpso Hpend_so Hch_so
       rw [extraShrEval_remapTarget]; iexact HexShrOut
     · icases BI.and_elim_r $$ Hboth with Hfun
-      iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
+      iintro %allIns %nestedIns %Φ_fail %Ψ %ls_in %hpre
         Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi
-      imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hpre
+      imod Hfun $$ %allIns %nestedIns %Φ_fail %Ψ %ls_in %hpre
         Hwp Hmut Hpmut Hpend Hch Hch_s Hpm Hres HexIn HexShrIn Hshr Hraw Hpsh Hpsi with
         ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, HremShr, Hshr_out, Hpso, Hextra, HextraShr⟩
       imodintro
